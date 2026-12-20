@@ -63,6 +63,9 @@ export class Importer {
   assignee = "";
   drive = "";
   rename = "";
+  /** Photos et vidéos du même shooting : même nom, un dossier PHOTOS et un dossier VIDEOS. */
+  sameShoot = true;
+  videoName = "";
   aiReason = "";
   busy = false;
 
@@ -83,6 +86,7 @@ export class Importer {
     this.unsupported = [];
     this.loading = true;
     this.category = null; this.name = ""; this.client = ""; this.aiReason = ""; this.deliverCount = null; this.assignee = "";
+    this.sameShoot = true; this.videoName = "";
     this.render();
     try {
       const list = await api.scanSource(path);
@@ -145,8 +149,11 @@ export class Importer {
     if (!this.drive || !disks.some((v) => v.path === this.drive)) this.drive = disks.find((v) => v.config?.name === settings.defaultDrive)?.path ?? disks[0]?.path ?? "";
     const drive = disks.find((v) => v.path === this.drive);
     const cat = drive?.config?.layout.categories.find((c) => c.key === this.category);
-    const destPreview = drive && cat && this.name
-      ? [drive.config!.name, drive.config!.layout.photos, cat.folder, ...weekPath(this.date), this.name].join(" › ")
+    const both = selPhotos > 0 && sel.length - selPhotos > 0;
+    const vName = both && !this.sameShoot ? this.videoName.trim() : this.name.trim();
+    const destPreview = drive?.config && cat && this.name
+      ? [selPhotos ? [drive.config.name, drive.config.layout.photos, cat.folder, ...weekPath(this.date), this.name].join(" › ") : "",
+        sel.length - selPhotos ? [drive.config.name, drive.config.layout.videos, cat.folder, ...weekPath(this.date), vName || "…"].join(" › ") : ""].filter(Boolean).join("\n")
       : "";
 
     const typeBtns = (["mariage", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
@@ -154,7 +161,7 @@ export class Importer {
       setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
     } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", c === "perso" ? "sans délai" : `livraison ${settings.deadlines[c]} j`)));
 
-    const canGo = sel.length && this.category && this.name.trim() && drive?.config && !this.busy;
+    const canGo = sel.length && this.category && this.name.trim() && drive?.config && !this.busy && (!both || this.sameShoot || this.videoName.trim());
     this.root.replaceChildren(h("div.imp",
       h("div.imp-head", h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"), h("h2", "Importer depuis ", h("span.accent", basename(this.source))), h("div.grow"),
         h("span.muted", plural(this.items.length, "fichier"), " sur la source")),
@@ -179,6 +186,14 @@ export class Importer {
             h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "perso" ? "Série Abidjan la nuit" : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } }),
             h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer"))),
           this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null,
+          both ? h("div.card.soft.same-shoot",
+            h("div.strong.small", "Les photos et les vidéos, c'est le même shooting ?"),
+            h("div.row",
+              h("button.small" + (this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = true; this.render(); } }, "Oui, même shooting"),
+              h("button.small" + (!this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = false; this.render(); setTimeout(() => (this.root.querySelector("#imp-vname") as HTMLInputElement)?.focus(), 0); } }, "Non, deux projets")),
+            this.sameShoot
+              ? h("div.small.muted", "Même nom pour les deux : les photos vont dans le dossier PHOTOS, les vidéos dans le dossier VIDEOS.")
+              : h("label.field", h("span", "Nom du projet vidéo"), h("input#imp-vname", { id: "imp-vname", type: "text", value: this.videoName, placeholder: "Clip, making-of…", oninput: (e: Event) => { this.videoName = (e.target as HTMLInputElement).value; this.refreshGo(); } }))) : null,
           this.category && this.category !== "perso" ? h("label.field", h("span", "Client"), h("input", { type: "text", value: this.client, placeholder: "Nom du client", oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; } })) : null,
           h("div.row.wrap",
             h("label.field.inline", h("span", "Date du shooting"), h("input", { type: "date", value: this.date, onchange: (e: Event) => { this.date = (e.target as HTMLInputElement).value || this.date; this.render(); } })),
@@ -201,7 +216,8 @@ export class Importer {
 
   refreshGo() {
     const b = this.root.querySelector("#imp-go") as HTMLButtonElement | null;
-    if (b) b.disabled = !(this.selected().length && this.category && this.name.trim() && app.volumes.find((v) => v.path === this.drive)?.config && !this.busy);
+    const sel = this.selected(), both = sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video");
+    if (b) b.disabled = !(sel.length && this.category && this.name.trim() && app.volumes.find((v) => v.path === this.drive)?.config && !this.busy && (!both || this.sameShoot || this.videoName.trim()));
   }
 
   /** Cases à cocher par type de fichier, avec raccourcis « Tout / Photos seulement / Vidéos seulement ». */
@@ -267,6 +283,7 @@ export class Importer {
         files: sel.map((i) => i.path), drive: this.drive, category: this.category, name: this.name.trim(), client: this.client,
         date: this.date, deadlineDays: this.category === "perso" ? null : this.deadline, rename: this.rename || null, notes: "",
         deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: this.category === "perso" ? "" : this.assignee,
+        videoName: this.sameShoot ? null : this.videoName.trim() || null,
       });
       if (this.assignee && !settings.team.people.includes(this.assignee)) { settings.team.people.push(this.assignee); saveSettings(); }
       settings.defaultDrive = app.volumes.find((v) => v.path === this.drive)?.config?.name ?? ""; saveSettings();

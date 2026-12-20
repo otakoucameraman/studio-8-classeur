@@ -432,6 +432,9 @@ pub struct ImportReq {
     pub deliver_count: Option<u32>,
     #[serde(default)]
     pub assignee: String,
+    /// Vidéos d'un autre shooting : leur propre nom de projet. Vide = même shooting, même nom.
+    #[serde(default)]
+    pub video_name: Option<String>,
 }
 
 #[derive(Serialize, Default)]
@@ -474,21 +477,24 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
             continue;
         }
         let l = &cfg.layout;
+        let separate = req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != req.name.trim());
+        let name = separate.unwrap_or(&req.name).to_string();
+        let pid = if separate.is_some() { format!("{id}v") } else { id.clone() };
         let subdirs = if video { &l.video_subdirs } else { &l.photo_subdirs };
         let week = drives::week_dir(&root, l, video, &cat, y, m, d);
-        let pdir = drives::project_dir(&week, &cat, &req.name, subdirs)?;
+        let pdir = drives::project_dir(&week, &cat, &name, subdirs)?;
         let dest = subdirs.first().map(|s| pdir.join(s)).unwrap_or_else(|| pdir.clone());
         files::copy_into(
             app,
-            CopyJob { files: list, dest: &dest, pattern: req.rename.as_deref(), start: 1, project: &req.name },
+            CopyJob { files: list, dest: &dest, pattern: req.rename.as_deref(), start: 1, project: &name },
             done,
             total,
             &mut res.report,
         );
         done += list.len();
         let mut p = load(&pdir).unwrap_or_else(|| Project {
-            id: id.clone(),
-            name: req.name.clone(),
+            id: pid.clone(),
+            name: name.clone(),
             client: req.client.clone(),
             category: req.category.clone(),
             media: if video { "video" } else { "photo" }.into(),
@@ -600,6 +606,7 @@ mod tests {
                 notes: String::new(),
                 deliver_count: None,
                 assignee: String::new(),
+                video_name: None,
             },
         )
         .unwrap();
