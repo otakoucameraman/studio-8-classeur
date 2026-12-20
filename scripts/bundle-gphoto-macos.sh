@@ -5,8 +5,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=src-tauri/gphoto
-brew list gphoto2 >/dev/null 2>&1 || brew install gphoto2
-brew list dylibbundler >/dev/null 2>&1 || brew install dylibbundler
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+# Sur les Mac Intel, Homebrew peut échouer à « lier » un paquet sans rapport
+# (python…) alors que gphoto2 est bien installé : on vérifie le résultat plutôt
+# que le code de retour.
+brew list gphoto2 >/dev/null 2>&1 || brew install gphoto2 || true
+brew list dylibbundler >/dev/null 2>&1 || brew install dylibbundler || true
+[ -x "$(brew --prefix gphoto2)/bin/gphoto2" ] || { echo "gphoto2 n'a pas pu être installé" >&2; exit 1; }
+command -v dylibbundler >/dev/null || [ -x "$(brew --prefix dylibbundler)/bin/dylibbundler" ] || { echo "dylibbundler manquant" >&2; exit 1; }
+export PATH="$(brew --prefix dylibbundler)/bin:$PATH"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/bin" "$OUT/lib" "$OUT/camlibs" "$OUT/iolibs"
