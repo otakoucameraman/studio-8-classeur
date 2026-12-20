@@ -61,6 +61,33 @@ export function rolePicker(v: Volume, onDone?: () => void): HTMLElement {
   return h("div.row.role-pick", h("span.small.muted", "Ce disque est :"), btn("baladeur"), btn("archive"));
 }
 
+/** Liste les dossiers vides créés d'avance sur un disque et les supprime après accord. */
+export async function cleanUnused(v: Volume) {
+  if (!v.config) return toast("Dites d'abord si ce disque est un baladeur ou une archive.", "err");
+  const m = modal("Dossiers inutilisés · " + v.config.name);
+  m.body.append(h("div.loading", h("div.spinner"), "Recherche des dossiers vides…"));
+  let dirs: string[];
+  try { dirs = await api.unusedDirs(v.path); } catch (e) { m.close(); if (!accessHelp(e)) toast(String(e), "err", 8000); return; }
+  const rel = (d: string) => d.slice(v.path.length).replace(/^[\\/]+/, "").replace(/[\\/]/g, " › ");
+  m.body.replaceChildren(
+    !dirs.length ? h("p", "✓ Aucun dossier vide : tout est propre.")
+      : h("div",
+        h("p", h("strong", dirs.length + (dirs.length > 1 ? " dossiers vides" : " dossier vide")), " dans ", v.config.layout.photos, " et ", v.config.layout.videos,
+          ". Ils ne contiennent aucune photo, aucune vidéo, aucun fichier : rien ne sera perdu."),
+        h("div.unused-list", ...dirs.slice(0, 300).map((d) => h("div.small", "📁 ", rel(d)))),
+        dirs.length > 300 ? h("p.muted.small", `… et ${dirs.length - 300} autres`) : null));
+  m.foot.append(h("button", { onclick: () => m.close() }, dirs.length ? "Annuler" : "Fermer"));
+  if (dirs.length) m.foot.append(h("button.primary.danger", { onclick: async (e: Event) => {
+    (e.currentTarget as HTMLButtonElement).disabled = true;
+    try {
+      const n = await api.removeUnusedDirs(v.path, dirs);
+      toast(`${n} ${n > 1 ? "dossiers vides supprimés" : "dossier vide supprimé"}`, "ok");
+      window.dispatchEvent(new CustomEvent("planche:refresh-tree"));
+    } catch (err) { if (!accessHelp(err)) toast(String(err), "err", 8000); }
+    m.close();
+  } }, `Supprimer ${dirs.length > 1 ? "les " + dirs.length + " dossiers vides" : "le dossier vide"}`));
+}
+
 export function openSettings(tab = "general") {
   const m = modal("Réglages", { wide: true });
   const tabs: [string, string, () => HTMLElement][] = [
@@ -138,11 +165,12 @@ function driveEditor(v: Volume): HTMLElement {
     ...l.categories.map((cat) => h("div.row", h("span.w80", CATEGORY_LABEL[cat.key]), inp(cat.folder, (s) => (cat.folder = s)), inp(cat.prefix, (s) => (cat.prefix = s)))),
     h("div.row.wrap",
       h("label.check", h("input", { type: "checkbox", checked: l.weekly, onchange: (e: Event) => (l.weekly = (e.target as HTMLInputElement).checked) }), "Un dossier par semaine"),
-      h("label.field.inline", h("span", "Dossiers préparés par semaine"), h("input.num", { type: "number", min: 0, max: 20, value: l.placeholders, oninput: (e: Event) => (l.placeholders = +(e.target as HTMLInputElement).value || 0) }))),
+),
     h("label.field", h("span", "Sous-dossiers d'un projet photo"), inp(l.photoSubdirs.join(", "), (s) => (l.photoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean)))),
     h("label.field", h("span", "Sous-dossiers d'un projet vidéo"), inp(l.videoSubdirs.join(", "), (s) => (l.videoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean)))),
     h("div.hint", "Exemple : ", `${l.photos}/${l.categories[1]?.folder}/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/${l.categories[1]?.prefix} 1/${l.photoSubdirs[0] ?? ""}`),
     h("div.row",
+      h("button.small", { onclick: () => cleanUnused(v) }, "Supprimer les dossiers vides…"),
       h("button.primary.small", { onclick: async () => { try { await api.saveDriveConfig(v.path, c); toast("Disque enregistré", "ok"); refreshVolumes(); } catch (e) { toast(String(e), "err"); } } }, "Enregistrer")));
 }
 

@@ -105,6 +105,8 @@ export const api = {
   cacheInfo: () => call<number>("cache_info"),
   clearCache: () => call<void>("clear_cache"),
   volumes: () => call<Volume[]>("volumes"),
+  unusedDirs: (path: string) => call<string[]>("unused_dirs", { path }),
+  removeUnusedDirs: (path: string, dirs: string[]) => call<number>("remove_unused_dirs", { path, dirs }),
   registerDrive: (path: string, name: string, role: string) => call<DriveConfig>("register_drive", { path, name, role }),
   saveDriveConfig: (path: string, config: DriveConfig) => call<void>("save_drive_config", { path, config }),
   ensureTree: (path: string, d = new Date()) =>

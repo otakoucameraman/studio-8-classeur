@@ -1,7 +1,7 @@
 // Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, contextMenu, MenuItem } from "./menu";
-import { setDriveRole } from "./settings-view";
+import { cleanUnused, setDriveRole } from "./settings-view";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
@@ -67,6 +67,7 @@ export class Browser {
     this.root = root;
     this.grid.append(this.sizer);
     this.grid.addEventListener("contextmenu", (ev) => this.areaMenu(ev));
+    window.addEventListener("planche:refresh-tree", () => this.reload([...this.tree.querySelectorAll<HTMLElement>("[data-path]")].map((e) => e.dataset.path!)));
     this.folders.addEventListener("contextmenu", (ev) => { if (ev.target === this.folders) this.areaMenu(ev); });
     root.append(
       this.side,
@@ -95,6 +96,8 @@ export class Browser {
           oncontextmenu: (ev: MouseEvent) => { ev.preventDefault(); contextMenu(ev, [
             { label: (v.config?.role === "baladeur" ? "✓ " : "") + "C'est un baladeur (disque de travail)", action: () => setDriveRole(v, "baladeur") },
             { label: (v.config?.role === "archive" ? "✓ " : "") + "C'est une archive", action: () => setDriveRole(v, "archive") },
+            "-",
+            { label: "Supprimer les dossiers vides…", disabled: !v.config, action: () => cleanUnused(v) },
           ]); } },
           h("span.ico", v.isCard ? "▣" : v.config?.role === "archive" ? "⛁" : "⛀"),
           h("span.grow", v.config?.name ?? v.name),

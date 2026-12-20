@@ -333,7 +333,7 @@ fn has_files(dir: &Path) -> bool {
     let Ok(rd) = fs::read_dir(dir) else { return false };
     rd.flatten().any(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini" {
+        if name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini" || name.starts_with("._") {
             return false;
         }
         if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
@@ -342,6 +342,50 @@ fn has_files(dir: &Path) -> bool {
             true
         }
     })
+}
+
+/// Dossiers inutilisés : sous les dossiers PHOTOS / VIDEOS gérés par l'application, ceux qui ne
+/// contiennent aucun fichier (même plus bas). On renvoie le plus haut dossier vide de chaque branche.
+pub fn unused_dirs(root: &Path) -> Result<Vec<String>, String> {
+    let c = read_config(root).ok_or("disque non enregistré")?;
+    let mut out = Vec::new();
+    let mut bases = vec![c.layout.photos.clone(), c.layout.videos.clone()];
+    bases.dedup();
+    for b in bases.iter().filter(|b| !b.trim().is_empty()) {
+        let base = root.join(b);
+        if base.is_dir() {
+            collect_unused(&base, &mut out);
+        }
+    }
+    Ok(out.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+}
+
+fn collect_unused(dir: &Path, out: &mut Vec<PathBuf>) {
+    if !has_files(dir) {
+        out.push(dir.to_path_buf());
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut subs: Vec<PathBuf> = rd.flatten().filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false)).map(|e| e.path()).collect();
+    subs.sort();
+    for s in subs {
+        collect_unused(&s, out);
+    }
+}
+
+/// Supprime les dossiers listés, seulement s'ils sont sur ce disque et toujours vides.
+pub fn remove_unused(root: &Path, dirs: &[String]) -> Result<usize, String> {
+    let mut n = 0;
+    for d in dirs {
+        let p = Path::new(d);
+        if p == root || !p.starts_with(root) || !p.is_dir() || has_files(p) {
+            continue;
+        }
+        if fs::remove_dir_all(p).is_ok() {
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// Dossier du projet dans la semaine : réutilise un dossier du même nom, sinon renomme
@@ -375,6 +419,26 @@ pub fn project_dir(week: &Path, cat: &Category, name: &str, subdirs: &[String]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unused_dirs_are_only_empty_ones() {
+        let root = std::env::temp_dir().join("planche_unused_test");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        register(&root, "B", "baladeur").unwrap();
+        ensure_tree(&root, 2026, 12, 20).unwrap();
+        let keep = root.join("PHOTOS/CLIENTS/2026/Projet Awa/01_RAW");
+        fs::create_dir_all(&keep).unwrap();
+        fs::write(keep.join("DSC_1.NEF"), b"x").unwrap();
+        fs::write(root.join("PHOTOS/CLIENTS/.DS_Store"), b"x").unwrap();
+        let list = unused_dirs(&root).unwrap();
+        assert!(!list.is_empty());
+        assert!(list.iter().all(|d| !keep.starts_with(d)), "{list:?}");
+        assert_eq!(remove_unused(&root, &list).unwrap(), list.len());
+        assert!(keep.join("DSC_1.NEF").exists());
+        assert!(unused_dirs(&root).unwrap().is_empty());
+        assert!(root.join("PHOTOS/CLIENTS/2026/Projet Awa").exists());
+    }
 
     #[test]
     fn weekly_tree_and_placeholders() {

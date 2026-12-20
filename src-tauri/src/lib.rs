@@ -196,6 +196,16 @@ fn save_drive_config(path: String, config: drives::DriveConfig) -> R<()> {
 }
 
 #[tauri::command]
+async fn unused_dirs(path: String) -> R<Vec<String>> {
+    blocking(move || drives::unused_dirs(Path::new(&path))).await
+}
+
+#[tauri::command]
+async fn remove_unused_dirs(path: String, dirs: Vec<String>) -> R<usize> {
+    blocking(move || drives::remove_unused(Path::new(&path), &dirs)).await
+}
+
+#[tauri::command]
 async fn ensure_tree(path: String, year: i32, month: u32, day: u32) -> R<u32> {
     blocking(move || drives::ensure_tree(Path::new(&path), year, month, day)).await
 }
@@ -511,6 +521,8 @@ pub fn run() {
             register_drive,
             save_drive_config,
             ensure_tree,
+            unused_dirs,
+            remove_unused_dirs,
             list_projects,
             update_project,
             track_project,
