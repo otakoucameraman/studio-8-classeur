@@ -94,6 +94,7 @@ export const api = {
     call<DeliveryCheck>("check_delivery", { project, selection, delivery }),
   agentSend: (key: string, message: string, context: string) => call<void>("agent_send", { key, message, context }),
   agentConfirm: (id: number, ok: boolean) => call<void>("agent_confirm", { id, ok }),
+  startDictation: () => call<boolean>("start_dictation"),
   agentStop: () => call<void>("agent_stop"),
   agentReset: () => call<void>("agent_reset"),
   deliveredIn: (dir: string) => call<string[]>("delivered_in", { dir }),

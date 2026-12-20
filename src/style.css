@@ -615,3 +615,5 @@ blockquote.small { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid va
 .brand { white-space: nowrap; flex: none; }
 .drives { min-width: 0; overflow: hidden; flex-shrink: 1; }
 @media (max-width: 1320px) { .tabs button { padding-left: 9px; padding-right: 9px; } }
+.as-mic { background: #2f9a5b; border-color: #2f9a5b; color: #fff; font-weight: 600; }
+.as-mic:hover { background: #37b06a; border-color: #37b06a; }

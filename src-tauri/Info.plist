@@ -3,18 +3,22 @@
 <plist version="1.0">
 <dict>
   <key>NSRemovableVolumesUsageDescription</key>
-  <string>Planche lit et range vos photos et vidéos sur les disques externes et les cartes mémoire.</string>
+  <string>Studio 8 Sélection lit et range vos photos et vidéos sur les disques externes et les cartes mémoire.</string>
   <key>NSNetworkVolumesUsageDescription</key>
-  <string>Planche lit et range vos photos et vidéos sur les disques réseau.</string>
+  <string>Studio 8 Sélection lit et range vos photos et vidéos sur les disques réseau.</string>
   <key>NSDesktopFolderUsageDescription</key>
-  <string>Planche affiche et trie les photos et vidéos de votre Bureau.</string>
+  <string>Studio 8 Sélection affiche et trie les photos et vidéos de votre Bureau.</string>
   <key>NSDocumentsFolderUsageDescription</key>
-  <string>Planche affiche et trie les photos et vidéos de vos Documents.</string>
+  <string>Studio 8 Sélection affiche et trie les photos et vidéos de vos Documents.</string>
   <key>NSDownloadsFolderUsageDescription</key>
-  <string>Planche affiche et trie les photos et vidéos de vos Téléchargements.</string>
+  <string>Studio 8 Sélection affiche et trie les photos et vidéos de vos Téléchargements.</string>
   <key>NSPhotoLibraryUsageDescription</key>
-  <string>Planche peut lire les photos de votre bibliothèque.</string>
+  <string>Studio 8 Sélection peut lire les photos de votre bibliothèque.</string>
   <key>NSCameraUsageDescription</key>
-  <string>Planche pilote votre appareil photo branché par câble pour le shooting en connecté.</string>
+  <string>Studio 8 Sélection pilote votre appareil photo branché par câble pour le shooting en connecté.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Studio 8 Sélection utilise le micro pour la dictée : vous parlez à l'assistant au lieu d'écrire.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Studio 8 Sélection transcrit ce que vous dites à l'assistant.</string>
 </dict>
 </plist>

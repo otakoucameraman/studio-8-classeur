@@ -17,6 +17,8 @@ export class Assistant {
   log = h("div.as-log");
   input = h("textarea.as-input", { rows: 3, placeholder: "Demandez à Claude… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)" }) as HTMLTextAreaElement;
   sendBtn = h("button.primary", "Envoyer") as HTMLButtonElement;
+  micBtn = h("button.as-mic", { title: "Parler au lieu d'écrire (dictée de l'ordinateur)" }, "🎤 Parler") as HTMLButtonElement;
+  isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
   stopBtn = h("button.danger", { style: "display:none" }, "Arrêter") as HTMLButtonElement;
   ctxBox = h("label.as-ctx");
   withCtx = true;
@@ -34,10 +36,11 @@ export class Assistant {
         h("div.grow"),
         h("button", { title: "Effacer la conversation et repartir de zéro", onclick: () => this.reset() }, "Nouvelle conversation")),
       this.log,
-      h("div.as-foot", this.ctxBox, h("div.row", this.input, h("div.as-btns", this.sendBtn, this.stopBtn))),
+      h("div.as-foot", this.ctxBox, h("div.row", this.input, h("div.as-btns", this.micBtn, this.sendBtn, this.stopBtn))),
     );
     this.sendBtn.onclick = () => this.send();
     this.stopBtn.onclick = () => { api.agentStop(); };
+    this.micBtn.onclick = () => this.dictate();
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
     });
@@ -53,10 +56,28 @@ export class Assistant {
     this.input.focus();
   }
 
+  /** Lance la dictée du système dans la zone de texte : on parle, le texte s'écrit tout seul. */
+  async dictate() {
+    this.input.focus();
+    const end = this.input.value.length;
+    this.input.setSelectionRange(end, end);
+    let ok = false;
+    try { ok = await api.startDictation(); } catch { ok = false; }
+    if (ok) {
+      toast(this.isMac ? "Parlez… Le texte s'écrit tout seul. Cliquez sur « OK » ou appuyez sur Fn pour arrêter, puis Envoyer." : "Parlez… Le texte s'écrit tout seul. Cliquez sur le micro pour arrêter, puis Envoyer.", "info", 6000);
+      this.input.focus();
+    } else {
+      toast(this.isMac
+        ? "Activez la dictée une fois : Réglages Système → Clavier → Dictée → Activer. Ensuite : bouton Parler, ou appuyez deux fois sur Fn."
+        : "Appuyez sur Windows + H pour dicter. La première fois, Windows peut demander d'activer la reconnaissance vocale.", "err", 10000);
+    }
+  }
+
   welcome() {
     this.log.replaceChildren(h("div.as-welcome",
       h("p", "Exemples de demandes :"),
       ...EXAMPLES.map((t) => h("button.as-ex", { onclick: () => { this.input.value = t; this.input.focus(); } }, t)),
+      h("p.small", "🎤 Vous pouvez aussi parler : bouton ", h("b", "Parler"), this.isMac ? ", ou appuyez deux fois sur la touche Fn." : ", ou touches Windows + H."),
       !settings.claudeKey && isTauri ? h("p.warn-text", "Ajoutez d'abord votre clé API Anthropic dans Réglages → Claude.") : null));
   }
 

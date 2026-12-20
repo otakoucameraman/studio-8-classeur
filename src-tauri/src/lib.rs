@@ -6,6 +6,7 @@ mod export;
 mod files;
 mod fsops;
 mod agent;
+mod dictation;
 mod online;
 mod pool;
 mod preview;
@@ -355,6 +356,11 @@ fn agent_confirm(id: u64, ok: bool) {
 }
 
 #[tauri::command]
+fn start_dictation(app: AppHandle) -> R<bool> {
+    dictation::start(&app)
+}
+
+#[tauri::command]
 fn agent_stop() {
     agent::stop()
 }
@@ -534,6 +540,7 @@ pub fn run() {
             agent_send,
             agent_confirm,
             agent_stop,
+            start_dictation,
             agent_reset,
             gallery_publish,
             gallery_selection,

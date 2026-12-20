@@ -144,6 +144,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     }
     case "agent_confirm": mockConfirm?.(); return null;
     case "agent_stop": case "agent_reset": return null;
+    case "start_dictation": return true;
     case "delivered_in": return entries(String(args.dir)).slice(0, 5).map((e) => e.name);
     case "check_delivery": return {
       selection_dir: args.project + "/02_SELECTION", delivery_dir: args.project + "/04_LIVRAISON", selected: 40, delivered: 39,
