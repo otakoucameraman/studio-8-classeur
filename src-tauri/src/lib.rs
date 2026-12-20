@@ -8,6 +8,7 @@ mod preview;
 mod projects;
 mod render;
 mod scan;
+mod tether;
 mod xmp;
 
 use serde_json::Value;
@@ -183,6 +184,40 @@ async fn scan_source(path: String) -> R<Vec<projects::SourceFile>> {
 }
 
 #[tauri::command]
+async fn prepare_project(req: projects::ImportReq) -> R<(String, String)> {
+    blocking(move || projects::prepare(&req)).await
+}
+
+#[tauri::command]
+async fn tether_info() -> R<tether::CameraInfo> {
+    blocking(|| Ok(tether::camera_info())).await
+}
+
+#[tauri::command]
+async fn tether_start(app: tauri::AppHandle, req: tether::TetherReq) -> R<()> {
+    blocking(move || tether::start(app, req)).await
+}
+
+#[tauri::command]
+async fn tether_stop() -> R<()> {
+    blocking(|| {
+        tether::stop();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+fn warm_cache(paths: Vec<String>, previews: bool, keep: Option<bool>) {
+    render::warm(paths, previews, keep.unwrap_or(false));
+}
+
+#[tauri::command]
+fn tether_running() -> bool {
+    tether::running()
+}
+
+#[tauri::command]
 async fn source_unsupported(path: String) -> R<Vec<(String, usize)>> {
     blocking(move || Ok(scan::unsupported(&path))).await
 }
@@ -269,7 +304,9 @@ pub fn run() {
         .setup(|app| {
             let cache = app.path().app_cache_dir()?;
             std::fs::create_dir_all(cache.join("thumbs"))?;
+            std::fs::create_dir_all(cache.join("previews"))?;
             let _ = render::CACHE_DIR.set(cache);
+            std::thread::spawn(render::prune_previews);
             watch_volumes(app.handle().clone());
             Ok(())
         })
@@ -299,6 +336,12 @@ pub fn run() {
             project_of,
             scan_source,
             source_unsupported,
+            prepare_project,
+            tether_info,
+            tether_start,
+            tether_stop,
+            tether_running,
+            warm_cache,
             import_shoot,
             archive_project,
             export_jpeg,
@@ -307,6 +350,12 @@ pub fn run() {
             load_settings,
             save_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("impossible de démarrer Planche");
+        .build(tauri::generate_context!())
+        .expect("impossible de démarrer Planche")
+        .run(|_, ev| {
+            // On ne laisse pas gphoto2 tourner après la fermeture.
+            if let tauri::RunEvent::Exit = ev {
+                tether::stop();
+            }
+        });
 }

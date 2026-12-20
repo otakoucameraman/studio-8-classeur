@@ -1,6 +1,6 @@
 // Accès au moteur (Rust). Hors de l'application (navigateur seul), des données
 // fictives sont utilisées : pratique pour travailler sur l'interface.
-import { mock } from "./mock";
+import { mock, mockListen } from "./mock";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -33,6 +33,9 @@ export interface ProjectEntry extends Project {
 export interface SourceFile { path: string; name: string; kind: Kind; size: number; mtime: number; taken: string | null }
 export interface Report { copied: number; skipped: number; failed: [string, string][]; dest: string; bytes: number }
 export interface ImportResult { photoDir: string | null; videoDir: string | null; report: Report }
+export interface Shot { path: string; name: string; kind: Entry["kind"]; size: number; mtime: number; count: number; backup: boolean | null; error: string | null }
+export interface CameraInfo { gphoto: string | null; cameras: string[]; error: string | null }
+export interface TetherReq { mode: "camera" | "folder"; watch: string | null; dest: string; backup: string | null; pattern: string | null; project: string; keepOnCard: boolean }
 export interface Watermark { text: string; logo: string | null; position: string; opacity: number; scale: number }
 export interface ExportReport { exported: number; failed: [string, string][]; dest: string }
 export interface ImportSuggestion { category: Category; projectName: string; reason: string }
@@ -70,6 +73,12 @@ export const api = {
   scanSource: (path: string) => call<SourceFile[]>("scan_source", { path }),
   sourceUnsupported: (path: string) => call<[string, number][]>("source_unsupported", { path }),
   importShoot: (req: Record<string, unknown>) => call<ImportResult>("import_shoot", { req }),
+  prepareProject: (req: Record<string, unknown>) => call<[string, string]>("prepare_project", { req }),
+  tetherInfo: () => call<CameraInfo>("tether_info"),
+  tetherStart: (req: TetherReq) => call<void>("tether_start", { req }),
+  tetherStop: () => call<void>("tether_stop"),
+  tetherRunning: () => call<boolean>("tether_running"),
+  warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),
   archiveProject: (path: string, archive: string) => call<Report>("archive_project", { path, archive }),
   exportJpeg: (req: Record<string, unknown>) => call<ExportReport>("export_jpeg", { req }),
   aiSuggestImport: (key: string, files: string[], hint: string) => call<ImportSuggestion>("ai_suggest_import", { key, files, hint }),
@@ -103,7 +112,7 @@ function mockUrl(path: string): string {
 }
 
 export async function listen<T>(event: string, cb: (payload: T) => void): Promise<() => void> {
-  if (!isTauri) return () => {};
+  if (!isTauri) return mockListen(event, cb as (p: unknown) => void);
   const { listen } = await import("@tauri-apps/api/event");
   return listen<T>(event, (e) => cb(e.payload));
 }

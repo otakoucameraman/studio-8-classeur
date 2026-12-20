@@ -218,6 +218,8 @@ export class Importer {
       const photos = sel.filter((i) => i.kind !== "video");
       const sub = app.volumes.find((v) => v.path === this.drive)?.config?.layout.photoSubdirs[0] ?? "";
       const rawDir = photoDir ? (sub ? join(photoDir, sub) : photoDir) : "";
+      // Les aperçus se préparent pendant qu'on lit le résultat : le tri sera fluide.
+      if (rawDir) api.listFolder(rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
       const exportNow = async () => {
         const list = (await api.listFolder(rawDir, false)).filter((e) => e.kind !== "video").map((e) => e.path);
         openExport(list, photoDir!, this.name);

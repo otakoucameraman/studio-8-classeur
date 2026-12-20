@@ -117,7 +117,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     quick && matches!((hash_file(a), hash_file(b)), (Ok(x), Ok(y)) if x == y)
 }
 
-fn unique(p: PathBuf) -> PathBuf {
+pub fn unique(p: PathBuf) -> PathBuf {
     if !p.exists() {
         return p;
     }

@@ -118,6 +118,7 @@ export interface Settings {
   watermark: Watermark;
   presets: ExportPreset[];
   lastFolder: string;
+  tether: { mode: "camera" | "folder"; watch: string; backup: string; pattern: string; keepOnCard: boolean };
 }
 
 export const DEFAULTS: Settings = {
@@ -141,6 +142,7 @@ export const DEFAULTS: Settings = {
   defaultDrive: "",
   claudeKey: "",
   watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
+  tether: { mode: "camera", watch: "", backup: "", pattern: "", keepOnCard: true },
   presets: [
     { id: "selection", name: "Sélection client", desc: "1600 px · qualité moyenne · filigrane au centre", maxEdge: 1600, quality: 65, watermark: true, position: "center", opacity: 0.35, scale: 0.45, folder: "ENVOI_SELECTION" },
     { id: "protege", name: "Anti-utilisation", desc: "1000 px · très basse qualité · filigrane mosaïque", maxEdge: 1000, quality: 40, watermark: true, position: "tile", opacity: 0.3, scale: 0.3, folder: "ENVOI_SELECTION" },
@@ -158,6 +160,7 @@ export async function loadSettings() {
     settings.labels = { ...DEFAULTS.labels, ...(s.labels ?? {}) };
     settings.deadlines = { ...DEFAULTS.deadlines, ...(s.deadlines ?? {}) };
     settings.watermark = { ...DEFAULTS.watermark, ...(s.watermark ?? {}) };
+    settings.tether = { ...DEFAULTS.tether, ...(s.tether ?? {}) };
     if (!Array.isArray(s.presets) || !s.presets.length) settings.presets = structuredClone(DEFAULTS.presets);
   }
 }

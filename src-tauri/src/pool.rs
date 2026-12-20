@@ -63,3 +63,10 @@ pub fn media() -> &'static Pool {
     static P: OnceLock<&'static Pool> = OnceLock::new();
     P.get_or_init(|| Pool::start(4, false))
 }
+
+/// Travail de fond (aperçus préparés à l'avance) : peu de fils, pour que
+/// l'ordinateur reste fluide pendant qu'on travaille.
+pub fn background() -> &'static Pool {
+    static P: OnceLock<&'static Pool> = OnceLock::new();
+    P.get_or_init(|| Pool::start((cores() / 4).clamp(1, 2), false))
+}

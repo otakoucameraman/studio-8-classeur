@@ -4,34 +4,37 @@ import { api, dirname, focusWindow, isTauri, listen, notify } from "./api";
 import { Browser } from "./browser";
 import { Importer } from "./importer";
 import { Projects } from "./projects";
+import { Studio } from "./studio";
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
 import { app, h, loadSettings, settings, toast } from "./ui";
 
-type Tab = "projets" | "trier" | "importer";
+type Tab = "projets" | "trier" | "importer" | "studio";
 
 async function main() {
   await loadSettings();
-  const views = { projets: h("main.view"), trier: h("main.view.browser"), importer: h("main.view") };
+  const views = { projets: h("main.view"), trier: h("main.view.browser"), importer: h("main.view"), studio: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
     (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
     if (t === "projets") projects.refresh();
+    if (t === "studio") studio.show();
     if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.grid.focus(); }, 0);
   };
   const drivesBox = h("div.drives");
   const top = h("header.top",
     h("div.brand", h("span.logo"), "Planche"),
-    h("nav.tabs", ...([["projets", "Projets"], ["trier", "Trier"], ["importer", "Importer"]] as [Tab, string][]).map(([k, label]) => {
+    h("nav.tabs", ...([["projets", "Projets"], ["trier", "Trier"], ["importer", "Importer"], ["studio", "En connecté"]] as [Tab, string][]).map(([k, label]) => {
       const b = h("button", { onclick: () => show(k) }, label); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
     h("button.icon", { title: "Réglages", onclick: () => openSettings() }, "⚙"));
-  document.body.append(top, views.projets, views.trier, views.importer);
+  document.body.append(top, views.projets, views.trier, views.importer, views.studio);
 
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const importer = new Importer(views.importer);
+  const studio = new Studio(views.studio);
 
   app.onChange(() => {
     drivesBox.replaceChildren(...app.volumes.filter((v) => v.config || v.isCard).map((v) =>

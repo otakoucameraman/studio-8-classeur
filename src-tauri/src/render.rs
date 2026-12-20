@@ -89,6 +89,76 @@ pub fn thumb_cache_path(path: &Path) -> Option<PathBuf> {
     Some(CACHE_DIR.get()?.join("thumbs").join(format!("{}.jpg", key(path, "t1")?)))
 }
 
+/// Les grands aperçus sont gardés sur le disque de l'ordinateur, comme le fait
+/// Capture One : rouvrir un dossier d'un disque externe lent devient instantané.
+fn preview_cache_path(path: &Path) -> Option<PathBuf> {
+    Some(CACHE_DIR.get()?.join("previews").join(format!("{}.jpg", key(path, "p2")?)))
+}
+
+/// Taille maximale du cache des aperçus.
+const PREVIEW_CACHE_MAX: u64 = 12 << 30;
+
+/// Supprime les aperçus les plus anciens au-delà de la limite.
+pub fn prune_previews() {
+    let Some(d) = CACHE_DIR.get().map(|d| d.join("previews")) else { return };
+    let Ok(rd) = fs::read_dir(&d) else { return };
+    let mut v: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.accessed().or_else(|_| m.modified()).ok()?, m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = v.iter().map(|x| x.1).sum();
+    if total <= PREVIEW_CACHE_MAX {
+        return;
+    }
+    v.sort_by_key(|x| x.0);
+    for (_, len, p) in v {
+        if total <= PREVIEW_CACHE_MAX * 8 / 10 {
+            break;
+        }
+        if fs::remove_file(&p).is_ok() {
+            total -= len;
+        }
+    }
+}
+
+static WARM_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Prépare en arrière-plan vignettes et grands aperçus d'une liste de fichiers
+/// (dossier ouvert, photos importées, photos reçues en connecté). Une nouvelle
+/// demande remplace la précédente : on travaille toujours pour ce qui est à l'écran.
+/// `keep` : ne pas annuler les demandes précédentes (photos reçues une à une).
+pub fn warm(paths: Vec<String>, previews: bool, keep: bool) {
+    use std::sync::atomic::Ordering;
+    let gen = if keep { WARM_GEN.load(Ordering::SeqCst) } else { WARM_GEN.fetch_add(1, Ordering::SeqCst) + 1 };
+    for p in paths {
+        pool::background().spawn(move || {
+            if WARM_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let path = Path::new(&p);
+            if scan::kind_of(&ext_of(path)) == Some("video") {
+                return;
+            }
+            if thumb_cache_path(path).is_some_and(|c| !c.exists()) {
+                let _ = render(Kind::Thumb, path);
+            }
+            if previews {
+                if let Some(c) = preview_cache_path(path) {
+                    if !c.exists() {
+                        if let Ok(b) = make_preview(path) {
+                            let _ = fs::create_dir_all(c.parent().unwrap_or(Path::new(".")));
+                            let _ = fs::write(&c, &b);
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
 /// Petit cache mémoire pour les grands aperçus (les derniers consultés).
 fn mem() -> &'static Mutex<VecDeque<(String, Arc<Vec<u8>>, &'static str)>> {
     static M: OnceLock<Mutex<VecDeque<(String, Arc<Vec<u8>>, &'static str)>>> = OnceLock::new();
@@ -111,15 +181,23 @@ fn mem_put(k: String, b: &[u8], mime: &'static str) {
 
 pub fn cache_size() -> u64 {
     let Some(d) = CACHE_DIR.get() else { return 0 };
-    fs::read_dir(d.join("thumbs"))
-        .map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
-        .unwrap_or(0)
+    ["thumbs", "previews"]
+        .iter()
+        .map(|sub| {
+            fs::read_dir(d.join(sub))
+                .map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum::<u64>())
+                .unwrap_or(0)
+        })
+        .sum()
 }
 
 pub fn clear_cache() -> R<()> {
-    let d = CACHE_DIR.get().ok_or("cache indisponible")?.join("thumbs");
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).map_err(s)?;
+    let base = CACHE_DIR.get().ok_or("cache indisponible")?;
+    for sub in ["thumbs", "previews"] {
+        let d = base.join(sub);
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).map_err(s)?;
+    }
     mem().lock().unwrap().clear();
     Ok(())
 }
@@ -211,6 +289,21 @@ fn shrink(img: DynamicImage, edge: u32) -> DynamicImage {
     }
 }
 
+fn make_preview(path: &Path) -> R<Vec<u8>> {
+    let k = scan::kind_of(&ext_of(path));
+    if matches!(k, Some("raw") | Some("psd")) {
+        let (b, o, edge) = embedded(path, PREVIEW_EDGE)?;
+        if o <= 1 && edge <= 3200 {
+            Ok(b)
+        } else {
+            let img = orient(image::load_from_memory_with_format(&b, ImageFormat::Jpeg).map_err(s)?, o);
+            encode(&shrink(img, PREVIEW_EDGE), 88)
+        }
+    } else {
+        encode(&shrink(load(path, PREVIEW_EDGE)?, PREVIEW_EDGE), 88)
+    }
+}
+
 pub fn render(kind: Kind, path: &Path) -> R<(Vec<u8>, &'static str)> {
     let ext = ext_of(path);
     let k = scan::kind_of(&ext);
@@ -238,17 +331,16 @@ pub fn render(kind: Kind, path: &Path) -> R<(Vec<u8>, &'static str)> {
             if let Some(hit) = mem_get(&mk) {
                 return Ok(hit);
             }
-            let b = if matches!(k, Some("raw") | Some("psd")) {
-                let (b, o, edge) = embedded(path, PREVIEW_EDGE)?;
-                if o <= 1 && edge <= 3200 {
-                    b
-                } else {
-                    let img = orient(image::load_from_memory_with_format(&b, ImageFormat::Jpeg).map_err(s)?, o);
-                    encode(&shrink(img, PREVIEW_EDGE), 88)?
-                }
-            } else {
-                encode(&shrink(load(path, PREVIEW_EDGE)?, PREVIEW_EDGE), 88)?
-            };
+            let cp = preview_cache_path(path);
+            if let Some(b) = cp.as_ref().and_then(|c| fs::read(c).ok()) {
+                mem_put(mk, &b, "image/jpeg");
+                return Ok((b, "image/jpeg"));
+            }
+            let b = make_preview(path)?;
+            if let Some(c) = cp {
+                let _ = fs::create_dir_all(c.parent().unwrap_or(Path::new(".")));
+                let _ = fs::write(c, &b);
+            }
             mem_put(mk, &b, "image/jpeg");
             Ok((b, "image/jpeg"))
         }

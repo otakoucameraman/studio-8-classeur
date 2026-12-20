@@ -307,3 +307,30 @@ dl.keys dd { margin: 0; color: var(--fg2); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--bg4); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- en connecté ---------- */
+.studio { display: grid; grid-template-columns: 360px 1fr; height: 100%; min-height: 0; }
+.st-setup { background: var(--bg2); border-right: 1px solid var(--line); padding: 16px; overflow-y: auto; }
+.st-setup h2 { margin: 0 0 6px; font-size: 17px; }
+.st-setup h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--fg2); margin: 18px 0 8px; }
+.seg { display: flex; background: var(--bg); border-radius: 8px; padding: 3px; gap: 2px; margin-bottom: 8px; }
+.seg button { flex: 1; border: none; background: none; color: var(--fg2); padding: 6px 8px; border-radius: 6px; }
+.seg button.on { background: var(--bg4); color: var(--fg); }
+.small-types .type { padding: 9px 6px; font-size: 13px; }
+.st-setup .path.grow { flex: 1; margin: 0; }
+button.big { display: block; width: 100%; padding: 12px; font-size: 15px; margin-top: 18px; }
+.st-live { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.st-bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.st-bar .path { margin: 0; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
+.rec { color: #ff6b6e; font-weight: 700; animation: blink 1.6s infinite; }
+@keyframes blink { 50% { opacity: .45; } }
+.st-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); padding: 12px; }
+.st-stage img { max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 6px 30px rgba(0,0,0,.5); }
+.st-meta { display: flex; gap: 12px; align-items: center; padding: 6px 14px; font-size: 13px; }
+.ok-text { color: #8fd29b; } .err-text { color: #ff8a8d; }
+.st-strip { display: flex; gap: 6px; padding: 8px 14px 12px; overflow-x: auto; flex: none; }
+.st-strip img { height: 74px; width: 110px; object-fit: cover; border-radius: 4px; cursor: pointer; border: 2px solid transparent; flex: none; }
+.st-strip img.on { border-color: var(--accent); }
+.st-empty { margin: auto; max-width: 520px; text-align: center; padding: 30px; }
+.st-big { font-size: 46px; color: #ff6b6e; }
+.dot.green { background: var(--green); }

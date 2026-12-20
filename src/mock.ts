@@ -70,6 +70,16 @@ function source() {
 }
 
 let settings: unknown = null;
+
+// Petit bus d'événements pour la démo (remplace ceux de l'application).
+const bus = new Map<string, Set<(p: unknown) => void>>();
+export function mockListen(event: string, cb: (p: unknown) => void): () => void {
+  const set = bus.get(event) ?? bus.set(event, new Set()).get(event)!;
+  set.add(cb);
+  return () => set.delete(cb);
+}
+function emit(event: string, p: unknown) { bus.get(event)?.forEach((cb) => cb(p)); }
+let tetherTimer: number | null = null;
 export async function mock(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   await new Promise((r) => setTimeout(r, 60));
   switch (cmd) {
@@ -81,6 +91,22 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "scan_source": return source();
     case "project_of": return [projects[0].path, projects[0]];
     case "exif_info": return [["Appareil", "NIKON Z 6_2"], ["Objectif", "NIKKOR Z 50mm f/1.8 S"], ["Prise de vue", "2026-12-20 15:42:10"], ["Vitesse", "1/250 s"], ["Ouverture", "f/2.8"], ["ISO", "400"], ["Focale", "50 mm"]];
+    case "tether_info": return { gphoto: "/opt/homebrew/bin/gphoto2", cameras: ["Nikon Z 6_2"], error: null };
+    case "prepare_project": return ["/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/" + (args.req as { name: string }).name, "/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/" + (args.req as { name: string }).name + "/01_RAW"];
+    case "tether_running": return tetherTimer !== null;
+    case "tether_stop": if (tetherTimer !== null) clearInterval(tetherTimer); tetherTimer = null; return null;
+    case "tether_start": {
+      if (tetherTimer !== null) clearInterval(tetherTimer);
+      let n = 0;
+      const req = args.req as { dest: string; backup: string | null };
+      tetherTimer = window.setInterval(() => {
+        n++;
+        const name = `Studio_${String(n).padStart(3, "0")}.NEF`;
+        emit("tether-shot", { path: `${req.dest}/${name}`, name, kind: "raw", size: 29e6, mtime: Date.now(), count: n, backup: req.backup ? true : null, error: null });
+      }, 1800);
+      return null;
+    }
+    case "warm_cache": return null;
     case "load_settings": return settings;
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;

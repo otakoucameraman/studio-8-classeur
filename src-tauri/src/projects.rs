@@ -330,6 +330,39 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
     Ok(res)
 }
 
+/// Crée (ou retrouve) le dossier d'un projet photo sans rien copier : sert au
+/// shooting en connecté. Renvoie (dossier du projet, dossier où arrivent les RAW).
+pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
+    let root = PathBuf::from(&req.drive);
+    let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Planche")?;
+    let cat: Category = cfg.layout.categories.iter().find(|c| c.key == req.category).cloned().ok_or("type de projet inconnu")?;
+    let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
+    let l = &cfg.layout;
+    let week = drives::week_dir(&root, l, false, &cat, y, m, d);
+    let pdir = drives::project_dir(&week, &cat, &req.name, &l.photo_subdirs)?;
+    let dest = l.photo_subdirs.first().map(|s| pdir.join(s)).unwrap_or_else(|| pdir.clone());
+    fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    if load(&pdir).is_none() {
+        let n = now();
+        let p = Project {
+            id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{}{n}", req.name, req.date).as_bytes())),
+            name: req.name.clone(),
+            client: req.client.clone(),
+            category: req.category.clone(),
+            media: "photo".into(),
+            created: n,
+            shoot_date: req.date.clone(),
+            deadline_days: req.deadline_days,
+            status: "tri".into(),
+            notes: req.notes.clone(),
+            last_activity: n,
+            ..Default::default()
+        };
+        save(&pdir, &p)?;
+    }
+    Ok((pdir.to_string_lossy().into_owned(), dest.to_string_lossy().into_owned()))
+}
+
 /// Copie (vérifiée) un projet vers le disque d'archive, au même emplacement relatif.
 pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Result<Report, String> {
     let src_root = drives::drive_root_of(dir).ok_or("le projet n'est pas sur un disque Planche")?;

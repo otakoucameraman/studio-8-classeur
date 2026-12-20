@@ -177,6 +177,8 @@ export class Browser {
       if (this.view.length) this.setCursor(0, false);
       this.grid.scrollTop = 0;
       this.grid.focus();
+      // Prépare tous les aperçus en arrière-plan : navigation fluide ensuite.
+      api.warmCache(this.view.filter((e) => e.kind !== "video").map((e) => e.path));
     } catch (e) {
       toast("Impossible de lire ce dossier : " + e, "err");
       this.status.textContent = "";
@@ -449,18 +451,24 @@ export class Browser {
 
   async trash(list: Entry[]) {
     if (!list.length) return;
-    if (!(await confirmBox("Mettre à la corbeille", `${plural(list.length, "fichier")} (et leurs XMP) iront à la corbeille. Vous pourrez les récupérer depuis la corbeille du système.`, "Mettre à la corbeille", true))) return;
+    // Une photo : tout de suite, comme dans Capture One (elle reste récupérable
+    // dans la corbeille). Plusieurs : on demande confirmation.
+    if (list.length > 1 && !(await confirmBox("Mettre à la corbeille", `${plural(list.length, "fichier")} (et leurs XMP) iront à la corbeille. Vous pourrez les récupérer depuis la corbeille du système.`, "Mettre à la corbeille", true))) return;
+    // L'écran est mis à jour d'abord ; en cas d'échec, les fichiers reviennent.
+    const before = this.all;
+    const gone = new Set(list.map((e) => e.path));
+    this.all = this.all.filter((e) => !gone.has(e.path));
+    this.sel.clear();
+    this.refilter();
+    if (this.cur >= 0) this.setCursor(Math.min(this.cur, this.view.length - 1), false);
+    if (this.viewer) this.viewer.reset();
     try {
       await api.trashFiles(list.map((e) => e.path));
-      const gone = new Set(list.map((e) => e.path));
-      this.all = this.all.filter((e) => !gone.has(e.path));
-      this.refilter();
-      // La visionneuse doit montrer la photo qui a pris la place de celle supprimée.
-      if (this.viewer) {
-        this.viewer.reset();
-      }
-      toast(plural(list.length, "fichier") + " à la corbeille", "ok");
-    } catch (e) { toast("Échec : " + e, "err"); }
+      toast(plural(list.length, "fichier") + " à la corbeille", "ok", 1500);
+    } catch (e) {
+      this.all = before; this.refilter(); this.viewer?.reset();
+      toast("Échec de la mise à la corbeille : " + e, "err");
+    }
   }
 
   // ---------- clavier ----------

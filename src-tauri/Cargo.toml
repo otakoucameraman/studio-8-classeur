@@ -28,6 +28,7 @@ memchr = "2"
 ab_glyph = "0.2.33"
 schemars = "1.2.3"
 anthropic = { version = "0.3.0", features = ["schemars"] }
+notify = "8"
 
 [profile.dev.package."*"]
 opt-level = 2

@@ -10,6 +10,8 @@ Il se veut rapide et stable, une alternative à Adobe Bridge.
 - **Disques reconnus** : les baladeurs et le disque d'archives (par ex. « Kobayashi »). Au branchement, Planche prépare l'arborescence du mois et de la semaine, avec 4 dossiers prêts par semaine.
 - **Assistant d'import** : Planche s'ouvre quand une carte est branchée. On choisit les jours ou une plage horaire, puis mariage, client ou perso. Planche copie, vérifie et range tout seul. L'import depuis un dossier sert pour les séances en connecté.
 - **Export JPEG pour le client** en trois préréglages : sélection avec filigrane, anti-utilisation (filigrane en mosaïque et basse qualité), haute qualité sans filigrane. Le texte ou le logo du filigrane se règle.
+- **Shooting en connecté** : chaque photo prise arrive aussitôt dans le dossier du projet (et en option sur un second disque). Ouvrez ce dossier dans Capture One : les photos s'y affichent en direct.
+- **Fluide comme Capture One** : à l'ouverture d'un dossier, après un import ou pendant un shooting, Planche prépare les aperçus en arrière-plan et les garde sur l'ordinateur (12 Go maximum). On passe d'une photo à l'autre sans attendre, même depuis un disque externe lent.
 - **Powered by Claude** : suggestion du type et du nom de projet à l'import, et pré-sélection des photos (netteté, yeux fermés, doublons).
 
 ## Installation
@@ -53,6 +55,20 @@ VIDEOS/
 
 Les semaines vont du 1er au 7, du 8 au 14, du 15 au 21, du 22 au 28, puis du 29 à la fin du mois.
 
+## Shooting en connecté (onglet « En connecté »)
+
+1. **Source**
+   - **Appareil (câble USB)** : Planche pilote l'appareil avec gphoto2, compatible avec la plupart des Nikon, Canon, Sony, Fuji, Panasonic et Olympus. Sur Mac, installez-le une fois pour toutes. Il faut d'abord Homebrew (brew.sh), puis :
+     ```bash
+     brew install gphoto2
+     ```
+     Fermez les logiciels qui utilisent déjà l'appareil (EOS Utility, Capture One en mode capture…).
+   - **Dossier surveillé** : le logiciel gratuit de la marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote) enregistre dans un dossier. Planche récupère chaque photo dès qu'elle est complète et la range. C'est la solution conseillée sur Windows.
+2. **Destination** : un nouveau projet, rangé comme un import (semaine, client, `01_RAW`), ou un dossier existant (par exemple le dossier « Capture » d'une session Capture One).
+3. **Options** : renommage (`{projet}_{n}`), seconde copie de sécurité sur un autre disque.
+
+Planche ne traite pas les images pendant le shooting : il se contente de les ranger, pour que l'ordinateur reste fluide.
+
 ## Raccourcis (onglet Trier)
 
 | Touche | Action |
@@ -68,7 +84,7 @@ Les semaines vont du 1er au 7, du 8 au 14, du 15 au 21, du 22 au 28, puis du 29 
 | Ctrl/Cmd + F | Rechercher |
 | Ctrl/Cmd + E | Exporter en JPEG |
 | Ctrl/Cmd + Maj + C | Copier vers… |
-| Suppr | Mettre à la corbeille |
+| Suppr (Cmd + Retour arrière sur Mac) | Mettre à la corbeille (sans confirmation pour une seule photo) |
 | Tab | Masquer les panneaux |
 | Retour arrière | Dossier parent |
 
@@ -78,6 +94,7 @@ Les semaines vont du 1er au 7, du 8 au 14, du 15 au 21, du 22 au 28, puis du 29 
 - Pour les fichiers Canon CR3, le zoom est limité à l'aperçu intégré (environ 1620 px).
 - Sous Windows, la lecture des vidéos HEVC/H.265 et ProRes dépend des codecs installés (extension « Vidéo HEVC » du Microsoft Store).
 - Les rappels de délai ne s'affichent que si Planche est ouvert. L'option « Lancer au démarrage » se trouve dans Réglages → Général.
+- Le shooting par câble n'a pas encore été testé avec un vrai appareil. Sur Windows, il demande gphoto2, rarement installé : utilisez le dossier surveillé.
 - La clé Claude est enregistrée en clair dans le fichier de réglages de l'ordinateur.
 
 ## Développement
