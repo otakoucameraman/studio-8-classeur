@@ -62,7 +62,7 @@ export class Projects {
       const key = "sel:" + p.id;
       if (s?.validated && settings.notify && !settings.notified[key]) {
         settings.notified[key] = today; saveSettings();
-        notify("Planche · sélection reçue", `${p.client || p.name} a choisi ${plural(s.picked.length, "photo")}. Ouvrez Projets → En ligne pour la récupérer.`);
+        notify("Studio 8 Sélection · sélection reçue", `${p.client || p.name} a choisi ${plural(s.picked.length, "photo")}. Ouvrez Projets → En ligne pour la récupérer.`);
       }
     }
     this.render();
@@ -96,7 +96,7 @@ export class Projects {
         kpi(late.length, "en retard", "late"), kpi(soon.length, "à livrer sous 3 jours", "warn"),
         kpi(untouched.length, "pas encore touchés", "idle"), kpi(open.length, "en cours", "")),
       !vols.length ? h("div.card.soft.center",
-        h("p.strong", "Aucun disque Planche branché"),
+        h("p.strong", "Aucun disque Studio 8 Sélection branché"),
         h("p.muted", "Les projets sont enregistrés sur vos disques externes. Branchez votre disque Baladeur ou d'archive pour les voir ici.")) : null,
       this.loading && !this.list.length ? h("div.loading", h("div.spinner"), "Recherche des projets sur les disques…") : null,
       h("div.plist", ...shown.map((g) => this.row(g))),
@@ -244,8 +244,8 @@ export function checkReminders(list: ProjectEntry[]) {
   }
   if (!msgs.length) return;
   saveSettings();
-  if (msgs.length <= 3) msgs.forEach((m) => notify("Planche · rappel client", m));
-  else notify(`Planche · ${msgs.length} projets à surveiller`, msgs.slice(0, 4).join("\n") + (msgs.length > 4 ? "\n…" : ""));
+  if (msgs.length <= 3) msgs.forEach((m) => notify("Studio 8 Sélection · rappel client", m));
+  else notify(`Studio 8 Sélection · ${msgs.length} projets à surveiller`, msgs.slice(0, 4).join("\n") + (msgs.length > 4 ? "\n…" : ""));
 }
 
 /** Relances du suivi : sélection attendue, retouche finie à livrer. Une fois par jour et par projet. */
@@ -269,6 +269,6 @@ export function followReminders(list: ProjectEntry[], c1: Map<string, C1Summary 
   }
   if (!msgs.length) return;
   saveSettings();
-  if (msgs.length <= 3) msgs.forEach((m) => notify("Planche · suivi", m));
-  else notify(`Planche · ${msgs.length} projets à suivre`, msgs.slice(0, 4).join("\n") + "\n…");
+  if (msgs.length <= 3) msgs.forEach((m) => notify("Studio 8 Sélection · suivi", m));
+  else notify(`Studio 8 Sélection · ${msgs.length} projets à suivre`, msgs.slice(0, 4).join("\n") + "\n…");
 }

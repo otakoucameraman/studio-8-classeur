@@ -81,6 +81,7 @@ export function mockListen(event: string, cb: (p: unknown) => void): () => void 
 }
 function emit(event: string, p: unknown) { bus.get(event)?.forEach((cb) => cb(p)); }
 let tetherTimer: number | null = null;
+let mockConfirm: (() => void) | null = null;
 export async function mock(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   await new Promise((r) => setTimeout(r, 60));
   switch (cmd) {
@@ -121,6 +122,28 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "new_folder": return `${args.parent}/${args.name || "Nouveau dossier"}`;
     case "dir_stats": return { files: 214, dirs: 4, bytes: 5.2e9, photos: 198, videos: 6 };
     case "delete_dir": return null;
+    case "agent_send": {
+      const steps: [string, unknown][] = [
+        ["agent-event", { kind: "text", text: "Je regarde d'abord ce qu'il y a dans le dossier." }],
+        ["agent-event", { kind: "tool", text: "Cherche les fichiers (video) dans 1 dossier(s)" }],
+        ["agent-event", { kind: "result", text: "14 fichier(s) trouvé(s), 38,2 Go au total.", ok: true }],
+        ["agent-event", { kind: "tool", text: "Crée le dossier « Vidéos regroupées »" }],
+        ["agent-event", { kind: "result", text: "Dossier créé : /Volumes/Baladeur 1/Client/Vidéos regroupées", ok: true }],
+        ["agent-event", { kind: "tool", text: "Copie 14 élément(s) vers « Vidéos regroupées »" }],
+        ["agent-event", { kind: "result", text: "14 élément(s) copié(s) vers /Volumes/Baladeur 1/Client/Vidéos regroupées (38,2 Go).", ok: true }],
+        ["agent-event", { kind: "tool", text: "Veut mettre 2 élément(s) à la corbeille" }],
+        ["agent-confirm", { id: 1, title: "Mettre 2 élément(s) à la corbeille ?", detail: "Ils resteront récupérables dans la corbeille.", items: ["DSC_1207 (2).MOV", "C0004 copie.MP4"] }],
+      ];
+      for (const [ev, p] of steps) { await new Promise((r) => setTimeout(r, 350)); emit(ev, p); }
+      await new Promise<void>((r) => { mockConfirm = r; });
+      emit("agent-event", { kind: "result", text: "Elvis a refusé : la suppression.", ok: false });
+      await new Promise((r) => setTimeout(r, 400));
+      emit("agent-event", { kind: "text", text: "C'est fait.\n\n• 14 vidéos copiées dans « Vidéos regroupées » (38,2 Go), rien n'a été déplacé ni supprimé.\n• 2 noms existaient déjà : renommés « (2) ».\n• Aucune erreur.\n\nJ'ai aussi repéré 2 doublons ; vous avez préféré les garder." });
+      emit("agent-event", { kind: "done", text: "" });
+      return null;
+    }
+    case "agent_confirm": mockConfirm?.(); return null;
+    case "agent_stop": case "agent_reset": return null;
     case "delivered_in": return entries(String(args.dir)).slice(0, 5).map((e) => e.name);
     case "check_delivery": return {
       selection_dir: args.project + "/02_SELECTION", delivery_dir: args.project + "/04_LIVRAISON", selected: 40, delivered: 39,

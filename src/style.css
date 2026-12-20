@@ -1,4 +1,4 @@
-/* Planche — gris neutre pour juger les couleurs sans dominante. */
+/* Studio 8 Sélection — gris neutre pour juger les couleurs sans dominante. */
 :root {
   --bg: #18181a; --bg2: #1f1f22; --bg3: #26262a; --bg4: #2f2f34; --line: #34343a; --line2: #44444b;
   --fg: #e8e8ea; --fg2: #a9a9b0; --fg3: #75757d;
@@ -589,3 +589,29 @@ blockquote.small { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid va
 .ctx .ctx-item.danger:hover, .ctx .ctx-item.danger:focus { background: rgba(242,100,94,.16); }
 .ctx-row > .row { flex-wrap: wrap; gap: 5px; margin: 0; }
 .ctx-row .tone-dot { width: 18px; height: 18px; }
+
+/* ---------- onglet Assistant ---------- */
+.view.assistant.active { display: flex; flex-direction: column; max-width: 980px; margin: 0 auto; padding: 18px 22px; gap: 12px; box-sizing: border-box; height: calc(100vh - 56px); }
+.as-head { display: flex; align-items: flex-start; gap: 12px; }
+.as-head h2 { margin: 0 0 4px; }
+.as-log { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 6px 2px; }
+.as-msg { max-width: 80%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; line-height: 1.45; }
+.as-msg.me { align-self: flex-end; background: var(--grad, var(--accent)); color: #1b1308; border-bottom-right-radius: 4px; }
+.as-msg.claude { align-self: flex-start; background: var(--bg2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.as-msg.err { align-self: flex-start; background: rgba(242,100,94,.12); border: 1px solid #cf4540; color: #ffb4ae; }
+.as-step { align-self: flex-start; font-size: 12.5px; color: var(--fg2); display: flex; align-items: baseline; gap: 6px; padding-left: 6px; }
+.as-step .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line2); flex: none; transform: translateY(-1px); }
+.as-step.ok .dot { background: #45c178; } .as-step.fail .dot { background: #f2645e; }
+.as-confirm { align-self: flex-start; max-width: 80%; background: rgba(243,173,70,.1); border: 1px solid #d38b22; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.as-working { align-self: flex-start; display: flex; align-items: center; gap: 8px; color: var(--fg2); font-size: 13px; }
+.as-foot { display: flex; flex-direction: column; gap: 6px; }
+.as-foot .row { align-items: stretch; }
+.as-input { flex: 1; resize: none; font: inherit; }
+.as-btns { display: flex; flex-direction: column; gap: 6px; }
+.as-ctx { font-size: 12.5px; color: var(--fg2); display: flex; align-items: center; gap: 6px; }
+.as-welcome { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; color: var(--fg2); }
+.as-ex { text-align: left; max-width: 720px; white-space: normal; }
+.ok-text { color: #45c178; }
+.brand { white-space: nowrap; flex: none; }
+.drives { min-width: 0; overflow: hidden; flex-shrink: 1; }
+@media (max-width: 1320px) { .tabs button { padding-left: 9px; padding-right: 9px; } }

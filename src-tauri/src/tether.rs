@@ -1,5 +1,5 @@
 //! Shooting en connecté : chaque photo prise arrive aussitôt dans le dossier du
-//! projet, ouvert en parallèle dans Capture One, Lightroom ou Planche.
+//! projet, ouvert en parallèle dans Capture One, Lightroom ou Studio 8 Sélection.
 //!
 //! Deux sources :
 //! - « camera » : l'appareil branché par câble, piloté par gphoto2 (Nikon, Canon,
@@ -7,7 +7,7 @@
 //!   dans un dossier caché du disque de destination puis déplacées (instantané,
 //!   aucune recopie).
 //! - « folder » : un dossier surveillé, rempli par le logiciel de la marque
-//!   (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge…). Planche attend que
+//!   (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge…). Studio 8 Sélection attend que
 //!   chaque fichier soit complet, puis le copie avec vérification.
 //!
 //! Rien n'est décodé ici : on ne fait que déplacer des octets, l'ordinateur ne rame pas.
@@ -207,7 +207,7 @@ fn is_media(p: &Path) -> bool {
 /// Dossier des ressources de l'app (gphoto2 y est livré sur Mac).
 pub static RESOURCES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// gphoto2 livré avec Planche : (programme, dossier des pilotes d'appareils, dossier des ports).
+/// gphoto2 livré avec Studio 8 Sélection : (programme, dossier des pilotes d'appareils, dossier des ports).
 fn bundled() -> Option<(PathBuf, PathBuf, PathBuf)> {
     let g = RESOURCES.get()?.join("gphoto");
     let exe = g.join("bin").join(if cfg!(windows) { "gphoto2.exe" } else { "gphoto2" });

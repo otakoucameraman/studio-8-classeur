@@ -16,12 +16,12 @@ export function askDrive(v: Volume, onDone?: () => void) {
   const roles = (["baladeur", "archive"] as const).map((r) => h("button.choice" + (r === role ? ".on" : ""), { onclick: (e: Event) => {
     role = r; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (e.currentTarget as HTMLElement).classList.add("on");
   } }, h("strong", r === "baladeur" ? "⛀ Baladeur" : "⛁ Archive"),
-    h("span.small.muted", r === "baladeur" ? "Disque de travail qui se déplace. Planche y prépare les dossiers de chaque semaine." : "Disque fixe d'archivage. Planche y copie les projets livrés.")));
+    h("span.small.muted", r === "baladeur" ? "Disque de travail qui se déplace. Studio 8 Sélection y prépare les dossiers de chaque semaine." : "Disque fixe d'archivage. Studio 8 Sélection y copie les projets livrés.")));
   m.body.append(
-    h("p", "« ", h("strong", v.name), " » vient d'être branché. Voulez-vous l'utiliser avec Planche ?"),
+    h("p", "« ", h("strong", v.name), " » vient d'être branché. Voulez-vous l'utiliser avec Studio 8 Sélection ?"),
     h("label.field", h("span", "Nom du disque"), name),
     h("div.choices.two", ...roles),
-    h("p.muted.small", "Planche écrit une petite fiche cachée sur le disque : il sera reconnu sur tous vos ordinateurs (Mac et Windows)."),
+    h("p.muted.small", "Studio 8 Sélection écrit une petite fiche cachée sur le disque : il sera reconnu sur tous vos ordinateurs (Mac et Windows)."),
   );
   m.foot.append(
     h("button", { onclick: () => { settings.ignoredDrives.push(v.name + "|" + v.path); saveSettings(); m.close(); } }, "Ignorer ce disque"),
@@ -69,7 +69,7 @@ function general(): HTMLElement {
   return h("div",
     check("Avancer automatiquement après une note ou une couleur", () => settings.autoAdvance, (v) => (settings.autoAdvance = v)),
     check("Rappels de livraison (notifications)", () => settings.notify, (v) => (settings.notify = v), "Une notification par projet et par jour au maximum : retard, échéance proche, projet pas encore touché."),
-    check("Lancer Planche au démarrage de l'ordinateur", () => settings.autostart, (v) => { settings.autostart = v; setAutostart(v).catch((e) => toast(String(e), "err")); }, "Conseillé pour recevoir les rappels et détecter les cartes."),
+    check("Lancer Studio 8 Sélection au démarrage de l'ordinateur", () => settings.autostart, (v) => { settings.autostart = v; setAutostart(v).catch((e) => toast(String(e), "err")); }, "Conseillé pour recevoir les rappels et détecter les cartes."),
     (() => { const v = h("span.muted", "…"); appVersion().then((x) => (v.textContent = "Version " + x)); return h("div.field", h("span", "Mises à jour"), h("div.row", v, h("button.small", { onclick: () => checkForUpdate(true) }, "Rechercher une mise à jour"))); })(),
     h("div.field", h("span", "Cache des vignettes et aperçus"), h("div.row", cache, h("button.small", { onclick: async () => { await api.clearCache(); cache.textContent = "0 Ko"; toast("Cache vidé", "ok"); } }, "Vider"))),
   );
@@ -98,9 +98,9 @@ function disques(): HTMLElement {
   const vols = app.volumes.filter((v) => v.config);
   const unknown = app.volumes.filter((v) => !v.config && !v.isCard);
   return h("div",
-    !vols.length ? h("p.muted", "Aucun disque Planche branché.") : null,
+    !vols.length ? h("p.muted", "Aucun disque Studio 8 Sélection branché.") : null,
     ...vols.map((v) => driveEditor(v)),
-    unknown.length ? h("div.card.soft", h("div.small.muted", "Autres disques branchés"), ...unknown.map((v) => h("div.row", h("span.grow", v.name), h("button.small", { onclick: () => askDrive(v) }, "Utiliser avec Planche")))) : null,
+    unknown.length ? h("div.card.soft", h("div.small.muted", "Autres disques branchés"), ...unknown.map((v) => h("div.row", h("span.grow", v.name), h("button.small", { onclick: () => askDrive(v) }, "Utiliser avec Studio 8 Sélection")))) : null,
   );
 }
 
@@ -134,7 +134,7 @@ function online(): HTMLElement {
   const field = (label: string, key: "url" | "token" | "studio", type: string, ph: string, hint?: string) =>
     h("label.field", h("span", label), h("input", { type, value: o[key], placeholder: ph, oninput: (e: Event) => { o[key] = (e.target as HTMLInputElement).value.trim(); saveSettings(); status.textContent = ""; } }), hint ? h("span.hint", hint) : null);
   return h("div",
-    h("p", "Envoyez à un client un lien où il choisit lui-même ses photos (depuis son téléphone). Planche met en ligne des copies légères avec filigrane, puis copie les originaux choisis dans le dossier Sélection du projet."),
+    h("p", "Envoyez à un client un lien où il choisit lui-même ses photos (depuis son téléphone). Studio 8 Sélection met en ligne des copies légères avec filigrane, puis copie les originaux choisis dans le dossier Sélection du projet."),
     field("Adresse du serveur", "url", "url", "https://planche-selection.….workers.dev"),
     field("Clé du serveur", "token", "password", "Clé secrète", "Donnée une seule fois à l'installation du serveur. Elle reste sur cet ordinateur : ne la partagez qu'avec vos collaborateurs."),
     field("Nom du studio (affiché au client)", "studio", "text", "Studio 8"),

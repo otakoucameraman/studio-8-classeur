@@ -82,7 +82,7 @@ pub fn read(path: &Path) -> Meta {
 }
 
 const TEMPLATE: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>
-<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Planche\">
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Studio 8 Sélection\">
  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">
   <rdf:Description rdf:about=\"\"
     xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">

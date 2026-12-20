@@ -172,7 +172,7 @@ export class Importer {
               h("datalist#imp-people", ...people().map((n) => h("option", { value: n }))))) : null,
           h("label.field", h("span", "Disque de destination"),
             baladeurs.length ? h("select", { onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...baladeurs.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, v.config!.name)))
-              : h("div.card.err.small", "Aucun disque Baladeur branché. Branchez votre disque de travail : Planche vous proposera de l'enregistrer.")),
+              : h("div.card.err.small", "Aucun disque Baladeur branché. Branchez votre disque de travail : Studio 8 Sélection vous proposera de l'enregistrer.")),
           h("label.field", h("span", "Renommer à l'import (facultatif)"), h("input", { type: "text", value: this.rename, placeholder: "Garder DSC_0001…", oninput: (e: Event) => { this.rename = (e.target as HTMLInputElement).value; } }), h("span.hint", "{projet}_{n} · {date}_{projet}_{n} · {nom}")),
           destPreview ? h("div.dest", h("span.muted.small", "Rangé dans"), h("div.path", destPreview)) : null,
           h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `Copier ${plural(sel.length, "fichier")}` : "Copier")),
@@ -188,7 +188,7 @@ export class Importer {
     const cards = app.volumes.filter((v) => v.isCard);
     this.root.replaceChildren(h("div.imp.start",
       h("h2", "Importer un shooting"),
-      h("p.muted", "Branchez une carte : Planche l'ouvre ici automatiquement. Pour une séance en connecté, choisissez le dossier de capture."),
+      h("p.muted", "Branchez une carte : Studio 8 Sélection l'ouvre ici automatiquement. Pour une séance en connecté, choisissez le dossier de capture."),
       h("div.sources",
         ...cards.map((c: Volume) => h("button.source", { onclick: () => this.start(c.path) }, h("span.big", "▣"), h("strong", c.name), h("span.muted.small", "Carte mémoire"))),
         h("button.source", { onclick: async () => { const p = await pickFolder("Dossier à importer (capture en connecté, carte, dossier)"); if (p) this.start(p); } }, h("span.big", "📁"), h("strong", "Choisir un dossier…"), h("span.muted.small", "Capture en connecté, autre source"))),

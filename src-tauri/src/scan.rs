@@ -125,7 +125,7 @@ pub fn list_dirs(path: &str) -> Result<Vec<Dir>, String> {
     Ok(v)
 }
 
-/// Fichiers d'une source que Planche ne sait pas importer, par extension
+/// Fichiers d'une source que Studio 8 Sélection ne sait pas importer, par extension
 /// (sons, XML Sony…), pour prévenir avant de formater la carte.
 /// Les fichiers techniques des appareils (index, bases) sont ignorés.
 pub fn unsupported(root: &str) -> Vec<(String, usize)> {

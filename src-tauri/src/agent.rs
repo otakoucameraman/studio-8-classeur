@@ -1,0 +1,577 @@
+//! Assistant Claude avec des outils : trier, vérifier, ranger, faire le point.
+//!
+//! Claude enchaîne les étapes seul. Tout ce qui déplace, renomme, note ou supprime
+//! attend l'accord du photographe (fenêtre de confirmation dans l'application).
+//! Copier ne demande rien : la copie n'écrase jamais (« nom (2) »).
+
+use crate::{files, fsops, projects, render, scan, xmp};
+use anthropic::types::beta::messages::{
+    BetaBase64ImageSourceMediaType, BetaContentBlock, BetaEffortLevel, BetaFallbacksParam, BetaImageBlockParam,
+    BetaMessageParam, BetaOutputConfig, BetaStopReason, BetaTool, BetaToolResultBlockParam,
+    BetaToolResultBlockParamContent, BetaToolUseBlock, MessageCreateParams,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+
+const MODEL: &str = "claude-opus-5-5";
+const MAX_TURNS: usize = 40;
+
+const SYSTEM: &str = "Tu es l'assistant intégré à « Studio 8 Sélection », le logiciel de tri et de rangement \
+d'Elvis, photographe et vidéaste à Abidjan (Sixtine Studio 8). Tu agis directement sur ses disques avec les outils fournis.
+
+Ses dossiers principaux : Photo retouchée, Wedding, Projet perso, 7 jours, Client, Vidéo, Cedro, Livraison client. \
+Chaque dossier principal a sa couleur et son icône ; les sous-dossiers en héritent. Range en respectant cette organisation.
+
+Tes rôles :
+- Trier : regrouper par shooting, repérer doublons et photos ratées (floues, yeux fermés…), proposer des étoiles.
+- Vérifier : comparer la livraison et la sélection du client (outil check_delivery) et signaler manquantes, en trop, doublons.
+- Ranger : créer des dossiers, copier, déplacer.
+- Faire le point : livré / reste à faire par shooting (outil list_projects).
+
+Règles :
+- Quand on te demande de COPIER, copie seulement : ne déplace et ne supprime jamais rien dans ce cas.
+- Rien n'est jamais écrasé : si un nom existe déjà, le second est renommé « nom (2) » automatiquement.
+- Déplacer, renommer, noter et supprimer demandent l'accord d'Elvis : l'outil le lui demande. S'il refuse, n'insiste pas, propose autre chose.
+- Le choix artistique des meilleures photos reste à Elvis : tu proposes, il décide.
+- Explore d'abord (list_folder, folder_tree, find_files) pour connaître les vrais chemins ; n'invente jamais un chemin.
+- Termine toujours par un compte rendu court : ce qui a été fait, nombre de fichiers, taille, erreurs éventuelles.
+Réponds en français, simplement, sans jargon technique.";
+
+// ---------- état partagé : conversation, arrêt, confirmations ----------
+
+fn history() -> &'static Mutex<Vec<BetaMessageParam>> {
+    static H: OnceLock<Mutex<Vec<BetaMessageParam>>> = OnceLock::new();
+    H.get_or_init(|| Mutex::new(Vec::new()))
+}
+static STOP: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicBool = AtomicBool::new(false);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+fn pending() -> &'static Mutex<HashMap<u64, mpsc::Sender<bool>>> {
+    static P: OnceLock<Mutex<HashMap<u64, mpsc::Sender<bool>>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[derive(Serialize, Clone, Default)]
+pub struct AgentEvent {
+    /// text, tool, result, done, error
+    pub kind: &'static str,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+}
+
+#[derive(Serialize, Clone)]
+struct ConfirmReq {
+    id: u64,
+    title: String,
+    detail: String,
+    items: Vec<String>,
+}
+
+fn emit(app: &AppHandle, kind: &'static str, text: impl Into<String>, ok: Option<bool>) {
+    let _ = app.emit("agent-event", AgentEvent { kind, text: text.into(), ok });
+}
+
+/// Demande l'accord du photographe et attend sa réponse (10 minutes au plus).
+fn confirm(app: &AppHandle, title: String, detail: String, items: &[String]) -> bool {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel();
+    pending().lock().unwrap().insert(id, tx);
+    let shown: Vec<String> = items.iter().take(40).cloned().collect();
+    let _ = app.emit("agent-confirm", ConfirmReq { id, title, detail, items: shown });
+    let mut ok = false;
+    for _ in 0..600 {
+        match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(v) => { ok = v; break; }
+            Err(mpsc::RecvTimeoutError::Timeout) if STOP.load(Ordering::Relaxed) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => break,
+        }
+    }
+    pending().lock().unwrap().remove(&id);
+    ok
+}
+
+pub fn answer(id: u64, ok: bool) {
+    if let Some(tx) = pending().lock().unwrap().remove(&id) {
+        let _ = tx.send(ok);
+    }
+}
+
+pub fn stop() {
+    STOP.store(true, Ordering::Relaxed);
+    for (_, tx) in pending().lock().unwrap().drain() {
+        let _ = tx.send(false);
+    }
+}
+
+pub fn reset() {
+    stop();
+    history().lock().unwrap().clear();
+}
+
+// ---------- outils ----------
+
+#[derive(Deserialize, JsonSchema)]
+struct ListFolder {
+    /// Chemin complet du dossier.
+    path: String,
+    /// Inclure les sous-dossiers.
+    #[serde(default)]
+    recursive: bool,
+    /// « all », « photo » ou « video ».
+    #[serde(default)]
+    kind: Option<String>,
+    /// Nombre maximum de fichiers listés (300 par défaut).
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FolderTree {
+    /// Chemin complet du dossier de départ.
+    path: String,
+    /// Profondeur (2 par défaut, 4 au plus).
+    #[serde(default)]
+    depth: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FindFiles {
+    /// Dossiers où chercher (sous-dossiers compris).
+    paths: Vec<String>,
+    /// « all », « photo », « video » ou « raw ».
+    #[serde(default)]
+    kind: Option<String>,
+    /// Nombre maximum de chemins renvoyés (500 par défaut).
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateFolder {
+    /// Dossier parent (chemin complet).
+    parent: String,
+    /// Nom du nouveau dossier.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Transfer {
+    /// Fichiers ou dossiers (chemins complets).
+    items: Vec<String>,
+    /// Dossier de destination (chemin complet, doit exister).
+    dest: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Rename {
+    /// Chemin complet du fichier ou du dossier.
+    path: String,
+    /// Nouveau nom (sans chemin).
+    new_name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SetRating {
+    /// Photos à noter (chemins complets).
+    paths: Vec<String>,
+    /// 0 à 5 étoiles, ou -1 pour rejeter. Absent : ne change pas.
+    #[serde(default)]
+    rating: Option<i8>,
+    /// Couleur : red, yellow, green, blue, purple ; chaîne vide pour l'enlever. Absent : ne change pas.
+    #[serde(default)]
+    label: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CheckDelivery {
+    /// Dossier du projet (shooting).
+    project: String,
+    /// Dossier de la sélection du client, s'il n'est pas trouvé tout seul.
+    #[serde(default)]
+    selection: Option<String>,
+    /// Dossier de livraison, s'il n'est pas trouvé tout seul.
+    #[serde(default)]
+    delivery: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Paths {
+    /// Chemins complets.
+    paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct NoInput {}
+
+fn tools() -> Vec<BetaTool> {
+    vec![
+        BetaTool::for_type::<ListFolder>("list_folder").description("Liste les photos et vidéos d'un dossier avec leurs étoiles (-1 = rejetée) et couleurs, taille et date."),
+        BetaTool::for_type::<FolderTree>("folder_tree").description("Arborescence des sous-dossiers avec le nombre de photos et de vidéos de chacun."),
+        BetaTool::for_type::<FindFiles>("find_files").description("Cherche les fichiers d'un type dans des dossiers et tous leurs sous-dossiers. Renvoie les chemins et la taille totale."),
+        BetaTool::for_type::<CreateFolder>("create_folder").description("Crée un dossier (si le nom existe, « nom (2) »). Renvoie le chemin créé."),
+        BetaTool::for_type::<Transfer>("copy_files").description("Copie des fichiers ou dossiers (avec leurs XMP) dans un dossier. N'écrase jamais : un nom déjà pris devient « nom (2) ». Ne demande pas d'accord."),
+        BetaTool::for_type::<Transfer>("move_files").description("Déplace des fichiers ou dossiers (avec leurs XMP). Demande l'accord du photographe. N'écrase jamais."),
+        BetaTool::for_type::<Rename>("rename").description("Renomme un fichier (et son XMP) ou un dossier. Demande l'accord du photographe."),
+        BetaTool::for_type::<SetRating>("set_rating").description("Donne des étoiles et/ou une couleur à des photos (fichier XMP, lu par Capture One et Lightroom). Demande l'accord du photographe."),
+        BetaTool::for_type::<CheckDelivery>("check_delivery").description("Compare le dossier de livraison d'un projet avec la sélection du client : photos choisies non livrées, livrées hors sélection, doublons. Comparaison par nom de fichier sans extension."),
+        BetaTool::for_type::<NoInput>("list_projects").description("Tous les shootings suivis : client, type, statut, date, délai, photos à livrer, personne qui retouche, chemin."),
+        BetaTool::for_type::<Paths>("find_duplicates").description("Cherche les fichiers identiques (même contenu) parmi des fichiers ou dossiers (sous-dossiers compris)."),
+        BetaTool::for_type::<Paths>("look_at_photos").description("Montre jusqu'à 12 photos en petit pour juger netteté, yeux fermés, cadrage, doublons visuels."),
+        BetaTool::for_type::<Paths>("trash").description("Met des fichiers ou dossiers à la corbeille (récupérables). Demande toujours l'accord du photographe."),
+    ]
+}
+
+fn size(b: u64) -> String {
+    let g = b as f64 / 1e9;
+    if g >= 1.0 { format!("{g:.1} Go") } else { format!("{:.0} Mo", b as f64 / 1e6) }
+}
+
+fn report(r: &fsops::OpReport, verb: &str) -> String {
+    let mut s = format!("{} élément(s) {verb} vers {} ({}).", r.done, r.dest, size(r.bytes));
+    if !r.renamed.is_empty() {
+        s += &format!("\nRenommés pour ne rien écraser ({}) : ", r.renamed.len());
+        s += &r.renamed.iter().take(30).map(|(a, b)| format!("{a} → {b}")).collect::<Vec<_>>().join(", ");
+    }
+    if !r.failed.is_empty() {
+        s += &format!("\nÉchecs ({}) : ", r.failed.len());
+        s += &r.failed.iter().take(30).map(|(a, b)| format!("{a} : {b}")).collect::<Vec<_>>().join(" ; ");
+    }
+    s
+}
+
+fn tree(path: &Path, depth: usize, indent: usize, out: &mut Vec<String>) {
+    if out.len() > 300 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(path) else { return };
+    let mut dirs: Vec<_> = rd.flatten().filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.')).collect();
+    dirs.sort_by_key(|e| e.file_name());
+    for d in dirs {
+        let st = fsops::dir_stats(&d.path().to_string_lossy());
+        out.push(format!("{}{} — {} photos, {} vidéos, {}", "  ".repeat(indent), d.file_name().to_string_lossy(), st.photos, st.videos, size(st.bytes)));
+        if depth > 1 {
+            tree(&d.path(), depth - 1, indent + 1, out);
+        }
+    }
+}
+
+/// Doublons : même taille, puis même début et même fin de fichier.
+fn duplicates(paths: &[String]) -> Vec<Vec<String>> {
+    use std::hash::{Hash, Hasher};
+    use std::io::{Read, Seek, SeekFrom};
+    let files = fsops::collect(paths, Some("all"), 50_000);
+    let mut by_size: HashMap<u64, Vec<std::path::PathBuf>> = HashMap::new();
+    for f in files {
+        if let Ok(m) = f.metadata() {
+            if m.len() > 0 {
+                by_size.entry(m.len()).or_default().push(f);
+            }
+        }
+    }
+    let mut groups = Vec::new();
+    for (len, list) in by_size.into_iter().filter(|(_, l)| l.len() > 1) {
+        let mut by_hash: HashMap<u64, Vec<String>> = HashMap::new();
+        for p in list {
+            let Ok(mut f) = std::fs::File::open(&p) else { continue };
+            let mut buf = vec![0u8; 262_144.min(len as usize)];
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            if f.read_exact(&mut buf).is_err() { continue; }
+            buf.hash(&mut h);
+            if len as usize > buf.len() && f.seek(SeekFrom::End(-(buf.len() as i64))).is_ok() && f.read_exact(&mut buf).is_ok() {
+                buf.hash(&mut h);
+            }
+            by_hash.entry(h.finish()).or_default().push(p.to_string_lossy().into_owned());
+        }
+        groups.extend(by_hash.into_values().filter(|g| g.len() > 1));
+    }
+    groups.sort();
+    groups
+}
+
+fn names(items: &[String]) -> Vec<String> {
+    items.iter().map(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone())).collect()
+}
+
+/// Exécute un appel d'outil (dans un fil à part : accès disque et attente de confirmation).
+fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockParam {
+    macro_rules! input {
+        ($t:ty) => {
+            match call.parse_input::<$t>() {
+                Ok(v) => v,
+                Err(e) => return call.error_result(format!("Paramètres invalides : {e}")),
+            }
+        };
+    }
+    let declined = |what: &str| call.error_result(format!("Elvis a refusé : {what}. Ne recommence pas sans lui demander."));
+    let res: Result<String, String> = match call.name.as_str() {
+        "list_folder" => {
+            let a = input!(ListFolder);
+            scan::list(&a.path, a.recursive).map(|list| {
+                let kind = a.kind.as_deref().unwrap_or("all");
+                let list: Vec<_> = list.into_iter().filter(|e| match kind {
+                    "video" => e.kind == "video",
+                    "photo" => e.kind != "video",
+                    _ => true,
+                }).collect();
+                let total: u64 = list.iter().map(|e| e.size).sum();
+                let limit = a.limit.unwrap_or(300).min(2000);
+                let mut out = vec![format!("{} fichier(s), {} au total.", list.len(), size(total))];
+                for e in list.iter().take(limit) {
+                    out.push(format!("{} | {} | {} | {} | {}", e.path, e.kind, size(e.size),
+                        if e.rating < 0 { "rejetée".into() } else { format!("{}★", e.rating) },
+                        e.label.clone().unwrap_or_default()));
+                }
+                if list.len() > limit { out.push(format!("… {} autres non listés", list.len() - limit)); }
+                out.join("\n")
+            })
+        }
+        "folder_tree" => {
+            let a = input!(FolderTree);
+            let mut out = Vec::new();
+            tree(Path::new(&a.path), a.depth.unwrap_or(2).clamp(1, 4), 0, &mut out);
+            if out.is_empty() { Ok("Aucun sous-dossier.".into()) } else { Ok(out.join("\n")) }
+        }
+        "find_files" => {
+            let a = input!(FindFiles);
+            let limit = a.limit.unwrap_or(500).min(5000);
+            let found = fsops::collect(&a.paths, a.kind.as_deref(), 100_000);
+            let total: u64 = found.iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum();
+            let mut out = vec![format!("{} fichier(s) trouvé(s), {} au total.", found.len(), size(total))];
+            out.extend(found.iter().take(limit).map(|p| p.to_string_lossy().into_owned()));
+            if found.len() > limit { out.push(format!("… {} autres", found.len() - limit)); }
+            Ok(out.join("\n"))
+        }
+        "create_folder" => {
+            let a = input!(CreateFolder);
+            fsops::new_folder(&a.parent, &a.name).map(|p| format!("Dossier créé : {p}"))
+        }
+        "copy_files" => {
+            let a = input!(Transfer);
+            fsops::copy_paths(Some(app), &a.items, &a.dest).map(|r| report(&r, "copié(s)"))
+        }
+        "move_files" => {
+            let a = input!(Transfer);
+            if !confirm(app, format!("Déplacer {} élément(s) ?", a.items.len()), format!("Vers : {}", a.dest), &names(&a.items)) {
+                return declined("le déplacement");
+            }
+            fsops::move_paths(Some(app), &a.items, &a.dest).map(|r| report(&r, "déplacé(s)"))
+        }
+        "rename" => {
+            let a = input!(Rename);
+            if !confirm(app, "Renommer ?".into(), format!("{} → {}", names(std::slice::from_ref(&a.path))[0], a.new_name), &[]) {
+                return declined("le renommage");
+            }
+            fsops::rename(&a.path, &a.new_name).map(|p| format!("Renommé : {p}"))
+        }
+        "set_rating" => {
+            let a = input!(SetRating);
+            let what = match (a.rating, a.label.as_deref()) {
+                (Some(-1), _) => "Rejeter".to_string(),
+                (Some(r), Some(l)) => format!("{r} étoile(s) et couleur {l}"),
+                (Some(r), None) => format!("{r} étoile(s)"),
+                (None, Some("")) => "Enlever la couleur".into(),
+                (None, Some(l)) => format!("Couleur {l}"),
+                (None, None) => return call.error_result("Rien à changer : donnez rating et/ou label."),
+            };
+            if !confirm(app, format!("{what} sur {} photo(s) ?", a.paths.len()), "Claude propose cette note ; vous gardez le dernier mot.".into(), &names(&a.paths)) {
+                return declined("la note");
+            }
+            let lab = a.label.as_deref().map(|l| if l.is_empty() { None } else { Some(l) });
+            let mut failed = Vec::new();
+            for p in &a.paths {
+                if let Err(e) = xmp::update(Path::new(p), a.rating, lab) { failed.push(format!("{p} : {e}")); }
+            }
+            let _ = app.emit("agent-changed", &a.paths);
+            Ok(format!("{} photo(s) notée(s).{}", a.paths.len() - failed.len(), if failed.is_empty() { String::new() } else { format!(" Échecs : {}", failed.join(" ; ")) }))
+        }
+        "check_delivery" => {
+            let a = input!(CheckDelivery);
+            let r = fsops::check_delivery(&a.project, a.selection.as_deref(), a.delivery.as_deref());
+            Ok(serde_json::to_string(&r).unwrap_or_default())
+        }
+        "list_projects" => {
+            let list = projects::list_all();
+            let lines: Vec<String> = list.iter().map(|e| {
+                let p = &e.project;
+                format!("{} | client {} | {} | {} | statut {} | shooting {} | délai {} j | à livrer {} | retouche {} | {} fichiers | {}",
+                    p.name, p.client, p.category, p.media, p.status, p.shoot_date,
+                    p.deadline_days.map(|d| d.to_string()).unwrap_or("-".into()),
+                    p.deliver_count.map(|d| d.to_string()).unwrap_or("-".into()),
+                    if p.assignee.is_empty() { "-" } else { &p.assignee }, e.file_count, e.path)
+            }).collect();
+            Ok(if lines.is_empty() { "Aucun projet suivi.".into() } else { lines.join("\n") })
+        }
+        "find_duplicates" => {
+            let a = input!(Paths);
+            let g = duplicates(&a.paths);
+            Ok(if g.is_empty() { "Aucun doublon.".into() } else {
+                format!("{} groupe(s) de doublons :\n{}", g.len(), g.iter().take(100).map(|x| x.join("  =  ")).collect::<Vec<_>>().join("\n"))
+            })
+        }
+        "look_at_photos" => {
+            let a = input!(Paths);
+            let mut blocks: Vec<anthropic::types::beta::messages::BetaToolResultBlockParamContentItem> = Vec::new();
+            for (i, p) in a.paths.iter().take(12).enumerate() {
+                blocks.push(format!("Photo {} : {p}", i + 1).into());
+                match render::render(render::Kind::Thumb, Path::new(p)) {
+                    Ok((bytes, _)) => blocks.push(BetaImageBlockParam::from_bytes(bytes, BetaBase64ImageSourceMediaType::Jpeg).into()),
+                    Err(e) => blocks.push(format!("(illisible : {e})").into()),
+                }
+            }
+            return call.result(BetaToolResultBlockParamContent::Blocks(blocks));
+        }
+        "trash" => {
+            let a = input!(Paths);
+            if !confirm(app, format!("Mettre {} élément(s) à la corbeille ?", a.paths.len()), "Ils resteront récupérables dans la corbeille.".into(), &names(&a.paths)) {
+                return declined("la suppression");
+            }
+            let (dirs, files): (Vec<String>, Vec<String>) = a.paths.iter().cloned().partition(|p| Path::new(p).is_dir());
+            let mut msg = Vec::new();
+            if !files.is_empty() {
+                match files::trash(&files) { Ok(n) => msg.push(format!("{n} fichier(s) à la corbeille")), Err(e) => msg.push(format!("échec fichiers : {e}")) }
+            }
+            for d in dirs {
+                match fsops::delete_dir(&d, false) { Ok(()) => msg.push(format!("dossier {d} à la corbeille")), Err(e) => msg.push(format!("échec {d} : {e}")) }
+            }
+            Ok(msg.join(" ; "))
+        }
+        other => Err(format!("Outil inconnu : {other}")),
+    };
+    match res {
+        Ok(text) => call.result(text),
+        Err(e) => call.error_result(e),
+    }
+}
+
+fn describe(call: &BetaToolUseBlock) -> String {
+    let v = &call.input;
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let n = |k: &str| v.get(k).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+    let base = |p: String| Path::new(&p).file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or(p);
+    match call.name.as_str() {
+        "list_folder" => format!("Regarde le dossier « {} »", base(s("path"))),
+        "folder_tree" => format!("Parcourt les sous-dossiers de « {} »", base(s("path"))),
+        "find_files" => format!("Cherche les fichiers ({}) dans {} dossier(s)", if s("kind").is_empty() { "tous".into() } else { s("kind") }, n("paths")),
+        "create_folder" => format!("Crée le dossier « {} »", s("name")),
+        "copy_files" => format!("Copie {} élément(s) vers « {} »", n("items"), base(s("dest"))),
+        "move_files" => format!("Veut déplacer {} élément(s) vers « {} »", n("items"), base(s("dest"))),
+        "rename" => format!("Veut renommer en « {} »", s("new_name")),
+        "set_rating" => format!("Propose une note pour {} photo(s)", n("paths")),
+        "check_delivery" => format!("Compare livraison et sélection de « {} »", base(s("project"))),
+        "list_projects" => "Fait le point sur les projets".into(),
+        "find_duplicates" => "Cherche les doublons".into(),
+        "look_at_photos" => format!("Regarde {} photo(s)", n("paths").min(12)),
+        "trash" => format!("Veut mettre {} élément(s) à la corbeille", n("paths")),
+        o => o.to_string(),
+    }
+}
+
+/// Envoie un message à Claude et le laisse travailler jusqu'au bout (outils compris).
+pub async fn send(app: AppHandle, key: String, message: String, context: String) -> Result<(), String> {
+    if key.trim().is_empty() {
+        return Err("Ajoutez votre clé API Anthropic dans les réglages (onglet Claude).".into());
+    }
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("Claude travaille déjà : attendez la fin ou arrêtez-le.".into());
+    }
+    STOP.store(false, Ordering::Relaxed);
+    let result = run(&app, key.trim(), message, context).await;
+    RUNNING.store(false, Ordering::SeqCst);
+    match &result {
+        Ok(()) => emit(&app, "done", "", None),
+        Err(e) => emit(&app, "error", e.clone(), None),
+    }
+    result
+}
+
+async fn run(app: &AppHandle, key: &str, message: String, context: String) -> Result<(), String> {
+    let client = anthropic::Client::new(key).map_err(|e| e.to_string())?;
+    let text = if context.trim().is_empty() { message } else { format!("{message}\n\n<contexte_application>\n{context}\n</contexte_application>") };
+    history().lock().unwrap().push(BetaMessageParam::user(text));
+    for _ in 0..MAX_TURNS {
+        if STOP.load(Ordering::Relaxed) {
+            return Err("Arrêté.".into());
+        }
+        let msgs = history().lock().unwrap().clone();
+        let mut params = MessageCreateParams::new(MODEL, msgs, 16000)
+            .system(SYSTEM)
+            .output_config(BetaOutputConfig::new().effort(BetaEffortLevel::Medium))
+            .add_beta("server-side-fallback-2026-07-01")
+            .fallbacks(BetaFallbacksParam::Default);
+        for t in tools() {
+            params = params.add_tool(t);
+        }
+        let mut reply = client.beta().messages().create(params).await.map_err(|e| e.to_string())?;
+        if STOP.load(Ordering::Relaxed) {
+            history().lock().unwrap().pop_if_user_tail();
+            return Err("Arrêté.".into());
+        }
+        // Les appels d'outils d'avant un bloc « fallback » viennent d'un modèle qui a refusé :
+        // l'API les rejette si on les renvoie.
+        if let Some(last_fb) = reply.content.iter().rposition(|b| b.kind() == "fallback") {
+            let mut i = 0;
+            reply.content.retain(|b| { let keep = i >= last_fb || !matches!(b, BetaContentBlock::ToolUse(_)); i += 1; keep });
+        }
+        reply.content.retain(|b| !matches!(b, BetaContentBlock::Text(t) if t.text.is_empty()));
+        let said = reply.text();
+        if !said.trim().is_empty() {
+            emit(app, "text", said, None);
+        }
+        let calls: Vec<BetaToolUseBlock> = reply.tool_uses().cloned().collect();
+        let stop_reason = reply.stop_reason.clone();
+        history().lock().unwrap().push(reply.into());
+        match stop_reason {
+            Some(BetaStopReason::ToolUse) => {
+                let mut results = Vec::new();
+                for call in calls {
+                    emit(app, "tool", describe(&call), None);
+                    let app2 = app.clone();
+                    let r = tauri::async_runtime::spawn_blocking(move || {
+                        let r = run_tool(&app2, &call);
+                        (r, call)
+                    }).await.map_err(|e| e.to_string())?;
+                    let ok = !r.0.is_error.unwrap_or(false);
+                    emit(app, "result", tool_summary(&r.0), Some(ok));
+                    results.push(r.0);
+                }
+                history().lock().unwrap().push(BetaMessageParam::user(results));
+            }
+            Some(BetaStopReason::PauseTurn) => {}
+            Some(BetaStopReason::EndTurn) | Some(BetaStopReason::StopSequence) | None => return Ok(()),
+            Some(BetaStopReason::MaxTokens) => return Err("Réponse trop longue, coupée. Demandez la suite.".into()),
+            Some(BetaStopReason::Refusal) => return Err("Claude a refusé cette demande.".into()),
+            Some(other) => return Err(format!("Arrêt inattendu : {other:?}")),
+        }
+    }
+    Err("Trop d'étapes d'affilée : Claude s'arrête là. Demandez-lui de continuer si besoin.".into())
+}
+
+fn tool_summary(r: &BetaToolResultBlockParam) -> String {
+    let text = match &r.content {
+        Some(BetaToolResultBlockParamContent::Text(t)) => t.clone(),
+        Some(BetaToolResultBlockParamContent::Blocks(b)) => format!("{} photo(s) regardée(s)", b.len() / 2),
+        _ => String::new(),
+    };
+    let first = text.lines().next().unwrap_or("").to_string();
+    if first.chars().count() > 160 { first.chars().take(160).collect::<String>() + "…" } else { first }
+}
+
+trait PopUser {
+    fn pop_if_user_tail(&mut self);
+}
+impl PopUser for Vec<BetaMessageParam> {
+    /// Arrêt pendant une requête : on retire le message resté sans réponse.
+    fn pop_if_user_tail(&mut self) {
+        if matches!(self.last(), Some(BetaMessageParam::User(_))) {
+            self.pop();
+        }
+    }
+}

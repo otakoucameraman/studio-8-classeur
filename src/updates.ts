@@ -1,4 +1,4 @@
-// Mises à jour automatiques : au démarrage puis toutes les 6 heures, Planche
+// Mises à jour automatiques : au démarrage puis toutes les 6 heures, Studio 8 Sélection
 // regarde s'il existe une version plus récente (signée) et propose de l'installer.
 import { isTauri } from "./api";
 import { h, modal, progressBar, toast } from "./ui";
@@ -21,12 +21,12 @@ export async function checkForUpdate(manual = false): Promise<void> {
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const up = await check();
-    if (!up) { if (manual) toast("Planche est à jour (" + (await appVersion()) + ")", "ok"); return; }
+    if (!up) { if (manual) toast("Studio 8 Sélection est à jour (" + (await appVersion()) + ")", "ok"); return; }
     shown = true;
-    const m = modal(`Nouvelle version de Planche : ${up.version}`, { onClose: () => { shown = false; } });
+    const m = modal(`Nouvelle version de Studio 8 Sélection : ${up.version}`, { onClose: () => { shown = false; } });
     const prog = progressBar();
     m.body.append(
-      h("p", `Vous avez la version ${up.currentVersion}. La mise à jour se télécharge et s'installe toute seule, puis Planche redémarre.`),
+      h("p", `Vous avez la version ${up.currentVersion}. La mise à jour se télécharge et s'installe toute seule, puis Studio 8 Sélection redémarre.`),
       up.body ? h("p.small.muted", up.body) : null,
     );
     const later = h("button", { onclick: () => m.close() }, "Plus tard");

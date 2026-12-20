@@ -1,7 +1,7 @@
 [package]
 name = "planche"
 version = "0.1.0"
-description = "Planche — tri rapide de photos et vidéos"
+description = "Studio 8 Sélection — tri rapide de photos et vidéos"
 edition = "2021"
 
 [lib]

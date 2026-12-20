@@ -122,7 +122,7 @@ fn find_projects(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Tous les projets des disques Planche branchés.
+/// Tous les projets des disques Studio 8 Sélection branchés.
 pub fn list_all() -> Vec<ProjectEntry> {
     let mut out = Vec::new();
     for v in drives::volumes() {
@@ -280,7 +280,7 @@ fn parse_date(d: &str) -> Option<(i32, u32, u32)> {
 
 pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, String> {
     let root = PathBuf::from(&req.drive);
-    let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Planche")?;
+    let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Studio 8 Sélection")?;
     let cat: Category = cfg
         .layout
         .categories
@@ -346,7 +346,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
 /// shooting en connecté. Renvoie (dossier du projet, dossier où arrivent les RAW).
 pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     let root = PathBuf::from(&req.drive);
-    let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Planche")?;
+    let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Studio 8 Sélection")?;
     let cat: Category = cfg.layout.categories.iter().find(|c| c.key == req.category).cloned().ok_or("type de projet inconnu")?;
     let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
     let l = &cfg.layout;
@@ -379,7 +379,7 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
 
 /// Copie (vérifiée) un projet vers le disque d'archive, au même emplacement relatif.
 pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Result<Report, String> {
-    let src_root = drives::drive_root_of(dir).ok_or("le projet n'est pas sur un disque Planche")?;
+    let src_root = drives::drive_root_of(dir).ok_or("le projet n'est pas sur un disque Studio 8 Sélection")?;
     let rel = dir.strip_prefix(&src_root).map_err(|e| e.to_string())?;
     let dst = archive_root.join(rel);
     let mut rep = Report::default();

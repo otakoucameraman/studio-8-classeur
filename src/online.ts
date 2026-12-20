@@ -1,5 +1,5 @@
-// Sélection client en ligne : Planche met des JPEG légers sur le serveur du studio,
-// le client choisit depuis un lien, et Planche récupère les originaux choisis.
+// Sélection client en ligne : Studio 8 Sélection met des JPEG légers sur le serveur du studio,
+// le client choisit depuis un lien, et Studio 8 Sélection récupère les originaux choisis.
 import { api, basename, copyText, Entry, join, listen, OnlineCfg, openUrl, pickFolder, ProjectEntry, reveal, Selection } from "./api";
 import { confirmBox, fmtDate, fmtDateTime, h, modal, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
@@ -58,7 +58,7 @@ export function openGallery(p: ProjectEntry, onChange: () => void) {
 function setupHelp() {
   const m = modal("Sélection en ligne");
   m.body.append(
-    h("p", "Pour envoyer un lien de sélection à vos clients, Planche doit connaître le serveur en ligne du studio."),
+    h("p", "Pour envoyer un lien de sélection à vos clients, Studio 8 Sélection doit connaître le serveur en ligne du studio."),
     h("p.muted", "Allez dans Réglages → Sélection en ligne, puis collez l'adresse et la clé du serveur."),
   );
   m.foot.append(h("button.primary", { onclick: () => { m.close(); window.dispatchEvent(new CustomEvent("planche:settings", { detail: "online" })); } }, "Ouvrir les réglages"));
@@ -100,7 +100,7 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false) {
 
   const prog = progressBar(); prog.el.style.display = "none";
   m.body.append(
-    h("p.muted", "Planche prépare des copies légères avec filigrane et les met en ligne. Le client reçoit un lien, voit ", h("strong", "seulement ses photos"), " et choisit ses préférées depuis son téléphone. Vos originaux ne quittent pas le disque."),
+    h("p.muted", "Studio 8 Sélection prépare des copies légères avec filigrane et les met en ligne. Le client reçoit un lien, voit ", h("strong", "seulement ses photos"), " et choisit ses préférées depuis son téléphone. Vos originaux ne quittent pas le disque."),
     h("div.grid2",
       h("div",
         h("div.field", h("span", "Photos proposées"), srcLabel, h("div.row", count), h("div.row",

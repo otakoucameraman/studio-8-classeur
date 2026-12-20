@@ -1,17 +1,17 @@
-# Planche
+# Studio 8 Sélection
 
 Logiciel de tri et de gestion de photos et vidéos pour photographe et vidéaste, sur Mac et Windows.
 Il se veut rapide et stable, une alternative à Adobe Bridge.
 
-- **Tri instantané des RAW** (Nikon, Sony, Canon, Fuji, Olympus, Panasonic, Pentax, DNG). Planche affiche l'aperçu JPEG intégré par l'appareil, sans décoder le RAW, comme Photo Mechanic.
+- **Tri instantané des RAW** (Nikon, Sony, Canon, Fuji, Olympus, Panasonic, Pentax, DNG). Studio 8 Sélection affiche l'aperçu JPEG intégré par l'appareil, sans décoder le RAW, comme Photo Mechanic.
 - **Étoiles, couleurs et rejet** enregistrés dans des fichiers `.xmp`. Lightroom et Bridge les relisent.
 - **Paniers par couleur** : à retoucher, sélection client, à livrer… Un clic copie les fichiers dans le bon sous-dossier du projet.
 - **Projets suivis** avec un compte à rebours de livraison (client 7 jours, mariage 30 jours, modifiable par projet) et des notifications de retard ou d'oubli.
-- **Disques reconnus** : les baladeurs et le disque d'archives (par ex. « Kobayashi »). Au branchement, Planche prépare l'arborescence du mois et de la semaine, avec 4 dossiers prêts par semaine.
-- **Assistant d'import** : Planche s'ouvre quand une carte est branchée. On choisit les jours ou une plage horaire, puis mariage, client ou perso. Planche copie, vérifie et range tout seul. L'import depuis un dossier sert pour les séances en connecté.
+- **Disques reconnus** : les baladeurs et le disque d'archives (par ex. « Kobayashi »). Au branchement, Studio 8 Sélection prépare l'arborescence du mois et de la semaine, avec 4 dossiers prêts par semaine.
+- **Assistant d'import** : Studio 8 Sélection s'ouvre quand une carte est branchée. On choisit les jours ou une plage horaire, puis mariage, client ou perso. Studio 8 Sélection copie, vérifie et range tout seul. L'import depuis un dossier sert pour les séances en connecté.
 - **Export JPEG pour le client** en trois préréglages : sélection avec filigrane, anti-utilisation (filigrane en mosaïque et basse qualité), haute qualité sans filigrane. Le texte ou le logo du filigrane se règle.
 - **Shooting en connecté** : chaque photo prise arrive aussitôt dans le dossier du projet (et en option sur un second disque). Ouvrez ce dossier dans Capture One : les photos s'y affichent en direct.
-- **Fluide comme Capture One** : à l'ouverture d'un dossier, après un import ou pendant un shooting, Planche prépare les aperçus en arrière-plan et les garde sur l'ordinateur (12 Go maximum). On passe d'une photo à l'autre sans attendre, même depuis un disque externe lent.
+- **Fluide comme Capture One** : à l'ouverture d'un dossier, après un import ou pendant un shooting, Studio 8 Sélection prépare les aperçus en arrière-plan et les garde sur l'ordinateur (12 Go maximum). On passe d'une photo à l'autre sans attendre, même depuis un disque externe lent.
 - **Powered by Claude** : suggestion du type et du nom de projet à l'import, et pré-sélection des photos (netteté, yeux fermés, doublons).
 
 ## Installation
@@ -19,27 +19,27 @@ Il se veut rapide et stable, une alternative à Adobe Bridge.
 Les installeurs se trouvent dans l'onglet **Releases** du dépôt GitHub. Ils sont construits automatiquement par GitHub Actions.
 
 ### Mac
-1. Télécharger le `.dmg` de votre Mac : `aarch64` pour un Mac Apple (M1, M2, M3, M4…), `x64` pour un Mac Intel (menu  → À propos de ce Mac). Glisser Planche dans Applications.
+1. Télécharger le `.dmg` de votre Mac : `aarch64` pour un Mac Apple (M1, M2, M3, M4…), `x64` pour un Mac Intel (menu  → À propos de ce Mac). Glisser Studio 8 Sélection dans Applications.
 2. L'application n'est pas signée par Apple. À la première ouverture, faire **clic droit, puis Ouvrir, puis Ouvrir**. Si macOS refuse encore, ouvrir le Terminal et lancer :
    ```bash
-   xattr -dr com.apple.quarantine /Applications/Planche.app
+   xattr -dr com.apple.quarantine "/Applications/Studio 8 Sélection.app"
    ```
 3. Autoriser les notifications quand macOS le demande. Si nécessaire, autoriser aussi l'accès aux volumes amovibles.
 
 ### Windows
-1. Télécharger `Planche_x.x.x_x64-setup.exe` (ou le `.msi`).
+1. Télécharger `Studio 8 Sélection_x.x.x_x64-setup.exe` (ou le `.msi`).
 2. Si SmartScreen affiche « Windows a protégé votre ordinateur », cliquer sur **Informations complémentaires**, puis **Exécuter quand même**.
 
 ### Mises à jour
-Planche vérifie au démarrage, puis toutes les 6 heures, s'il existe une nouvelle version. Il propose alors de l'installer en un clic et redémarre. On peut aussi lancer la vérification dans Réglages → Général → « Rechercher une mise à jour ». Les mises à jour sont signées : Planche refuse celles qui ne viennent pas de ce dépôt.
+Studio 8 Sélection vérifie au démarrage, puis toutes les 6 heures, s'il existe une nouvelle version. Il propose alors de l'installer en un clic et redémarre. On peut aussi lancer la vérification dans Réglages → Général → « Rechercher une mise à jour ». Les mises à jour sont signées : Studio 8 Sélection refuse celles qui ne viennent pas de ce dépôt.
 
 ## Premiers pas
 
-1. **Brancher chaque disque.** Planche demande son nom et son rôle :
+1. **Brancher chaque disque.** Studio 8 Sélection demande son nom et son rôle :
    - **Baladeur** : disque de travail qui voyage.
    - **Archive** : disque fixe, par exemple Kobayashi.
 
-   Planche écrit un petit fichier caché `.planche/disque.json` à la racine du disque. Le disque sera donc reconnu sur tous les ordinateurs où Planche est installé.
+   Studio 8 Sélection écrit un petit fichier caché `.planche/disque.json` à la racine du disque. Le disque sera donc reconnu sur tous les ordinateurs où Studio 8 Sélection est installé.
 2. **Réglages → Disques et dossiers** : noms des dossiers (PHOTOS/VIDEOS, PERSO/CLIENTS/MARIAGES), nombre de dossiers prêts par semaine, sous-dossiers d'un projet (`01_RAW`, `02_SELECTION`, `03_A_RETOUCHER`, `04_LIVRAISON`).
 3. **Réglages → Délais** : délais par défaut (client 7 jours, mariage 30 jours).
 4. **Réglages → Claude** : coller une clé API créée sur console.anthropic.com. L'utilisation est facturée à l'usage par Anthropic.
@@ -61,12 +61,12 @@ Les semaines vont du 1er au 7, du 8 au 14, du 15 au 21, du 22 au 28, puis du 29 
 ## Shooting en connecté (onglet « En connecté »)
 
 1. **Source**
-   - **Appareil (câble USB)** : Planche pilote l'appareil avec gphoto2, livré dans l'application Mac (rien à installer), compatible avec la plupart des Nikon, Canon, Sony, Fuji, Panasonic et Olympus. Fermez les logiciels qui utilisent déjà l'appareil (EOS Utility, Capture One en mode capture…).
-   - **Dossier surveillé** : le logiciel gratuit de la marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote) enregistre dans un dossier. Planche récupère chaque photo dès qu'elle est complète et la range. C'est la solution conseillée sur Windows.
+   - **Appareil (câble USB)** : Studio 8 Sélection pilote l'appareil avec gphoto2, livré dans l'application Mac (rien à installer), compatible avec la plupart des Nikon, Canon, Sony, Fuji, Panasonic et Olympus. Fermez les logiciels qui utilisent déjà l'appareil (EOS Utility, Capture One en mode capture…).
+   - **Dossier surveillé** : le logiciel gratuit de la marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote) enregistre dans un dossier. Studio 8 Sélection récupère chaque photo dès qu'elle est complète et la range. C'est la solution conseillée sur Windows.
 2. **Destination** : un nouveau projet, rangé comme un import (semaine, client, `01_RAW`), ou un dossier existant (par exemple le dossier « Capture » d'une session Capture One).
 3. **Options** : renommage (`{projet}_{n}`), seconde copie de sécurité sur un autre disque.
 
-Planche ne traite pas les images pendant le shooting : il se contente de les ranger, pour que l'ordinateur reste fluide.
+Studio 8 Sélection ne traite pas les images pendant le shooting : il se contente de les ranger, pour que l'ordinateur reste fluide.
 
 ## Raccourcis (onglet Trier)
 
@@ -92,7 +92,7 @@ Planche ne traite pas les images pendant le shooting : il se contente de les ran
 - L'export JPEG d'un RAW utilise l'aperçu intégré par l'appareil (rendu boîtier). Il convient pour une sélection client. Pour une livraison retouchée, exporter depuis Lightroom.
 - Pour les fichiers Canon CR3, le zoom est limité à l'aperçu intégré (environ 1620 px).
 - Sous Windows, la lecture des vidéos HEVC/H.265 et ProRes dépend des codecs installés (extension « Vidéo HEVC » du Microsoft Store).
-- Les rappels de délai ne s'affichent que si Planche est ouvert. L'option « Lancer au démarrage » se trouve dans Réglages → Général.
+- Les rappels de délai ne s'affichent que si Studio 8 Sélection est ouvert. L'option « Lancer au démarrage » se trouve dans Réglages → Général.
 - Le shooting par câble n'a pas encore été testé avec un vrai appareil. Sur Windows, il demande gphoto2, rarement installé : utilisez le dossier surveillé.
 - La clé Claude est enregistrée en clair dans le fichier de réglages de l'ordinateur.
 
@@ -116,6 +116,6 @@ Tests du moteur :
 cd src-tauri && cargo test --lib
 ```
 
-Construire les installeurs : pousser un tag `v0.1.0`, ou lancer le workflow « Construire Planche » à la main dans l'onglet Actions. Les `.dmg`, `.msi` et `.exe` arrivent dans un brouillon de release.
+Construire les installeurs : pousser un tag `v0.1.0`, ou lancer le workflow « Construire Studio 8 Sélection » à la main dans l'onglet Actions. Les `.dmg`, `.msi` et `.exe` arrivent dans un brouillon de release.
 
 Tauri v2 (Rust), TypeScript et Vite.

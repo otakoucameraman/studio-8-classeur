@@ -1,5 +1,5 @@
-//! Disques reconnus par Planche. Chaque disque porte sa fiche dans
-//! `.planche/disque.json` : n'importe quel ordinateur avec Planche le reconnaît.
+//! Disques reconnus par Studio 8 Sélection. Chaque disque porte sa fiche dans
+//! `.planche/disque.json` : n'importe quel ordinateur avec Studio 8 Sélection le reconnaît.
 
 use crate::files::sanitize;
 use serde::{Deserialize, Serialize};
@@ -100,7 +100,7 @@ pub fn write_config(root: &Path, c: &DriveConfig) -> Result<(), String> {
     fs::write(marker_path(root), s).map_err(|e| e.to_string())
 }
 
-/// Racine du disque Planche qui contient `path`.
+/// Racine du disque Studio 8 Sélection qui contient `path`.
 pub fn drive_root_of(path: &Path) -> Option<PathBuf> {
     path.ancestors().find(|a| marker_path(a).exists()).map(Path::to_path_buf)
 }

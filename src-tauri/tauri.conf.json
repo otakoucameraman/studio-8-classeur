@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Planche",
+  "productName": "Studio 8 Sélection",
   "version": "0.1.0",
   "identifier": "com.planche.tri",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Planche",
+        "title": "Studio 8 Sélection",
         "width": 1440,
         "height": 900,
         "minWidth": 960,

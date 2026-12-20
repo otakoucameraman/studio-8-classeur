@@ -397,7 +397,7 @@ fn video_thumb(path: &Path) -> R<Vec<u8>> {
     let tmp = std::env::temp_dir().join(format!("planche-vt-{}-{}", std::process::id(), key(path, "v").unwrap_or_default().replace(['/', '\\', ':'], "_")));
     let _ = fs::create_dir_all(&tmp);
     let out = (|| -> R<Vec<u8>> {
-        // 2. ffmpeg livré avec Planche (ou installé) : une image à 1 s.
+        // 2. ffmpeg livré avec Studio 8 Sélection (ou installé) : une image à 1 s.
         if let Some(ff) = ffmpeg() {
             let jpg = tmp.join("t.jpg");
             let mut c = std::process::Command::new(&ff);

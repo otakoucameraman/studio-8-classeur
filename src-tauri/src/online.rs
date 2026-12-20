@@ -1,5 +1,5 @@
-//! Sélection client en ligne : Planche met des JPEG légers (avec filigrane) sur le petit
-//! serveur Cloudflare du studio, le client choisit ses photos depuis un lien, et Planche
+//! Sélection client en ligne : Studio 8 Sélection met des JPEG légers (avec filigrane) sur le petit
+//! serveur Cloudflare du studio, le client choisit ses photos depuis un lien, et Studio 8 Sélection
 //! copie les originaux choisis dans le dossier « Sélection » du projet.
 
 use crate::captureone::is_selection;

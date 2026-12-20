@@ -92,6 +92,10 @@ export const api = {
   deleteDir: (path: string, permanent: boolean) => call<void>("delete_dir", { path, permanent }),
   checkDelivery: (project: string, selection: string | null = null, delivery: string | null = null) =>
     call<DeliveryCheck>("check_delivery", { project, selection, delivery }),
+  agentSend: (key: string, message: string, context: string) => call<void>("agent_send", { key, message, context }),
+  agentConfirm: (id: number, ok: boolean) => call<void>("agent_confirm", { id, ok }),
+  agentStop: () => call<void>("agent_stop"),
+  agentReset: () => call<void>("agent_reset"),
   deliveredIn: (dir: string) => call<string[]>("delivered_in", { dir }),
   c1Status: (dir: string) => call<Record<string, "edited" | "exported">>("c1_status", { dir }),
   c1Summary: (path: string) => call<C1Summary>("c1_summary", { path }),

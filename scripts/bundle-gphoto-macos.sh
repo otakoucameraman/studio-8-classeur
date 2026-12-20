@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Range gphoto2 (et toutes ses bibliothèques) dans src-tauri/gphoto, pour qu'il
-# soit livré à l'intérieur de Planche.app : rien à installer chez l'utilisateur.
+# soit livré à l'intérieur de Studio 8 Sélection.app : rien à installer chez l'utilisateur.
 # À lancer sur un Mac de la même architecture que l'app construite.
 set -euo pipefail
 cd "$(dirname "$0")/.."

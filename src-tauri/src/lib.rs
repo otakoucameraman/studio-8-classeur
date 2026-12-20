@@ -5,6 +5,7 @@ mod exifinfo;
 mod export;
 mod files;
 mod fsops;
+mod agent;
 mod online;
 mod pool;
 mod preview;
@@ -344,6 +345,26 @@ async fn check_delivery(project: String, selection: Option<String>, delivery: Op
 }
 
 #[tauri::command]
+async fn agent_send(app: AppHandle, key: String, message: String, context: String) -> R<()> {
+    agent::send(app, key, message, context).await
+}
+
+#[tauri::command]
+fn agent_confirm(id: u64, ok: bool) {
+    agent::answer(id, ok)
+}
+
+#[tauri::command]
+fn agent_stop() {
+    agent::stop()
+}
+
+#[tauri::command]
+fn agent_reset() {
+    agent::reset()
+}
+
+#[tauri::command]
 async fn delivered_in(dir: String) -> R<Vec<String>> {
     blocking(move || Ok(fsops::delivered_in(&dir))).await
 }
@@ -510,6 +531,10 @@ pub fn run() {
             delete_dir,
             check_delivery,
             delivered_in,
+            agent_send,
+            agent_confirm,
+            agent_stop,
+            agent_reset,
             gallery_publish,
             gallery_selection,
             gallery_apply,
@@ -521,7 +546,7 @@ pub fn run() {
             save_settings
         ])
         .build(tauri::generate_context!())
-        .expect("impossible de démarrer Planche")
+        .expect("impossible de démarrer Studio 8 Sélection")
         .run(|_, ev| {
             // On ne laisse pas gphoto2 tourner après la fermeture.
             if let tauri::RunEvent::Exit = ev {

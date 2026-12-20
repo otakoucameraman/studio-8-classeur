@@ -6,16 +6,17 @@ import { Importer } from "./importer";
 import { Projects } from "./projects";
 import { Studio } from "./studio";
 import { Team } from "./team";
+import { Assistant } from "./assistant";
 import { setBusyCheck, startUpdateChecks } from "./updates";
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
 import { accessHelp, app, h, loadSettings, settings, toast } from "./ui";
 
-type Tab = "projets" | "trier" | "importer" | "studio" | "equipe";
+type Tab = "projets" | "trier" | "importer" | "studio" | "equipe" | "assistant";
 
 async function main() {
   await loadSettings();
-  const views = { projets: h("main.view"), trier: h("main.view.browser"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view") };
+  const views = { projets: h("main.view"), trier: h("main.view.browser"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
     (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
@@ -23,23 +24,39 @@ async function main() {
     if (t === "projets") projects.refresh();
     if (t === "studio") studio.show();
     if (t === "equipe") team.show();
+    if (t === "assistant") assistant.show();
     if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.grid.focus(); }, 0);
   };
   const drivesBox = h("div.drives");
   const top = h("header.top",
-    h("div.brand", h("span.logo"), "Planche"),
-    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+    h("div.brand", h("span.logo"), "Studio 8 Sélection"),
+    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
-  document.body.append(top, views.projets, views.trier, views.importer, views.studio, views.equipe);
+  document.body.append(top, views.projets, views.trier, views.importer, views.studio, views.equipe, views.assistant);
 
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const importer = new Importer(views.importer);
   const studio = new Studio(views.studio);
   const team = new Team(views.equipe);
+  const assistant = new Assistant(views.assistant, () => {
+    const f = browser.folder;
+    if (!f) return { text: "", label: "" };
+    const sel = browser.view.filter((e) => browser.sel.has(e.path));
+    const lines = [`Dossier ouvert dans Trier : ${f}`];
+    if (browser.project) lines.push(`Projet de ce dossier : ${browser.project[1].name} (${browser.project[0]})`);
+    if (sel.length) lines.push(`Fichiers sélectionnés (${sel.length}) :`, ...sel.slice(0, 200).map((e) => e.path));
+    const name = f.split(/[\\/]/).pop();
+    return { text: lines.join("\n"), label: `« ${name} »` + (sel.length ? ` et ${sel.length} sélectionné(s)` : "") };
+  });
+  // Ce que Claude a changé se voit tout de suite dans Trier.
+  const reloadBrowser = () => { if (browser.folder) browser.open(browser.folder).catch(() => {}); };
+  listen("agent-changed", reloadBrowser);
+  window.addEventListener("planche:agent-done", reloadBrowser);
+  window.addEventListener("planche:agent-ask", () => { if (!document.hasFocus()) { notify("Claude attend votre accord", "Ouvrez l'onglet Assistant pour autoriser ou refuser."); } });
   window.addEventListener("planche:team-publish", () => projects.publish());
   window.addEventListener("planche:settings", (e) => openSettings((e as CustomEvent<string>).detail));
   // Le tableau d'équipe se met à jour tout seul, même sans ouvrir « Mes projets ».
@@ -59,7 +76,7 @@ async function main() {
     if (!v?.config || v.config.role !== "baladeur") return;
     try {
       const n = await api.ensureTree(path);
-      if (n) { toast(`${v.config.name} : dossiers des semaines à venir prêts`, "ok", 6000); notify("Planche", `${v.config.name} : dossiers des semaines à venir prêts`); }
+      if (n) { toast(`${v.config.name} : dossiers des semaines à venir prêts`, "ok", 6000); notify("Studio 8 Sélection", `${v.config.name} : dossiers des semaines à venir prêts`); }
     } catch (e) { if (!accessHelp(e)) toast(`${v.config.name} : ${e}`, "err"); }
   };
   const onVolumes = async (added: string[], initial: boolean) => {
@@ -74,7 +91,7 @@ async function main() {
           // On n'écrase pas un import en cours ou un formulaire déjà rempli.
           if (importer.idle()) { show("importer"); importer.start(v.path); }
           else toast(`Carte ${v.name} détectée : elle apparaîtra dans « Changer de source » une fois l'import en cours terminé.`, "info", 8000);
-          notify("Planche", `Carte ${v.name} détectée : prête à importer`);
+          notify("Studio 8 Sélection", `Carte ${v.name} détectée : prête à importer`);
         }
       } else if (!initial && !settings.ignoredDrives.includes(v.name + "|" + v.path)) { await focusWindow(); askDrive(v, () => projects.refresh()); }
     }

@@ -1,5 +1,5 @@
 // Écran « En connecté » : l'appareil (ou le logiciel de la marque) envoie chaque
-// photo, Planche la range aussitôt dans le dossier du projet. Ce dossier peut être
+// photo, Studio 8 Sélection la range aussitôt dans le dossier du projet. Ce dossier peut être
 // ouvert en même temps dans Capture One : les photos y apparaissent au fil du shooting.
 import { api, basename, CameraInfo, Category, fileUrl, isTauri, listen, pickFolder, reveal, Shot } from "./api";
 import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtSize, h, plural, saveSettings, settings, toast, weekPath, ymd } from "./ui";
@@ -74,7 +74,7 @@ export class Studio {
             h("strong", "Il manque le pilote des appareils (gphoto2)."),
             h("p", navigator.userAgent.includes("Windows")
               ? "Sur Windows, utilisez plutôt « Dossier surveillé » avec le logiciel de votre marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge)."
-              : "Il est normalement livré avec Planche : réinstallez Planche avec l'installeur correspondant à votre Mac (Apple ou Intel)."))
+              : "Il est normalement livré avec Studio 8 Sélection : réinstallez Studio 8 Sélection avec l'installeur correspondant à votre Mac (Apple ou Intel)."))
         : i.cameras.length ? h("div", h("span.dot.green"), " ", h("strong", i.cameras.join(", ")), " prêt")
         : h("div", "Aucun appareil détecté. Vérifiez le câble, allumez l'appareil, fermez les logiciels qui l'utilisent (EOS Utility, Capture One en mode capture…).", i.error ? h("div.muted", i.error) : null),
         h("div.row", h("button.small", { disabled: dis || this.checking, onclick: () => this.detect() }, "Détecter l'appareil")),
@@ -83,7 +83,7 @@ export class Studio {
       sourceBox = h("div",
         h("div.row", h("div.path.grow", t.watch || "Aucun dossier choisi"),
           h("button.small", { disabled: dis, onclick: async () => { const p = await pickFolder("Dossier où le logiciel de la marque enregistre les photos"); if (p) { t.watch = p; saveSettings(); this.renderSetup(); } } }, "Choisir…")),
-        h("p.small.muted", "Réglez le logiciel de votre appareil (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote…) pour enregistrer dans ce dossier. Planche récupère chaque photo dès qu'elle est complète."));
+        h("p.small.muted", "Réglez le logiciel de votre appareil (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote…) pour enregistrer dans ce dossier. Studio 8 Sélection récupère chaque photo dès qu'elle est complète."));
     }
 
     // 2. La destination
@@ -191,7 +191,7 @@ export class Studio {
       this.live.replaceChildren(h("div.st-empty",
         h("div.st-big", "◉"),
         h("h2", "Shooting en connecté"),
-        h("p.muted", "Chaque photo est rangée dès qu'elle est prise, sans ralentir l'ordinateur : Planche ne fait que la ranger, sans traitement."),
+        h("p.muted", "Chaque photo est rangée dès qu'elle est prise, sans ralentir l'ordinateur : Studio 8 Sélection ne fait que la ranger, sans traitement."),
         h("p.muted", "Astuce Capture One : ouvrez le dossier du projet dans Capture One (ou ajoutez-le aux Favoris de la session) : les photos s'y affichent en direct.")));
       return;
     }
