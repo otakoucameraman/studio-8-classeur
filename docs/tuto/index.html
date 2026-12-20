@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planche : le guide de l'équipe</title>
+<meta name="claude:search" content="Guide illustré du logiciel Planche pour trier, ranger et livrer les photos et vidéos d'un studio. Chaque étape est montrée avec une capture d'écran : import d'une carte, délais de livraison, tri, export JPEG, shooting en connecté, suivi des retouches et calendrier d'équipe. Sorte de mode d'emploi ou de formation pas à pas, avec la liste des raccourcis clavier.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f4ef,#141416);--bg2:light-dark(#ffffff,#1c1c20);--ink:light-dark(#1a1a1d,#ececef);--mut:light-dark(#5c5c66,#a3a3ad);--line:light-dark(#e3e0d8,#2e2e36);--gold:#f2a93b;--pink:#ec5f9c;--sky:#3e8ed0;--teal:#22998a;--violet:#8455cc}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+a{color:inherit}
+img{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{background:#141416;color:#f3f3f5;padding:48px 0 0}
+header .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px;align-items:end}
+.logo{width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#ffcf5a,#f2a93b 45%,#ec6f5f);position:relative;margin-bottom:18px}
+.logo::after{content:"";position:absolute;inset:11px;border-radius:5px;border:3px solid rgba(27,19,8,.75)}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;font-weight:300;margin:0 0 16px}
+h1 b{font-weight:700}
+header p{color:#c9c9d1;max-width:46ch;margin:0 0 28px}
+header img{border:0;border-radius:14px 14px 0 0;box-shadow:0 -10px 60px rgba(242,169,59,.18)}
+.steps{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 30px}
+.steps span{background:#26262b;border-radius:20px;padding:6px 12px;font-size:14px;color:#e6e6ea}
+.steps span b{color:var(--gold)}
+nav.scroll{overflow-x:auto;position:relative;background:var(--bg2);border-bottom:1px solid var(--line);display:flex;gap:4px;white-space:nowrap;padding:8px 12px}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5;justify-content:center}}
+nav a{text-decoration:none;padding:8px 12px;border-radius:9px;font-size:15px;color:var(--mut)}
+nav a:hover,nav a:focus-visible{background:var(--bg);color:var(--ink);outline:none}
+section{padding:56px 0;border-bottom:1px solid var(--line)}
+section .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px;align-items:start}
+section:nth-of-type(even) .wrap{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+section:nth-of-type(even) .txt{order:2}
+h2{font-size:clamp(28px,3.4vw,38px);line-height:1.1;margin:0 0 6px;font-weight:700}
+.tag{display:inline-block;font-size:14px;font-weight:600;padding:3px 10px;border-radius:20px;margin-bottom:14px;color:#fff}
+.txt p{margin:0 0 14px;max-width:62ch}
+ol,ul{padding-left:1.2em;margin:0 0 14px}
+li{margin:0 0 8px}
+.tip{background:var(--bg2);border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:10px;padding:12px 14px;font-size:15.5px;margin:14px 0}
+.figs{display:grid;gap:18px}
+figcaption{font-size:14px;color:var(--mut);margin-top:8px}
+kbd{font:600 13.5px ui-monospace,Menlo,Consolas,monospace;background:var(--bg2);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 7px;white-space:nowrap}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:8px 0 0}
+.flow div{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px}
+.flow b{display:block;font-size:15px;margin-bottom:4px}
+.flow small{color:var(--mut);font-size:14px;line-height:1.4;display:block}
+.flow i{font-style:normal;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--gold);color:#1b1308;font-weight:700;font-size:14px;margin-bottom:8px}
+.full .wrap{display:block}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 24px;margin-top:20px}
+.keys div{display:flex;gap:12px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}
+.keys div span:first-child{flex:none;min-width:118px}
+.faq details{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 10px}
+.faq summary{cursor:pointer;font-weight:600}
+.faq details p{margin:10px 0 0}
+.dots span{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:middle;margin-right:4px}
+footer{padding:40px 0 60px;color:var(--mut);font-size:15px}
+@media(max-width:820px){header .wrap,section .wrap,section:nth-of-type(even) .wrap{grid-template-columns:minmax(0,1fr)}section:nth-of-type(even) .txt{order:0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div>
+      <div class="logo" aria-hidden="true"></div>
+      <h1><b>Planche</b>, le guide de l'équipe</h1>
+      <p>Importer une carte, trier, suivre la retouche et livrer à l'heure : tout le studio travaille de la même façon. Ce guide montre chaque écran, dans l'ordre où on s'en sert.</p>
+      <div class="steps"><span><b>1</b> Importer</span><span><b>2</b> Trier</span><span><b>3</b> Retoucher</span><span><b>4</b> Livrer</span></div>
+    </div>
+    <img src="img/07-trier-dossiers.jpg" alt="L'écran Trier de Planche : dossiers en couleur au-dessus d'une grille de photos notées">
+  </div>
+</header>
+<nav class="scroll" aria-label="Sections">
+  <a href="#installer">Installer</a><a href="#disques">Disques</a><a href="#importer">Importer</a><a href="#projets">Projets et délais</a><a href="#trier">Trier</a><a href="#exporter">Exporter</a><a href="#supprimer">Supprimer</a><a href="#connecte">En connecté</a><a href="#workflow">Le workflow client</a><a href="#equipe">Équipe</a><a href="#raccourcis">Raccourcis</a><a href="#aide">Problèmes</a>
+</nav>
+<main id="main"></main>
+<footer><div class="wrap">Les captures viennent de la version de démonstration : les noms de projets et de clients sont des exemples.</div></footer>
+
+<script>
+{
+const S = [
+ { id: "installer", tag: "Une seule fois", color: "#5c5c66", title: "Installer et mettre à jour",
+   html: `<p>Planche marche sur Mac et sur Windows. Tout le monde installe la même version.</p>
+   <ol><li>Ouvrez la page <a href="https://github.com/otakoucameraman/studio-8-classeur/releases/latest">des versions de Planche</a>.</li>
+   <li>Sur Mac, prenez le fichier <b>.dmg</b> : <b>aarch64</b> pour un Mac récent (puce M1, M2, M3…), <b>x64</b> pour un Mac Intel. Sur Windows, prenez le <b>.exe</b>.</li>
+   <li>Sur Mac, au premier lancement, faites clic droit sur Planche puis <b>Ouvrir</b>.</li>
+   <li>Sur Mac, donnez à Planche l'<b>accès complet au disque</b> quand il le demande (Réglages système → Confidentialité → Accès complet au disque) : sinon il demande la permission à chaque dossier.</li></ol>
+   <div class="tip">Ensuite, Planche se met à jour tout seul : il propose la nouvelle version, on clique sur Installer, il redémarre. On peut aussi vérifier dans <b>Réglages → Général → Rechercher une mise à jour</b>.</div>`,
+   figs: [["17-reglages", "Réglages : version installée et recherche de mise à jour."]] },
+ { id: "disques", tag: "Rangement automatique", color: "#d38b22", title: "Les disques",
+   html: `<p>Planche connaît trois sortes de supports, chacun avec sa couleur :</p>
+   <ul><li><b style="color:var(--gold)">Baladeur</b> : les disques de travail qu'on emporte. On importe et on trie dessus.</li>
+   <li><b style="color:var(--sky)">Archive</b> : Kobayashi, le disque fixe où l'on archive les projets livrés.</li>
+   <li><b style="color:var(--teal)">Carte</b> : une carte mémoire d'appareil.</li></ul>
+   <p>La première fois qu'on branche un disque, Planche demande s'il est Baladeur ou Archive. Il le reconnaît ensuite sur tous les ordinateurs.</p>
+   <p>Sur un Baladeur, Planche prépare tout seul les dossiers : Photos ou Vidéos, puis Clients, Mariages ou Perso, puis l'année, le mois et la semaine.</p>
+   <div class="tip">Ne créez pas les dossiers à la main : Planche range chaque import au bon endroit d'après la date du shooting.</div>`,
+   figs: [["06-trier-accueil", "L'accueil de « Trier » : un clic sur un disque pour l'ouvrir."]] },
+ { id: "importer", tag: "Après chaque shooting", color: "#22998a", title: "Importer une carte",
+   html: `<ol><li>Branchez la carte : Planche ouvre l'onglet <b>Importer</b> tout seul.</li>
+   <li><b>Quelles photos ?</b> Cochez le ou les jours du shooting. On peut aussi limiter à une plage d'heures.</li>
+   <li><b>C'est quoi ?</b> Choisissez <b style="color:var(--pink)">Mariage</b>, <b style="color:var(--sky)">Client</b> ou <b style="color:var(--teal)">Perso</b>. Tout ce qui n'est pas un mariage est un Client.</li>
+   <li>Donnez le nom du projet et du client. Le bouton <b>✦ Suggérer</b> propose un nom avec Claude.</li>
+   <li>Vérifiez la <b>date du shooting</b> : le délai de livraison part de ce jour-là.</li>
+   <li>Si vous le savez déjà, indiquez les <b>photos à livrer</b> (par exemple 8) et <b>qui retouche</b>.</li>
+   <li>Cliquez sur <b>Copier</b>. Chaque fichier est vérifié après la copie : on peut formater la carte sans crainte une fois que c'est fini.</li></ol>
+   <div class="tip">Ne débranchez ni la carte ni le disque pendant la copie.</div>`,
+   figs: [["02-import-form", "Import : à gauche les jours de la carte, à droite le type de projet et son nom."]] },
+ { id: "projets", tag: "Chaque matin", color: "#3e8ed0", title: "Mes projets et les délais",
+   html: `<p>L'onglet <b>Mes projets</b> montre tous les projets en cours, le plus urgent en haut.</p>
+   <ul><li>En haut : combien sont <b>en retard</b>, à livrer sous 3 jours, et pas encore touchés.</li>
+   <li>La pastille à droite : <b>J-4</b> veut dire livraison dans 4 jours. En rouge : en retard.</li>
+   <li>Le menu permet de changer le statut : À trier, En retouche, À livrer, Livré.</li></ul>
+   <p><b>Changer le délai</b> : bouton <b>Délai</b>. Le délai compte <b>toujours depuis le jour du shooting</b>. Pour un mariage promis en express, choisissez « 2 semaines · express ». On peut aussi choisir une date précise ou corriger le jour du shooting.</p>
+   <p>Par défaut : 7 jours pour un client, 30 jours pour un mariage. Ça se règle dans <b>Réglages → Délais</b>.</p>
+   <div class="tip">Planche envoie une notification quand une livraison approche ou qu'un projet n'a pas été touché depuis l'import.</div>`,
+   figs: [["03-projets", "Mes projets : couleur par type, délai restant, sélection et retouche."], ["04-delai", "Le délai se compte depuis le jour du shooting."]] },
+ { id: "trier", tag: "Le cœur du travail", color: "#f2a93b", title: "Trier les photos",
+   html: `<p>Ouvrez un disque ou un dossier. Les sous-dossiers s'affichent en grandes icônes de couleur :</p>
+   <p class="dots"><span style="background:#4f8ff7"></span>RAW · <span style="background:#f5c542"></span>Sélection · <span style="background:#f2645e"></span>Retouche · <span style="background:#45c178"></span>Livraison · <span style="background:#a874f0"></span>Vidéos · <span style="background:#ef6aa6"></span>Mariages</p>
+   <ol><li>Avancez avec les <b>flèches</b>.</li>
+   <li>Notez avec les chiffres <kbd>1</kbd> à <kbd>5</kbd> (étoiles), <kbd>0</kbd> pour retirer, <kbd>X</kbd> pour rejeter.</li>
+   <li>Classez par couleur avec <kbd>6</kbd> rouge (à retoucher), <kbd>7</kbd> jaune (sélection client), <kbd>8</kbd> vert (à livrer), <kbd>9</kbd> bleu (réseaux sociaux), <kbd>V</kbd> violet (en cours).</li>
+   <li><kbd>Espace</kbd> ouvre la photo en grand, <kbd>Z</kbd> zoome à 100 %.</li></ol>
+   <p>Après une note, Planche passe tout seul à la photo suivante. Les notes s'enregistrent dans des fichiers XMP : Capture One et Lightroom les voient aussi.</p>
+   <p>Les <b>paniers</b> à gauche copient d'un clic toutes les photos d'une couleur dans le bon dossier.</p>
+   <p>Les badges <b style="color:var(--violet)">✎ Retouchée</b> et <b style="color:#2f9a5b">✓ Exportée</b> viennent de Capture One. Le filtre « Pas encore retouchées » montre ce qu'il reste à faire.</p>`,
+   figs: [["08-trier-notes", "Étoiles et couleurs : la bande de couleur sous chaque vignette."], ["10-visionneuse", "La visionneuse plein écran (Espace)."]] },
+ { id: "exporter", tag: "Pour envoyer au client", color: "#ec6f5f", title: "Exporter des JPEG",
+   html: `<p>Sélectionnez les photos, puis <b>Exporter JPEG</b> (ou <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>E</kbd>). Trois réglages tout prêts :</p>
+   <ul><li><b>Sélection client</b> : taille moyenne, filigrane au centre. Pour que le client choisisse.</li>
+   <li><b>Anti-utilisation</b> : petite taille, basse qualité, filigrane répété partout.</li>
+   <li><b>Haute qualité</b> : pleine taille, sans filigrane. Pour la livraison finale.</li></ul>
+   <p>Le texte ou le logo du filigrane se change dans la même fenêtre.</p>`,
+   figs: [["11-export", "L'export : choix du réglage, aperçu du filigrane, dossier de destination."]] },
+ { id: "supprimer", tag: "Avec prudence", color: "#e5484d", title: "Supprimer",
+   html: `<ul><li><kbd>Suppr</kbd> : la photo part à la <b>corbeille</b>. On peut la récupérer.</li>
+   <li><kbd>Maj</kbd> + <kbd>Suppr</kbd> : <b>suppression définitive</b>, sans corbeille. Planche demande confirmation et montre les vignettes des fichiers concernés. « Voir dans le dossier » ouvre le dossier pour vérifier.</li></ul>
+   <div class="tip">Dans la fenêtre de confirmation, la touche Entrée annule. Il faut cliquer exprès sur « Supprimer définitivement ».</div>`,
+   figs: [["12-suppression", "La confirmation avant une suppression définitive."]] },
+ { id: "connecte", tag: "En studio", color: "#ec5f9c", title: "Shooter en connecté",
+   html: `<ol><li>Branchez l'appareil en USB et allumez-le.</li>
+   <li>Onglet <b>En connecté</b> : Planche reconnaît l'appareil (Nikon, Canon, Sony, Fuji…).</li>
+   <li>Choisissez <b>Nouveau projet</b> (type, nom, client, photos à livrer) ou un <b>dossier existant</b>.</li>
+   <li>Cliquez sur <b>Démarrer</b> : chaque photo est rangée dès qu'elle est prise, et une copie reste sur la carte si la case est cochée.</li></ol>
+   <div class="tip">Avec Capture One : ouvrez le dossier du projet dans Capture One (ou ajoutez-le aux Favoris de la session). Les photos y apparaissent en direct pendant le shooting.</div>
+   <p>Si l'appareil n'est pas reconnu sur Windows, utilisez « Dossier surveillé » : le logiciel de la marque enregistre dans un dossier, Planche range au fur et à mesure.</p>`,
+   figs: [["13-connecte", "En connecté : source, rangement et options."]] },
+ { id: "workflow", tag: "De A à Z", color: "#1a1a1d", title: "Le workflow d'un client", full: true,
+   html: `<p>Un projet client passe toujours par les mêmes étapes. Planche suit chacune et relance l'équipe quand il le faut.</p>
+   <div class="flow">
+   <div><i>1</i><b>Importer</b><small>Carte ou en connecté. Le délai démarre au jour du shooting.</small></div>
+   <div><i>2</i><b>Envoyer au client</b><small>Export « Sélection client » avec filigrane.</small></div>
+   <div><i>3</i><b>Sélection</b><small>Le client choisit, par exemple 8 photos. On les met dans le dossier Sélection : Planche affiche « Sélection 8/8 ».</small></div>
+   <div><i>4</i><b>Retoucher</b><small>Dans Capture One. Planche compte « Retouchées 5/8 ».</small></div>
+   <div><i>5</i><b>Exporter</b><small>En haute qualité dans 04_LIVRAISON : « ✓ Retouche finie ».</small></div>
+   <div><i>6</i><b>Livrer</b><small>Statut « Livré », puis Archiver sur Kobayashi.</small></div>
+   </div>
+   <p style="margin-top:18px">Le nombre de photos à livrer et la personne qui retouche se règlent avec le bouton <b>Suivi</b> du projet.</p>`,
+   figs: [["05-suivi", "Suivi : photos à livrer et personne qui retouche."]] },
+ { id: "equipe", tag: "Tout le monde voit tout", color: "#8455cc", title: "L'équipe et le calendrier",
+   html: `<p>L'onglet <b>Équipe</b> montre les projets de tout le studio : délai, sélection, retouche et qui s'en occupe.</p>
+   <ol><li>Créez un dossier dans Google Drive, Dropbox ou OneDrive et partagez-le avec l'équipe.</li>
+   <li>Sur chaque ordinateur : <b>Partager avec l'équipe…</b>, choisissez ce dossier et donnez un nom (« Studio », « Awa »…).</li>
+   <li>C'est tout : chaque Planche publie ses projets toutes les 10 minutes.</li></ol>
+   <p>La vue <b>Calendrier</b> place chaque projet le jour de sa livraison : rose pour un mariage, bleu pour un client, ✓ quand la retouche est finie. Le menu « Tout le monde » filtre par personne.</p>
+   <div class="tip">Seuls le nom des projets, les dates et l'avancement sont partagés. Les photos restent sur les disques.</div>`,
+   figs: [["15-calendrier", "Le calendrier des livraisons."], ["14-equipe-tableau", "Le tableau : sélection, retouche, responsable."]] },
+];
+const fig = ([f, c]) => `<figure style="margin:0"><img src="img/${f}.jpg" alt="${c}" loading="lazy"><figcaption>${c}</figcaption></figure>`;
+document.getElementById("main").innerHTML = S.map((s) => `<section id="${s.id}"${s.full ? ' class="full"' : ""}><div class="wrap">
+  <div class="txt"><span class="tag" style="background:${s.color}">${s.tag}</span><h2>${s.title}</h2>${s.html}${s.full ? `<div class="figs" style="margin-top:24px;max-width:900px">${s.figs.map(fig).join("")}</div>` : ""}</div>
+  ${s.full ? "" : `<div class="figs">${s.figs.map(fig).join("")}</div>`}</div></section>`).join("") + `
+<section id="raccourcis" class="full"><div class="wrap"><span class="tag" style="background:#f2a93b;color:#1b1308">À garder sous la main</span><h2>Raccourcis clavier</h2>
+<div class="keys">${[
+ ["← → ↑ ↓", "Photo suivante ou précédente"], ["1 à 5", "Étoiles (0 pour retirer)"], ["X", "Rejeter"],
+ ["6 7 8 9", "Rouge, jaune, vert, bleu"], ["V", "Violet"], ["Espace", "Voir en grand"],
+ ["Z", "Zoom 100 % (en grand)"], ["C", "Comparer 2 à 4 photos"], ["Ctrl/Cmd + Z", "Annuler"],
+ ["Ctrl/Cmd + A", "Tout sélectionner"], ["Ctrl/Cmd + E", "Exporter des JPEG"], ["Ctrl/Cmd + Maj + C", "Copier vers…"],
+ ["Suppr", "Corbeille"], ["Maj + Suppr", "Supprimer définitivement"], ["Retour arrière", "Dossier parent"],
+ ["Tab", "Masquer les panneaux"], ["F5", "Actualiser"], ["Ctrl/Cmd + F", "Rechercher"]
+].map(([k, d]) => `<div><span>${k.split(" ").map((x) => /^[+\/]$|^à$/.test(x) ? x : `<kbd>${x}</kbd>`).join(" ")}</span><span>${d}</span></div>`).join("")}</div>
+<p style="margin-top:14px;color:var(--mut)">Sur un clavier AZERTY, pas besoin d'appuyer sur Maj pour les chiffres.</p></div></section>
+<section id="aide" class="full faq"><div class="wrap"><span class="tag" style="background:#5c5c66">En cas de souci</span><h2>Problèmes fréquents</h2>
+${[
+ ["Sur Mac, Planche demande la permission à chaque dossier, ou affiche « Impossible de lire ce dossier ».", "Donnez-lui l'accès complet au disque : Réglages système → Confidentialité et sécurité → Accès complet au disque → activez Planche, puis relancez-le. Planche propose un bouton qui ouvre directement ce réglage."],
+ ["L'appareil n'est pas reconnu en connecté.", "Vérifiez le câble et que l'appareil est en mode PC ou PTP. Fermez les autres logiciels qui pourraient prendre l'appareil (logiciel de la marque, Capture One en mode connecté). Sur Windows, utilisez « Dossier surveillé »."],
+ ["Une vidéo n'a pas de vignette.", "Certaines vidéos (MXF, AVI…) n'ont pas de vignette sur tous les ordinateurs. Elles se lisent quand même depuis le dossier, avec le lecteur du système."],
+ ["Le compte « Retouchées » ne bouge pas.", "Planche voit les réglages enregistrés par Capture One dans le dossier des photos, et les fichiers exportés dans Livraison ou Output. Un simple changement de balance des blancs ne compte pas : l'export, lui, compte toujours."],
+ ["Un collègue n'apparaît pas dans l'onglet Équipe.", "Son ordinateur doit avoir choisi le même dossier partagé, et Google Drive ou Dropbox doit avoir fini de synchroniser. Le nom de son poste s'affiche en haut de l'onglet avec l'heure de sa dernière mise à jour."]
+].map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}
+</div></section>`;
+}
+</script>
+</body>
+</html>
