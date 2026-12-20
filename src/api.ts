@@ -14,6 +14,14 @@ export interface Entry {
   size: number; mtime: number; rating: number; label: Color | null;
   /** Capture One : retouchée, exportée (rempli après la lecture du dossier). */
   c1?: "edited" | "exported";
+  /** Déjà copiée dans le dossier Livraison du projet. */
+  delivered?: boolean;
+}
+export interface OpReport { done: number; bytes: number; moves: [string, string][]; renamed: [string, string][]; failed: [string, string][]; dest: string }
+export interface DirStats { files: number; dirs: number; bytes: number; photos: number; videos: number }
+export interface DeliveryCheck {
+  selection_dir: string | null; delivery_dir: string | null; selected: number; delivered: number;
+  ok: string[]; missing: string[]; extra: string[]; duplicates: [string, string[]][];
 }
 export interface C1Summary { total: number; edited: number; exported: number; selected: number; selEdited: number; selExported: number }
 export interface Dir { name: string; path: string }
@@ -75,6 +83,16 @@ export const api = {
   /** Suppression définitive : renvoie [chemin, erreur] pour ce qui a échoué. */
   teamPublish: (dir: string, member: string, data: unknown) => call<void>("team_publish", { dir, member, data }),
   teamRead: (dir: string) => call<unknown[]>("team_read", { dir }),
+  movePaths: (items: string[], dest: string) => call<OpReport>("move_paths", { items, dest }),
+  copyPaths: (items: string[], dest: string) => call<OpReport>("copy_paths", { items, dest }),
+  undoMoves: (moves: [string, string][]) => call<number>("undo_moves", { moves }),
+  renamePath: (path: string, name: string) => call<string>("rename_path", { path, name }),
+  newFolder: (parent: string, name: string) => call<string>("new_folder", { parent, name }),
+  dirStats: (path: string) => call<DirStats>("dir_stats", { path }),
+  deleteDir: (path: string, permanent: boolean) => call<void>("delete_dir", { path, permanent }),
+  checkDelivery: (project: string, selection: string | null = null, delivery: string | null = null) =>
+    call<DeliveryCheck>("check_delivery", { project, selection, delivery }),
+  deliveredIn: (dir: string) => call<string[]>("delivered_in", { dir }),
   c1Status: (dir: string) => call<Record<string, "edited" | "exported">>("c1_status", { dir }),
   c1Summary: (path: string) => call<C1Summary>("c1_summary", { path }),
   deleteFiles: (files: string[]) => call<[string, string][]>("delete_files", { files }),

@@ -4,6 +4,7 @@ mod drives;
 mod exifinfo;
 mod export;
 mod files;
+mod fsops;
 mod online;
 mod pool;
 mod preview;
@@ -300,6 +301,53 @@ async fn export_jpeg(app: AppHandle, req: export::ExportReq) -> R<export::Export
     blocking(move || export::export(Some(&app), req)).await
 }
 
+// ---------- dossiers : déplacer, copier, renommer, supprimer, livraison ----------
+
+#[tauri::command]
+async fn move_paths(app: AppHandle, items: Vec<String>, dest: String) -> R<fsops::OpReport> {
+    blocking(move || fsops::move_paths(Some(&app), &items, &dest)).await
+}
+
+#[tauri::command]
+async fn copy_paths(app: AppHandle, items: Vec<String>, dest: String) -> R<fsops::OpReport> {
+    blocking(move || fsops::copy_paths(Some(&app), &items, &dest)).await
+}
+
+#[tauri::command]
+async fn undo_moves(moves: Vec<(String, String)>) -> R<usize> {
+    blocking(move || fsops::undo_moves(&moves)).await
+}
+
+#[tauri::command]
+fn rename_path(path: String, name: String) -> R<String> {
+    fsops::rename(&path, &name)
+}
+
+#[tauri::command]
+fn new_folder(parent: String, name: String) -> R<String> {
+    fsops::new_folder(&parent, &name)
+}
+
+#[tauri::command]
+async fn dir_stats(path: String) -> R<fsops::DirStats> {
+    blocking(move || Ok(fsops::dir_stats(&path))).await
+}
+
+#[tauri::command]
+async fn delete_dir(path: String, permanent: bool) -> R<()> {
+    blocking(move || fsops::delete_dir(&path, permanent)).await
+}
+
+#[tauri::command]
+async fn check_delivery(project: String, selection: Option<String>, delivery: Option<String>) -> R<fsops::DeliveryCheck> {
+    blocking(move || Ok(fsops::check_delivery(&project, selection.as_deref(), delivery.as_deref()))).await
+}
+
+#[tauri::command]
+async fn delivered_in(dir: String) -> R<Vec<String>> {
+    blocking(move || Ok(fsops::delivered_in(&dir))).await
+}
+
 // ---------- sélection client en ligne ----------
 
 #[tauri::command]
@@ -453,6 +501,15 @@ pub fn run() {
             archive_project,
             export_jpeg,
             online_ping,
+            move_paths,
+            copy_paths,
+            undo_moves,
+            rename_path,
+            new_folder,
+            dir_stats,
+            delete_dir,
+            check_delivery,
+            delivered_in,
             gallery_publish,
             gallery_selection,
             gallery_apply,

@@ -1,5 +1,5 @@
 // Icônes dessinées (SVG) : dossiers en couleur, onglets, disques.
-import { h } from "./ui";
+import { h, settings } from "./ui";
 
 /** Couleur d'un dossier d'après son nom : chacun s'y retrouve d'un coup d'œil. */
 export function folderTone(name: string): string {
@@ -27,12 +27,83 @@ const FOLDER = (tone: string) => `<svg viewBox="0 0 64 52" aria-hidden="true" cl
 <path class="paper" d="M9 13h46v10H9z"/>
 <path class="front" d="M4 18a4 4 0 0 1 4-4h48a4 4 0 0 1 4 4v26a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/></svg>`;
 
-export function folderIcon(name: string, size: "s" | "l" = "l"): HTMLElement {
-  const tone = folderTone(name);
+const W = `fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"`;
+/** Dossiers principaux du studio : couleur par défaut et icône (seulement sur eux, pas les sous-dossiers). */
+export const MAIN_KINDS: { key: string; label: string; re: RegExp; tone: string; svg: string }[] = [
+  { key: "livraison", label: "Livraison client", re: /livraison|deliver/, tone: "green",
+    svg: `<rect x="3" y="7" width="18" height="10" rx="1.5" ${W}/><circle cx="12" cy="12" r="2.4" ${W}/><path d="M6 7v-2h12v2M6 19h12" ${W}/>` },
+  { key: "perso", label: "Projet perso", re: /projets?.?perso|^perso/, tone: "teal",
+    svg: `<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1 2.5 2 3 0-3 .5-5.5 1-8.5z" ${W}/>` },
+  { key: "retouche", label: "Photo retouchée", re: /retouch/, tone: "red",
+    svg: `<rect x="4" y="4" width="7" height="7" rx="1" ${W}/><rect x="13" y="4" width="7" height="7" rx="1" ${W}/><rect x="4" y="13" width="7" height="7" rx="1" ${W}/><rect x="13" y="13" width="7" height="7" rx="1" ${W}/>` },
+  { key: "video", label: "Vidéo", re: /^videos?\b|^\d*[ _-]*videos?$/, tone: "purple",
+    svg: `<rect x="5" y="3" width="14" height="18" rx="1.5" ${W}/><path d="M8 3v18M16 3v18M5 8h3M5 12h3M5 16h3M16 8h3M16 12h3M16 16h3" ${W}/>` },
+  { key: "cedro", label: "Cedro", re: /cedro/, tone: "forest",
+    svg: `<path d="M8 3 3.5 12H6l-2.5 5h9L10 12h2.5zM8 17v4M16 6l-3.5 7h2L12 18h8l-2.5-5h2zM16 18v3" ${W}/>` },
+  { key: "wedding", label: "Wedding", re: /wedding|mariage/, tone: "pink",
+    svg: `<circle cx="9" cy="14" r="5" ${W}/><circle cx="15" cy="14" r="5" ${W}/><path d="M7.5 5.5 9 4l1.5 1.5L9 7z" ${W}/>` },
+  { key: "7jours", label: "7 jours", re: /^7.?jours?|^sept jours/, tone: "amber",
+    svg: `<rect x="4" y="5" width="16" height="15" rx="2" ${W}/><path d="M4 10h16M8 3v4M16 3v4" ${W}/><path d="M10 13h4l-2.5 5" ${W}/>` },
+  { key: "client", label: "Client", re: /^clients?\b|^\d*[ _-]*clients?$/, tone: "sky",
+    svg: `<path d="M2.5 11 6 7.5l3 1 3-2 3 1 3.5-.5L21.5 11M6 7.5 3 13l4 4M18.5 7l2.5 6-4 4M9 8.5l-2 3.5c1 1 2.4.8 3-.2l1.2-1.6 5.3 4.8-1.3 1.5M13 13l-2 2.2M11.5 11.8l-2 2.2M14.5 14.2l-2 2.3" ${W}/>` },
+];
+
+const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+const parts = (path: string) => path.split(/[\\/]/).filter(Boolean);
+const sep = (path: string) => (path.includes("\\") && !path.includes("/") ? "\\" : "/");
+
+export function mainKind(name: string) { const n = norm(name); return MAIN_KINDS.find((k) => k.re.test(n)) ?? null; }
+
+/** Préfixes du chemin, du dossier lui-même jusqu'à la racine. */
+function ancestors(path: string): string[] {
+  const ps = parts(path); const s = sep(path); const lead = path.startsWith(s) ? s : "";
+  const out: string[] = [];
+  for (let i = ps.length; i >= 1; i--) out.push(lead + ps.slice(0, i).join(s));
+  return out;
+}
+
+/** Un dossier principal : son nom est un type connu et aucun dossier parent ne l'est. */
+export function isMainFolder(path: string): boolean {
+  const ps = parts(path);
+  if (!ps.length || !mainKind(ps[ps.length - 1])) return false;
+  return !ps.slice(0, -1).some((p) => mainKind(p));
+}
+
+/** Couleur d'un dossier : la sienne, sinon celle du parent le plus proche (couleur choisie ou dossier principal). */
+export function folderToneFor(path: string): string {
+  const anc = ancestors(path);
+  const ps = parts(path);
+  for (let i = 0; i < anc.length; i++) {
+    const c = settings.folderColors[anc[i]];
+    if (c) return c;
+    const k = mainKind(ps[ps.length - 1 - i]);
+    if (k && !ps.slice(0, ps.length - 1 - i).some((p) => mainKind(p))) return k.tone;
+  }
+  return folderTone(ps[ps.length - 1] ?? path);
+}
+
+/** Change la couleur d'un dossier : ses sous-dossiers suivent (leurs couleurs à eux sont retirées). */
+export function setFolderColor(path: string, tone: string | null) {
+  const s = sep(path);
+  for (const p of Object.keys(settings.folderColors)) if (p.startsWith(path + s)) delete settings.folderColors[p];
+  if (tone) settings.folderColors[path] = tone; else delete settings.folderColors[path];
+}
+
+export const TONES: [string, string][] = [["red", "Rouge"], ["amber", "Orange"], ["yellow", "Jaune"], ["green", "Vert"], ["forest", "Forêt"], ["teal", "Turquoise"], ["sky", "Ciel"], ["blue", "Bleu"], ["purple", "Violet"], ["pink", "Rose"], ["slate", "Gris"]];
+
+export function folderIcon(name: string, size: "s" | "l" = "l", path?: string): HTMLElement {
+  const tone = path ? folderToneFor(path) : folderTone(name);
   const el = h("span.ficon." + size);
   el.innerHTML = FOLDER(tone);
-  const b = folderBadge(tone);
-  if (b && size === "l") el.append(h("span.fbadge", b));
+  const k = path && isMainFolder(path) ? mainKind(name) : null;
+  if (k) {
+    const b = h("span.fsym" + (size === "s" ? ".s" : ""), { title: k.label });
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${k.svg}</svg>`;
+    el.append(b);
+  } else if (!path && size === "l") {
+    const b = folderBadge(tone);
+    if (b) el.append(h("span.fbadge", b));
+  }
   return el;
 }
 

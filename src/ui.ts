@@ -125,6 +125,8 @@ export interface Settings {
   team: { dir: string; name: string; people: string[] };
   /** Sélection client en ligne (serveur Cloudflare du studio). */
   online: { url: string; token: string; studio: string; maxEdge: number; days: number; watermark: boolean };
+  /** Couleur choisie pour un dossier (chemin → teinte) ; les sous-dossiers en héritent. */
+  folderColors: Record<string, string>;
 }
 
 export const DEFAULTS: Settings = {
@@ -151,6 +153,7 @@ export const DEFAULTS: Settings = {
   tether: { mode: "camera", watch: "", backup: "", pattern: "", keepOnCard: true },
   team: { dir: "", name: "", people: [] },
   online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true },
+  folderColors: {},
   presets: [
     { id: "selection", name: "Sélection client", desc: "1600 px · qualité moyenne · filigrane au centre", maxEdge: 1600, quality: 65, watermark: true, position: "center", opacity: 0.35, scale: 0.45, folder: "ENVOI_SELECTION" },
     { id: "protege", name: "Anti-utilisation", desc: "1000 px · très basse qualité · filigrane mosaïque", maxEdge: 1000, quality: 40, watermark: true, position: "tile", opacity: 0.3, scale: 0.3, folder: "ENVOI_SELECTION" },
@@ -171,6 +174,7 @@ export async function loadSettings() {
     settings.tether = { ...DEFAULTS.tether, ...(s.tether ?? {}) };
     settings.team = { ...DEFAULTS.team, ...(s.team ?? {}) };
     settings.online = { ...DEFAULTS.online, ...(s.online ?? {}) };
+    if (!s.folderColors || typeof s.folderColors !== "object") settings.folderColors = {};
     if (!Array.isArray(s.presets) || !s.presets.length) settings.presets = structuredClone(DEFAULTS.presets);
   }
 }

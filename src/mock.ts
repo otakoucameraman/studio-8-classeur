@@ -85,7 +85,8 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
   await new Promise((r) => setTimeout(r, 60));
   switch (cmd) {
     case "list_folder": return entries(String(args.path));
-    case "list_dirs": return ["01_RAW", "02_SELECTION", "03_A_RETOUCHER", "04_LIVRAISON"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
+    case "list_dirs": if (/^\/Volumes\/[^/]+$/.test(String(args.path))) return ["Photo retouchée", "Wedding", "Projet perso", "7 jours", "Client", "Vidéo", "Cedro", "Livraison client"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
+      return ["01_RAW", "02_SELECTION", "03_A_RETOUCHER", "04_LIVRAISON"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
     case "home_dirs": return [{ name: "Accueil", path: "/Users/moi" }, { name: "Images", path: "/Users/moi/Pictures" }];
     case "volumes": return volumes;
     case "list_projects": return projects;
@@ -111,6 +112,21 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "delete_files": return [];
     case "c1_summary": return { total: 341, edited: 120, exported: 80, selected: 8, selEdited: 5, selExported: 2 };
     case "c1_status": return {};
+    case "move_paths": case "copy_paths": {
+      const items = args.items as string[]; const dest = String(args.dest);
+      return { done: items.length, bytes: items.length * 24e6, moves: cmd === "move_paths" ? items.map((p) => [p, dest + "/" + p.split("/").pop()]) : [], renamed: [], failed: [], dest };
+    }
+    case "undo_moves": return (args.moves as unknown[]).length;
+    case "rename_path": return String(args.path).replace(/[^/]*$/, String(args.name));
+    case "new_folder": return `${args.parent}/${args.name || "Nouveau dossier"}`;
+    case "dir_stats": return { files: 214, dirs: 4, bytes: 5.2e9, photos: 198, videos: 6 };
+    case "delete_dir": return null;
+    case "delivered_in": return entries(String(args.dir)).slice(0, 5).map((e) => e.name);
+    case "check_delivery": return {
+      selection_dir: args.project + "/02_SELECTION", delivery_dir: args.project + "/04_LIVRAISON", selected: 40, delivered: 39,
+      ok: Array.from({ length: 36 }, (_, i) => `DSC_${String(1000 + i * 3)}`),
+      missing: ["DSC_1108", "DSC_1112", "DSC_1140"], extra: ["DSC_1205", "DSC_1206"], duplicates: [["DSC_1031", ["DSC_1031", "DSC_1031-2"]]],
+    };
     case "online_ping": return null;
     case "gallery_selection": return { picked: Array.from({ length: 8 }, (_, i) => `DSC_${3010 + i * 3}.jpg`), validated: true, updated: now - 3600_000, comment: "Merci beaucoup ! Pouvez-vous enlever le bouton sur la photo 12 ?", opened: now - DAY, validatedAt: now - 3600_000 };
     case "gallery_apply": return { copied: 8, already: 0, missing: [], dest: "/Volumes/Baladeur 1/…/02_SELECTION" };

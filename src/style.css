@@ -537,3 +537,55 @@ nav.tabs button.tab-equipe .ico-svg { color: #a874f0; }
 .prow button.small.on { border-color: var(--gold, #e8b64c); color: var(--gold, #e8b64c); }
 blockquote.small { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid var(--gold, #e8b64c); color: var(--muted); }
 .modal textarea { width: 100%; resize: vertical; font: inherit; }
+
+/* ---------- dossiers : couleur forêt, icônes des dossiers principaux ---------- */
+.fsvg.t-forest { --fc: #3f9a52; --fc-d: #2a7139; }
+.fsym { position: absolute; left: 0; right: 0; bottom: 7px; display: flex; justify-content: center; pointer-events: none; }
+.fsym svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.3)); }
+.fsym.s { bottom: 0; top: 4px; }
+.fsym.s svg { width: 11px; height: 11px; }
+.tone-dot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.tone-dot.on, .tone-dot:hover { border-color: #fff; }
+.tone-dot.none { background: transparent; border: 2px dashed var(--muted, #888); }
+.tone-dot.t-blue { background: #4f8ff7; }
+.tone-dot.t-yellow { background: #f5c542; }
+.tone-dot.t-red { background: #f2645e; }
+.tone-dot.t-green { background: #45c178; }
+.tone-dot.t-purple { background: #a874f0; }
+.tone-dot.t-pink { background: #ef6aa6; }
+.tone-dot.t-teal { background: #33c0ad; }
+.tone-dot.t-sky { background: #5bb6f5; }
+.tone-dot.t-amber { background: #f3ad46; }
+.tone-dot.t-slate { background: #8f98ab; }
+.tone-dot.t-forest { background: #3f9a52; }
+
+/* ---------- menu du clic droit ---------- */
+.ctx { position: fixed; z-index: 1000; min-width: 230px; max-width: 320px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; padding: 5px; box-shadow: 0 12px 34px rgba(0,0,0,.5); display: flex; flex-direction: column; }
+.ctx-item { display: flex; align-items: center; gap: 12px; background: none; border: none; border-radius: 6px; padding: 6px 10px; text-align: left; }
+.ctx-item:hover, .ctx-item:focus { background: var(--bg4); outline: none; }
+.ctx-item.danger { color: #ff7b72; }
+.ctx-item[disabled] { opacity: .4; pointer-events: none; }
+.ctx-item kbd { font-size: 11px; padding: 0 5px; opacity: .75; }
+.ctx-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+.ctx-row { display: flex; align-items: center; gap: 5px; padding: 5px 10px; flex-wrap: wrap; }
+.ctx-row .lbl { font-size: 12px; color: var(--fg2); margin-right: 4px; min-width: 56px; }
+.ctx-row .st { background: var(--bg3); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; font-size: 12px; }
+.ctx-row .st:hover { background: var(--bg4); }
+/* glisser-déposer */
+.ftile.drop, .node.drop, .crumbs .drop { outline: 2px dashed var(--accent); outline-offset: 2px; background: rgba(242,169,59,.12); }
+.cell.cut { opacity: .45; }
+.dlv { position: absolute; top: 12px; left: 12px; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 10px; background: #2f9a5b; color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+
+/* ---------- contrôle de livraison ---------- */
+.dlv-sum { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 12px 0; }
+.dlv-num { background: var(--bg3); border: 1px solid var(--line); border-radius: 10px; padding: 8px; text-align: center; display: flex; flex-direction: column; }
+.dlv-num b { font-size: 22px; } .dlv-num span { font-size: 11.5px; color: var(--fg2); }
+.dlv-num.ok b { color: #45c178; } .dlv-num.bad { border-color: #cf4540; } .dlv-num.bad b { color: #f2645e; } .dlv-num.warn b { color: #f3ad46; }
+.card.bad { border-color: #cf4540; } .card.warn { border-color: #d38b22; }
+.namelist { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; max-height: 160px; overflow: auto; }
+.namelist span { font: 11.5px ui-monospace, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+.op-progress { position: fixed; right: 18px; bottom: 18px; z-index: 900; width: 340px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 12px; padding: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.45); }
+.ctx .ctx-item.danger { background: none; color: #ff7b72; border: none; box-shadow: none; }
+.ctx .ctx-item.danger:hover, .ctx .ctx-item.danger:focus { background: rgba(242,100,94,.16); }
+.ctx-row > .row { flex-wrap: wrap; gap: 5px; margin: 0; }
+.ctx-row .tone-dot { width: 18px; height: 18px; }

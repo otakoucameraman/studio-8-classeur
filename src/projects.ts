@@ -1,6 +1,7 @@
 // Écran « Projets » : délais de livraison, comptes à rebours, rappels, archivage.
 import { api, C1Summary, Category, listen, notify, Project, ProjectEntry, reveal, Status } from "./api";
 import { publishTeam } from "./team";
+import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
 import { fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
@@ -135,6 +136,10 @@ export class Projects {
           h("button.small", { title: "Ouvrir pour trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path })) }, "Ouvrir"),
           p.category !== "perso" ? h("button.small", { title: "Photos à livrer et personne qui retouche", onclick: () => this.editFollow(g) }, "Suivi") : null,
           p.media !== "video" ? h("button.small" + (p.gallery?.id ? ".on" : ""), { title: "Envoyer un lien au client pour qu'il choisisse ses photos", onclick: () => openGallery(p, () => this.render()) }, "En ligne") : null,
+          p.media !== "video" && p.category !== "perso" ? h("button.small", { title: "Comparer le dossier Livraison avec la sélection du client", onclick: () => deliveryDialog(p.path, p.name, async () => {
+            await api.updateProject(p.path, { status: "livre", deliveredAt: Date.now() }).then(() => toast("Projet marqué livré", "ok"), (e) => toast("Échec : " + e, "err"));
+            this.refresh();
+          }) }, "Livraison") : null,
           h("button.small", { title: "Changer le délai (express, délai supplémentaire…), compté depuis le jour du shooting", onclick: () => this.editDeadline(g) }, "Délai"),
           h("button.small", { title: "Afficher dans le Finder / l'Explorateur", onclick: () => reveal(p.path) }, "⧉"),
           p.status === "livre" && archives.length ? h("button.small", { title: "Copier ce projet sur le disque d'archive", onclick: () => this.archive(g) }, p.archivedAt ? "Archivé ✓" : "Archiver") : null)),
