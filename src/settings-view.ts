@@ -42,6 +42,29 @@ export function askDrive(v: Volume, onDone?: () => void) {
   );
 }
 
+export function roleLabel(v: Volume): string {
+  return v.config ? (v.config.role === "archive" ? "Archive" : "Baladeur") : "pas encore enregistré";
+}
+
+/** Donne (ou change) le rôle d'un disque : c'est l'utilisateur qui décide, jamais l'application. */
+export async function setDriveRole(v: Volume, role: "baladeur" | "archive"): Promise<boolean> {
+  try {
+    await api.registerDrive(v.path, v.config?.name ?? v.name, role);
+    if (role === "baladeur") await api.ensureTree(v.path).catch(() => 0);
+    await refreshVolumes();
+    toast(`${v.config?.name ?? v.name} : ${role === "archive" ? "disque d'archive" : "disque baladeur"}`, "ok");
+    return true;
+  } catch (e) { if (!accessHelp(e)) toast("Impossible d'écrire sur ce disque : " + e, "err", 8000); return false; }
+}
+
+/** Deux boutons « Baladeur / Archive » pour le disque choisi. */
+export function rolePicker(v: Volume, onDone?: () => void): HTMLElement {
+  const btn = (r: "baladeur" | "archive") => h("button.small" + (v.config?.role === r ? ".on.primary" : ""), {
+    onclick: async (e: Event) => { e.stopPropagation(); if (v.config?.role !== r && (await setDriveRole(v, r))) onDone?.(); },
+  }, r === "baladeur" ? "⛀ Baladeur" : "⛁ Archive");
+  return h("div.row.role-pick", h("span.small.muted", "Ce disque est :"), btn("baladeur"), btn("archive"));
+}
+
 export function openSettings(tab = "general") {
   const m = modal("Réglages", { wide: true });
   const tabs: [string, string, () => HTMLElement][] = [
@@ -100,7 +123,7 @@ function disques(): HTMLElement {
   return h("div",
     !vols.length ? h("p.muted", "Aucun disque Studio 8 Sélection branché.") : null,
     ...vols.map((v) => driveEditor(v)),
-    unknown.length ? h("div.card.soft", h("div.small.muted", "Autres disques branchés"), ...unknown.map((v) => h("div.row", h("span.grow", v.name), h("button.small", { onclick: () => askDrive(v) }, "Utiliser avec Studio 8 Sélection")))) : null,
+    unknown.length ? h("div.card.soft", h("div.small.muted", "Autres disques branchés"), ...unknown.map((v) => h("div.row", h("span.grow", v.name), rolePicker(v)))) : null,
   );
 }
 

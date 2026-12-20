@@ -63,7 +63,7 @@ async function main() {
   setInterval(() => { if (settings.team.dir) projects.refresh(); }, 10 * 60_000);
 
   app.onChange(() => {
-    drivesBox.replaceChildren(...app.volumes.filter((v) => v.config || v.isCard).map((v) =>
+    drivesBox.replaceChildren(...app.volumes.map((v) =>
       h("span.drive-chip." + (v.config?.role ?? "carte"), { title: v.path, onclick: () => { if (v.isCard && !v.config) { show("importer"); importer.start(v.path); } else { show("trier"); browser.openTree(v.path); } } },
         v.isCard && !v.config ? "▣ " : v.config?.role === "archive" ? "⛁ " : "⛀ ", v.config?.name ?? v.name)));
   });

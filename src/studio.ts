@@ -2,6 +2,7 @@
 // photo, Studio 8 Sélection la range aussitôt dans le dossier du projet. Ce dossier peut être
 // ouvert en même temps dans Capture One : les photos y apparaissent au fil du shooting.
 import { api, basename, CameraInfo, Category, fileUrl, isTauri, listen, pickFolder, reveal, Shot } from "./api";
+import { rolePicker, roleLabel } from "./settings-view";
 import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtSize, h, plural, saveSettings, settings, toast, weekPath, ymd } from "./ui";
 
 type Mode = "camera" | "folder";
@@ -87,7 +88,7 @@ export class Studio {
     }
 
     // 2. La destination
-    const balad = app.baladeurs();
+    const balad = app.disks();
     if (!this.drive || !balad.some((v) => v.path === this.drive)) this.drive = (balad.find((v) => v.config?.name === settings.defaultDrive) ?? balad[0])?.path ?? "";
     const driveV = balad.find((v) => v.path === this.drive);
     let destBox: HTMLElement;
@@ -98,9 +99,10 @@ export class Studio {
         this.category !== "perso" ? field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } })) : null,
         this.category !== "perso" ? field("Client", h("input", { type: "text", value: this.client, disabled: dis, placeholder: "Nom du client", oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; } })) : null,
         balad.length
-          ? field("Disque", h("select", { disabled: dis, onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.renderSetup(); } }, ...balad.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, v.config!.name))))
-          : h("div.card.err.small", "Branchez et enregistrez un disque baladeur, ou choisissez « Dossier existant »."),
-        driveV ? h("div.small.muted", "→ ", [driveV.config!.name, driveV.config!.layout.photos, driveV.config!.layout.categories.find((c) => c.key === this.category)?.folder ?? "", ...weekPath(ymd(new Date())), this.name || "…", driveV.config!.layout.photoSubdirs[0] ?? ""].filter(Boolean).join(" › ")) : null);
+          ? field("Disque", h("select", { disabled: dis, onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.renderSetup(); } }, ...balad.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`))))
+          : h("div.card.err.small", "Branchez un disque, ou choisissez « Dossier existant »."),
+        driveV ? rolePicker(driveV, () => this.renderSetup()) : null,
+        driveV?.config ? h("div.small.muted", "→ ", [driveV.config!.name, driveV.config!.layout.photos, driveV.config!.layout.categories.find((c) => c.key === this.category)?.folder ?? "", ...weekPath(ymd(new Date())), this.name || "…", driveV.config!.layout.photoSubdirs[0] ?? ""].filter(Boolean).join(" › ")) : null);
     } else {
       destBox = h("div",
         h("div.row", h("div.path.grow", this.existing || "Aucun dossier choisi"),

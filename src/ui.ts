@@ -199,6 +199,8 @@ export const app = {
   emit() { this.listeners.forEach((f) => f()); },
   baladeurs(): Volume[] { return this.volumes.filter((v) => v.config?.role === "baladeur"); },
   archives(): Volume[] { return this.volumes.filter((v) => v.config?.role === "archive"); },
+  /** Tous les disques où l'on peut ranger : baladeurs, archives et disques pas encore enregistrés (pas les cartes). */
+  disks(): Volume[] { return this.volumes.filter((v) => v.config || !v.isCard).sort((a, b) => (a.config?.role === "baladeur" ? 0 : a.config ? 1 : 2) - (b.config?.role === "baladeur" ? 0 : b.config ? 1 : 2)); },
 };
 
 export function stars(n: number): string {

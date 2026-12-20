@@ -3,9 +3,25 @@ import { dueDate } from "./deadline";
 import { people } from "./suivi";
 import { api, basename, Category, fileUrl, isTauri, join, listen, pickFolder, SourceFile, Volume } from "./api";
 import { openExport } from "./export-dialog";
+import { rolePicker, roleLabel } from "./settings-view";
 import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtDate, fmtSize, h, plural, progressBar, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
 
 interface Item extends SourceFile { day: string; minutes: number; time: string }
+
+/** Famille d'un fichier pour le choix des types à importer : « RAW Sony (ARW) », « JPEG », « Vidéo (MP4) »… */
+const RAW_BRAND: Record<string, string> = {
+  arw: "Sony", srf: "Sony", sr2: "Sony", nef: "Nikon", nrw: "Nikon", cr2: "Canon", cr3: "Canon", crw: "Canon",
+  raf: "Fujifilm", orf: "Olympus", rw2: "Panasonic", pef: "Pentax", dng: "DNG", "3fr": "Hasselblad", iiq: "Phase One",
+  rwl: "Leica", srw: "Samsung", x3f: "Sigma",
+};
+export function fileType(path: string, kind: string): string {
+  const ext = (path.split(".").pop() ?? "").toLowerCase();
+  if (kind === "video") return `Vidéo (${ext.toUpperCase()})`;
+  if (kind === "raw") return `RAW ${RAW_BRAND[ext] ?? ""} (${ext.toUpperCase()})`.replace("  ", " ");
+  if (ext === "jpg" || ext === "jpeg") return "JPEG";
+  if (ext === "heic" || ext === "heif" || ext === "hif") return "HEIF";
+  return ext.toUpperCase();
+}
 
 const DAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
 
@@ -36,7 +52,8 @@ export class Importer {
   days = new Set<string>();
   from = "00:00";
   to = "23:59";
-  withVideos = true;
+  /** Types de fichiers décochés (ex. « JPEG » pour ne prendre que les RAW). */
+  skipTypes = new Set<string>();
   category: Category | null = null;
   name = "";
   client = "";
@@ -74,6 +91,7 @@ export class Importer {
       this.days = new Set(days.slice(-1));
       this.date = days[days.length - 1] ?? ymd(new Date());
       this.from = "00:00"; this.to = "23:59";
+      this.skipTypes = new Set();
       this.unsupported = (await api.sourceUnsupported(path).catch(() => null)) ?? [];
     } catch (e) {
       if (!accessHelp(e)) toast("Lecture impossible : " + e, "err", 8000);
@@ -86,7 +104,7 @@ export class Importer {
   selected(): Item[] {
     const [fh, fm] = this.from.split(":").map(Number), [th, tm] = this.to.split(":").map(Number);
     const a = fh * 60 + fm, b = th * 60 + tm;
-    return this.items.filter((i) => this.days.has(i.day) && i.minutes >= a && i.minutes <= b && (this.withVideos || i.kind !== "video"));
+    return this.items.filter((i) => this.days.has(i.day) && i.minutes >= a && i.minutes <= b && !this.skipTypes.has(fileType(i.path, i.kind)));
   }
 
   render() {
@@ -123,9 +141,9 @@ export class Importer {
         h("div.day-thumbs", ...photos.filter((_, k) => k % Math.max(1, Math.floor(photos.length / 5)) === 0).slice(0, 5).map((p) => h("img", { src: fileUrl("thumb", p.path, p.mtime), loading: "lazy" }))));
     });
 
-    const baladeurs = app.baladeurs();
-    if (!this.drive || !baladeurs.some((v) => v.path === this.drive)) this.drive = baladeurs.find((v) => v.config?.name === settings.defaultDrive)?.path ?? baladeurs[0]?.path ?? "";
-    const drive = baladeurs.find((v) => v.path === this.drive);
+    const disks = app.disks();
+    if (!this.drive || !disks.some((v) => v.path === this.drive)) this.drive = disks.find((v) => v.config?.name === settings.defaultDrive)?.path ?? disks[0]?.path ?? "";
+    const drive = disks.find((v) => v.path === this.drive);
     const cat = drive?.config?.layout.categories.find((c) => c.key === this.category);
     const destPreview = drive && cat && this.name
       ? [drive.config!.name, drive.config!.layout.photos, cat.folder, ...weekPath(this.date), this.name].join(" › ")
@@ -136,7 +154,7 @@ export class Importer {
       setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
     } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", c === "perso" ? "sans délai" : `livraison ${settings.deadlines[c]} j`)));
 
-    const canGo = sel.length && this.category && this.name.trim() && this.drive && !this.busy;
+    const canGo = sel.length && this.category && this.name.trim() && drive?.config && !this.busy;
     this.root.replaceChildren(h("div.imp",
       h("div.imp-head", h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"), h("h2", "Importer depuis ", h("span.accent", basename(this.source))), h("div.grow"),
         h("span.muted", plural(this.items.length, "fichier"), " sur la source")),
@@ -147,8 +165,8 @@ export class Importer {
           h("div.row.wrap",
             h("label.field.inline", h("span", "De"), h("input", { type: "time", value: this.from, onchange: (e: Event) => { this.from = (e.target as HTMLInputElement).value || "00:00"; this.render(); } })),
             h("label.field.inline", h("span", "à"), h("input", { type: "time", value: this.to, onchange: (e: Event) => { this.to = (e.target as HTMLInputElement).value || "23:59"; this.render(); } })),
-            h("button.small", { onclick: () => { this.from = "00:00"; this.to = "23:59"; this.render(); } }, "Toute la journée"),
-            h("label.check", h("input", { type: "checkbox", checked: this.withVideos, onchange: (e: Event) => { this.withVideos = (e.target as HTMLInputElement).checked; this.render(); } }), "Avec les vidéos")),
+            h("button.small", { onclick: () => { this.from = "00:00"; this.to = "23:59"; this.render(); } }, "Toute la journée")),
+          this.typeChooser(),
           h("div.card.soft.sum", h("strong", plural(selPhotos, "photo")), " et ", h("strong", plural(sel.length - selPhotos, "vidéo")), " · ", fmtSize(bytes),
             !sel.length ? h("div.small.muted", "Cochez au moins un jour.") : null),
           this.unsupported.length ? h("div.card.err.small",
@@ -171,8 +189,10 @@ export class Importer {
             h("label.field.inline", h("span", "Qui retouche"), h("input", { type: "text", list: "imp-people", placeholder: "Nom", value: this.assignee, onchange: (e: Event) => { this.assignee = (e.target as HTMLInputElement).value.trim(); } }),
               h("datalist#imp-people", ...people().map((n) => h("option", { value: n }))))) : null,
           h("label.field", h("span", "Disque de destination"),
-            baladeurs.length ? h("select", { onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...baladeurs.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, v.config!.name)))
-              : h("div.card.err.small", "Aucun disque Baladeur branché. Branchez votre disque de travail : Studio 8 Sélection vous proposera de l'enregistrer.")),
+            disks.length ? h("select", { onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...disks.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`)))
+              : h("div.card.err.small", "Aucun disque externe branché. Branchez le disque où ranger le shooting."),
+            drive ? rolePicker(drive, () => this.render()) : null,
+            drive && !drive.config ? h("span.hint", "Dites d'abord si ce disque est un baladeur (disque de travail) ou une archive.") : null),
           h("label.field", h("span", "Renommer à l'import (facultatif)"), h("input", { type: "text", value: this.rename, placeholder: "Garder DSC_0001…", oninput: (e: Event) => { this.rename = (e.target as HTMLInputElement).value; } }), h("span.hint", "{projet}_{n} · {date}_{projet}_{n} · {nom}")),
           destPreview ? h("div.dest", h("span.muted.small", "Rangé dans"), h("div.path", destPreview)) : null,
           h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `Copier ${plural(sel.length, "fichier")}` : "Copier")),
@@ -181,7 +201,33 @@ export class Importer {
 
   refreshGo() {
     const b = this.root.querySelector("#imp-go") as HTMLButtonElement | null;
-    if (b) b.disabled = !(this.selected().length && this.category && this.name.trim() && this.drive && !this.busy);
+    if (b) b.disabled = !(this.selected().length && this.category && this.name.trim() && app.volumes.find((v) => v.path === this.drive)?.config && !this.busy);
+  }
+
+  /** Cases à cocher par type de fichier, avec raccourcis « Tout / Photos seulement / Vidéos seulement ». */
+  typeChooser(): HTMLElement {
+    const counts = new Map<string, { n: number; video: boolean }>();
+    for (const i of this.items) {
+      if (!this.days.has(i.day)) continue;
+      const t = fileType(i.path, i.kind);
+      const c = counts.get(t) ?? { n: 0, video: i.kind === "video" };
+      c.n++; counts.set(t, c);
+    }
+    const types = [...counts.entries()].sort((a, b) => Number(a[1].video) - Number(b[1].video) || b[1].n - a[1].n);
+    if (!types.length) return h("div");
+    const only = (video: boolean | null) => {
+      this.skipTypes = new Set(video === null ? [] : types.filter(([, c]) => c.video !== video).map(([t]) => t));
+      this.render();
+    };
+    return h("div.card.soft.types-pick",
+      h("div.row.wrap", h("strong.small", "Types de fichiers"), h("div.grow"),
+        h("button.small", { onclick: () => only(null) }, "Tout"),
+        h("button.small", { onclick: () => only(false) }, "Photos seulement"),
+        h("button.small", { onclick: () => only(true) }, "Vidéos seulement")),
+      h("div.row.wrap", ...types.map(([t, c]) => h("label.check.type-chip", h("input", { type: "checkbox", checked: !this.skipTypes.has(t), onchange: (e: Event) => {
+        if ((e.target as HTMLInputElement).checked) this.skipTypes.delete(t); else this.skipTypes.add(t);
+        this.render();
+      } }), `${t} · ${c.n}`))));
   }
 
   renderStart() {

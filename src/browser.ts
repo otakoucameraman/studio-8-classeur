@@ -1,6 +1,7 @@
 // Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, contextMenu, MenuItem } from "./menu";
+import { setDriveRole } from "./settings-view";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
@@ -90,10 +91,14 @@ export class Browser {
     const vols = app.volumes;
     this.side.replaceChildren(
       h("div.side-sec", h("h3", "Disques"),
-        vols.length ? vols.map((v) => h("div.node.vol", { onclick: () => this.openTree(v.path) },
+        vols.length ? vols.map((v) => h("div.node.vol", { onclick: () => this.openTree(v.path), title: "Clic droit : dire si c'est un baladeur ou une archive",
+          oncontextmenu: (ev: MouseEvent) => { ev.preventDefault(); contextMenu(ev, [
+            { label: (v.config?.role === "baladeur" ? "✓ " : "") + "C'est un baladeur (disque de travail)", action: () => setDriveRole(v, "baladeur") },
+            { label: (v.config?.role === "archive" ? "✓ " : "") + "C'est une archive", action: () => setDriveRole(v, "archive") },
+          ]); } },
           h("span.ico", v.isCard ? "▣" : v.config?.role === "archive" ? "⛁" : "⛀"),
           h("span.grow", v.config?.name ?? v.name),
-          v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : null,
+          v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : h("span.tag.carte", { title: "Clic droit pour choisir" }, "Rôle ?"),
         )) : h("div.muted.small", "Aucun disque externe")),
       h("div.side-sec", h("h3", "Dossiers", h("button.mini", { title: "Ouvrir un dossier…", onclick: async () => { const p = await pickFolder("Ouvrir un dossier"); if (p) { this.openTree(p); this.open(p); } } }, "＋")), this.tree),
       h("div.side-sec", h("h3", "Favoris", this.folder ? h("button.mini", { title: "Ajouter le dossier courant", onclick: () => this.toggleFavorite() }, settings.favorites.includes(this.folder) ? "★" : "☆") : null),
