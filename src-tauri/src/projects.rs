@@ -168,6 +168,48 @@ fn span(dir: &Path, depth: u32, acc: &mut (usize, u64, u64)) {
     }
 }
 
+/// Jour du shooting d'un dossier, lu dans les photos elles-mêmes (date de prise de vue
+/// enregistrée par l'appareil) : le jour où le plus de photos ont été prises. De vieilles
+/// photos glissées dans le dossier ne changent donc pas la date. Sans photo lisible, on
+/// prend le jour où le plus de fichiers ont été enregistrés. Format « AAAA-MM-JJ ».
+pub fn shoot_day(dir: &Path) -> Option<String> {
+    let list = scan::list(&dir.to_string_lossy(), true).ok()?;
+    if list.is_empty() {
+        return None;
+    }
+    let photos: Vec<&scan::Entry> = list.iter().filter(|e| e.kind != "video").collect();
+    let mut days: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    // Au plus 120 photos lues, réparties dans tout le dossier : rapide même sur un gros mariage.
+    let step = (photos.len() / 120).max(1);
+    for e in photos.iter().step_by(step) {
+        if let Some(t) = preview::capture_time(Path::new(&e.path)) {
+            if t.len() >= 10 && !t.starts_with("0000") {
+                *days.entry(t[..10].replace(':', "-")).or_default() += 1;
+            }
+        }
+    }
+    if days.is_empty() {
+        for e in &list {
+            *days.entry(files::ymd(e.mtime)).or_default() += 1;
+        }
+    }
+    days.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0))).map(|(d, _)| d)
+}
+
+/// « AAAA-MM-JJ » -> millisecondes (minuit UTC).
+fn day_ms(d: &str) -> Option<u64> {
+    let mut it = d.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, dd) = (it.next()??, it.next()??, it.next()??);
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + dd - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400_000).ok()
+}
+
 /// Un dossier rangé dans CLIENT, WEDDING ou PROJET PERSO devient un projet tout seul.
 /// Date du shooting = date de ses plus anciens fichiers. Un dossier sans nouveau
 /// fichier depuis plus de 45 jours est considéré comme déjà livré (modifiable ensuite).
@@ -179,18 +221,21 @@ fn auto_track(dir: &Path, category: &str) -> Option<()> {
     span(dir, 0, &mut acc);
     let n = now();
     let (first, last) = if acc.0 == 0 { (n, n) } else { (acc.1, acc.2) };
+    let shoot = shoot_day(dir).unwrap_or_else(|| files::ymd(first));
+    let shot_at = day_ms(&shoot).unwrap_or(first);
     let videos_only = acc.0 > 0 && {
         let list = scan::list(&dir.to_string_lossy(), true).unwrap_or_default();
         !list.is_empty() && list.iter().all(|e| e.kind == "video")
     };
-    let old = n.saturating_sub(last) > 45 * 86_400_000;
+    // Shooting de plus de 45 jours et plus rien de nouveau depuis : déjà livré.
+    let old = n.saturating_sub(shot_at) > 45 * 86_400_000 && n.saturating_sub(last) > 45 * 86_400_000;
     let p = Project {
         id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{n}", dir.display()).as_bytes())),
         name: dir.file_name()?.to_string_lossy().into_owned(),
         category: category.into(),
         media: if videos_only { "video".into() } else { "photo".into() },
-        created: first,
-        shoot_date: files::ymd(first),
+        created: shot_at,
+        shoot_date: shoot,
         deadline_days: default_deadline(category),
         status: if old { "livre".into() } else { "tri".into() },
         delivered_at: if old { Some(last) } else { None },
@@ -298,7 +343,7 @@ pub fn track(dir: &Path, category: &str, media: &str, name: Option<String>) -> R
         category: category.into(),
         media: media.into(),
         created: n,
-        shoot_date: files::ymd(n),
+        shoot_date: shoot_day(dir).unwrap_or_else(|| files::ymd(n)),
         deadline_days: default_deadline(category),
         status: "tri".into(),
         last_activity: n,
@@ -581,6 +626,13 @@ mod tests {
 #[cfg(test)]
 mod auto_tests {
     use super::*;
+
+    #[test]
+    fn shoot_day_dates() {
+        assert_eq!(day_ms("1970-01-02"), Some(86_400_000));
+        assert_eq!(files::ymd(day_ms("2026-12-20").unwrap()), "2026-12-20");
+        assert_eq!(files::ymd(day_ms("2024-02-29").unwrap()), "2024-02-29");
+    }
 
     #[test]
     fn folders_in_main_folders_become_projects() {
