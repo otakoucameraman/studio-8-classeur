@@ -15,8 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Un installeur par type de Mac : gphoto2 (pilote des appareils) est
+          # livré dans l'app et n'existe que pour l'architecture qui l'a construit.
           - platform: macos-latest
-            args: --target universal-apple-darwin
+            args: ""
+          - platform: macos-15-intel
+            args: ""
           - platform: windows-latest
             args: ""
     runs-on: ${{ matrix.platform }}
@@ -29,8 +33,10 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Livrer gphoto2 dans l'app (Mac)
+        if: runner.os == 'macOS'
+        run: ./scripts/bundle-gphoto-macos.sh
 
       - uses: swatinem/rust-cache@v2
         with:

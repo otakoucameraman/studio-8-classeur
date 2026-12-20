@@ -73,7 +73,7 @@ export class Studio {
             h("strong", "Il manque le pilote des appareils (gphoto2)."),
             h("p", navigator.userAgent.includes("Windows")
               ? "Sur Windows, utilisez plutôt « Dossier surveillé » avec le logiciel de votre marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge)."
-              : "Sur Mac, installez-le une fois pour toutes : ouvrez le Terminal et tapez « brew install gphoto2 » (Homebrew : brew.sh)."))
+              : "Il est normalement livré avec Planche : réinstallez Planche avec l'installeur correspondant à votre Mac (Apple ou Intel)."))
         : i.cameras.length ? h("div", h("span.dot.green"), " ", h("strong", i.cameras.join(", ")), " prêt")
         : h("div", "Aucun appareil détecté. Vérifiez le câble, allumez l'appareil, fermez les logiciels qui l'utilisent (EOS Utility, Capture One en mode capture…).", i.error ? h("div.muted", i.error) : null),
         h("div.row", h("button.small", { disabled: dis || this.checking, onclick: () => this.detect() }, "Détecter l'appareil")),

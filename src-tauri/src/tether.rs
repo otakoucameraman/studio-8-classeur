@@ -204,7 +204,20 @@ fn is_media(p: &Path) -> bool {
 
 // ---------- gphoto2 ----------
 
+/// Dossier des ressources de l'app (gphoto2 y est livré sur Mac).
+pub static RESOURCES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// gphoto2 livré avec Planche : (programme, dossier des pilotes d'appareils, dossier des ports).
+fn bundled() -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let g = RESOURCES.get()?.join("gphoto");
+    let exe = g.join("bin").join(if cfg!(windows) { "gphoto2.exe" } else { "gphoto2" });
+    exe.is_file().then(|| (exe, g.join("camlibs"), g.join("iolibs")))
+}
+
 fn gphoto_path() -> Option<PathBuf> {
+    if let Some((exe, _, _)) = bundled() {
+        return Some(exe);
+    }
     let exe = if cfg!(windows) { "gphoto2.exe" } else { "gphoto2" };
     // Une app lancée depuis le Finder n'a pas le PATH de Homebrew : on regarde aussi là.
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
@@ -219,6 +232,11 @@ fn command(path: &Path) -> Command {
     let mut c = Command::new(path);
     // Messages en anglais quelle que soit la langue du système.
     c.env("LC_ALL", "C").env("LANG", "C").env("LANGUAGE", "C");
+    if let Some((exe, cam, io)) = bundled() {
+        if exe == path {
+            c.env("CAMLIBS", cam).env("IOLIBS", io);
+        }
+    }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

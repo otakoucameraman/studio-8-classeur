@@ -19,7 +19,7 @@ Il se veut rapide et stable, une alternative à Adobe Bridge.
 Les installeurs se trouvent dans l'onglet **Releases** du dépôt GitHub. Ils sont construits automatiquement par GitHub Actions.
 
 ### Mac
-1. Télécharger `Planche_x.x.x_universal.dmg` et glisser Planche dans Applications.
+1. Télécharger le `.dmg` de votre Mac : `aarch64` pour un Mac Apple (M1, M2, M3, M4…), `x64` pour un Mac Intel (menu  → À propos de ce Mac). Glisser Planche dans Applications.
 2. L'application n'est pas signée par Apple. À la première ouverture, faire **clic droit, puis Ouvrir, puis Ouvrir**. Si macOS refuse encore, ouvrir le Terminal et lancer :
    ```bash
    xattr -dr com.apple.quarantine /Applications/Planche.app
@@ -58,11 +58,7 @@ Les semaines vont du 1er au 7, du 8 au 14, du 15 au 21, du 22 au 28, puis du 29 
 ## Shooting en connecté (onglet « En connecté »)
 
 1. **Source**
-   - **Appareil (câble USB)** : Planche pilote l'appareil avec gphoto2, compatible avec la plupart des Nikon, Canon, Sony, Fuji, Panasonic et Olympus. Sur Mac, installez-le une fois pour toutes. Il faut d'abord Homebrew (brew.sh), puis :
-     ```bash
-     brew install gphoto2
-     ```
-     Fermez les logiciels qui utilisent déjà l'appareil (EOS Utility, Capture One en mode capture…).
+   - **Appareil (câble USB)** : Planche pilote l'appareil avec gphoto2, livré dans l'application Mac (rien à installer), compatible avec la plupart des Nikon, Canon, Sony, Fuji, Panasonic et Olympus. Fermez les logiciels qui utilisent déjà l'appareil (EOS Utility, Capture One en mode capture…).
    - **Dossier surveillé** : le logiciel gratuit de la marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote) enregistre dans un dossier. Planche récupère chaque photo dès qu'elle est complète et la range. C'est la solution conseillée sur Windows.
 2. **Destination** : un nouveau projet, rangé comme un import (semaine, client, `01_RAW`), ou un dossier existant (par exemple le dossier « Capture » d'une session Capture One).
 3. **Options** : renommage (`{projet}_{n}`), seconde copie de sécurité sur un autre disque.

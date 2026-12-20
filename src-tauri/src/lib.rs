@@ -306,6 +306,9 @@ pub fn run() {
             std::fs::create_dir_all(cache.join("thumbs"))?;
             std::fs::create_dir_all(cache.join("previews"))?;
             let _ = render::CACHE_DIR.set(cache);
+            if let Ok(r) = app.path().resource_dir() {
+                let _ = tether::RESOURCES.set(r);
+            }
             std::thread::spawn(render::prune_previews);
             watch_volumes(app.handle().clone());
             Ok(())
