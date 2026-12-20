@@ -26,6 +26,8 @@ const isInside = (p: string, parent: string) => p === parent || p.startsWith(par
 const GAP = 10;
 const META_H = 30;
 
+const KEY_OF: Record<Color, string> = { red: "6", yellow: "7", green: "8", blue: "9", purple: "V" };
+
 export class Browser {
   root: HTMLElement;
   folder: string | null = null;
@@ -154,7 +156,7 @@ export class Browser {
     for (const e of this.all) if (e.label) counts.set(e.label, (counts.get(e.label) ?? 0) + 1);
     this.baskets.replaceChildren(...COLORS.map((c) => {
       const n = counts.get(c) ?? 0;
-      return h("div.basket" + (this.filter.labels.has(c) ? ".on" : ""), { onclick: () => { this.toggleLabelFilter(c); } },
+      return h("div.basket" + (this.filter.labels.has(c) ? ".on" : ""), { title: "Afficher les photos de ce panier (dossier ouvert et ses sous-dossiers)", onclick: () => this.openBasket(c) },
         h("span.dot." + c), h("span.grow", settings.labels[c].name), h("span.count", n || ""),
         n ? h("button.mini", { title: `Copier dans ${settings.labels[c].folder}`, onclick: (e: Event) => { e.stopPropagation(); this.copyDialog(this.all.filter((x) => x.label === c), c); } }, "Copier →") : null);
     }));
@@ -189,6 +191,22 @@ export class Browser {
         h("button", { title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
         h("button.claude", { title: "Demander à Claude d'aider au tri", onclick: () => this.claudeReview() }, "✦ Claude")),
     );
+  }
+
+  /** Panier : n'affiche que les photos de cette couleur. Si le dossier ouvert n'en a pas,
+   *  on cherche aussi dans ses sous-dossiers (01_RAW, 02_SELECTION…). */
+  async openBasket(c: Color) {
+    const name = settings.labels[c].name;
+    if (this.filter.labels.has(c) && this.filter.labels.size === 1) { this.filter.labels.clear(); this.refilter(); return; }
+    if (!this.folder) { toast(`Ouvrez d'abord un dossier (à gauche) : le panier « ${name} » montrera ses photos.`, "info", 6000); return; }
+    this.filter.labels = new Set([c]);
+    if (!this.all.some((e) => e.label === c) && !this.recursive) {
+      this.recursive = true;
+      await this.open(this.folder);
+    } else this.refilter();
+    const n = this.all.filter((e) => e.label === c).length;
+    if (!n) toast(`Aucune photo dans le panier « ${name} » ici. Pour en mettre une, sélectionnez-la et appuyez sur ${KEY_OF[c]}.`, "info", 7000);
+    else toast(`Panier « ${name} » : ${n} ${n > 1 ? "fichiers" : "fichier"}${this.recursive ? " (avec les sous-dossiers)" : ""}. Cliquez à nouveau pour tout revoir.`, "info", 5000);
   }
 
   toggleLabelFilter(c: Color) {
