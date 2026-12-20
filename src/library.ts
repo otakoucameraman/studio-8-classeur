@@ -1,15 +1,15 @@
 // Bibliothèque : naviguer dans tous les fichiers comme dans le Finder, en icônes,
 // en liste ou en colonnes, les regarder, les noter et les ranger.
-import { api, basename, Color, COLORS, dirname, Entry, fileUrl, Kind, pickFolder, reveal } from "./api";
+import { api, basename, Color, COLORS, dirname, Entry, fileUrl, Iptc, IptcPatch, Kind, pickFolder, reveal, Shot } from "./api";
 import type { Browser } from "./browser";
 import { makeVideoThumb } from "./browser";
 import { folderIcon } from "./icons";
 import { askName, contextMenu, MenuItem } from "./menu";
 import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, h, modal, plural, saveSettings, settings, toast } from "./ui";
 
-export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; pair?: Item }
+export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; pair?: Item }
 type Mode = "icons" | "list" | "columns" | "film";
-type SortKey = "name" | "date" | "size" | "type" | "rating";
+type SortKey = "name" | "date" | "size" | "type" | "rating" | "taken";
 
 const sepOf = (p: string) => (p.includes("\\") && !p.includes("/") ? "\\" : "/");
 const isInside = (p: string, parent: string) => p === parent || p.startsWith(parent.replace(/[\\/]$/, "") + sepOf(parent));
@@ -30,6 +30,19 @@ const stemOf = (n: string) => n.replace(/\.[^.]+$/, "").toLowerCase();
 const dayKey = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const dayLabel = (k: string) => new Date(k + "T12:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const isPlayable = (it: Item) => !!it.kind || AUDIO.has(it.ext) || it.ext === "pdf";
+/** Photo (RAW, JPEG, PSD…) : a des infos de prise de vue, des mots-clés et une fiche IPTC. */
+const isPhoto = (it: Item) => !it.isDir && (it.kind === "raw" || it.kind === "image" || it.kind === "psd");
+const norm = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const ISO_BANDS: [string, number][] = [["≤ 200", 200], ["201–800", 800], ["801–3200", 3200], ["3201–12800", 12800], ["> 12800", Infinity]];
+const FOCAL_BANDS: [string, number][] = [["≤ 24 mm", 24.5], ["25–50 mm", 50.5], ["51–105 mm", 105.5], ["106–200 mm", 200.5], ["> 200 mm", Infinity]];
+const band = (bands: [string, number][], v: number | null | undefined) => (v == null || !(v > 0) ? null : bands.find(([, max]) => v <= max)![0]);
+const takenMs = (t: string | null | undefined) => { if (!t) return NaN; const m = /^(\d{4})[-:](\d\d)[-:](\d\d)[ T](\d\d):(\d\d):?(\d\d)?/.exec(t); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0)).getTime() : NaN; };
+/** « Mariage, Détails » → ["Mariage", "Détails"] sans doublon. */
+function splitKeywords(t: string): string[] {
+  const out: string[] = [];
+  for (const k of t.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean)) if (!out.some((o) => o.toLowerCase() === k.toLowerCase())) out.push(k);
+  return out;
+}
 
 /** Icône d'un fichier qui n'a pas de vignette. */
 function fileIcon(it: Item, big = true): HTMLElement {
@@ -40,8 +53,8 @@ function fileIcon(it: Item, big = true): HTMLElement {
 
 /** Recherche « intelligente » : on écrit comme on parle. */
 function parseQuery(q: string) {
-  const words = q.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\s+/).filter(Boolean);
-  const f = { kinds: new Set<string>(), minRating: 0, label: null as Color | null, since: 0, minSize: 0, dirs: false, text: [] as string[] };
+  const words = norm(q).split(/\s+/).filter(Boolean);
+  const f = { kinds: new Set<string>(), minRating: 0, label: null as Color | null, since: 0, minSize: 0, dirs: false, text: [] as string[], iso: null as null | { op: string; v: number }, focal: 0 };
   const day = 864e5, now = Date.now();
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
@@ -61,13 +74,16 @@ function parseQuery(q: string) {
     else if (w === "semaine") f.since = now - 7 * day;
     else if (w === "mois") f.since = now - 31 * day;
     else if (/^gros$|^lourds?$/.test(w)) f.minSize = 1e9;
+    else if (/^iso([<>]=?|=)?\d+$/.test(w)) { const m = /^iso([<>]=?|=)?(\d+)$/.exec(w)!; f.iso = { op: m[1] || "=", v: +m[2] }; }
+    else if (w === "iso" && /^([<>]=?|=)?\d+$/.test(words[i + 1] ?? "")) { const m = /^([<>]=?|=)?(\d+)$/.exec(words[++i])!; f.iso = { op: m[1] || "=", v: +m[2] }; }
+    else if (/^\d+(,\d+)?mm$/.test(w)) f.focal = parseFloat(w.replace(",", "."));
     else if (/^(de|du|des|les|la|le|en|cette|ce|avec|et|a|plus)$/.test(w)) continue;
     else f.text.push(w);
   }
   return f;
 }
 
-function matches(it: Item, f: ReturnType<typeof parseQuery>): boolean {
+function matches(it: Item, f: ReturnType<typeof parseQuery>, shot?: Shot): boolean {
   if (f.dirs && !it.isDir) return false;
   if (f.kinds.size) {
     const ok = (f.kinds.has("photo") && (it.kind === "raw" || it.kind === "image" || it.kind === "psd"))
@@ -79,14 +95,21 @@ function matches(it: Item, f: ReturnType<typeof parseQuery>): boolean {
   if (f.label && it.label !== f.label) return false;
   if (f.since && it.mtime < f.since) return false;
   if (f.minSize && it.size < f.minSize) return false;
+  if (f.iso) {
+    const v = shot?.iso;
+    if (!v) return false;
+    const { op, v: x } = f.iso;
+    if (!(op === "=" ? v === x : op === ">" ? v > x : op === ">=" ? v >= x : op === "<" ? v < x : v <= x)) return false;
+  }
+  if (f.focal && (!shot?.focal || Math.round(shot.focal) !== Math.round(f.focal))) return false;
   if (f.text.length) {
-    const n = it.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const n = norm([it.name, ...(it.keywords ?? []), shot?.camera ?? "", shot?.lens ?? ""].join(" "));
     if (!f.text.every((t) => n.includes(t))) return false;
   }
   return true;
 }
 
-const fromEntry = (e: Entry): Item => ({ name: e.name, path: e.path, isDir: false, ext: e.ext, kind: e.kind, size: e.size, mtime: e.mtime, rating: e.rating, label: e.label });
+const fromEntry = (e: Entry): Item => ({ name: e.name, path: e.path, isDir: false, ext: e.ext, kind: e.kind, size: e.size, mtime: e.mtime, rating: e.rating, label: e.label, keywords: e.keywords ?? [] });
 
 export class Library {
   root: HTMLElement;
@@ -108,7 +131,15 @@ export class Library {
   cache = new Map<string, Item[]>();
   loadToken = 0;
   quick: QuickLook | null = null;
-  facets = { exts: new Set<string>(), minRating: 0, rejected: false, labels: new Set<Color>(), days: new Set<string>() };
+  facets = { exts: new Set<string>(), minRating: 0, rejected: false, labels: new Set<Color>(), days: new Set<string>(),
+    cameras: new Set<string>(), lenses: new Set<string>(), isos: new Set<string>(), focals: new Set<string>(), keywords: new Set<string>() };
+  /** Infos de prise de vue déjà lues (clé « chemin|mtime »). */
+  shots = new Map<string, Shot>();
+  shotTok = 0;
+  shotProg: { done: number; total: number } | null = null;
+  iptcOpen = false;
+  /** Ce qui a été tapé dans la fiche IPTC et pas encore enregistré (gardé si le panneau se refait). */
+  iptcDraft: { key: string; vals: Record<string, string> } = { key: "", vals: {} };
   facetBox = h("div.lib-facets");
 
   side = h("aside.lib-side");
@@ -160,13 +191,13 @@ export class Library {
     const modes = h("div.seg.lib-modes", ...([["icons", "▦", "Icônes (Cmd/Ctrl + 1)"], ["list", "☰", "Liste (Cmd/Ctrl + 2)"], ["columns", "▥", "Colonnes (Cmd/Ctrl + 3)"], ["film", "▭", "Pellicule (Cmd/Ctrl + 4)"]] as [Mode, string, string][])
       .map(([m, ic, t]) => h("button" + (this.mode === m ? ".on" : ""), { title: t, "data-mode": m, onclick: () => this.setMode(m) }, ic, h("span", t.split(" (")[0]))));
     const sort = h("select", { title: "Trier par", onchange: (e: Event) => { this.sortKey = (e.target as HTMLSelectElement).value as SortKey; this.apply(); } },
-      ...([["name", "Nom"], ["date", "Date"], ["size", "Taille"], ["type", "Type"], ["rating", "Étoiles"]] as const).map(([v, t]) => h("option", { value: v, selected: this.sortKey === v }, "Tri : " + t)));
+      ...([["name", "Nom"], ["date", "Date"], ["size", "Taille"], ["type", "Type"], ["rating", "Étoiles"], ["taken", "Prise de vue"]] as const).map(([v, t]) => h("option", { value: v, selected: this.sortKey === v }, "Tri : " + t)));
     this.search = h("input.search", { type: "search", placeholder: "Rechercher : « vidéos semaine », « 5 étoiles », « rouge »…", oninput: (e: Event) => { this.query = (e.target as HTMLInputElement).value; this.apply(); } }) as HTMLInputElement;
     const deep = h("label.check", { title: "Chercher aussi dans les sous-dossiers (photos et vidéos)" }, h("input", { type: "checkbox", onchange: (e: Event) => { this.deep = (e.target as HTMLInputElement).checked; this.refresh(); } }), "Sous-dossiers");
     const size = h("input.lib-size", { type: "range", min: 90, max: 320, value: settings.libSize || 150, title: "Taille des icônes", oninput: (e: Event) => { settings.libSize = +(e.target as HTMLInputElement).value; saveSettings(); this.root.style.setProperty("--lib-cell", settings.libSize + "px"); } });
     this.root.style.setProperty("--lib-cell", (settings.libSize || 150) + "px");
     const save = h("button.icon", { title: "Enregistrer cette recherche à gauche (collection intelligente)", onclick: () => this.saveSearch() }, "☆");
-    const facets = h("button" + (settings.libFacets ? ".on" : ""), { title: "Filtres par type, étoiles, couleur et jour, avec les nombres", onclick: (e: Event) => { settings.libFacets = !settings.libFacets; saveSettings(); (e.currentTarget as HTMLElement).classList.toggle("on", settings.libFacets); this.facetBox.style.display = settings.libFacets ? "" : "none"; this.renderFacets(); } }, "⚲ Filtres");
+    const facets = h("button" + (settings.libFacets ? ".on" : ""), { title: "Filtres par type, étoiles, couleur, jour, appareil, objectif, ISO, focale et mot-clé, avec les nombres", onclick: (e: Event) => { settings.libFacets = !settings.libFacets; saveSettings(); (e.currentTarget as HTMLElement).classList.toggle("on", settings.libFacets); this.facetBox.style.display = settings.libFacets ? "" : "none"; this.reapply(); } }, "⚲ Filtres");
     const pairs = h("label.check", { title: "Une seule vignette pour un RAW et son JPEG (comme Capture One et Bridge)" }, h("input", { type: "checkbox", checked: settings.libPairs, onchange: (e: Event) => { settings.libPairs = (e.target as HTMLInputElement).checked; saveSettings(); this.apply(); } }), "RAW+JPEG ensemble");
     this.bar.replaceChildren(
       h("div.grp", back, fwd, up), modes, sort, this.search, save, facets, deep, pairs, h("div.grow"), size,
@@ -248,6 +279,7 @@ export class Library {
     this.cwd = path;
     settings.libLast = path; saveSettings();
     this.sel.clear(); this.cur = -1;
+    if (path !== from) { const fc = this.facets; fc.days.clear(); fc.cameras.clear(); fc.lenses.clear(); fc.keywords.clear(); }
     await this.load();
     // En remontant, on resélectionne le dossier d'où l'on vient.
     if (from && dirname(from) === path) this.select(this.shown.findIndex((x) => x.path === from), false);
@@ -262,6 +294,7 @@ export class Library {
     const hit = this.cache.get(path);
     if (hit) return hit;
     const v = (await api.listAll(path)) as Item[];
+    for (const x of v) if (!Array.isArray(x.keywords)) x.keywords = [];
     this.cache.set(path, v);
     if (this.cache.size > 60) this.cache.delete(this.cache.keys().next().value!);
     return v;
@@ -286,6 +319,55 @@ export class Library {
       if (!accessHelp(e)) toast("Impossible d'ouvrir ce dossier : " + e, "err", 6000);
     }
     this.apply();
+    void this.loadShots();
+  }
+
+  // ---------- infos de prise de vue (appareil, objectif, ISO, focale) ----------
+
+  shotKey(it: Item) { return it.path + "|" + it.mtime; }
+  shotOf(it: Item): Shot | undefined { return this.shots.get(this.shotKey(it)); }
+
+  /** Lit les infos EXIF des photos du dossier par paquets, sans bloquer l'affichage. */
+  async loadShots() {
+    const tok = ++this.shotTok;
+    const want = this.items.filter((x) => isPhoto(x) && !this.shots.has(this.shotKey(x)));
+    if (!want.length) { this.shotProg = null; this.renderFacets(); return; }
+    this.shotProg = { done: 0, total: want.length };
+    this.renderFacets();
+    for (let i = 0; i < want.length; i += 150) {
+      const part = want.slice(i, i + 150);
+      // En cas d'échec (disque débranché…), on ne garde rien : un nouvel essai reste possible.
+      const res = await api.shotInfos(part.map((x) => x.path)).catch(() => null);
+      if (tok !== this.shotTok) return;
+      if (res) for (const x of part) this.shots.set(this.shotKey(x), res[x.path] ?? {});
+      this.shotProg = i + 150 < want.length ? { done: i + part.length, total: want.length } : null;
+      this.afterShots();
+    }
+  }
+
+  /** Nombre de filtres actifs (0 si le panneau Filtres est fermé : ils ne comptent pas). */
+  get facetCount() {
+    const fc = this.facets;
+    if (!settings.libFacets) return 0;
+    return fc.exts.size + fc.labels.size + fc.days.size + fc.minRating + Number(fc.rejected) + fc.cameras.size + fc.lenses.size + fc.isos.size + fc.focals.size + fc.keywords.size;
+  }
+
+  get exifFilterOn() { const fc = this.facets; return settings.libFacets && fc.cameras.size + fc.lenses.size + fc.isos.size + fc.focals.size > 0; }
+
+  afterShots() {
+    if (this.exifFilterOn || this.sortKey === "taken" || this.query.trim()) this.reapply();
+    else this.renderFacets();
+  }
+
+  /** Refait le filtre et le tri en gardant la sélection, le fichier courant et le défilement. */
+  reapply() {
+    const curPath = this.shown[this.cur]?.path;
+    const top = this.main.scrollTop, left = this.main.scrollLeft;
+    this.apply();
+    this.sel = new Set([...this.sel].filter((p) => this.shown.some((x) => x.path === p)));
+    this.cur = curPath ? this.shown.findIndex((x) => x.path === curPath) : -1;
+    this.main.scrollTop = top; this.main.scrollLeft = left;
+    this.paint(false);
   }
 
   async refresh() {
@@ -299,6 +381,7 @@ export class Library {
   }
 
   apply() {
+    const curPath = this.shown[this.cur]?.path;
     const f = parseQuery(this.query);
     const s = this.sortDir;
     const by: Record<SortKey, (a: Item, b: Item) => number> = {
@@ -307,8 +390,10 @@ export class Library {
       size: (a, b) => a.size - b.size,
       type: (a, b) => typeName(a).localeCompare(typeName(b)) || a.name.localeCompare(b.name, "fr", { numeric: true }),
       rating: (a, b) => a.rating - b.rating,
+      taken: (a, b) => this.takenOf(a) - this.takenOf(b),
     };
     let pool = this.items.map((it) => { delete it.pair; return it; });
+    const useFacets = settings.libFacets;
     if (settings.libPairs) {
       const byStem = new Map<string, Item[]>();
       for (const it of pool) if (it.kind) { const k = dirname(it.path) + "|" + stemOf(it.name); byStem.set(k, [...(byStem.get(k) ?? []), it]); }
@@ -322,17 +407,31 @@ export class Library {
     }
     this.renderFacets(pool);
     const fc = this.facets;
-    pool = pool.filter((it) => {
+    if (useFacets) pool = pool.filter((it) => {
       if (fc.exts.size && (it.isDir || !fc.exts.has(it.ext))) return false;
       if (fc.minRating && (it.isDir || it.rating < fc.minRating)) return false;
       if (fc.rejected && (it.isDir || it.rating >= 0)) return false;
       if (fc.labels.size && (!it.label || !fc.labels.has(it.label))) return false;
       if (fc.days.size && (it.isDir || !fc.days.has(dayKey(it.mtime)))) return false;
+      if (this.exifFilterOn) {
+        const sh = it.isDir ? undefined : this.shotOf(it);
+        if (!sh) return false;
+        if (fc.cameras.size && (!sh.camera || !fc.cameras.has(sh.camera))) return false;
+        if (fc.lenses.size && (!sh.lens || !fc.lenses.has(sh.lens))) return false;
+        if (fc.isos.size && !fc.isos.has(band(ISO_BANDS, sh.iso) ?? "")) return false;
+        if (fc.focals.size && !fc.focals.has(band(FOCAL_BANDS, sh.focal) ?? "")) return false;
+      }
+      if (fc.keywords.size && (it.isDir || !it.keywords.some((k) => fc.keywords.has(k)))) return false;
       return true;
     });
-    this.shown = pool.filter((it) => matches(it, f)).sort((a, b) => (Number(b.isDir) - Number(a.isDir)) || s * by[this.sortKey](a, b) * (this.sortKey === "name" || this.sortKey === "type" ? 1 : -1));
+    this.shown = pool.filter((it) => matches(it, f, it.isDir ? undefined : this.shotOf(it))).sort((a, b) => (Number(b.isDir) - Number(a.isDir)) || s * by[this.sortKey](a, b) * (this.sortKey === "name" || this.sortKey === "type" ? 1 : -1));
+    // Le fichier courant reste le même fichier après un tri, une recherche ou un filtre.
+    this.cur = curPath ? this.shown.findIndex((x) => x.path === curPath) : -1;
+    this.sel = new Set([...this.sel].filter((p) => this.shown.some((x) => x.path === p)));
     this.render();
   }
+
+  takenOf(it: Item): number { const t = takenMs(this.shotOf(it)?.taken); return Number.isNaN(t) ? it.mtime : t; }
 
   // ---------- filtres (comme le panneau Filtres de Bridge et Capture One) ----------
 
@@ -343,19 +442,37 @@ export class Library {
     const files = pool.filter((x) => !x.isDir);
     const fc = this.facets;
     const count = <K>(get: (x: Item) => K | null) => { const m = new Map<K, number>(); for (const x of files) { const k = get(x); if (k !== null) m.set(k, (m.get(k) ?? 0) + 1); } return m; };
-    const exts = [...count((x) => x.ext || null)].sort((a, b) => b[1] - a[1]);
+    // Les filtres actifs restent visibles (avec 0) même s'ils ne trouvent rien ici.
+    const withActive = <K>(list: [K, number][], on: Set<K>) => [...list, ...[...on].filter((k) => !list.some(([x]) => x === k)).map((k) => [k, 0] as [K, number])];
+    const exts = withActive([...count((x) => x.ext || null)].sort((a, b) => b[1] - a[1]), fc.exts);
     const labels = count((x) => x.label);
-    const days = [...count((x) => (x.mtime ? dayKey(x.mtime) : null))].sort((a, b) => (a[0] < b[0] ? 1 : -1));
+    const days = withActive([...count((x) => (x.mtime ? dayKey(x.mtime) : null))].sort((a, b) => (a[0] < b[0] ? 1 : -1)).filter(([d], i) => i < 14 || fc.days.has(d)), fc.days);
     const chip = (on: boolean, label: Node | string, n: number, click: () => void) => h("button.fchip" + (on ? ".on" : ""), { onclick: () => { click(); this.apply(); } }, label, h("span.n", String(n)));
     const toggle = <T>(set: Set<T>, v: T) => () => { if (set.has(v)) set.delete(v); else set.add(v); };
-    const any = fc.exts.size + fc.labels.size + fc.days.size + fc.minRating + Number(fc.rejected);
+    const exif = (get: (s: Shot) => string | null | undefined) => count((x) => { const sh = this.shotOf(x); return (sh && get(sh)) || null; });
+    const cameras = withActive([...exif((s) => s.camera)].sort((a, b) => b[1] - a[1]), fc.cameras);
+    const lenses = withActive([...exif((s) => s.lens)].sort((a, b) => b[1] - a[1]), fc.lenses);
+    const isos = exif((s) => band(ISO_BANDS, s.iso));
+    const focals = exif((s) => band(FOCAL_BANDS, s.focal));
+    const kwm = new Map<string, number>();
+    for (const x of files) for (const k of x.keywords ?? []) kwm.set(k, (kwm.get(k) ?? 0) + 1);
+    const kws = [...kwm].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr"));
+    const kwShown = withActive(kws.filter(([k], i) => i < 20 || fc.keywords.has(k)), fc.keywords);
+    const any = this.facetCount;
+    const prog = this.shotProg;
     this.facetBox.replaceChildren(
       h("div.fgrp", h("span.flabel", "Type"), ...exts.map(([e, n]) => chip(fc.exts.has(e), e.toUpperCase(), n, toggle(fc.exts, e)))),
       h("div.fgrp", h("span.flabel", "Note"), ...[1, 2, 3, 4, 5].map((r) => chip(fc.minRating === r, "★".repeat(r) + (r < 5 ? "+" : ""), files.filter((x) => x.rating >= r).length, () => { fc.minRating = fc.minRating === r ? 0 : r; fc.rejected = false; })),
         chip(fc.rejected, "✕ Rejetées", files.filter((x) => x.rating < 0).length, () => { fc.rejected = !fc.rejected; fc.minRating = 0; })),
-      h("div.fgrp", h("span.flabel", "Couleur"), ...COLORS.filter((c) => labels.get(c)).map((c) => chip(fc.labels.has(c), h("span.dot." + c), labels.get(c)!, toggle(fc.labels, c)))),
-      h("div.fgrp", h("span.flabel", "Jour"), ...days.slice(0, 14).map(([d, n]) => chip(fc.days.has(d), dayLabel(d), n, toggle(fc.days, d)))),
-      any ? h("button.mini", { onclick: () => { fc.exts.clear(); fc.labels.clear(); fc.days.clear(); fc.minRating = 0; fc.rejected = false; this.apply(); } }, "Tout effacer") : null,
+      h("div.fgrp", h("span.flabel", "Couleur"), ...COLORS.filter((c) => labels.get(c) || fc.labels.has(c)).map((c) => chip(fc.labels.has(c), h("span.dot." + c), labels.get(c) ?? 0, toggle(fc.labels, c)))),
+      h("div.fgrp", h("span.flabel", "Jour"), ...days.map(([d, n]) => chip(fc.days.has(d), dayLabel(d), n, toggle(fc.days, d)))),
+      h("div.fgrp", h("span.flabel", "Appareil"), ...cameras.map(([c, n]) => chip(fc.cameras.has(c), c, n, toggle(fc.cameras, c)))),
+      h("div.fgrp", h("span.flabel", "Objectif"), ...lenses.map(([c, n]) => chip(fc.lenses.has(c), c, n, toggle(fc.lenses, c)))),
+      h("div.fgrp", h("span.flabel", "ISO"), ...ISO_BANDS.filter(([b]) => isos.get(b) || fc.isos.has(b)).map(([b]) => chip(fc.isos.has(b), b, isos.get(b) ?? 0, toggle(fc.isos, b)))),
+      h("div.fgrp", h("span.flabel", "Focale"), ...FOCAL_BANDS.filter(([b]) => focals.get(b) || fc.focals.has(b)).map(([b]) => chip(fc.focals.has(b), b, focals.get(b) ?? 0, toggle(fc.focals, b)))),
+      h("div.fgrp", h("span.flabel", "Mot-clé"), ...kwShown.map(([k, n]) => chip(fc.keywords.has(k), k, n, toggle(fc.keywords, k))), kws.length > kwShown.length ? h("span.muted.small", { title: `${kws.length - kwShown.length} autres mots-clés` }, "…") : null),
+      prog ? h("span.fprog", `Lecture des infos… ${prog.done.toLocaleString("fr-FR")}/${prog.total.toLocaleString("fr-FR")}`) : null,
+      any ? h("button.mini", { onclick: () => { fc.exts.clear(); fc.labels.clear(); fc.days.clear(); fc.minRating = 0; fc.rejected = false; fc.cameras.clear(); fc.lenses.clear(); fc.isos.clear(); fc.focals.clear(); fc.keywords.clear(); this.apply(); } }, "Tout effacer") : null,
     );
   }
 
@@ -368,7 +485,11 @@ export class Library {
     const start = h("input", { type: "number", value: 1, min: 0, style: "width:80px" }) as HTMLInputElement;
     const digits = h("input", { type: "number", value: 3, min: 1, max: 6, style: "width:60px" }) as HTMLInputElement;
     const prev = h("div.rn-prev");
-    const make = (it: Item, i: number) => {
+    // Un même numéro pour les fichiers de même nom (RAW + JPEG), même sans « RAW+JPEG ensemble ».
+    const groupOf = new Map<string, number>();
+    const num = list.map((it) => { const g = dirname(it.path) + "|" + stemOf(it.name).toLowerCase(); if (!groupOf.has(g)) groupOf.set(g, groupOf.size); return groupOf.get(g)!; });
+    const make = (it: Item, idx: number) => {
+      const i = num[idx] ?? idx;
       const d = new Date(it.mtime);
       const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       const n = String((+start.value || 0) + i).padStart(+digits.value || 1, "0");
@@ -495,7 +616,7 @@ export class Library {
     big.replaceChildren(h("div.film-dir", fileIcon(it), h("p", it.name), h("button", { onclick: () => this.openItem(it) }, isPlayable(it) ? "Regarder" : "Ouvrir avec l'application")));
   }
 
-  emptyNote() { return h("div.lib-empty", h("p", this.query ? "Rien ne correspond à cette recherche." : "Ce dossier est vide.")); }
+  emptyNote() { return h("div.lib-empty", h("p", this.query.trim() ? "Rien ne correspond à cette recherche." : this.facetCount && this.items.length ? "Aucun fichier ne correspond aux filtres." : "Ce dossier est vide.")); }
 
   renderList() {
     const cols: [SortKey | null, string, string][] = [["name", "Nom", "c-name"], ["type", "Type", "c-type"], ["size", "Taille", "c-size"], ["date", "Modifié", "c-date"], ["rating", "Note", "c-rate"]];
@@ -545,7 +666,7 @@ export class Library {
     requestAnimationFrame(() => { wrap.scrollLeft = wrap.scrollWidth; });
   }
 
-  paint() {
+  paint(scroll = true) {
     this.main.querySelectorAll<HTMLElement>("[data-path]").forEach((el) => {
       el.classList.toggle("sel", this.sel.has(el.dataset.path!));
       el.classList.toggle("cut", !!this.clip && this.clip.mode === "cut" && this.clip.paths.includes(el.dataset.path!));
@@ -553,7 +674,7 @@ export class Library {
     const cur = this.shown[this.cur];
     const el = cur && this.main.querySelector<HTMLElement>(`[data-path="${CSS.escape(cur.path)}"]`);
     this.main.querySelectorAll(".cur").forEach((x) => x.classList.remove("cur"));
-    if (el) { el.classList.add("cur"); el.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+    if (el) { el.classList.add("cur"); if (scroll) el.scrollIntoView({ block: "nearest", inline: "nearest" }); }
     this.renderStatus();
     this.renderInfo();
     if (this.mode === "film") this.filmBig();
@@ -562,14 +683,31 @@ export class Library {
   // ---------- aperçu à droite ----------
 
   infoTok = 0;
-  async renderInfo() {
+  infoKey = "";
+  infoTarget() { return this.mode === "columns" ? this.main.querySelector<HTMLElement>(".lprev") : this.info; }
+
+  /** Photos visées par les mots-clés et la fiche IPTC : la sélection, ou la photo ouverte. */
+  photoTargets(): Item[] {
+    const cur = this.shown[this.cur];
+    if (this.sel.size > 1 && (!cur || this.sel.has(cur.path))) return this.shown.filter((x) => this.sel.has(x.path) && isPhoto(x));
+    return cur && isPhoto(cur) ? [cur] : [];
+  }
+
+  async renderInfo(force = false) {
     const it = this.shown[this.cur] ?? null;
-    const target = this.mode === "columns" ? this.main.querySelector<HTMLElement>(".lprev") : this.info;
+    const target = this.infoTarget();
     if (this.mode === "columns") this.info.replaceChildren(); 
     if (!target || (this.mode !== "columns" && this.root.classList.contains("info-off"))) return;
+    // On ne refait pas le panneau pendant qu'on y tape (mot-clé, fiche IPTC).
+    const key = this.mode + "|" + (it?.path ?? "") + "|" + [...this.sel].join("\n");
+    const ae = document.activeElement;
+    if (!force && key === this.infoKey && ae && target.contains(ae) && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
+    this.infoKey = key;
     const tok = ++this.infoTok;
+    const photos = this.photoTargets();
     if (!it) {
-      target.replaceChildren(this.sel.size > 1 ? h("div.pi-multi", h("div.big", String(this.sel.size)), h("p", "éléments sélectionnés"), this.metaEditor([...this.sel])) : this.mode === "columns" ? "" : h("div.muted.small.pad", "Cliquez sur un fichier pour le voir ici."));
+      target.replaceChildren(this.sel.size > 1 ? h("div.pi-multi", h("div.big", String(this.sel.size)), h("p", "éléments sélectionnés"), this.metaEditor([...this.sel]),
+        photos.length ? this.kwEditor(photos) : null, photos.length ? this.iptcBox(photos) : null) : this.mode === "columns" ? "" : h("div.muted.small.pad", "Cliquez sur un fichier pour le voir ici."));
       return;
     }
     let media: HTMLElement;
@@ -588,7 +726,9 @@ export class Library {
     target.replaceChildren(h("div.pi",
       media,
       h("div.pi-name", it.name),
-      it.kind ? this.metaEditor([it.path]) : null,
+      it.kind ? this.metaEditor(photos.length > 1 ? photos.map((x) => x.path) : [it.path]) : null,
+      photos.length ? this.kwEditor(photos) : null,
+      photos.length ? this.iptcBox(photos) : null,
       table,
       h("div.pi-actions",
         it.isDir ? h("button.primary", { onclick: () => this.go(it.path) }, "Ouvrir") : isPlayable(it) ? h("button.primary", { onclick: () => this.quickLook() }, "Regarder (Espace)") : null,
@@ -611,6 +751,163 @@ export class Library {
     return h("div.pi-meta",
       h("div.grp", ...[1, 2, 3, 4, 5].map((n) => h("button.star" + (r >= n ? ".on" : ""), { title: `${n} étoile(s) (touche ${n})`, onclick: () => this.rate(r === n ? 0 : n) }, "★"))),
       h("div.grp", ...COLORS.map((c) => h("button.dotbtn" + (list.every((x) => x.label === c) ? ".on" : ""), { title: settings.labels[c].name, onclick: () => this.labelSel(c) }, h("span.dot." + c)))));
+  }
+
+  // ---------- mots-clés et fiche IPTC (Bridge, Lightroom, Capture One) ----------
+
+  kwEditor(list: Item[]): HTMLElement {
+    const have = new Map<string, number>();
+    for (const x of list) for (const k of x.keywords) {
+      const known = [...have.keys()].find((o) => o.toLowerCase() === k.toLowerCase()) ?? k;
+      have.set(known, (have.get(known) ?? 0) + 1);
+    }
+    const lower = new Set([...have.keys()].map((k) => k.toLowerCase()));
+    const seen = new Set<string>(lower);
+    const sugg: string[] = [];
+    for (const raw of [...this.items.flatMap((x) => x.keywords ?? []), ...settings.libKeywordSets]) {
+      const k = raw.trim(), lk = k.toLowerCase();
+      if (k && !seen.has(lk)) { seen.add(lk); sugg.push(k); }
+    }
+    const input = h("input.kw-input", { type: "text", placeholder: list.length > 1 ? `Ajouter aux ${list.length} photos…` : "Ajouter un mot-clé…", list: "kw-sugg", spellcheck: false, autocomplete: "off" }) as HTMLInputElement;
+    const commit = () => { const ks = splitKeywords(input.value); input.value = ""; if (ks.length) void this.addKeywords(list, ks, true); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); commit(); } });
+    input.addEventListener("input", () => { if (input.value.includes(",")) commit(); });
+    const n = list.length;
+    return h("div.pi-sec.kw-sec",
+      h("div.pi-sec-head", h("b", "Mots-clés"), n > 1 ? h("span.muted.small", `${n} photos`) : null),
+      h("div.kw-list", have.size ? [...have].map(([k, c]) => h("span.kw" + (c < n ? ".part" : ""), { title: c < n ? `Sur ${c} photo(s) sur ${n}` : k },
+        h("span", k), c < n ? h("small", `${c}/${n}`) : null,
+        h("button.kw-x", { title: "Retirer ce mot-clé", onclick: () => this.removeKeyword(list, k) }, "✕"))) : h("span.muted.small", "Aucun mot-clé pour l'instant.")),
+      input, h("datalist", { id: "kw-sugg" }, ...sugg.map((k) => h("option", { value: k }))),
+      h("div.kw-sets", ...settings.libKeywordSets.map((k) => h("button.kw-set" + (have.get(k) === n ? ".on" : ""), { title: `Ajouter « ${k} »`, onclick: () => this.addKeywords(list, [k]) }, "+ " + k)),
+        h("button.linkish", { onclick: () => this.editKeywordSets() }, "Modifier les jeux…")));
+  }
+
+  iptcBox(list: Item[]): HTMLElement {
+    const fields: [Exclude<keyof Iptc, "keywords">, string][] = [["title", "Titre"], ["description", "Description"], ["creator", "Auteur"], ["rights", "Copyright"], ["city", "Ville"], ["country", "Pays"]];
+    const multi = list.length > 1;
+    let loaded: Iptc | null = null;
+    const inputs = new Map<string, HTMLInputElement | HTMLTextAreaElement>();
+    const dkey = list.map((x) => x.path).join("\n");
+    if (this.iptcDraft.key !== dkey) this.iptcDraft = { key: dkey, vals: {} };
+    const draft = this.iptcDraft.vals;
+    for (const [k] of fields) {
+      const el = (k === "description" ? h("textarea", { rows: 2, spellcheck: false }) : h("input", { type: "text", spellcheck: false })) as HTMLInputElement | HTMLTextAreaElement;
+      if (draft[k] !== undefined) el.value = draft[k];
+      el.addEventListener("input", () => { draft[k] = el.value; });
+      el.placeholder = multi ? "Inchangé" : k === "creator" ? settings.libIptcPreset.creator : k === "rights" ? settings.libIptcPreset.rights : "";
+      inputs.set(k, el);
+    }
+    const note = h("p.small.muted", multi ? `Pour les ${list.length} photos. Un champ vide ne change rien.` : "Lecture de la fiche…");
+    const save = async () => {
+      const patch: IptcPatch = {};
+      for (const [k] of fields) {
+        const v = inputs.get(k)!.value.trim();
+        if (loaded ? v !== (loaded[k] ?? "") : v) patch[k] = v;
+      }
+      if (!Object.keys(patch).length) return toast("Rien à changer.", "info", 1800);
+      const ok = await this.writeMeta(list, patch, `Fiche IPTC enregistrée · ${plural(list.length, "photo")}`);
+      if (ok) { if (loaded) Object.assign(loaded, patch); for (const k of Object.keys(draft)) delete draft[k]; }
+    };
+    const load = () => {
+      if (multi || loaded) return;
+      const tok = this.infoTok;
+      api.readIptc(list[0].path).then((r) => {
+        if (tok !== this.infoTok) return;
+        loaded = { ...{ title: "", description: "", creator: "", rights: "", city: "", country: "", keywords: [] as string[] }, ...r } as Iptc;
+        // Un champ déjà modifié par l'utilisateur n'est pas écrasé par la lecture.
+        for (const [k] of fields) if (draft[k] === undefined) inputs.get(k)!.value = loaded[k] ?? "";
+        note.textContent = "Écrit dans le fichier XMP, lu par Lightroom, Bridge et Capture One.";
+      }).catch((e) => { if (tok === this.infoTok) note.textContent = "Fiche illisible : " + e; });
+    };
+    const det = h("details.pi-sec.iptc", { open: this.iptcOpen },
+      h("summary", h("b", "Fiche IPTC"), h("span.muted.small", " titre, auteur, copyright, lieu")),
+      h("div.iptc-body",
+        ...fields.map(([k, label]) => h("label.ifield", h("span", label), inputs.get(k)!)),
+        note,
+        h("div.iptc-actions", h("button.primary", { onclick: save }, "Enregistrer"), h("button", { title: Object.values(settings.libIptcPreset).filter(Boolean).join(" · "), onclick: () => this.applyPreset(list) }, "Appliquer mon modèle studio")),
+        h("button.linkish", { onclick: () => this.editPreset() }, "Modifier le modèle…"))) as HTMLDetailsElement;
+    det.addEventListener("toggle", () => { this.iptcOpen = det.open; if (det.open) load(); });
+    if (this.iptcOpen) load();
+    return det;
+  }
+
+  /** Écrit dans les XMP (avec les JPEG cachés derrière leur RAW) puis met à jour l'affichage. */
+  async writeMeta(list: Item[], patch: IptcPatch, okMsg: string): Promise<boolean> {
+    const all = this.withPairs(list);
+    if (!all.length) return false;
+    const fails = await api.writeIptc(all.map((x) => x.path), patch).catch((e) => all.map((x) => [x.path, String(e)] as [string, string]));
+    const bad = new Set((fails ?? []).map((f) => f[0]));
+    const add = patch.keywordsAdd ?? [], del = new Set((patch.keywordsRemove ?? []).map((k) => k.toLowerCase()));
+    for (const x of all) {
+      if (bad.has(x.path)) continue;
+      let kw = x.keywords.filter((k) => !del.has(k.toLowerCase()));
+      for (const k of add) if (!kw.some((o) => o.toLowerCase() === k.toLowerCase())) kw = [...kw, k];
+      x.keywords = kw;
+    }
+    if (bad.size) toast(`${plural(bad.size, "fichier")} non modifié(s) · ${basename(fails[0][0])} : ${fails[0][1]}`, "err", 9000);
+    else toast(okMsg, "ok", 1800);
+    if (this.facets.keywords.size || this.query.trim()) this.reapply(); else this.renderFacets();
+    this.renderInfo(true);
+    return bad.size < all.length;
+  }
+
+  async addKeywords(list: Item[], ks: string[], refocus = false) {
+    if (!list.length || !ks.length) return;
+    await this.writeMeta(list, { keywordsAdd: ks }, `${ks.map((k) => "« " + k + " »").join(", ")} ajouté${ks.length > 1 ? "s" : ""} · ${plural(list.length, "photo")}`);
+    if (refocus) this.infoTarget()?.querySelector<HTMLInputElement>(".kw-input")?.focus();
+  }
+
+  removeKeyword(list: Item[], k: string) {
+    return this.writeMeta(list, { keywordsRemove: [k] }, `« ${k} » retiré · ${plural(list.length, "photo")}`);
+  }
+
+  applyPreset(list = this.photoTargets()) {
+    if (!list.length) return;
+    const p = settings.libIptcPreset;
+    const patch: IptcPatch = {};
+    for (const k of ["creator", "rights", "city", "country"] as const) if (p[k].trim()) patch[k] = p[k].trim();
+    if (!Object.keys(patch).length) return void this.editPreset();
+    return this.writeMeta(list, patch, `Modèle studio appliqué · ${plural(list.length, "photo")}`);
+  }
+
+  editPreset() {
+    const m = modal("Modèle studio");
+    const p = settings.libIptcPreset;
+    const inp = (v: string) => h("input", { type: "text", value: v, spellcheck: false }) as HTMLInputElement;
+    const f = { creator: inp(p.creator), rights: inp(p.rights), city: inp(p.city), country: inp(p.country) };
+    m.body.append(h("p.small.muted", "Ces infos sont écrites d'un clic sur les photos choisies. Un champ vide n'est pas écrit."),
+      h("label.field", h("span", "Auteur"), f.creator), h("label.field", h("span", "Copyright"), f.rights),
+      h("div.row", h("label.field", h("span", "Ville"), f.city), h("label.field", h("span", "Pays"), f.country)));
+    m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), h("button.primary", { onclick: () => {
+      settings.libIptcPreset = { creator: f.creator.value.trim(), rights: f.rights.value.trim(), city: f.city.value.trim(), country: f.country.value.trim() };
+      saveSettings(); m.close(); this.renderInfo(true); toast("Modèle enregistré.", "ok", 1500);
+    } }, "Enregistrer"));
+    f.creator.focus();
+  }
+
+  editKeywordSets() {
+    const m = modal("Jeux de mots-clés");
+    const ta = h("textarea", { rows: 4, spellcheck: false, style: "width:100%" }) as HTMLTextAreaElement;
+    ta.value = settings.libKeywordSets.join(", ");
+    m.body.append(h("p.small.muted", "Séparez les mots-clés par des virgules. Ils s'ajoutent d'un clic."), ta);
+    m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), h("button.primary", { onclick: () => {
+      settings.libKeywordSets = splitKeywords(ta.value); saveSettings(); m.close(); this.renderInfo(true);
+    } }, "Enregistrer"));
+    ta.focus();
+  }
+
+  addKeywordsDialog(list = this.photoTargets()) {
+    if (!list.length) return;
+    const m = modal(`Mots-clés pour ${plural(list.length, "photo")}`);
+    const input = h("input", { type: "text", placeholder: "Ex. : Mariage, Cérémonie, Kouamé", spellcheck: false }) as HTMLInputElement;
+    const go = () => { const ks = splitKeywords(input.value); m.close(); if (ks.length) void this.addKeywords(list, ks); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+    const addSet = (k: string) => { const cur = splitKeywords(input.value); if (!cur.some((o) => o.toLowerCase() === k.toLowerCase())) input.value = [...cur, k].join(", "); input.focus(); };
+    m.body.append(h("label.field", h("span", "Mots-clés (séparés par des virgules)"), input),
+      h("div.kw-sets", ...settings.libKeywordSets.map((k) => h("button.kw-set", { onclick: () => addSet(k) }, "+ " + k))));
+    m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), h("button.primary", { onclick: go }, "Ajouter"));
+    input.focus();
   }
 
   // ---------- sélection ----------
@@ -692,8 +989,8 @@ export class Library {
 
   // ---------- étoiles et couleurs ----------
 
-  async rate(n: number) {
-    const list = this.withPairs(this.targets().filter((x) => x.kind));
+  async rate(n: number, only?: Item[]) {
+    const list = this.withPairs((only ?? this.targets()).filter((x) => x.kind));
     if (!list.length) return;
     try {
       await api.setMeta(list.map((x) => x.path), n, null);
@@ -703,8 +1000,8 @@ export class Library {
     } catch (e) { toast("Impossible de noter : " + e, "err"); }
   }
 
-  async labelSel(c: Color) {
-    const list = this.withPairs(this.targets().filter((x) => x.kind));
+  async labelSel(c: Color, only?: Item[]) {
+    const list = this.withPairs((only ?? this.targets()).filter((x) => x.kind));
     if (!list.length) return;
     const off = list.every((x) => x.label === c);
     try {
@@ -775,6 +1072,7 @@ export class Library {
     const list = this.targets();
     const one = list.length === 1 ? list[0] : null;
     const media = list.filter((x) => x.kind);
+    const photos = list.filter(isPhoto);
     const items: MenuItem[] = [
       one?.isDir ? { label: "Ouvrir", key: "Entrée", action: () => this.go(one.path) } : null,
       one && !one.isDir && isPlayable(one) ? { label: "Regarder", key: "Espace", action: () => this.quickLook(one) } : null,
@@ -784,6 +1082,9 @@ export class Library {
       "-",
       media.length ? { row: h("div.ctx-meta", ...[1, 2, 3, 4, 5].map((n) => h("button.star", { title: `${n} étoile(s)`, onclick: () => { this.rate(n); } }, "★")), h("span.grow"), ...COLORS.map((c) => h("button.dotbtn", { title: settings.labels[c].name, onclick: () => this.labelSel(c) }, h("span.dot." + c)))) } : null,
       media.length ? "-" : null,
+      photos.length ? { label: "Ajouter des mots-clés…", action: () => this.addKeywordsDialog(photos) } : null,
+      photos.length ? { label: "Appliquer le modèle studio (auteur, copyright)", action: () => void this.applyPreset(photos) } : null,
+      photos.length ? "-" : null,
       { label: "Copier", key: "Cmd/Ctrl+C", action: () => this.copy("copy") },
       { label: "Couper", key: "Cmd/Ctrl+X", action: () => this.copy("cut") },
       { label: "Coller ici", key: "Cmd/Ctrl+V", disabled: !this.clip, action: () => this.paste(one?.isDir ? one.path : this.cwd) },
@@ -1028,10 +1329,12 @@ class QuickLook {
     if (k === "ArrowLeft" || k === "ArrowUp") { e.preventDefault(); if (this.compare) return this.cycle(-1); this.step(-1); return; }
     if (k === "i" || k === "I") { e.preventDefault(); return this.toggleInfo(); }
     if ((k === "p" || k === "P") && !this.compare) { e.preventDefault(); this.playing ? this.stop() : this.play(); this.render(); return; }
-    if (k === "x" || k === "X") { e.preventDefault(); this.lib.rate(this.it.rating < 0 ? 0 : -1).then(() => this.render()); return; }
-    if (/^[0-5]$/.test(k)) { e.preventDefault(); this.lib.rate(+k).then(() => this.render()); return; }
+    // En comparaison, on note seulement la photo choisie (pas toutes les photos comparées).
+    const only = this.compare ? [this.it] : undefined;
+    if (k === "x" || k === "X") { e.preventDefault(); this.lib.rate(this.it.rating < 0 ? 0 : -1, only).then(() => this.render()); return; }
+    if (/^[0-5]$/.test(k)) { e.preventDefault(); this.lib.rate(+k, only).then(() => this.render()); return; }
     const c = KEY_COLOR[k.toLowerCase()];
-    if (c) { e.preventDefault(); this.lib.labelSel(c).then(() => this.render()); return; }
+    if (c) { e.preventDefault(); this.lib.labelSel(c, only).then(() => this.render()); return; }
     if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === "o") { e.preventDefault(); this.lib.openDefault(this.it); }
   }
 

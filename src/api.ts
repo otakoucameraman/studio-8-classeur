@@ -16,6 +16,8 @@ export interface Entry {
   c1?: "edited" | "exported";
   /** Déjà copiée dans le dossier Livraison du projet. */
   delivered?: boolean;
+  /** Mots-clés IPTC (dc:subject) lus dans le XMP. */
+  keywords?: string[];
 }
 export interface OpReport { done: number; bytes: number; moves: [string, string][]; renamed: [string, string][]; failed: [string, string][]; dest: string }
 export interface DirStats { files: number; dirs: number; bytes: number; photos: number; videos: number }
@@ -55,7 +57,14 @@ export interface ProjectEntry extends Project {
 export interface SourceFile { path: string; name: string; kind: Kind; size: number; mtime: number; taken: string | null }
 export interface Report { copied: number; skipped: number; failed: [string, string][]; dest: string; bytes: number }
 export interface ImportResult { photoDir: string | null; videoDir: string | null; report: Report }
-export interface Shot { path: string; name: string; kind: Entry["kind"]; size: number; mtime: number; count: number; backup: boolean | null; error: string | null }
+/** Photo reçue en prise de vue connectée. */
+export interface TetherShot { path: string; name: string; kind: Entry["kind"]; size: number; mtime: number; count: number; backup: boolean | null; error: string | null }
+/** Infos de prise de vue d'une photo (lues dans l'EXIF). */
+export interface Shot { camera?: string | null; lens?: string | null; iso?: number | null; focal?: number | null; aperture?: number | null; shutter?: string | null; taken?: string | null }
+/** Fiche IPTC, écrite dans le XMP. */
+export interface Iptc { title: string; description: string; creator: string; rights: string; city: string; country: string; keywords: string[] }
+/** Champ absent = inchangé ; "" = retirer. */
+export type IptcPatch = Partial<Omit<Iptc, "keywords">> & { keywordsAdd?: string[]; keywordsRemove?: string[] }
 export interface CameraInfo { gphoto: string | null; cameras: string[]; error: string | null }
 export interface TetherReq { mode: "camera" | "folder"; watch: string | null; dest: string; backup: string | null; pattern: string | null; project: string; keepOnCard: boolean }
 export interface Watermark { text: string; logo: string | null; position: string; opacity: number; scale: number }
@@ -79,6 +88,10 @@ export const api = {
   setMeta: (paths: string[], rating: number | null, label: string | null) =>
     call<void>("set_meta", { paths, rating, label }),
   exifInfo: (path: string) => call<[string, string][]>("exif_info", { path }),
+  shotInfos: (paths: string[]) => call<Record<string, Shot>>("shot_infos", { paths }),
+  readIptc: (path: string) => call<Iptc>("read_iptc", { path }),
+  /** Renvoie [chemin, erreur] pour ce qui a échoué. */
+  writeIptc: (paths: string[], patch: IptcPatch) => call<[string, string][]>("write_iptc", { paths, patch }),
   copyFiles: (files: string[], dest: string, pattern: string | null, project: string | null, job?: string) =>
     call<Report>("copy_files", { files, dest, pattern, start: 1, project, job }),
   trashFiles: (files: string[]) => call<number>("trash_files", { files }),

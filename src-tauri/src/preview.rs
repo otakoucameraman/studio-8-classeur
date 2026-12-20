@@ -353,12 +353,12 @@ fn raf(s: &mut Src, e: &mut Embedded) -> Option<()> {
 const PRVW_UUID: [u8; 16] = [
     0xea, 0xf4, 0x2b, 0x5e, 0x1c, 0x98, 0x4b, 0x88, 0xb9, 0xfb, 0xb7, 0xdc, 0x40, 0x6e, 0x4d, 0x16,
 ];
-const CMT_UUID: [u8; 16] = [
+pub(crate) const CMT_UUID: [u8; 16] = [
     0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
 ];
 
 /// Boîtes ISO BMFF entre `start` et `end` : (type, début du contenu, fin).
-fn boxes(s: &mut Src, start: u64, end: u64) -> Vec<([u8; 4], u64, u64)> {
+pub(crate) fn boxes(s: &mut Src, start: u64, end: u64) -> Vec<([u8; 4], u64, u64)> {
     let mut out = Vec::new();
     let mut p = start;
     while p + 8 <= end && out.len() < 256 {
@@ -381,8 +381,8 @@ fn boxes(s: &mut Src, start: u64, end: u64) -> Vec<([u8; 4], u64, u64)> {
         if size < hl {
             break;
         }
-        out.push((typ, p + hl, (p + size).min(end)));
-        p += size;
+        out.push((typ, p + hl, p.saturating_add(size).min(end)));
+        p = p.saturating_add(size);
     }
     out
 }

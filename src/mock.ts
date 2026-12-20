@@ -28,8 +28,25 @@ function entries(dir: string) {
       kind: video ? "video" : ext === "jpg" ? "image" : "raw", size: video ? 812e6 : 28e6 + (i % 7) * 1e6,
       mtime: now - (240 - i) * 60_000, rating: i % 17 === 3 ? -1 : (i * 7) % 6 === 0 ? (i % 5) + 1 : 0,
       label: colors[i % colors.length],
+      keywords: i % 11 === 2 ? ["Mariage", "Détails"] : i % 13 === 4 ? ["Portrait"] : i % 19 === 5 ? ["Mariage", "Famille"] : [],
     };
   });
+}
+const CAMERAS = ["NIKON Z 6_2", "SONY ILCE-7M4"];
+const LENSES = ["NIKKOR Z 24-70mm f/4 S", "NIKKOR Z 50mm f/1.8 S", "FE 70-200mm F2.8 GM OSS II"];
+function shotOf(path: string) {
+  let h = 0;
+  for (const c of path) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const n = parseInt(/(\d+)\.[^.]+$/.exec(path)?.[1] ?? "0", 10);
+  const lens = h % 3;
+  const focal = [[24, 50], [50, 50], [85, 200]][lens][h % 2];
+  const t = new Date(now - (300 - (n % 300)) * 47_000);
+  const pad = (x: number) => String(x).padStart(2, "0");
+  return {
+    camera: CAMERAS[lens === 2 ? 1 : (h >> 3) % 2], lens: LENSES[lens], iso: [100, 200, 400, 800, 1600, 3200, 6400][(h >> 5) % 7],
+    focal, aperture: [1.8, 2.8, 4, 5.6][(h >> 7) % 4], shutter: ["1/125", "1/250", "1/500", "1/1000"][(h >> 9) % 4],
+    taken: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`,
+  };
 }
 function project(i: number, name: string, category: string, ageDays: number, deadline: number | null, status: string, touched: boolean, media = "photo") {
   const created = now - ageDays * DAY;
@@ -95,9 +112,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "list_folder": return entries(String(args.path));
     case "list_all": {
       const p = String(args.path);
-      const dirs = (/^\/Volumes\/[^/]+$/.test(p) ? ["CLIENT", "MARIAGES", "PERSO", "EVENEMENTS"] : ["01_RAW", "02_SELECTION", "04_LIVRAISON"]).map((n) => ({ name: n, path: `${p}/${n}`, isDir: true, ext: "", kind: null, size: 0, mtime: Date.now() - 864e5, rating: 0, label: null }));
+      const dirs = (/^\/Volumes\/[^/]+$/.test(p) ? ["CLIENT", "MARIAGES", "PERSO", "EVENEMENTS"] : ["01_RAW", "02_SELECTION", "04_LIVRAISON"]).map((n) => ({ name: n, path: `${p}/${n}`, isDir: true, ext: "", kind: null, size: 0, mtime: Date.now() - 864e5, rating: 0, label: null, keywords: [] }));
       const files = (entries(p) as Array<Record<string, unknown>>).map((e) => ({ ...e, isDir: false }));
-      const other = [["Contrat client.pdf", "pdf", 240e3], ["Musique intro.mp3", "mp3", 6e6], ["Notes tournage.txt", "txt", 2e3]].map(([n, x, s]) => ({ name: n, path: `${p}/${n}`, isDir: false, ext: x, kind: null, size: s, mtime: Date.now() - 3600e3, rating: 0, label: null }));
+      const other = [["Contrat client.pdf", "pdf", 240e3], ["Musique intro.mp3", "mp3", 6e6], ["Notes tournage.txt", "txt", 2e3]].map(([n, x, s]) => ({ name: n, path: `${p}/${n}`, isDir: false, ext: x, kind: null, size: s, mtime: Date.now() - 3600e3, rating: 0, label: null, keywords: [] }));
       return [...dirs, ...files, ...other];
     }
     case "open_default": return null;
@@ -109,6 +126,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "scan_source": return source();
     case "project_of": return [projects[0].path, projects[0]];
     case "exif_info": return [["Appareil", "NIKON Z 6_2"], ["Objectif", "NIKKOR Z 50mm f/1.8 S"], ["Prise de vue", "2026-12-20 15:42:10"], ["Vitesse", "1/250 s"], ["Ouverture", "f/2.8"], ["ISO", "400"], ["Focale", "50 mm"]];
+    case "shot_infos": return Object.fromEntries((args.paths as string[]).map((p) => [p, shotOf(p)]));
+    case "read_iptc": return { title: "Cérémonie à la mairie", description: "Sortie des mariés, lumière de fin d'après-midi.", creator: "Sixtine Studio 8", rights: "© Sixtine Studio 8", city: "Abidjan", country: "Côte d'Ivoire", keywords: ["Mariage", "Détails"] };
+    case "write_iptc": return [];
     case "tether_info": return { gphoto: "/opt/homebrew/bin/gphoto2", cameras: ["Nikon Z 6_2"], error: null };
     case "prepare_project": return ["/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/" + (args.req as { name: string }).name, "/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/" + (args.req as { name: string }).name + "/01_RAW"];
     case "tether_running": return tetherTimer !== null;

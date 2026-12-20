@@ -95,6 +95,83 @@ async fn exif_info(path: String) -> R<Vec<(String, String)>> {
     blocking(move || Ok(exifinfo::info(Path::new(&path)))).await
 }
 
+/// Infos de prise de vue de plusieurs fichiers d'un coup (vidéos ignorées),
+/// lues sur 6 fils et gardées en mémoire tant que le fichier ne change pas.
+#[tauri::command]
+async fn shot_infos(paths: Vec<String>) -> R<std::collections::HashMap<String, exifinfo::Shot>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, exifinfo::Shot>>> = OnceLock::new();
+    blocking(move || {
+        let cache = CACHE.get_or_init(Default::default);
+        let mut out = HashMap::new();
+        let mut todo = Vec::new();
+        {
+            let c = cache.lock().unwrap_or_else(|e| e.into_inner());
+            for p in paths {
+                let path = Path::new(&p);
+                let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if scan::kind_of(&ext) == Some("video") {
+                    continue;
+                }
+                let Ok(md) = std::fs::metadata(path) else { continue };
+                let key = format!("{p}|{}|{}", md.len(), scan::ms(md.modified()));
+                match c.get(&key) {
+                    Some(s) => {
+                        out.insert(p, s.clone());
+                    }
+                    None => todo.push((p, key)),
+                }
+            }
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let found = Mutex::new(Vec::new());
+        std::thread::scope(|sc| {
+            for _ in 0..6.min(todo.len()) {
+                sc.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((p, key)) = todo.get(i) else { break };
+                    // Un fichier qui fait paniquer le lecteur donne une fiche vide, sans tuer le lot.
+                    let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exifinfo::shot(Path::new(p)))).unwrap_or_default();
+                    found.lock().unwrap_or_else(|e| e.into_inner()).push((p.clone(), key.clone(), s));
+                });
+            }
+        });
+        let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if c.len() > 50_000 {
+            c.clear();
+        }
+        for (p, key, s) in found.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            c.insert(key, s.clone());
+            out.insert(p, s);
+        }
+        Ok(out)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_iptc(path: String) -> R<xmp::Iptc> {
+    blocking(move || Ok(xmp::read_iptc(Path::new(&path)))).await
+}
+
+/// Écrit titre, légende, auteur, copyright, lieu et mots-clés.
+/// Renvoie les fichiers en échec : [chemin, erreur].
+#[tauri::command]
+async fn write_iptc(paths: Vec<String>, patch: xmp::IptcPatch) -> R<Vec<(String, String)>> {
+    blocking(move || {
+        let fails = paths
+            .iter()
+            .filter_map(|p| xmp::update_iptc(Path::new(p), &patch).err().map(|e| (p.clone(), e.to_string())))
+            .collect();
+        if let Some(first) = paths.first() {
+            projects::touch(Path::new(first));
+        }
+        Ok(fails)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: Option<String>, start: Option<u32>, project: Option<String>, job: Option<String>) -> R<files::Report> {
     blocking(move || {
@@ -525,6 +602,9 @@ pub fn run() {
             make_dir,
             set_meta,
             exif_info,
+            shot_infos,
+            read_iptc,
+            write_iptc,
             copy_files,
             trash_files,
             delete_files,

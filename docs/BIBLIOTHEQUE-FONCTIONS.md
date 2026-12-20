@@ -51,14 +51,16 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 | Lecture et écriture XMP (compatible Bridge, Lightroom, Capture One) | Br, LR, C1 | ✅ |
 | Avancer tout seul après une note | LR, C1 | ✅ Trier |
 | Panneau Filtres avec les nombres (type, note, couleur, jour) | Br, LR, C1 | 🆕 |
-| Filtres par appareil, objectif, ISO, focale | Br, LR, C1 | ⏭ |
+| Filtres par appareil, objectif, ISO, focale | Br, LR, C1 | 🆕 (avec les nombres, lus en arrière-plan) |
+| Tri par date de prise de vue | Br, LR, FS, C1 | 🆕 (Tri : Prise de vue) |
 | Recherche texte | Br, LR, FS, C1 | ✅ / 🆕 « recherche qui comprend » : « vidéos semaine », « 5 étoiles rouge », « gros » |
 | Collections intelligentes (recherches enregistrées) | Br, LR, C1 | 🆕 (☆ à côté de la recherche) |
 | Collections et albums manuels | Br, LR, C1 | ✅ (paniers de couleur) · ⏭ albums nommés |
 | Regrouper RAW + JPEG | Br, C1 | 🆕 |
 | Piles (regrouper les rafales) | Br, LR, C1 | ⏭ |
-| Mots-clés (IPTC) et mots-clés en série | Br, LR, C1 | ⏭ |
-| Fiche IPTC (auteur, copyright, client) | Br, LR, C1 | ⏭ |
+| Mots-clés (IPTC) et mots-clés en série | Br, LR, C1 | 🆕 (panneau de droite, jeux en un clic, filtre Mot-clé, recherche) |
+| Fiche IPTC (titre, description, auteur, copyright, ville, pays) | Br, LR, C1 | 🆕 (écrite dans le XMP) |
+| Modèle de métadonnées (auteur, copyright) | LR, Br | 🆕 (« Appliquer mon modèle studio ») |
 | Reconnaissance des visages | LR | ⏭ (avec Claude) |
 | Trouver les doublons | FS (avec extension), LR (extension) | ✅ via Claude |
 | Tri par Claude (netteté, yeux fermés, meilleures photos) | aucun | ✅ (bouton ✦ Claude dans Trier) |
@@ -92,8 +94,6 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 
 ## Ce qui est prévu ensuite
 
-1. Filtres par appareil, objectif, ISO et focale, avec les nombres.
-2. Mots-clés et fiche IPTC (auteur, copyright, client), écrits dans les XMP.
-3. Piles : regrouper les rafales et les photos prises à moins de N secondes.
-4. Loupe, alertes de surexposition et masque de netteté dans l'aperçu.
-5. Planche contact PDF et rotation sans perte.
+1. Piles : regrouper les rafales et les photos prises à moins de N secondes.
+2. Loupe, alertes de surexposition et masque de netteté dans l'aperçu.
+3. Planche contact PDF et rotation sans perte.

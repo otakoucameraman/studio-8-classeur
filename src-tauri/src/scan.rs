@@ -34,6 +34,7 @@ pub struct Entry {
     pub mtime: u64,
     pub rating: i8,
     pub label: Option<String>,
+    pub keywords: Vec<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -105,6 +106,7 @@ fn walk(dir: &Path, rec: bool, depth: u32, out: &mut Vec<Entry>) -> std::io::Res
             mtime: md.map(|m| ms(m.modified())).unwrap_or(0),
             rating: meta.rating,
             label: meta.label,
+            keywords: meta.keywords,
         });
     }
     if rec && depth < 10 {
@@ -129,6 +131,7 @@ pub struct Item {
     pub mtime: u64,
     pub rating: i8,
     pub label: Option<String>,
+    pub keywords: Vec<String>,
 }
 
 pub fn list_all(path: &str) -> Result<Vec<Item>, String> {
@@ -169,6 +172,7 @@ pub fn list_all(path: &str) -> Result<Vec<Item>, String> {
                 mtime: md.map(|m| ms(m.modified())).unwrap_or(0),
                 rating: meta.rating,
                 label: meta.label,
+                keywords: meta.keywords,
             }
         })
         .collect();
@@ -248,6 +252,23 @@ mod tests {
         assert_eq!(v[1].kind, Some("raw"));
         assert_eq!(v[2].kind, None);
         assert_eq!(v[3].kind, Some("video"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn list_all_returns_keywords() {
+        let d = std::env::temp_dir().join(format!("planche-kw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("A.NEF"), b"x").unwrap();
+        fs::write(d.join("B.NEF"), b"x").unwrap();
+        let p = xmp::IptcPatch { keywords_add: vec!["mariage".into(), "Abidjan".into()], ..Default::default() };
+        xmp::update_iptc(&d.join("A.NEF"), &p).unwrap();
+        let v = list_all(d.to_str().unwrap()).unwrap();
+        assert_eq!(v[0].keywords, ["mariage", "Abidjan"]);
+        assert!(v[1].keywords.is_empty());
+        let e = list(d.to_str().unwrap(), false).unwrap();
+        assert_eq!(e.iter().find(|x| x.name == "A.NEF").unwrap().keywords, ["mariage", "Abidjan"]);
         let _ = fs::remove_dir_all(&d);
     }
 }

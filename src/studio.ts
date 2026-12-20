@@ -1,7 +1,7 @@
 // Écran « En connecté » : l'appareil (ou le logiciel de la marque) envoie chaque
 // photo, Studio 8 Sélection la range aussitôt dans le dossier du projet. Ce dossier peut être
 // ouvert en même temps dans Capture One : les photos y apparaissent au fil du shooting.
-import { api, basename, CameraInfo, Category, fileUrl, isTauri, listen, pickFolder, reveal, Shot } from "./api";
+import { api, basename, CameraInfo, Category, fileUrl, isTauri, listen, pickFolder, reveal, TetherShot } from "./api";
 import { rolePicker, roleLabel } from "./settings-view";
 import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtSize, h, plural, saveSettings, settings, toast, weekPath, ymd } from "./ui";
 
@@ -21,8 +21,8 @@ export class Studio {
   running = false;
   dest = "";
   projectDir = "";
-  shots: Shot[] = [];
-  current: Shot | null = null;
+  shots: TetherShot[] = [];
+  current: TetherShot | null = null;
   info: CameraInfo | null = null;
   checking = false;
   startedAt = 0;
@@ -33,7 +33,7 @@ export class Studio {
     this.root = root;
     this.mode = settings.tether.mode;
     root.append(h("div.studio", this.setup, this.live));
-    listen<Shot>("tether-shot", (s) => this.onShot(s));
+    listen<TetherShot>("tether-shot", (s) => this.onShot(s));
     listen<string>("tether-error", (e) => toast(e, "err", 8000));
     listen<string>("tether-stopped", (msg) => {
       if (!this.running) return;
@@ -177,7 +177,7 @@ export class Studio {
     this.render();
   }
 
-  onShot(s: Shot) {
+  onShot(s: TetherShot) {
     if (!this.running) return;
     this.shots.unshift(s);
     if (this.shots.length > 400) this.shots.length = 400;

@@ -139,6 +139,10 @@ export interface Settings {
   libSearches: { name: string; query: string }[];
   libRename: string;
   libQuickInfo: boolean;
+  /** Jeux de mots-clés proposés en un clic. */
+  libKeywordSets: string[];
+  /** Modèle de métadonnées du studio (auteur, copyright, lieu). */
+  libIptcPreset: { creator: string; rights: string; city: string; country: string };
 }
 
 export const DEFAULTS: Settings = {
@@ -176,6 +180,8 @@ export const DEFAULTS: Settings = {
   libSearches: [],
   libRename: "{nom}_{n}",
   libQuickInfo: false,
+  libKeywordSets: ["Mariage", "Portrait", "Anniversaire", "Corporate", "Studio", "Extérieur", "Famille", "Détails"],
+  libIptcPreset: { creator: "Sixtine Studio 8", rights: "© Sixtine Studio 8", city: "Abidjan", country: "Côte d'Ivoire" },
   presets: [
     { id: "selection", name: "Sélection client", desc: "1600 px · qualité moyenne · filigrane au centre", maxEdge: 1600, quality: 65, watermark: true, position: "center", opacity: 0.35, scale: 0.45, folder: "ENVOI_SELECTION" },
     { id: "protege", name: "Anti-utilisation", desc: "1000 px · très basse qualité · filigrane mosaïque", maxEdge: 1000, quality: 40, watermark: true, position: "tile", opacity: 0.3, scale: 0.3, folder: "ENVOI_SELECTION" },
@@ -199,6 +205,8 @@ export async function loadSettings() {
     if (!s.folderColors || typeof s.folderColors !== "object") settings.folderColors = {};
     if (!s.folderIcons || typeof s.folderIcons !== "object") settings.folderIcons = {};
     if (!Array.isArray(s.presets) || !s.presets.length) settings.presets = structuredClone(DEFAULTS.presets);
+    if (!Array.isArray(s.libKeywordSets)) settings.libKeywordSets = [...DEFAULTS.libKeywordSets];
+    settings.libIptcPreset = { ...DEFAULTS.libIptcPreset, ...(s.libIptcPreset ?? {}) };
   }
 }
 

@@ -765,7 +765,7 @@ main.view.library.cols-mode.active { grid-template-columns: 230px 1fr 0; }
 
 /* Bibliothèque : filtres, pellicule, comparaison, diaporama */
 .lib-bar button.on { border-color: var(--accent); color: var(--accent); }
-.lib-facets { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); align-items: center; max-height: 150px; overflow-y: auto; }
+.lib-facets { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); align-items: center; max-height: 200px; overflow-y: auto; }
 .fgrp { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .fgrp:not(:has(.fchip)) { display: none; }
 .flabel { font-size: 11px; color: var(--fg3); text-transform: uppercase; letter-spacing: .05em; margin-right: 4px; }
@@ -803,3 +803,36 @@ main.view.library.cols-mode.active { grid-template-columns: 230px 1fr 0; }
 .quick.playing .q-bar { opacity: 0; transition: opacity .4s; }
 .quick.playing .q-bar:hover { opacity: 1; }
 @media (max-width: 1300px) { .q-help { display: none; } }
+
+/* Bibliothèque : infos de prise de vue, mots-clés et fiche IPTC */
+.fprog { font-size: 11.5px; color: var(--accent); display: inline-flex; align-items: center; gap: 6px; }
+.fprog::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: fpulse 1s ease-in-out infinite; }
+@keyframes fpulse { 50% { opacity: .25; } }
+.pi-sec { background: var(--bg3); border: 1px solid var(--line); border-radius: var(--r); padding: 10px; display: flex; flex-direction: column; gap: 8px; text-align: left; width: 100%; box-sizing: border-box; }
+.pi-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.kw-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.kw { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 20px; font-size: 12px; font-weight: 550;
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg4)); color: var(--fg); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.kw.part { background: var(--bg4); border-style: dashed; border-color: var(--line2); color: var(--fg2); }
+.kw small { color: var(--fg3); font-size: 10px; }
+.kw-x { background: none; border: 0; padding: 0 4px; font-size: 10px; line-height: 16px; color: var(--fg3); border-radius: 50%; }
+.kw-x:hover { background: #0005; color: var(--red); }
+.kw-sec .kw-input { width: 100%; box-sizing: border-box; }
+.kw-sets { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.kw-set { padding: 2px 8px; font-size: 11.5px; border-radius: 12px; color: var(--fg2); background: var(--bg2); }
+.kw-set.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+button.linkish { background: none; border: 0; padding: 2px 4px; font-size: 11.5px; color: var(--fg3); text-decoration: underline; text-underline-offset: 2px; align-self: flex-start; }
+button.linkish:hover { background: none; color: var(--accent); }
+.iptc summary { cursor: pointer; font-size: 12.5px; list-style: none; display: flex; align-items: baseline; gap: 4px; }
+.iptc summary::-webkit-details-marker { display: none; }
+.iptc summary::before { content: "▸"; color: var(--fg3); width: 12px; display: inline-block; transition: transform .15s; }
+.iptc[open] summary::before { transform: rotate(90deg); }
+.iptc-body { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.ifield { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--fg3); }
+.ifield input, .ifield textarea { width: 100%; box-sizing: border-box; font-size: 12.5px; }
+.ifield textarea { font: inherit; font-size: 12.5px; color: var(--fg); background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; resize: vertical; }
+.ifield textarea:focus { outline: none; border-color: var(--accent); }
+.iptc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.iptc-actions button { flex: 1; font-size: 12px; }
+.iptc-body p { margin: 0; }
+.pi-multi .pi-sec { margin-top: 6px; }
