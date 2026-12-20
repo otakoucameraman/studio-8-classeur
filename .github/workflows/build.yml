@@ -51,6 +51,20 @@ jobs:
         run: |
           node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.version='0.1.${{ github.run_number }}';require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
 
+      # Sans clé de signature, on fabrique quand même l'installeur (sans
+      # fichiers de mise à jour automatique) au lieu d'échouer.
+      - name: Clé de mise à jour présente ?
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY vide ou absent : installeur sans mise à jour automatique"
+            node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.bundle.createUpdaterArtifacts=false;require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
+          else
+            echo "Clé présente (${#KEY} caractères)"
+          fi
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

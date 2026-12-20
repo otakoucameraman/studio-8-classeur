@@ -1,7 +1,8 @@
 // Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
 import { folderIcon } from "./icons";
+import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
-import { api, basename, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
+import { api, basename, C1Summary, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
 import { openExport } from "./export-dialog";
 import {
   $, app, ago, CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, fmtSize, h, modal, plural, progressBar, saveSettings,
@@ -30,6 +31,7 @@ export class Browser {
   cells = new Map<number, HTMLElement>();
   videoFailed = new Set<string>();
   hasC1 = false;
+  followCache = new Map<string, { t: number; c: C1Summary }>();
   videoQueue: Entry[] = [];
   videoBusy = 0;
   viewer: Viewer | null = null;
@@ -672,6 +674,22 @@ export class Browser {
       h("div.tl", h("div.tl-fill.c1fill", { style: `width:${pct}%` })));
   }
 
+  /** Photos à livrer, sélection, retouche et responsable du projet affiché. */
+  followBox(path: string, p: Project): HTMLElement {
+    const box = h("div.follow-box");
+    const fill = (c: C1Summary | null) => box.replaceChildren(
+      followLine(p, c) ?? h("span.small.muted", "Nombre de photos à livrer et responsable : pas encore indiqués."),
+      h("button.small", { onclick: () => editFollowDialog(p, c, async (patch) => {
+        Object.assign(p, patch);
+        await api.updateProject(path, patch).then(() => toast("Suivi enregistré", "ok"), (e) => toast("Échec : " + e, "err"));
+        this.renderInfo();
+      }) }, "Suivi…"));
+    const hit = this.followCache.get(path);
+    if (hit && Date.now() - hit.t < 30_000) fill(hit.c);
+    else { fill(null); api.c1Summary(path).then((c) => { this.followCache.set(path, { t: Date.now(), c }); fill(c); }, () => {}); }
+    return box;
+  }
+
   projectCard(path: string, p: Project): HTMLElement {
     const left = leftDays(p);
     const status = h("select.small", { onchange: async (ev: Event) => {
@@ -685,6 +703,7 @@ export class Browser {
       p.status === "livre" ? h("div.pill.ok", "Livré") : left === null ? null : h("div.pill" + (left < 0 ? ".late" : left <= 2 ? ".warn" : ""), left < 0 ? `En retard de ${plural(-left, "jour")}` : left === 0 ? "À livrer aujourd'hui" : `Livraison dans ${plural(left, "jour")}`),
       left !== null && p.status !== "livre" ? h("div.small.muted", "Livraison le " + fmtDate(dueDate(p)!) + " · " + p.deadlineDays + " j après le shooting") : null,
       this.hasC1 ? this.c1Line() : null,
+      p.category !== "perso" ? this.followBox(path, p) : null,
       h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
       h("div.row", status, h("button.small", { title: "Changer le délai (compté depuis le jour du shooting)", onclick: () => editDeadlineDialog(p, async (patch) => {
         Object.assign(p, patch);

@@ -36,7 +36,7 @@ function project(i: number, name: string, category: string, ageDays: number, dea
   return {
     id: "p" + i, name, client: name.split(" ").pop(), category, media, created, shootDate: new Date(created).toISOString().slice(0, 10),
     deadlineDays: deadline, status, deliveredAt: status === "livre" ? now - DAY : null, lastActivity: touched ? now - DAY / 3 : created,
-    archivedAt: null, archivePath: "", notes: "", path: `/Volumes/Baladeur 1/PHOTOS/${category.toUpperCase()}/2026/12 - Décembre/Semaine 3/${name}`,
+    archivedAt: null, archivePath: "", notes: "", deliverCount: category === "perso" ? null : [8, 60, 10, 60, 15, null][i - 1] ?? null, assignee: ["Awa", "Kader", "", "Kader", "Awa", ""][i - 1] ?? "", path: `/Volumes/Baladeur 1/PHOTOS/${category.toUpperCase()}/2026/12 - Décembre/Semaine 3/${name}`,
     drivePath: "/Volumes/Baladeur 1", driveName: "Baladeur 1", lastFileChange: created, fileCount: 300 + i * 41,
   };
 }
@@ -108,7 +108,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     }
     case "warm_cache": return null;
     case "delete_files": return [];
-    case "c1_summary": return { total: 341, edited: 120, exported: 80 };
+    case "c1_summary": return { total: 341, edited: 120, exported: 80, selected: 8, selEdited: 5, selExported: 2 };
     case "c1_status": return {};
     case "team_publish": return null;
     case "team_read": return [

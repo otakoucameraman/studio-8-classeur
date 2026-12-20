@@ -15,7 +15,7 @@ export interface Entry {
   /** Capture One : retouchée, exportée (rempli après la lecture du dossier). */
   c1?: "edited" | "exported";
 }
-export interface C1Summary { total: number; edited: number; exported: number }
+export interface C1Summary { total: number; edited: number; exported: number; selected: number; selEdited: number; selExported: number }
 export interface Dir { name: string; path: string }
 export interface DriveCategory { key: Category; folder: string; prefix: string }
 export interface Layout {
@@ -28,6 +28,10 @@ export interface Project {
   id: string; name: string; client: string; category: Category; media: "photo" | "video";
   created: number; shootDate: string; deadlineDays: number | null; status: Status;
   deliveredAt: number | null; lastActivity: number; archivedAt: number | null; archivePath: string; notes: string;
+  /** Nombre de photos choisies par le client, à livrer. */
+  deliverCount: number | null;
+  /** Personne qui s'occupe de la retouche. */
+  assignee: string;
 }
 export type Status = "tri" | "retouche" | "a_livrer" | "livre";
 export interface ProjectEntry extends Project {

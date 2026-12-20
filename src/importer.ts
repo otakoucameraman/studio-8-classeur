@@ -1,5 +1,6 @@
 // Écran « Importer » : carte ou dossier de capture → choix des jours/heures → type de projet → copie rangée.
 import { dueDate } from "./deadline";
+import { people } from "./suivi";
 import { api, basename, Category, fileUrl, isTauri, join, listen, pickFolder, SourceFile, Volume } from "./api";
 import { openExport } from "./export-dialog";
 import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtDate, fmtSize, h, plural, progressBar, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
@@ -41,6 +42,8 @@ export class Importer {
   client = "";
   date = ymd(new Date());
   deadline: number | null = null;
+  deliverCount: number | null = null;
+  assignee = "";
   drive = "";
   rename = "";
   aiReason = "";
@@ -62,7 +65,7 @@ export class Importer {
     this.items = [];
     this.unsupported = [];
     this.loading = true;
-    this.category = null; this.name = ""; this.client = ""; this.aiReason = "";
+    this.category = null; this.name = ""; this.client = ""; this.aiReason = ""; this.deliverCount = null; this.assignee = "";
     this.render();
     try {
       const list = await api.scanSource(path);
@@ -163,6 +166,10 @@ export class Importer {
             h("label.field.inline", h("span", "Date du shooting"), h("input", { type: "date", value: this.date, onchange: (e: Event) => { this.date = (e.target as HTMLInputElement).value || this.date; this.render(); } })),
             this.category && this.category !== "perso" ? h("label.field.inline", h("span", "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours après le shooting"),
               h("button.small", { title: "Livraison express : 2 semaines après le shooting", onclick: () => { this.deadline = 14; this.render(); } }, "Express 2 sem.")) : null),
+          this.category && this.category !== "perso" ? h("div.row.wrap",
+            h("label.field.inline", h("span", "Photos à livrer"), h("input.num", { type: "number", min: 1, max: 2000, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } }), h("span.muted.small", "facultatif, à remplir plus tard si besoin")),
+            h("label.field.inline", h("span", "Qui retouche"), h("input", { type: "text", list: "imp-people", placeholder: "Nom", value: this.assignee, onchange: (e: Event) => { this.assignee = (e.target as HTMLInputElement).value.trim(); } }),
+              h("datalist#imp-people", ...people().map((n) => h("option", { value: n }))))) : null,
           h("label.field", h("span", "Disque de destination"),
             baladeurs.length ? h("select", { onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...baladeurs.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, v.config!.name)))
               : h("div.card.err.small", "Aucun disque Baladeur branché. Branchez votre disque de travail : Planche vous proposera de l'enregistrer.")),
@@ -213,7 +220,9 @@ export class Importer {
       const r = await api.importShoot({
         files: sel.map((i) => i.path), drive: this.drive, category: this.category, name: this.name.trim(), client: this.client,
         date: this.date, deadlineDays: this.category === "perso" ? null : this.deadline, rename: this.rename || null, notes: "",
+        deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: this.category === "perso" ? "" : this.assignee,
       });
+      if (this.assignee && !settings.team.people.includes(this.assignee)) { settings.team.people.push(this.assignee); saveSettings(); }
       settings.defaultDrive = app.volumes.find((v) => v.path === this.drive)?.config?.name ?? ""; saveSettings();
       const rep = r.report;
       const photoDir = r.photoDir;

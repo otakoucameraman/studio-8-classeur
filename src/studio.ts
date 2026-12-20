@@ -14,6 +14,7 @@ export class Studio {
   category: Category = "client";
   name = "";
   client = "";
+  deliverCount: number | null = null;
   drive = "";
   existing = "";
   running = false;
@@ -94,6 +95,7 @@ export class Studio {
       destBox = h("div",
         h("div.types.small-types", ...(["client", "mariage", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { disabled: dis, onclick: () => { this.category = c; this.renderSetup(); } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c])))),
         field("Nom du projet", h("input", { type: "text", value: this.name, disabled: dis, placeholder: "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
+        this.category !== "perso" ? field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } })) : null,
         this.category !== "perso" ? field("Client", h("input", { type: "text", value: this.client, disabled: dis, placeholder: "Nom du client", oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; } })) : null,
         balad.length
           ? field("Disque", h("select", { disabled: dis, onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.renderSetup(); } }, ...balad.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, v.config!.name))))
@@ -148,6 +150,7 @@ export class Studio {
         const [pdir, dest] = await api.prepareProject({
           files: [], drive: this.drive, category: this.category, name: this.name.trim(), client: this.client,
           date: ymd(new Date()), deadlineDays: settings.deadlines[this.category], rename: null, notes: "Shooting en connecté",
+          deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: "",
         });
         this.projectDir = pdir; this.dest = dest;
       } else {

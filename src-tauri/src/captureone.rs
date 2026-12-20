@@ -171,10 +171,20 @@ pub fn status(dir: &str) -> HashMap<String, &'static str> {
 }
 
 #[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub total: usize,
     pub edited: usize,
     pub exported: usize,
+    /// Photos du dossier de sélection du client (0 s'il n'y en a pas encore).
+    pub selected: usize,
+    pub sel_edited: usize,
+    pub sel_exported: usize,
+}
+
+fn is_selection(name: &str) -> bool {
+    let n = name.to_lowercase().replace(['é', 'è'], "e");
+    n.contains("select") || n.contains("choix")
 }
 
 fn is_output(name: &str) -> bool {
@@ -205,6 +215,10 @@ pub fn summary(project: &str) -> Summary {
     let mut raws: HashMap<String, PathBuf> = HashMap::new();
     let mut imgs: HashMap<String, PathBuf> = HashMap::new();
     for d in &src_dirs {
+        // La sélection est une copie : ses photos sont déjà comptées à l'origine.
+        if d != base && d.file_name().map(|n| is_selection(&n.to_string_lossy())).unwrap_or(false) {
+            continue;
+        }
         let Ok(rd) = fs::read_dir(d) else { continue };
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
@@ -219,12 +233,43 @@ pub fn summary(project: &str) -> Summary {
             }
         }
     }
+    // Le dossier de sélection : les photos choisies par le client (noms uniques).
+    let mut sel: HashMap<String, PathBuf> = HashMap::new();
+    for d in src_dirs.iter().filter(|d| d.file_name().map(|n| is_selection(&n.to_string_lossy())).unwrap_or(false)) {
+        let Ok(rd) = fs::read_dir(d) else { continue };
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let ext = Path::new(&n).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !n.starts_with('.') && matches!(crate::scan::kind_of(&ext), Some("raw") | Some("image")) {
+                sel.entry(stem(&n)).or_insert_with(|| d.join(&n));
+            }
+        }
+    }
     let sources = if raws.is_empty() { imgs } else { raws };
     let skip: Vec<&Path> = src_dirs.iter().map(|p| p.as_path()).collect();
     let list = exported_under(base, &skip);
     let set: HashSet<String> = list.iter().cloned().collect();
     let mut edited_cache: HashMap<PathBuf, HashSet<String>> = HashMap::new();
-    let mut s = Summary { total: sources.len(), ..Default::default() };
+    let mut s = Summary { total: sources.len(), selected: sel.len(), ..Default::default() };
+    // Une photo de la sélection est retouchée si elle l'est là ou dans le dossier d'origine.
+    for (st, path) in &sel {
+        if matches(st, &set, &list) {
+            s.sel_exported += 1;
+            s.sel_edited += 1;
+            continue;
+        }
+        let mut hit = false;
+        for p in [Some(path), sources.get(st)].into_iter().flatten() {
+            let dir = p.parent().unwrap_or(base).to_path_buf();
+            let ed = edited_cache.entry(dir.clone()).or_insert_with(|| edited_in(&dir));
+            if ed.contains(&p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()) {
+                hit = true;
+            }
+        }
+        if hit {
+            s.sel_edited += 1;
+        }
+    }
     for (st, path) in &sources {
         if matches(st, &set, &list) {
             s.exported += 1;
@@ -265,8 +310,14 @@ mod tests {
         assert_eq!(st.get("DSC_0003.NEF"), Some(&"exported"));
         assert_eq!(st.get("DSC_0003.JPG"), Some(&"exported"));
         assert_eq!(st.get("DSC_0010.NEF"), None, "DSC_0010 n'est pas DSC_0001");
+        let sel = d.join("02_SELECTION");
+        fs::create_dir_all(&sel).unwrap();
+        fs::write(sel.join("DSC_0001.NEF"), b"x").unwrap();
+        fs::write(sel.join("DSC_0003.NEF"), b"x").unwrap();
+        fs::write(sel.join("DSC_0010.NEF"), b"x").unwrap();
         let s = summary(d.to_str().unwrap());
         assert_eq!((s.total, s.edited, s.exported), (4, 2, 1));
+        assert_eq!((s.selected, s.sel_edited, s.sel_exported), (3, 2, 1));
         let _ = fs::remove_dir_all(&d);
     }
 }

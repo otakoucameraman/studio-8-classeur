@@ -37,6 +37,10 @@ pub struct Project {
     pub archived_at: Option<u64>,
     pub archive_path: String,
     pub notes: String,
+    /// Nombre de photos choisies par le client, à livrer.
+    pub deliver_count: Option<u32>,
+    /// Personne qui s'occupe de la retouche.
+    pub assignee: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -250,6 +254,10 @@ pub struct ImportReq {
     pub rename: Option<String>,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub deliver_count: Option<u32>,
+    #[serde(default)]
+    pub assignee: String,
 }
 
 #[derive(Serialize, Default)]
@@ -315,6 +323,8 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
             deadline_days: req.deadline_days,
             status: "tri".into(),
             notes: req.notes.clone(),
+            deliver_count: req.deliver_count,
+            assignee: req.assignee.clone(),
             ..Default::default()
         });
         p.last_activity = p.last_activity.max(p.created);
@@ -355,6 +365,8 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
             deadline_days: req.deadline_days,
             status: "tri".into(),
             notes: req.notes.clone(),
+            deliver_count: req.deliver_count,
+            assignee: req.assignee.clone(),
             last_activity: n,
             ..Default::default()
         };
@@ -412,6 +424,8 @@ mod tests {
                 deadline_days: Some(30),
                 rename: None,
                 notes: String::new(),
+                deliver_count: None,
+                assignee: String::new(),
             },
         )
         .unwrap();

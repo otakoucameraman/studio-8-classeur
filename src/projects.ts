@@ -1,6 +1,7 @@
 // Écran « Projets » : délais de livraison, comptes à rebours, rappels, archivage.
 import { api, C1Summary, Category, listen, notify, Project, ProjectEntry, reveal, Status } from "./api";
 import { publishTeam } from "./team";
+import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, fmtDate, h, modal, plural, progressBar, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
@@ -31,6 +32,7 @@ export class Projects {
   }
 
   async refresh() {
+    this.c1Cache.clear();
     this.loading = true;
     this.render();
     try { this.list = await api.listProjects(); } catch (e) { toast("Projets illisibles : " + e, "err"); }
@@ -42,10 +44,10 @@ export class Projects {
 
   /** Tableau d'équipe : publie une fois les avancements Capture One lus. */
   async publish() {
-    if (!settings.team.dir || !settings.team.name) return;
-    const photos = this.list.filter((p) => p.media !== "video" && !this.c1Cache.has(p.path));
+    const photos = this.list.filter((p) => p.media !== "video" && !this.c1Cache.has(p.path) && (settings.team.dir || p.deliverCount));
     for (const p of photos) this.c1Cache.set(p.path, await api.c1Summary(p.path).catch(() => null));
-    publishTeam(this.list, this.c1Cache);
+    followReminders(this.list, this.c1Cache);
+    if (settings.team.dir && settings.team.name) publishTeam(this.list, this.c1Cache);
   }
 
   groups(): Group[] {
@@ -113,6 +115,7 @@ export class Projects {
         statusSel,
         h("div.row",
           h("button.small", { title: "Ouvrir pour trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path })) }, "Ouvrir"),
+          p.category !== "perso" ? h("button.small", { title: "Photos à livrer et personne qui retouche", onclick: () => this.editFollow(g) }, "Suivi") : null,
           h("button.small", { title: "Changer le délai (express, délai supplémentaire…), compté depuis le jour du shooting", onclick: () => this.editDeadline(g) }, "Délai"),
           h("button.small", { title: "Afficher dans le Finder / l'Explorateur", onclick: () => reveal(p.path) }, "⧉"),
           p.status === "livre" && archives.length ? h("button.small", { title: "Copier ce projet sur le disque d'archive", onclick: () => this.archive(g) }, p.archivedAt ? "Archivé ✓" : "Archiver") : null)),
@@ -123,17 +126,28 @@ export class Projects {
   /** Avancement de la retouche (Capture One), lu en arrière-plan. */
   c1Badge(g: Group): HTMLElement {
     const part = g.parts.find((x) => x.media !== "video");
-    const el = h("div.small.c1-prog");
-    if (!part) return el;
+    const el = h("div.c1-wrap");
     const fill = (c: C1Summary | null) => {
-      if (!c || !c.total || !c.edited) return;
-      const pct = Math.round((c.edited / c.total) * 100);
-      el.replaceChildren(h("span", `✎ Retouche ${c.edited}/${c.total}`, c.exported ? ` · ✓ ${c.exported} exportées` : ""),
-        h("span.mini-bar", h("span", { style: `width:${pct}%` })));
+      const follow = followLine(g.main, c);
+      const pct = c && c.total ? Math.round((c.edited / c.total) * 100) : 0;
+      el.replaceChildren(
+        follow ?? h("span"),
+        c && c.total && c.edited && !g.main.deliverCount ? h("div.small.c1-prog", h("span", `✎ Retouche ${c.edited}/${c.total}`, c.exported ? ` · ✓ ${c.exported} exportées` : ""), h("span.mini-bar", h("span", { style: `width:${pct}%` }))) : h("span"));
     };
+    if (!part) { fill(null); return el; }
     if (this.c1Cache.has(part.path)) fill(this.c1Cache.get(part.path)!);
-    else api.c1Summary(part.path).then((c) => { this.c1Cache.set(part.path, c); fill(c); }, () => this.c1Cache.set(part.path, null));
+    else { fill(null); api.c1Summary(part.path).then((c) => { this.c1Cache.set(part.path, c); fill(c); }, () => this.c1Cache.set(part.path, null)); }
     return el;
+  }
+
+  editFollow(g: Group) {
+    const part = g.parts.find((x) => x.media !== "video");
+    editFollowDialog(g.main, part ? this.c1Cache.get(part.path) : null, (patch) => {
+      this.save(g, patch);
+      if (part) this.c1Cache.delete(part.path);
+      toast("Suivi enregistré", "ok");
+      this.publish();
+    });
   }
 
   /** N'envoie que les champs modifiés : le reste est relu sur le disque. */
@@ -208,4 +222,29 @@ export function checkReminders(list: ProjectEntry[]) {
   saveSettings();
   if (msgs.length <= 3) msgs.forEach((m) => notify("Planche · rappel client", m));
   else notify(`Planche · ${msgs.length} projets à surveiller`, msgs.slice(0, 4).join("\n") + (msgs.length > 4 ? "\n…" : ""));
+}
+
+/** Relances du suivi : sélection attendue, retouche finie à livrer. Une fois par jour et par projet. */
+export function followReminders(list: ProjectEntry[], c1: Map<string, C1Summary | null>) {
+  if (!settings.notify) return;
+  const today = ymd(new Date());
+  const msgs: string[] = [];
+  for (const p of list) {
+    if (p.media === "video" || !p.deliverCount || p.status === "livre") continue;
+    const key = "suivi:" + p.id;
+    if (settings.notified[key] === today) continue;
+    const c = c1.get(p.path);
+    const st = step(p, c);
+    const who = p.assignee ? ` (${p.assignee})` : "";
+    const age = Math.floor((Date.now() - p.created) / DAY);
+    let msg = "";
+    if (st === "pret") msg = `${p.name} : les ${p.deliverCount} photos sont retouchées, prêtes à livrer${who}`;
+    else if (st === "retouche" && c) { const l = daysLeft(p); if (l !== null && l <= 3) msg = `${p.name} : retouche ${Math.max(c.selEdited, c.selExported)}/${c.selected}, livraison ${l < 0 ? "en retard" : l === 0 ? "aujourd'hui" : `dans ${plural(l, "jour")}`}${who}`; }
+    else if ((st === "selection" || st === "selection_part") && age >= 3) msg = `${p.name} : sélection du client ${c?.selected ? `incomplète (${c.selected}/${p.deliverCount})` : "toujours attendue"}`;
+    if (msg) { msgs.push(msg); settings.notified[key] = today; }
+  }
+  if (!msgs.length) return;
+  saveSettings();
+  if (msgs.length <= 3) msgs.forEach((m) => notify("Planche · suivi", m));
+  else notify(`Planche · ${msgs.length} projets à suivre`, msgs.slice(0, 4).join("\n") + "\n…");
 }
