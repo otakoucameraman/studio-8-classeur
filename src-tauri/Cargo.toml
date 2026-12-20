@@ -1,0 +1,38 @@
+[package]
+name = "planche"
+version = "0.1.0"
+description = "Planche — tri rapide de photos et vidéos"
+edition = "2021"
+
+[lib]
+name = "planche_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
+kamadak-exif = "0.6"
+percent-encoding = "2"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+trash = "5"
+memchr = "2"
+ab_glyph = "0.2.33"
+schemars = "1.2.3"
+anthropic = { version = "0.3.0", features = ["schemars"] }
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

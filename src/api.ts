@@ -1,0 +1,157 @@
+// Accès au moteur (Rust). Hors de l'application (navigateur seul), des données
+// fictives sont utilisées : pratique pour travailler sur l'interface.
+import { mock } from "./mock";
+
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export type Color = "red" | "yellow" | "green" | "blue" | "purple";
+export const COLORS: Color[] = ["red", "yellow", "green", "blue", "purple"];
+export type Kind = "raw" | "image" | "psd" | "video";
+export type Category = "perso" | "client" | "mariage";
+
+export interface Entry {
+  path: string; name: string; dir: string; ext: string; kind: Kind;
+  size: number; mtime: number; rating: number; label: Color | null;
+}
+export interface Dir { name: string; path: string }
+export interface DriveCategory { key: Category; folder: string; prefix: string }
+export interface Layout {
+  photos: string; videos: string; categories: DriveCategory[]; weekly: boolean;
+  placeholders: number; photoSubdirs: string[]; videoSubdirs: string[];
+}
+export interface DriveConfig { id: string; name: string; role: "baladeur" | "archive"; layout: Layout; created: number }
+export interface Volume { name: string; path: string; config: DriveConfig | null; isCard: boolean }
+export interface Project {
+  id: string; name: string; client: string; category: Category; media: "photo" | "video";
+  created: number; shootDate: string; deadlineDays: number | null; status: Status;
+  deliveredAt: number | null; lastActivity: number; archivedAt: number | null; archivePath: string; notes: string;
+}
+export type Status = "tri" | "retouche" | "a_livrer" | "livre";
+export interface ProjectEntry extends Project {
+  path: string; drivePath: string; driveName: string; lastFileChange: number; fileCount: number;
+}
+export interface SourceFile { path: string; name: string; kind: Kind; size: number; mtime: number; taken: string | null }
+export interface Report { copied: number; skipped: number; failed: [string, string][]; dest: string; bytes: number }
+export interface ImportResult { photoDir: string | null; videoDir: string | null; report: Report }
+export interface Watermark { text: string; logo: string | null; position: string; opacity: number; scale: number }
+export interface ExportReport { exported: number; failed: [string, string][]; dest: string }
+export interface ImportSuggestion { category: Category; projectName: string; reason: string }
+export interface Review { photos: { index: number; rating: number; issues: string[]; note: string }[]; summary: string }
+
+async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!isTauri) return mock(cmd, args) as Promise<T>;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(cmd, args);
+}
+
+export const api = {
+  listFolder: (path: string, recursive: boolean) => call<Entry[]>("list_folder", { path, recursive }),
+  listDirs: (path: string) => call<Dir[]>("list_dirs", { path }),
+  homeDirs: () => call<Dir[]>("home_dirs"),
+  makeDir: (path: string) => call<void>("make_dir", { path }),
+  setMeta: (paths: string[], rating: number | null, label: string | null) =>
+    call<void>("set_meta", { paths, rating, label }),
+  exifInfo: (path: string) => call<[string, string][]>("exif_info", { path }),
+  copyFiles: (files: string[], dest: string, pattern: string | null, project: string | null) =>
+    call<Report>("copy_files", { files, dest, pattern, start: 1, project }),
+  trashFiles: (files: string[]) => call<number>("trash_files", { files }),
+  saveVideoThumb: (path: string, data: number[]) => call<void>("save_video_thumb", { path, data }),
+  cacheInfo: () => call<number>("cache_info"),
+  clearCache: () => call<void>("clear_cache"),
+  volumes: () => call<Volume[]>("volumes"),
+  registerDrive: (path: string, name: string, role: string) => call<DriveConfig>("register_drive", { path, name, role }),
+  saveDriveConfig: (path: string, config: DriveConfig) => call<void>("save_drive_config", { path, config }),
+  ensureTree: (path: string, d = new Date()) =>
+    call<number>("ensure_tree", { path, year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() }),
+  listProjects: () => call<ProjectEntry[]>("list_projects"),
+  updateProject: (path: string, project: Project) => call<void>("update_project", { path, project }),
+  trackProject: (path: string, category: Category, media: string) => call<Project>("track_project", { path, category, media }),
+  projectOf: (path: string) => call<[string, Project] | null>("project_of", { path }),
+  scanSource: (path: string) => call<SourceFile[]>("scan_source", { path }),
+  importShoot: (req: Record<string, unknown>) => call<ImportResult>("import_shoot", { req }),
+  archiveProject: (path: string, archive: string) => call<Report>("archive_project", { path, archive }),
+  exportJpeg: (req: Record<string, unknown>) => call<ExportReport>("export_jpeg", { req }),
+  aiSuggestImport: (key: string, files: string[], hint: string) => call<ImportSuggestion>("ai_suggest_import", { key, files, hint }),
+  aiReview: (key: string, paths: string[], brief: string) => call<Review>("ai_review", { key, paths, brief }),
+  loadSettings: () => call<unknown>("load_settings"),
+  saveSettings: (value: unknown) => call<void>("save_settings", { value }),
+};
+
+let convert: ((p: string, s: string) => string) | null = null;
+if (isTauri) import("@tauri-apps/api/core").then((m) => (convert = m.convertFileSrc));
+
+/** URL d'un fichier servie par un protocole interne (thumb, preview, full, media). */
+export function fileUrl(scheme: "thumb" | "preview" | "full" | "media", path: string, v?: number | string): string {
+  if (!isTauri) return mockUrl(path);
+  const base = convert
+    ? convert(path, scheme)
+    : navigator.userAgent.includes("Windows")
+      ? `http://${scheme}.localhost/${encodeURIComponent(path)}`
+      : `${scheme}://localhost/${encodeURIComponent(path)}`;
+  return v !== undefined ? `${base}?v=${v}` : base;
+}
+
+function mockUrl(path: string): string {
+  let h = 0;
+  for (const c of path) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const a = h % 360, b = (a + 40 + (h % 80)) % 360;
+  const portrait = h % 4 === 0;
+  const [w, hh] = portrait ? [400, 600] : [600, 400];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hh}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${a},45%,55%)"/><stop offset="1" stop-color="hsl(${b},50%,22%)"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/><circle cx="${w * 0.6}" cy="${hh * 0.42}" r="${Math.min(w, hh) * 0.16}" fill="rgba(255,240,220,.55)"/><rect x="0" y="${hh * 0.72}" width="100%" height="${hh * 0.28}" fill="rgba(0,0,0,.25)"/></svg>`;
+  return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+}
+
+export async function listen<T>(event: string, cb: (payload: T) => void): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<T>(event, (e) => cb(e.payload));
+}
+
+export async function pickFolder(title: string, defaultPath?: string): Promise<string | null> {
+  if (!isTauri) return "/Volumes/Baladeur 1/PHOTOS";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ directory: true, multiple: false, title, defaultPath });
+  return typeof r === "string" ? r : null;
+}
+
+export async function pickFile(title: string, exts: string[]): Promise<string | null> {
+  if (!isTauri) return null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ multiple: false, title, filters: [{ name: "Image", extensions: exts }] });
+  return typeof r === "string" ? r : null;
+}
+
+export async function reveal(path: string) {
+  if (!isTauri) return;
+  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+  await revealItemInDir(path);
+}
+
+export async function notify(title: string, body: string) {
+  if (!isTauri) return console.info("[notification]", title, body);
+  const n = await import("@tauri-apps/plugin-notification");
+  let ok = await n.isPermissionGranted();
+  if (!ok) ok = (await n.requestPermission()) === "granted";
+  if (ok) n.sendNotification({ title, body });
+}
+
+export async function setAutostart(on: boolean) {
+  if (!isTauri) return;
+  const a = await import("@tauri-apps/plugin-autostart");
+  if (on) await a.enable(); else await a.disable();
+}
+
+export async function focusWindow() {
+  if (!isTauri) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const w = getCurrentWindow();
+  await w.unminimize(); await w.show(); await w.setFocus();
+}
+
+export const sep = () => (isTauri && navigator.userAgent.includes("Windows") ? "\\" : "/");
+export function join(...parts: string[]): string {
+  const s = parts[0]?.includes("\\") && !parts[0]?.includes("/") ? "\\" : "/";
+  return parts.filter(Boolean).map((p, i) => (i === 0 ? p.replace(/[\\/]+$/, "") : p.replace(/^[\\/]+|[\\/]+$/g, ""))).join(s);
+}
+export function basename(p: string): string { return p.split(/[\\/]/).filter(Boolean).pop() ?? p; }
+export function dirname(p: string): string { const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")); return i > 0 ? p.slice(0, i) : p; }

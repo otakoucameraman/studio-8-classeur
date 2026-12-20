@@ -1,0 +1,798 @@
+// Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
+import { api, basename, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
+import { openExport } from "./export-dialog";
+import {
+  $, app, ago, CATEGORY_LABEL, confirmBox, fmtDateTime, fmtSize, h, modal, plural, progressBar, saveSettings,
+  settings, stars, STATUS_LABEL, toast,
+} from "./ui";
+import { listen } from "./api";
+
+type Undo = { path: string; rating: number; label: Color | null }[];
+const GAP = 10;
+const META_H = 30;
+
+export class Browser {
+  root: HTMLElement;
+  folder: string | null = null;
+  recursive = false;
+  all: Entry[] = [];
+  view: Entry[] = [];
+  sel = new Set<string>();
+  cur = -1;
+  anchor = -1;
+  filter = { minRating: 0, labels: new Set<Color>(), rejected: "all" as "all" | "hide" | "only", kind: "all" as "all" | "photo" | "video", text: "" };
+  sort: "name" | "date" | "rating" | "type" = "name";
+  project: [string, Project] | null = null;
+  undo: Undo[] = [];
+  cols = 1; cellW = 180; cellH = 160;
+  cells = new Map<number, HTMLElement>();
+  videoFailed = new Set<string>();
+  videoQueue: Entry[] = [];
+  videoBusy = 0;
+  viewer: Viewer | null = null;
+  infoTimer = 0;
+  loading = false;
+
+  side = h("aside.side");
+  tree = h("div.tree");
+  baskets = h("div.baskets");
+  crumbs = h("div.crumbs");
+  grid = h("div.grid", { tabIndex: 0 });
+  sizer = h("div.sizer");
+  info = h("aside.info");
+  status = h("div.statusbar");
+  filterBar = h("div.filters");
+  empty = h("div.empty");
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.grid.append(this.sizer);
+    root.append(
+      this.side,
+      h("section.center", h("div.toolbar", this.crumbs, this.filterBar), h("div.grid-wrap", this.grid, this.empty), this.status),
+      this.info,
+    );
+    this.buildSide();
+    this.buildFilters();
+    this.grid.addEventListener("scroll", () => this.render(), { passive: true });
+    new ResizeObserver(() => { this.layout(); this.render(); }).observe(this.grid);
+    document.addEventListener("keydown", (e) => this.onKey(e));
+    app.onChange(() => this.buildSide());
+    this.showEmpty();
+  }
+
+  get visible() { return this.root.classList.contains("active"); }
+
+  // ---------- panneau gauche ----------
+
+  buildSide() {
+    const vols = app.volumes;
+    this.side.replaceChildren(
+      h("div.side-sec", h("h3", "Disques"),
+        vols.length ? vols.map((v) => h("div.node.vol", { onclick: () => this.openTree(v.path) },
+          h("span.ico", v.isCard ? "▣" : v.config?.role === "archive" ? "⛁" : "⛀"),
+          h("span.grow", v.config?.name ?? v.name),
+          v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : null,
+        )) : h("div.muted.small", "Aucun disque externe")),
+      h("div.side-sec", h("h3", "Dossiers", h("button.mini", { title: "Ouvrir un dossier…", onclick: async () => { const p = await pickFolder("Ouvrir un dossier"); if (p) { this.openTree(p); this.open(p); } } }, "＋")), this.tree),
+      h("div.side-sec", h("h3", "Favoris", this.folder ? h("button.mini", { title: "Ajouter le dossier courant", onclick: () => this.toggleFavorite() }, settings.favorites.includes(this.folder) ? "★" : "☆") : null),
+        settings.favorites.length ? settings.favorites.map((f) => h("div.node", { onclick: () => this.open(f), title: f }, h("span.ico", "★"), h("span.grow", basename(f))))
+          : h("div.muted.small", "☆ pour garder un dossier ici")),
+      h("div.side-sec", h("h3", "Paniers", h("span.muted.small", "copier par couleur")), this.baskets),
+    );
+    this.renderBaskets();
+    if (!this.tree.childElementCount && settings.lastFolder) this.openTree(dirname(settings.lastFolder));
+  }
+
+  async openTree(path: string) {
+    this.tree.replaceChildren(this.treeNode({ name: basename(path) || path, path }, true));
+  }
+
+  treeNode(d: { name: string; path: string }, expand = false): HTMLElement {
+    const kids = h("div.kids");
+    const caret = h("span.caret", "▸");
+    let loaded = false;
+    const toggle = async () => {
+      if (!loaded) {
+        loaded = true;
+        try {
+          const dirs = await api.listDirs(d.path);
+          kids.replaceChildren(...dirs.map((x) => this.treeNode(x)));
+          if (!dirs.length) caret.style.visibility = "hidden";
+        } catch { caret.style.visibility = "hidden"; }
+      }
+      node.classList.toggle("open");
+    };
+    caret.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
+    const row = h("div.node" + (this.folder === d.path ? ".sel" : ""), { onclick: () => { this.open(d.path); if (!loaded) toggle(); }, title: d.path, "data-path": d.path }, caret, h("span.grow", d.name));
+    const node = h("div.tnode", row, kids);
+    if (expand) toggle();
+    return node;
+  }
+
+  toggleFavorite() {
+    if (!this.folder) return;
+    const i = settings.favorites.indexOf(this.folder);
+    if (i >= 0) settings.favorites.splice(i, 1); else settings.favorites.push(this.folder);
+    saveSettings(); this.buildSide();
+  }
+
+  renderBaskets() {
+    const counts = new Map<Color, number>();
+    for (const e of this.all) if (e.label) counts.set(e.label, (counts.get(e.label) ?? 0) + 1);
+    this.baskets.replaceChildren(...COLORS.map((c) => {
+      const n = counts.get(c) ?? 0;
+      return h("div.basket" + (this.filter.labels.has(c) ? ".on" : ""), { onclick: () => { this.toggleLabelFilter(c); } },
+        h("span.dot." + c), h("span.grow", settings.labels[c].name), h("span.count", n || ""),
+        n ? h("button.mini", { title: `Copier dans ${settings.labels[c].folder}`, onclick: (e: Event) => { e.stopPropagation(); this.copyDialog(this.all.filter((x) => x.label === c), c); } }, "Copier →") : null);
+    }));
+  }
+
+  // ---------- barre de filtres ----------
+
+  buildFilters() {
+    const starBtns = [1, 2, 3, 4, 5].map((n) => h("button.star" + (this.filter.minRating >= n ? ".on" : ""), { title: `${n} étoile(s) et plus`, onclick: () => { this.filter.minRating = this.filter.minRating === n ? 0 : n; this.refilter(); } }, "★"));
+    const dots = COLORS.map((c) => h("button.dotbtn" + (this.filter.labels.has(c) ? ".on" : ""), { title: settings.labels[c].name, onclick: () => this.toggleLabelFilter(c) }, h("span.dot." + c)));
+    const kind = h("select", { title: "Type", onchange: (e: Event) => { this.filter.kind = (e.target as HTMLSelectElement).value as never; this.refilter(); } },
+      ...[["all", "Photos et vidéos"], ["photo", "Photos"], ["video", "Vidéos"]].map(([v, t]) => h("option", { value: v, selected: this.filter.kind === v }, t)));
+    const rej = h("select", { title: "Rejetées", onchange: (e: Event) => { this.filter.rejected = (e.target as HTMLSelectElement).value as never; this.refilter(); } },
+      ...[["all", "Avec les rejetées"], ["hide", "Sans les rejetées"], ["only", "Seulement les rejetées"]].map(([v, t]) => h("option", { value: v, selected: this.filter.rejected === v }, t)));
+    const sort = h("select", { title: "Trier par", onchange: (e: Event) => { this.sort = (e.target as HTMLSelectElement).value as never; this.refilter(); } },
+      ...[["name", "Nom"], ["date", "Date"], ["rating", "Étoiles"], ["type", "Type"]].map(([v, t]) => h("option", { value: v, selected: this.sort === v }, "Tri : " + t)));
+    const search = h("input.search", { type: "search", placeholder: "Rechercher (Ctrl+F)", value: this.filter.text, oninput: (e: Event) => { this.filter.text = (e.target as HTMLInputElement).value; this.refilter(false); } });
+    const size = h("input", { type: "range", min: 110, max: 420, value: settings.thumbSize, title: "Taille des vignettes", oninput: (e: Event) => { settings.thumbSize = +(e.target as HTMLInputElement).value; saveSettings(); this.layout(); this.render(true); } });
+    const rec = h("label.check", { title: "Afficher aussi le contenu des sous-dossiers" }, h("input", { type: "checkbox", checked: this.recursive, onchange: (e: Event) => { this.recursive = (e.target as HTMLInputElement).checked; if (this.folder) this.open(this.folder); } }), "Sous-dossiers");
+    this.filterBar.replaceChildren(
+      h("div.grp", ...starBtns), h("div.grp", ...dots), kind, rej, sort, rec, search, h("div.grow"), size,
+      h("button", { title: "Copier la sélection vers… (Ctrl+Maj+C)", onclick: () => this.copyDialog(this.targets()) }, "Copier vers…"),
+      h("button", { title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
+      h("button.claude", { title: "Demander à Claude d'aider au tri", onclick: () => this.claudeReview() }, "✦ Claude"),
+    );
+  }
+
+  toggleLabelFilter(c: Color) {
+    if (this.filter.labels.has(c)) this.filter.labels.delete(c); else this.filter.labels.add(c);
+    this.refilter();
+  }
+
+  // ---------- chargement ----------
+
+  async open(path: string) {
+    this.folder = path;
+    this.loading = true;
+    this.renderCrumbs();
+    this.status.textContent = "Lecture du dossier…";
+    this.tree.querySelectorAll(".node.sel").forEach((n) => n.classList.remove("sel"));
+    this.tree.querySelector(`[data-path="${CSS.escape(path)}"]`)?.classList.add("sel");
+    try {
+      const [list, proj] = await Promise.all([api.listFolder(path, this.recursive), api.projectOf(path).catch(() => null)]);
+      if (this.folder !== path) return;
+      this.all = list;
+      this.project = proj;
+      settings.lastFolder = path;
+      settings.recent = [path, ...settings.recent.filter((r) => r !== path)].slice(0, 12);
+      saveSettings();
+      this.sel.clear(); this.cur = -1; this.anchor = -1; this.undo = [];
+      this.refilter();
+      if (this.view.length) this.setCursor(0, false);
+      this.grid.scrollTop = 0;
+      this.grid.focus();
+    } catch (e) {
+      toast("Impossible de lire ce dossier : " + e, "err");
+      this.status.textContent = "";
+    } finally {
+      this.loading = false;
+      this.buildSide();
+    }
+  }
+
+  renderCrumbs() {
+    if (!this.folder) { this.crumbs.replaceChildren(); return; }
+    const parts = this.folder.split(/[\\/]/);
+    const isWin = this.folder.includes("\\");
+    const els: HTMLElement[] = [];
+    let acc = "";
+    parts.forEach((p, i) => {
+      acc = i === 0 ? (p || "/") : join(acc, p);
+      if (!p && i > 0) return;
+      const target = isWin && i === 0 ? p + "\\" : acc;
+      if (i === 0 && !p) return;
+      els.push(h("button.crumb", { onclick: () => this.open(target) }, p));
+      if (i < parts.length - 1) els.push(h("span.crumb-sep", "›"));
+    });
+    this.crumbs.replaceChildren(h("button.icon", { title: "Dossier parent (Retour arrière)", onclick: () => this.folder && this.open(dirname(this.folder)) }, "↑"), ...els.slice(-9),
+      h("button.icon", { title: "Actualiser (F5)", onclick: () => this.folder && this.open(this.folder) }, "↻"),
+      h("button.icon", { title: "Afficher dans le Finder / l'Explorateur", onclick: () => this.folder && reveal(this.folder) }, "⧉"));
+  }
+
+  refilter(keepCursor = true) {
+    const f = this.filter;
+    const t = f.text.trim().toLowerCase();
+    const curPath = this.view[this.cur]?.path;
+    this.view = this.all.filter((e) =>
+      (f.minRating === 0 || e.rating >= f.minRating) &&
+      (!f.labels.size || (e.label !== null && f.labels.has(e.label))) &&
+      (f.rejected === "all" || (f.rejected === "hide" ? e.rating >= 0 : e.rating < 0)) &&
+      (f.kind === "all" || (f.kind === "video" ? e.kind === "video" : e.kind !== "video")) &&
+      (!t || e.name.toLowerCase().includes(t)));
+    const coll = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
+    const by = {
+      name: (a: Entry, b: Entry) => coll.compare(a.name, b.name),
+      date: (a: Entry, b: Entry) => a.mtime - b.mtime || coll.compare(a.name, b.name),
+      rating: (a: Entry, b: Entry) => b.rating - a.rating || coll.compare(a.name, b.name),
+      type: (a: Entry, b: Entry) => coll.compare(a.ext, b.ext) || coll.compare(a.name, b.name),
+    }[this.sort];
+    this.view.sort(by);
+    const visiblePaths = new Set(this.view.map((e) => e.path));
+    for (const p of this.sel) if (!visiblePaths.has(p)) this.sel.delete(p);
+    this.cur = keepCursor && curPath ? this.view.findIndex((e) => e.path === curPath) : -1;
+    if (this.cur < 0 && this.view.length) this.cur = 0;
+    this.buildFilters();
+    this.renderBaskets();
+    this.layout();
+    this.render(true);
+    this.updateStatus();
+    this.showEmpty();
+    this.scheduleInfo();
+  }
+
+  showEmpty() {
+    this.empty.style.display = this.view.length ? "none" : "flex";
+    this.empty.replaceChildren(
+      !this.folder ? h("div", h("div.big", "◫"), h("p", "Choisissez un dossier ou un disque à gauche."), h("p.muted", "Les vignettes s'affichent instantanément, même pour les RAW."))
+        : this.loading ? h("p.muted", "Lecture…")
+          : this.all.length ? h("div", h("p", "Aucun fichier ne correspond aux filtres."), h("button", { onclick: () => { this.filter = { minRating: 0, labels: new Set(), rejected: "all", kind: "all", text: "" }; this.refilter(); } }, "Retirer les filtres"))
+            : h("p.muted", "Aucune photo ni vidéo dans ce dossier. Cochez « Sous-dossiers » pour voir leur contenu."),
+    );
+  }
+
+  updateStatus() {
+    const photos = this.view.filter((e) => e.kind !== "video").length;
+    const bytes = this.view.reduce((s, e) => s + e.size, 0);
+    const p = this.project;
+    this.status.replaceChildren(
+      h("span", plural(photos, "photo"), " · ", plural(this.view.length - photos, "vidéo"), " · ", fmtSize(bytes)),
+      this.all.length !== this.view.length ? h("span.muted", ` (filtré sur ${this.all.length})`) : null,
+      this.sel.size > 1 ? h("span.selcount", plural(this.sel.size, "sélectionnée", "sélectionnées")) : null,
+      h("div.grow"),
+      p ? h("span.projtag", CATEGORY_LABEL[p[1].category], " · ", p[1].name) : null,
+      h("span.muted.small", "  0–5 étoiles · 6–9 couleurs · X rejeter · Espace visionneuse"),
+    );
+  }
+
+  // ---------- grille virtuelle ----------
+
+  layout() {
+    const w = this.grid.clientWidth - GAP * 2;
+    const target = settings.thumbSize;
+    this.cols = Math.max(1, Math.floor((w + GAP) / (target + GAP)));
+    this.cellW = Math.floor((w - GAP * (this.cols - 1)) / this.cols);
+    this.cellH = Math.round(this.cellW * 0.78) + META_H;
+    const rows = Math.ceil(this.view.length / this.cols);
+    this.sizer.style.height = rows * (this.cellH + GAP) + GAP + "px";
+  }
+
+  render(force = false) {
+    if (force) { this.cells.forEach((c) => c.remove()); this.cells.clear(); }
+    const top = this.grid.scrollTop, hgt = this.grid.clientHeight;
+    const rowH = this.cellH + GAP;
+    const first = Math.max(0, Math.floor(top / rowH) - 2) * this.cols;
+    const last = Math.min(this.view.length, (Math.ceil((top + hgt) / rowH) + 2) * this.cols);
+    for (const [i, el] of this.cells) if (i < first || i >= last) { el.remove(); this.cells.delete(i); }
+    for (let i = first; i < last; i++) {
+      if (this.cells.has(i)) continue;
+      const el = this.makeCell(i);
+      this.cells.set(i, el);
+      this.grid.append(el);
+    }
+  }
+
+  makeCell(i: number): HTMLElement {
+    const e = this.view[i];
+    const x = GAP + (i % this.cols) * (this.cellW + GAP);
+    const y = GAP + Math.floor(i / this.cols) * (this.cellH + GAP);
+    const img = h("img", { loading: "lazy", decoding: "async", draggable: false }) as HTMLImageElement;
+    const thumb = h("div.thumb", img);
+    if (e.kind === "video" && this.videoFailed.has(e.path)) thumb.append(h("div.ph", "▶ " + e.ext.toUpperCase()));
+    else {
+      img.src = fileUrl("thumb", e.path, e.mtime);
+      img.onerror = () => {
+        if (e.kind === "video") this.queueVideo(e);
+        else { img.remove(); thumb.append(h("div.ph", e.ext.toUpperCase())); }
+      };
+    }
+    if (e.kind === "video") thumb.append(h("span.play", "▶"));
+    const el = h("div.cell", { style: `transform:translate(${x}px,${y}px);width:${this.cellW}px;height:${this.cellH}px`, "data-i": i },
+      thumb,
+      h("div.meta", h("span.stars", e.rating < 0 ? "" : "★".repeat(e.rating)), h("span.name", e.name), h("span.ext", e.ext.toUpperCase())));
+    this.paintCell(el, e, i);
+    el.addEventListener("mousedown", (ev) => this.onCellClick(ev, i));
+    el.addEventListener("dblclick", () => this.openViewer(i));
+    return el;
+  }
+
+  paintCell(el: HTMLElement, e: Entry, i: number) {
+    el.classList.toggle("sel", this.sel.has(e.path));
+    el.classList.toggle("cur", i === this.cur);
+    el.classList.toggle("rejected", e.rating < 0);
+    COLORS.forEach((c) => el.classList.toggle("l-" + c, e.label === c));
+    const st = el.querySelector(".stars");
+    if (st) st.textContent = e.rating < 0 ? "Rejetée" : "★".repeat(e.rating);
+  }
+
+  repaint() {
+    for (const [i, el] of this.cells) if (this.view[i]) this.paintCell(el, this.view[i], i);
+    this.updateStatus();
+  }
+
+  scrollIntoView(i: number) {
+    const rowH = this.cellH + GAP;
+    const y = Math.floor(i / this.cols) * rowH;
+    if (y < this.grid.scrollTop) this.grid.scrollTop = y;
+    else if (y + rowH + GAP > this.grid.scrollTop + this.grid.clientHeight) this.grid.scrollTop = y + rowH + GAP - this.grid.clientHeight;
+  }
+
+  // ---------- vignettes vidéo (fabriquées par le moteur vidéo du système) ----------
+
+  queueVideo(e: Entry) {
+    if (!this.videoQueue.includes(e)) this.videoQueue.push(e);
+    this.pumpVideo();
+  }
+
+  pumpVideo() {
+    while (this.videoBusy < 2 && this.videoQueue.length) {
+      const e = this.videoQueue.pop()!;
+      this.videoBusy++;
+      makeVideoThumb(e).then((ok) => {
+        if (!ok) this.videoFailed.add(e.path);
+        const i = this.view.indexOf(e);
+        const old = this.cells.get(i);
+        if (old) { const n = this.makeCell(i); old.replaceWith(n); this.cells.set(i, n); if (ok) (n.querySelector("img") as HTMLImageElement).src = fileUrl("thumb", e.path, e.mtime + "r"); }
+      }).finally(() => { this.videoBusy--; this.pumpVideo(); });
+    }
+  }
+
+  // ---------- sélection ----------
+
+  onCellClick(ev: MouseEvent, i: number) {
+    if (ev.button !== 0) return;
+    const p = this.view[i].path;
+    if (ev.shiftKey && this.anchor >= 0) {
+      const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
+      if (!(ev.metaKey || ev.ctrlKey)) this.sel.clear();
+      for (let k = a; k <= b; k++) this.sel.add(this.view[k].path);
+    } else if (ev.metaKey || ev.ctrlKey) {
+      if (this.sel.has(p)) this.sel.delete(p); else this.sel.add(p);
+      this.anchor = i;
+    } else {
+      this.sel.clear(); this.sel.add(p); this.anchor = i;
+    }
+    this.cur = i;
+    this.repaint();
+    this.scheduleInfo();
+    this.grid.focus();
+  }
+
+  setCursor(i: number, extend: boolean) {
+    if (!this.view.length) return;
+    i = Math.max(0, Math.min(this.view.length - 1, i));
+    if (extend) {
+      if (this.anchor < 0) this.anchor = this.cur;
+      this.sel.clear();
+      const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
+      for (let k = a; k <= b; k++) this.sel.add(this.view[k].path);
+    } else {
+      this.sel.clear(); this.sel.add(this.view[i].path); this.anchor = i;
+    }
+    this.cur = i;
+    this.scrollIntoView(i);
+    this.render();
+    this.repaint();
+    this.scheduleInfo();
+  }
+
+  /** Fichiers concernés par une action : la sélection, sinon le fichier courant. */
+  targets(): Entry[] {
+    const s = this.view.filter((e) => this.sel.has(e.path));
+    return s.length ? s : this.view[this.cur] ? [this.view[this.cur]] : [];
+  }
+
+  // ---------- étoiles et couleurs ----------
+
+  async applyMeta(list: Entry[], change: { rating?: number; label?: Color | null }, advance = true) {
+    if (!list.length) return;
+    this.undo.push(list.map((e) => ({ path: e.path, rating: e.rating, label: e.label })));
+    if (this.undo.length > 100) this.undo.shift();
+    for (const e of list) {
+      if (change.rating !== undefined) e.rating = change.rating;
+      if (change.label !== undefined) e.label = change.label;
+    }
+    this.repaint(); this.renderBaskets(); this.scheduleInfo(); this.viewer?.refresh();
+    try {
+      await api.setMeta(list.map((e) => e.path), change.rating ?? null, change.label === undefined ? null : change.label ?? "");
+    } catch (err) {
+      toast("Échec de l'écriture XMP : " + err, "err");
+    }
+    if (advance && settings.autoAdvance && list.length === 1) {
+      if (this.viewer && !this.viewer.compare) this.viewer.go(1);
+      else if (!this.viewer) this.setCursor(this.cur + 1, false);
+    }
+  }
+
+  rate(list: Entry[], n: number) { this.applyMeta(list, { rating: n }); }
+  label(list: Entry[], c: Color) {
+    const all = list.every((e) => e.label === c);
+    this.applyMeta(list, { label: all ? null : c });
+  }
+  reject(list: Entry[]) {
+    const all = list.every((e) => e.rating < 0);
+    this.applyMeta(list, { rating: all ? 0 : -1 });
+  }
+
+  async undoLast() {
+    const u = this.undo.pop();
+    if (!u) return toast("Rien à annuler");
+    for (const it of u) {
+      const e = this.all.find((x) => x.path === it.path);
+      if (!e) continue;
+      e.rating = it.rating; e.label = it.label;
+      await api.setMeta([e.path], it.rating, it.label ?? "").catch(() => {});
+    }
+    this.repaint(); this.renderBaskets(); this.scheduleInfo(); this.viewer?.refresh();
+    toast("Annulé");
+  }
+
+  async trash(list: Entry[]) {
+    if (!list.length) return;
+    if (!(await confirmBox("Mettre à la corbeille", `${plural(list.length, "fichier")} (et leurs XMP) iront à la corbeille. Vous pourrez les récupérer depuis la corbeille du système.`, "Mettre à la corbeille", true))) return;
+    try {
+      await api.trashFiles(list.map((e) => e.path));
+      const gone = new Set(list.map((e) => e.path));
+      this.all = this.all.filter((e) => !gone.has(e.path));
+      this.refilter();
+      toast(plural(list.length, "fichier") + " à la corbeille", "ok");
+    } catch (e) { toast("Échec : " + e, "err"); }
+  }
+
+  // ---------- clavier ----------
+
+  onKey(e: KeyboardEvent) {
+    if (!this.visible || document.querySelector(".backdrop")) return;
+    const t = e.target as HTMLElement;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) {
+      if (e.key === "Escape") t.blur();
+      return;
+    }
+    const mod = e.metaKey || e.ctrlKey;
+    const list = this.viewer ? this.viewer.targets() : this.targets();
+    const k = e.key;
+    if (mod && k.toLowerCase() === "z") { e.preventDefault(); this.undoLast(); return; }
+    if (mod && k.toLowerCase() === "a") { e.preventDefault(); this.view.forEach((x) => this.sel.add(x.path)); this.repaint(); return; }
+    if (mod && k.toLowerCase() === "d") { e.preventDefault(); this.sel.clear(); this.repaint(); return; }
+    if (mod && k.toLowerCase() === "f") { e.preventDefault(); ($(".search", this.filterBar) as HTMLInputElement)?.focus(); return; }
+    if (mod && k.toLowerCase() === "e") { e.preventDefault(); this.exportSel(); return; }
+    if (mod && e.shiftKey && k.toLowerCase() === "c") { e.preventDefault(); this.copyDialog(this.targets()); return; }
+    if (mod) return;
+    if (/^[0-5]$/.test(k)) { e.preventDefault(); this.rate(list, +k); return; }
+    const colorKey: Record<string, Color> = { "6": "red", "7": "yellow", "8": "green", "9": "blue", v: "purple", V: "purple" };
+    if (colorKey[k]) { e.preventDefault(); this.label(list, colorKey[k]); return; }
+    if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
+    if (k === "Delete" || (k === "Backspace" && e.metaKey)) { e.preventDefault(); this.trash(list); return; }
+    if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); return; }
+    if (this.viewer) { this.viewer.onKey(e); return; }
+    switch (k) {
+      case "ArrowRight": e.preventDefault(); this.setCursor(this.cur + 1, e.shiftKey); break;
+      case "ArrowLeft": e.preventDefault(); this.setCursor(this.cur - 1, e.shiftKey); break;
+      case "ArrowDown": e.preventDefault(); this.setCursor(this.cur + this.cols, e.shiftKey); break;
+      case "ArrowUp": e.preventDefault(); this.setCursor(this.cur - this.cols, e.shiftKey); break;
+      case "Home": e.preventDefault(); this.setCursor(0, e.shiftKey); break;
+      case "End": e.preventDefault(); this.setCursor(this.view.length - 1, e.shiftKey); break;
+      case "PageDown": e.preventDefault(); this.setCursor(this.cur + this.cols * Math.max(1, Math.floor(this.grid.clientHeight / (this.cellH + GAP))), e.shiftKey); break;
+      case "PageUp": e.preventDefault(); this.setCursor(this.cur - this.cols * Math.max(1, Math.floor(this.grid.clientHeight / (this.cellH + GAP))), e.shiftKey); break;
+      case " ": case "Enter": e.preventDefault(); if (this.cur >= 0) this.openViewer(this.cur); break;
+      case "c": case "C": e.preventDefault(); this.openCompare(); break;
+      case "Backspace": e.preventDefault(); if (this.folder) this.open(dirname(this.folder)); break;
+      case "Tab": e.preventDefault(); this.root.classList.toggle("panels-off"); setTimeout(() => { this.layout(); this.render(true); }, 0); break;
+    }
+  }
+
+  // ---------- panneau d'infos ----------
+
+  scheduleInfo() {
+    clearTimeout(this.infoTimer);
+    this.infoTimer = window.setTimeout(() => this.renderInfo(), 90);
+  }
+
+  async renderInfo() {
+    const e = this.view[this.cur];
+    const proj = this.project;
+    const projBox = proj ? this.projectCard(proj[0], proj[1]) : this.folder ? h("div.card.soft",
+      h("div.muted.small", "Ce dossier n'est pas suivi comme projet."),
+      h("div.row", ...(["client", "mariage", "perso"] as const).map((c) => h("button.small", { onclick: async () => {
+        const p = await api.trackProject(this.folder!, c, this.all.some((x) => x.kind === "video") && !this.all.some((x) => x.kind !== "video") ? "video" : "photo");
+        this.project = [this.folder!, p]; this.renderInfo(); toast("Projet suivi : délai et rappels activés", "ok");
+      } }, "Suivre (" + CATEGORY_LABEL[c] + ")")))) : null;
+    if (!e) { this.info.replaceChildren(projBox ?? h("div")); return; }
+    const sel = this.sel.size;
+    const exif = h("dl.exif");
+    this.info.replaceChildren(
+      h("div.info-thumb", e.kind === "video" ? h("div.ph", "▶") : h("img", { src: fileUrl("thumb", e.path, e.mtime) })),
+      h("div.info-name", { title: e.path }, e.name),
+      h("div.muted.small", fmtSize(e.size), " · ", fmtDateTime(e.mtime), sel > 1 ? ` · ${sel} sélectionnées` : ""),
+      h("div.rate-edit", ...[1, 2, 3, 4, 5].map((n) => h("button.star" + (e.rating >= n ? ".on" : ""), { title: `${n} (touche ${n})`, onclick: () => this.rate(this.targets(), e.rating === n ? 0 : n) }, "★")),
+        h("button.rej" + (e.rating < 0 ? ".on" : ""), { title: "Rejeter (X)", onclick: () => this.reject(this.targets()) }, "✕")),
+      h("div.label-edit", ...COLORS.map((c) => h("button.lab" + (e.label === c ? ".on" : ""), { title: `${settings.labels[c].name} (${{ red: 6, yellow: 7, green: 8, blue: 9, purple: "V" }[c]})`, onclick: () => this.label(this.targets(), c) }, h("span.dot." + c), settings.labels[c].name))),
+      exif,
+      h("div.row", h("button.small", { onclick: () => reveal(e.path) }, "Afficher le fichier"), h("button.small", { onclick: () => this.openViewer(this.cur) }, "Agrandir")),
+      projBox,
+    );
+    if (e.kind !== "video") {
+      const path = e.path;
+      const rows = await api.exifInfo(path).catch(() => []);
+      if (this.view[this.cur]?.path !== path) return;
+      exif.replaceChildren(...rows.flatMap(([k, v]) => [h("dt", k), h("dd", v)]));
+    }
+  }
+
+  projectCard(path: string, p: Project): HTMLElement {
+    const left = p.deadlineDays ? Math.ceil((p.created + p.deadlineDays * 86_400_000 - Date.now()) / 86_400_000) : null;
+    const status = h("select.small", { onchange: async (ev: Event) => {
+      p.status = (ev.target as HTMLSelectElement).value as Project["status"];
+      if (p.status === "livre") p.deliveredAt = Date.now();
+      await api.updateProject(path, p); toast("Statut : " + STATUS_LABEL[p.status], "ok"); this.renderInfo();
+    } }, ...Object.entries(STATUS_LABEL).map(([v, t]) => h("option", { value: v, selected: p.status === v }, t)));
+    return h("div.card.soft",
+      h("div.small.muted", "Projet " + CATEGORY_LABEL[p.category]),
+      h("div.strong", p.name),
+      p.status === "livre" ? h("div.pill.ok", "Livré") : left === null ? null : h("div.pill" + (left < 0 ? ".late" : left <= 2 ? ".warn" : ""), left < 0 ? `En retard de ${plural(-left, "jour")}` : left === 0 ? "À livrer aujourd'hui" : `Livraison dans ${plural(left, "jour")}`),
+      h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
+      status);
+  }
+
+  // ---------- visionneuse ----------
+
+  openViewer(i: number) {
+    if (!this.view[i]) return;
+    this.viewer?.close();
+    this.viewer = new Viewer(this, i, null);
+  }
+
+  openCompare() {
+    const list = this.view.filter((e) => this.sel.has(e.path) && e.kind !== "video").slice(0, 4);
+    if (list.length < 2) return toast("Sélectionnez 2 à 4 photos (Ctrl/Cmd + clic) puis appuyez sur C");
+    this.viewer?.close();
+    this.viewer = new Viewer(this, this.view.indexOf(list[0]), list);
+  }
+
+  // ---------- copie ----------
+
+  baseFolder(): string {
+    return this.project?.[0] ?? this.folder ?? "";
+  }
+
+  copyDialog(list: Entry[], color?: Color) {
+    if (!list.length) return toast("Rien à copier : sélectionnez des fichiers");
+    const base = this.baseFolder();
+    const m = modal(`Copier ${plural(list.length, "fichier")}`);
+    let dest = color ? join(base, settings.labels[color].folder) : "";
+    const destLabel = h("div.path", dest || "Choisissez une destination");
+    const opts = COLORS.map((c) => h("button.choice" + (color === c ? ".on" : ""), { onclick: (ev: Event) => {
+      dest = join(base, settings.labels[c].folder); destLabel.textContent = dest;
+      m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
+    } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", settings.labels[c].folder)));
+    const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { dest = p; destLabel.textContent = p; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
+    const rename = h("input", { type: "text", placeholder: "Laisser vide pour garder les noms d'origine", value: settings.renamePattern }) as HTMLInputElement;
+    const prog = progressBar();
+    prog.el.style.display = "none";
+    m.body.append(
+      h("p.muted.small", this.project ? `Dans le projet « ${this.project[1].name} »` : "Dans le dossier courant"),
+      h("div.choices", ...opts, other), destLabel,
+      h("label.field", h("span", "Renommer (facultatif)"), rename,
+        h("span.hint", "{projet} nom du projet · {n} numéro 001 · {date} date · {nom} nom d'origine. Exemple : {projet}_{n}")),
+      h("p.muted.small", "Chaque copie est relue et vérifiée. Les XMP (étoiles, couleurs) suivent les fichiers. Les fichiers déjà présents à l'identique sont ignorés."),
+      prog.el,
+    );
+    const go = h("button.primary", { onclick: async () => {
+      if (!dest) return toast("Choisissez une destination");
+      (go as HTMLButtonElement).disabled = true; prog.el.style.display = "";
+      const off = await listen<{ done: number; total: number; name: string }>("copy-progress", (p) => prog.set(p.done, p.total, p.name));
+      try {
+        const r = await api.copyFiles(list.map((e) => e.path), dest, rename.value || null, this.project?.[1].name ?? basename(base));
+        settings.renamePattern = rename.value; saveSettings();
+        m.close();
+        if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
+        else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");
+        if (color === "green" && this.project && this.project[1].status !== "livre") {
+          this.project[1].status = "a_livrer"; await api.updateProject(this.project[0], this.project[1]).catch(() => {}); this.renderInfo();
+        }
+      } catch (e) { toast("Échec de la copie : " + e, "err"); (go as HTMLButtonElement).disabled = false; }
+      finally { off(); }
+    } }, "Copier");
+    m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
+  }
+
+  exportSel() {
+    const list = this.targets().filter((e) => e.kind !== "video");
+    if (!list.length) return toast("Sélectionnez des photos à exporter");
+    openExport(list.map((e) => e.path), this.baseFolder(), this.project?.[1].name ?? basename(this.baseFolder()));
+  }
+
+  // ---------- Claude ----------
+
+  async claudeReview() {
+    const list = this.targets().filter((e) => e.kind !== "video");
+    const pick = list.length > 1 ? list : this.view.filter((e) => e.kind !== "video");
+    const photos = pick.slice(0, 60);
+    if (!photos.length) return toast("Aucune photo à analyser");
+    if (!settings.claudeKey && isTauri) return toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000);
+    const m = modal("✦ Claude · aide au tri", { wide: true });
+    const brief = <HTMLInputElement>h("input", { type: "text", placeholder: "Consigne facultative : « garder les plus naturelles », « mariée en priorité »…" });
+    const out = h("div");
+    const run = h("button.primary", { onclick: async () => {
+      (run as HTMLButtonElement).disabled = true;
+      out.replaceChildren(h("div.loading", h("div.spinner"), `Claude regarde ${plural(photos.length, "photo")}…`));
+      try {
+        const r = await api.aiReview(settings.claudeKey, photos.map((e) => e.path), brief.value);
+        const rows = r.photos.filter((p) => photos[p.index - 1]);
+        const checks = new Map<number, HTMLInputElement>();
+        out.replaceChildren(
+          h("div.card.soft", r.summary),
+          h("div.review", ...rows.map((p) => {
+            const e = photos[p.index - 1];
+            const cb = h("input", { type: "checkbox", checked: p.rating !== e.rating }) as HTMLInputElement;
+            checks.set(p.index, cb);
+            return h("label.rev" + (p.rating < 0 ? ".bad" : ""), h("img", { src: fileUrl("thumb", e.path, e.mtime) }),
+              h("div.rev-meta", cb, h("span.stars", stars(p.rating)), h("span.muted.small", e.name)),
+              p.issues.length ? h("div.issues", p.issues.join(" · ")) : null, p.note ? h("div.small.muted", p.note) : null);
+          })),
+        );
+        m.foot.replaceChildren(h("button", { onclick: () => m.close() }, "Fermer"), h("button.primary", { onclick: async () => {
+          const byRating = new Map<number, Entry[]>();
+          for (const p of rows) if (checks.get(p.index)?.checked) { const l = byRating.get(p.rating) ?? []; l.push(photos[p.index - 1]); byRating.set(p.rating, l); }
+          for (const [r2, l] of byRating) await this.applyMeta(l, { rating: r2 }, false);
+          m.close(); toast("Notes de Claude appliquées (Ctrl+Z pour annuler)", "ok");
+        } }, "Appliquer les notes cochées"));
+      } catch (e) { out.replaceChildren(h("div.card.err", String(e))); (run as HTMLButtonElement).disabled = false; }
+    } }, "Analyser");
+    m.body.append(h("p.muted.small", `${plural(photos.length, "photo")} ${list.length > 1 ? "sélectionnées" : "du dossier (60 au maximum)"}. Claude propose des notes, vous choisissez ce qui est appliqué.`), brief, out);
+    m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), run);
+  }
+}
+
+// ---------- visionneuse plein écran ----------
+
+class Viewer {
+  b: Browser; i: number; compare: Entry[] | null; active = 0;
+  el = h("div.viewer");
+  stage = h("div.stage");
+  bar = h("div.vbar");
+  zoomed = false;
+
+  constructor(b: Browser, i: number, compare: Entry[] | null) {
+    this.b = b; this.i = i; this.compare = compare;
+    this.el.append(this.bar, this.stage);
+    document.body.append(this.el);
+    this.show();
+  }
+
+  targets(): Entry[] {
+    if (this.compare) return [this.compare[this.active]];
+    return [this.b.view[this.i]].filter(Boolean);
+  }
+
+  close() { this.el.remove(); this.b.viewer = null; this.b.setCursor(this.i, false); }
+
+  go(d: number) {
+    if (this.compare) { this.active = (this.active + d + this.compare.length) % this.compare.length; this.refresh(); return; }
+    const n = Math.max(0, Math.min(this.b.view.length - 1, this.i + d));
+    if (n !== this.i) { this.i = n; this.zoomed = false; this.show(); }
+  }
+
+  show() {
+    this.stage.replaceChildren();
+    this.stage.className = "stage" + (this.compare ? " compare n" + this.compare.length : "");
+    if (this.compare) {
+      this.compare.forEach((e, k) => {
+        const pane = h("div.pane" + (k === this.active ? ".on" : ""), { onclick: () => { this.active = k; this.refresh(); } },
+          h("img", { src: fileUrl("preview", e.path, e.mtime) }), h("div.pane-meta"));
+        this.stage.append(pane);
+      });
+    } else {
+      const e = this.b.view[this.i];
+      if (e.kind === "video") {
+        this.stage.append(h("video", { src: fileUrl("media", e.path), controls: true, autoplay: true }));
+      } else {
+        const low = h("img.low", { src: fileUrl("thumb", e.path, e.mtime) });
+        const hi = h("img.hi", { src: fileUrl(this.zoomed ? "full" : "preview", e.path, e.mtime), onload: () => low.remove() }) as HTMLImageElement;
+        const wrap = h("div.imgwrap" + (this.zoomed ? ".zoom" : ""), low, hi);
+        wrap.addEventListener("click", (ev) => this.toggleZoom(ev as MouseEvent));
+        if (this.zoomed) enablePan(wrap);
+        this.stage.append(wrap);
+        // Préchargement des voisines.
+        for (const d of [1, -1, 2]) { const n = this.b.view[this.i + d]; if (n && n.kind !== "video") new Image().src = fileUrl("preview", n.path, n.mtime); }
+      }
+    }
+    this.refresh();
+  }
+
+  toggleZoom(ev?: MouseEvent) {
+    const wrap = this.stage.querySelector(".imgwrap") as HTMLElement | null;
+    if (!wrap) return;
+    const rx = ev ? (ev.offsetX / (ev.target as HTMLElement).clientWidth) : 0.5;
+    const ry = ev ? (ev.offsetY / (ev.target as HTMLElement).clientHeight) : 0.5;
+    this.zoomed = !this.zoomed;
+    this.show();
+    if (this.zoomed) {
+      const w2 = this.stage.querySelector(".imgwrap") as HTMLElement;
+      const img = w2.querySelector("img.hi") as HTMLImageElement;
+      const center = () => { w2.scrollLeft = img.clientWidth * rx - w2.clientWidth / 2; w2.scrollTop = img.clientHeight * ry - w2.clientHeight / 2; };
+      img.addEventListener("load", center, { once: true });
+    }
+  }
+
+  refresh() {
+    const list = this.compare ?? [this.b.view[this.i]];
+    const e = this.compare ? this.compare[this.active] : this.b.view[this.i];
+    if (!e) return;
+    if (this.compare) {
+      this.stage.querySelectorAll(".pane").forEach((p, k) => {
+        p.classList.toggle("on", k === this.active);
+        const x = list[k];
+        (p.querySelector(".pane-meta") as HTMLElement).replaceChildren(h("span", x.name), h("span.stars", stars(x.rating)), x.label ? h("span.dot." + x.label) : null);
+      });
+    }
+    this.bar.replaceChildren(
+      h("button.icon", { title: "Fermer (Échap)", onclick: () => this.close() }, "✕"),
+      h("span.strong", e.name),
+      this.compare ? h("span.muted", `Comparaison · ${this.active + 1}/${list.length}`) : h("span.muted", `${this.i + 1} / ${this.b.view.length}`),
+      h("span.stars.big", e.rating < 0 ? "Rejetée" : stars(e.rating)),
+      e.label ? h("span.pill", h("span.dot." + e.label), settings.labels[e.label].name) : null,
+      h("div.grow"),
+      h("span.muted.small", this.compare ? "←→ changer de photo · 0–5 · 6–9 · X · Échap" : "←→ naviguer · Z zoom 100 % · 0–5 étoiles · 6–9 couleurs · X rejeter · Échap"),
+    );
+  }
+
+  onKey(e: KeyboardEvent) {
+    switch (e.key) {
+      case "Escape": e.preventDefault(); if (this.zoomed) { this.zoomed = false; this.show(); } else this.close(); break;
+      case "ArrowRight": case "ArrowDown": e.preventDefault(); this.go(1); break;
+      case "ArrowLeft": case "ArrowUp": e.preventDefault(); this.go(-1); break;
+      case "z": case "Z": e.preventDefault(); if (!this.compare) this.toggleZoom(); break;
+      case " ": case "Enter": e.preventDefault(); this.close(); break;
+    }
+  }
+}
+
+function enablePan(el: HTMLElement) {
+  let sx = 0, sy = 0, sl = 0, st = 0, down = false, moved = false;
+  el.addEventListener("mousedown", (e) => { down = true; moved = false; sx = e.clientX; sy = e.clientY; sl = el.scrollLeft; st = el.scrollTop; e.preventDefault(); });
+  window.addEventListener("mousemove", (e) => { if (!down) return; if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 4) moved = true; el.scrollLeft = sl - (e.clientX - sx); el.scrollTop = st - (e.clientY - sy); });
+  window.addEventListener("mouseup", () => { down = false; });
+  el.addEventListener("click", (e) => { if (moved) e.stopImmediatePropagation(); }, true);
+}
+
+/** Vignette d'une vidéo : une image prise à 1 s par le lecteur vidéo du système, puis mise en cache. */
+function makeVideoThumb(e: Entry): Promise<boolean> {
+  if (!isTauri) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    v.muted = true; v.preload = "auto"; v.crossOrigin = "anonymous";
+    let done = false;
+    const finish = (ok: boolean) => { if (done) return; done = true; v.removeAttribute("src"); v.load(); resolve(ok); };
+    const timer = setTimeout(() => finish(false), 12000);
+    v.addEventListener("error", () => { clearTimeout(timer); finish(false); });
+    v.addEventListener("loadedmetadata", () => { v.currentTime = Math.min(1, (v.duration || 2) / 3); });
+    v.addEventListener("seeked", async () => {
+      try {
+        const w = 512, hh = Math.round((w * v.videoHeight) / Math.max(1, v.videoWidth));
+        const c = document.createElement("canvas"); c.width = w; c.height = hh || 288;
+        c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+        const blob: Blob | null = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.8));
+        if (!blob) throw new Error("vide");
+        await api.saveVideoThumb(e.path, Array.from(new Uint8Array(await blob.arrayBuffer())));
+        clearTimeout(timer); finish(true);
+      } catch { clearTimeout(timer); finish(false); }
+    }, { once: true });
+    v.src = fileUrl("media", e.path);
+  });
+}

@@ -1,0 +1,200 @@
+// Petits outils d'interface, réglages et état partagé.
+import { api, Category, Color, Volume, Watermark } from "./api";
+
+type Attrs = Record<string, unknown> & { class?: string; style?: string };
+type Child = Node | string | number | null | undefined | false | Child[];
+
+/** Crée un élément : h("button.primary", { onclick }, "Texte") */
+export function h<K extends keyof HTMLElementTagNameMap>(sel: K | string, attrs: Attrs | Child = {}, ...children: Child[]): HTMLElement {
+  const [head, ...classes] = sel.split(".");
+  const [tag, id] = head.split("#");
+  const el = document.createElement(tag || "div");
+  if (id) el.id = id;
+  if (classes.length) el.className = classes.join(" ");
+  if (attrs instanceof Node || typeof attrs !== "object" || Array.isArray(attrs) || attrs === null) {
+    children.unshift(attrs as Child);
+  } else {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v as EventListener);
+      else if (k === "class") el.className = [el.className, v].filter(Boolean).join(" ");
+      else if (k === "style") el.setAttribute("style", String(v));
+      else if (k in el && k !== "list") (el as unknown as Record<string, unknown>)[k] = v;
+      else el.setAttribute(k, v === true ? "" : String(v));
+    }
+  }
+  const add = (c: Child) => {
+    if (c === null || c === undefined || c === false) return;
+    if (Array.isArray(c)) c.forEach(add);
+    else el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  };
+  children.forEach(add);
+  return el;
+}
+
+export const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector(s) as T;
+
+export function toast(msg: string, kind: "ok" | "err" | "info" = "info", ms = 3800) {
+  let box = $("#toasts");
+  if (!box) document.body.append((box = h("div#toasts", { id: "toasts" })));
+  const t = h("div.toast." + kind, msg);
+  box.append(t);
+  setTimeout(() => t.classList.add("out"), ms);
+  setTimeout(() => t.remove(), ms + 400);
+}
+
+export interface ModalHandle { el: HTMLElement; close: () => void; body: HTMLElement; foot: HTMLElement }
+export function modal(title: string, opts: { wide?: boolean; onClose?: () => void } = {}): ModalHandle {
+  const body = h("div.modal-body");
+  const foot = h("div.modal-foot");
+  const box = h("div.modal" + (opts.wide ? ".wide" : ""), h("div.modal-head", h("h2", title), h("button.icon", { title: "Fermer (Échap)", onclick: () => close() }, "✕")), body, foot);
+  const back = h("div.backdrop", box);
+  const close = () => { back.remove(); document.removeEventListener("keydown", esc, true); opts.onClose?.(); };
+  const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", esc, true);
+  back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
+  document.body.append(back);
+  return { el: box, close, body, foot };
+}
+
+export function confirmBox(title: string, text: string, ok = "Confirmer", danger = false): Promise<boolean> {
+  return new Promise((res) => {
+    let done = false;
+    const m = modal(title, { onClose: () => !done && res(false) });
+    m.body.append(h("p", text));
+    m.foot.append(
+      h("button", { onclick: () => m.close() }, "Annuler"),
+      h("button." + (danger ? "danger" : "primary"), { onclick: () => { done = true; m.close(); res(true); } }, ok),
+    );
+  });
+}
+
+export const fmtSize = (b: number) =>
+  b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " Go" : b >= 1e6 ? Math.round(b / 1e6) + " Mo" : Math.max(1, Math.round(b / 1e3)) + " Ko";
+export const fmtDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+export const fmtDateTime = (ms: number) => new Date(ms).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+export const plural = (n: number, one: string, many = one + "s") => `${n.toLocaleString("fr-FR")} ${n > 1 ? many : one}`;
+export function ago(ms: number): string {
+  const d = Date.now() - ms;
+  if (d < 3600_000) return "il y a " + Math.max(1, Math.round(d / 60_000)) + " min";
+  if (d < 86_400_000) return "il y a " + Math.round(d / 3600_000) + " h";
+  return "il y a " + plural(Math.round(d / 86_400_000), "jour");
+}
+export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+export const CATEGORY_LABEL: Record<Category, string> = { perso: "Perso", client: "Client", mariage: "Mariage" };
+export const CATEGORY_ICON: Record<Category, string> = { perso: "✦", client: "◆", mariage: "♥" };
+export const STATUS_LABEL = { tri: "À trier", retouche: "En retouche", a_livrer: "À livrer", livre: "Livré" } as const;
+
+// Arborescence par semaine (même règle que le moteur, pour afficher le chemin à l'avance).
+export const MONTHS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+const MONTHS_SHORT = ["janv", "févr", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc"];
+export function weekPath(dateStr: string): string[] {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dim = new Date(y, m, 0).getDate();
+  const n = Math.min(4, Math.floor((d - 1) / 7)) + 1;
+  const a = (n - 1) * 7 + 1, b = n === 5 ? dim : Math.min(a + 6, dim);
+  const p2 = (x: number) => String(x).padStart(2, "0");
+  return [String(y), `${p2(m)} - ${MONTHS[m - 1]}`, `Semaine ${n} - ${p2(a)} au ${p2(b)} ${MONTHS_SHORT[m - 1]}`];
+}
+
+// ---------- réglages ----------
+
+export interface ExportPreset { id: string; name: string; desc: string; maxEdge: number | null; quality: number; watermark: boolean; position: string; opacity: number; scale: number; folder: string }
+export interface Settings {
+  labels: Record<Color, { name: string; folder: string }>;
+  autoAdvance: boolean;
+  thumbSize: number;
+  favorites: string[];
+  recent: string[];
+  renamePattern: string;
+  deadlines: Record<Category, number | null>;
+  notify: boolean;
+  autostart: boolean;
+  notified: Record<string, string>;
+  ignoredDrives: string[];
+  defaultDrive: string;
+  claudeKey: string;
+  watermark: Watermark;
+  presets: ExportPreset[];
+  lastFolder: string;
+}
+
+export const DEFAULTS: Settings = {
+  labels: {
+    red: { name: "À retoucher", folder: "03_A_RETOUCHER" },
+    yellow: { name: "Sélection client", folder: "02_SELECTION" },
+    green: { name: "À livrer", folder: "04_LIVRAISON" },
+    blue: { name: "Réseaux sociaux", folder: "05_RESEAUX" },
+    purple: { name: "En cours", folder: "EN_COURS" },
+  },
+  autoAdvance: true,
+  thumbSize: 190,
+  favorites: [],
+  recent: [],
+  renamePattern: "",
+  deadlines: { perso: null, client: 7, mariage: 30 },
+  notify: true,
+  autostart: false,
+  notified: {},
+  ignoredDrives: [],
+  defaultDrive: "",
+  claudeKey: "",
+  watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
+  presets: [
+    { id: "selection", name: "Sélection client", desc: "1600 px · qualité moyenne · filigrane au centre", maxEdge: 1600, quality: 65, watermark: true, position: "center", opacity: 0.35, scale: 0.45, folder: "ENVOI_SELECTION" },
+    { id: "protege", name: "Anti-utilisation", desc: "1000 px · très basse qualité · filigrane mosaïque", maxEdge: 1000, quality: 40, watermark: true, position: "tile", opacity: 0.3, scale: 0.3, folder: "ENVOI_SELECTION" },
+    { id: "hd", name: "Haute qualité", desc: "Pleine taille · qualité maximale · sans filigrane", maxEdge: null, quality: 95, watermark: false, position: "bottom-right", opacity: 0.6, scale: 0.15, folder: "04_LIVRAISON" },
+  ],
+  lastFolder: "",
+};
+
+export const settings: Settings = structuredClone(DEFAULTS);
+
+export async function loadSettings() {
+  const s = (await api.loadSettings()) as Partial<Settings> | null;
+  if (s && typeof s === "object") {
+    Object.assign(settings, s);
+    settings.labels = { ...DEFAULTS.labels, ...(s.labels ?? {}) };
+    settings.deadlines = { ...DEFAULTS.deadlines, ...(s.deadlines ?? {}) };
+    settings.watermark = { ...DEFAULTS.watermark, ...(s.watermark ?? {}) };
+    if (!Array.isArray(s.presets) || !s.presets.length) settings.presets = structuredClone(DEFAULTS.presets);
+  }
+}
+
+let saveTimer = 0;
+export function saveSettings() {
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => api.saveSettings(settings).catch((e) => toast("Réglages non enregistrés : " + e, "err")), 300);
+}
+
+// ---------- état partagé ----------
+
+type Listener = () => void;
+export const app = {
+  volumes: [] as Volume[],
+  listeners: new Set<Listener>(),
+  onChange(f: Listener) { this.listeners.add(f); },
+  emit() { this.listeners.forEach((f) => f()); },
+  baladeurs(): Volume[] { return this.volumes.filter((v) => v.config?.role === "baladeur"); },
+  archives(): Volume[] { return this.volumes.filter((v) => v.config?.role === "archive"); },
+};
+
+export function stars(n: number): string {
+  return n < 0 ? "✕" : "★".repeat(n) + "☆".repeat(5 - n);
+}
+
+/** Barre de progression liée aux évènements « copy-progress ». */
+export function progressBar(): { el: HTMLElement; set: (done: number, total: number, name?: string) => void } {
+  const fill = h("div.fill");
+  const label = h("div.progress-label", "Préparation…");
+  const el = h("div.progress", h("div.bar", fill), label);
+  return {
+    el,
+    set(done, total, name) {
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      fill.style.width = pct + "%";
+      label.textContent = total ? `${done} / ${total} · ${pct} %${name ? " · " + name : ""}` : "";
+    },
+  };
+}

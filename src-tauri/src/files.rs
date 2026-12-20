@@ -1,0 +1,346 @@
+//! Copie vérifiée (empreinte xxh3 relue sur le disque de destination),
+//! renommage, mise à la corbeille.
+
+use crate::xmp;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter};
+use xxhash_rust::xxh3::Xxh3;
+
+#[derive(Serialize, Clone)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+    pub name: String,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub copied: usize,
+    pub skipped: usize,
+    pub failed: Vec<(String, String)>,
+    pub dest: String,
+    pub bytes: u64,
+}
+
+/// Caractères interdits dans un nom de fichier sous Windows.
+pub fn sanitize(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '-' } else { c })
+        .collect();
+    s.trim().trim_end_matches('.').to_string()
+}
+
+fn hash_file(p: &Path) -> std::io::Result<u64> {
+    let mut f = File::open(p)?;
+    let mut h = Xxh3::new();
+    let mut buf = vec![0; 4 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.digest())
+}
+
+/// Copie puis relit la destination pour comparer les empreintes.
+pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
+    let run = || -> std::io::Result<Result<u64, String>> {
+        let meta = fs::metadata(src)?;
+        let mut r = File::open(src)?;
+        let mut w = File::create(dst)?;
+        let mut h = Xxh3::new();
+        let mut buf = vec![0; 4 << 20];
+        loop {
+            let n = r.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            w.write_all(&buf[..n])?;
+        }
+        w.sync_all()?;
+        if let Ok(t) = meta.modified() {
+            let _ = w.set_modified(t);
+        }
+        drop(w);
+        if hash_file(dst)? != h.digest() {
+            return Ok(Err("vérification échouée : la copie ne correspond pas à l'original".into()));
+        }
+        Ok(Ok(meta.len()))
+    };
+    match run() {
+        Ok(Ok(n)) => Ok(n),
+        Ok(Err(e)) => {
+            let _ = fs::remove_file(dst);
+            Err(e)
+        }
+        Err(e) => {
+            let _ = fs::remove_file(dst);
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Même nom, même taille, même date : déjà copié.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) => {
+            x.len() == y.len()
+                && match (x.modified(), y.modified()) {
+                    (Ok(t1), Ok(t2)) => {
+                        let d = if t1 > t2 { t1.duration_since(t2) } else { t2.duration_since(t1) };
+                        d.map(|d| d.as_secs() < 2).unwrap_or(false)
+                    }
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+fn unique(p: PathBuf) -> PathBuf {
+    if !p.exists() {
+        return p;
+    }
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = p.extension().map(|s| s.to_string_lossy().into_owned());
+    let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
+    for i in 1..10000 {
+        let name = match &ext {
+            Some(e) => format!("{stem}-{i}.{e}"),
+            None => format!("{stem}-{i}"),
+        };
+        let c = dir.join(name);
+        if !c.exists() {
+            return c;
+        }
+    }
+    p
+}
+
+/// Date AAAA-MM-JJ (UTC) à partir de millisecondes.
+pub fn ymd(ms: u64) -> String {
+    let days = (ms / 86_400_000) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Motif de renommage : {nom} nom d'origine, {n} numéro (001), {date}, {projet}.
+pub fn apply_pattern(pattern: &str, src: &Path, n: u32, project: &str) -> String {
+    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let date = fs::metadata(src).map(|m| ymd(crate::scan::ms(m.modified()))).unwrap_or_default();
+    let out = pattern
+        .replace("{nom}", &stem)
+        .replace("{nnnn}", &format!("{n:04}"))
+        .replace("{n}", &format!("{n:03}"))
+        .replace("{date}", &date)
+        .replace("{projet}", project);
+    sanitize(&out)
+}
+
+pub struct CopyJob<'a> {
+    pub files: &'a [String],
+    pub dest: &'a Path,
+    pub pattern: Option<&'a str>,
+    pub start: u32,
+    pub project: &'a str,
+}
+
+/// Copie une liste de fichiers (et leurs XMP) dans `dest`. Les fichiers RAW+JPEG
+/// de même nom gardent le même numéro.
+pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usize, rep: &mut Report) {
+    if let Err(e) = fs::create_dir_all(job.dest) {
+        rep.failed.push((job.dest.display().to_string(), e.to_string()));
+        return;
+    }
+    let mut stems: HashMap<(PathBuf, String), String> = HashMap::new();
+    let mut n = job.start;
+    for (i, f) in job.files.iter().enumerate() {
+        let src = Path::new(f);
+        let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        if let Some(app) = app {
+            let _ = app.emit("copy-progress", Progress { done: done0 + i, total, name: name.clone() });
+        }
+        let ext = src.extension().map(|s| s.to_string_lossy().into_owned());
+        let orig_stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let new_stem = match job.pattern.filter(|p| !p.trim().is_empty()) {
+            Some(p) => {
+                let k = (src.parent().map(Path::to_path_buf).unwrap_or_default(), orig_stem.to_lowercase());
+                stems
+                    .entry(k)
+                    .or_insert_with(|| {
+                        let s = apply_pattern(p, src, n, job.project);
+                        n += 1;
+                        s
+                    })
+                    .clone()
+            }
+            None => orig_stem.clone(),
+        };
+        let fname = match &ext {
+            Some(e) => format!("{new_stem}.{e}"),
+            None => new_stem.clone(),
+        };
+        let target0 = job.dest.join(&fname);
+        if target0.exists() && same_file(src, &target0) {
+            rep.skipped += 1;
+            continue;
+        }
+        let target = unique(target0);
+        match copy_verified(src, &target) {
+            Ok(b) => {
+                rep.copied += 1;
+                rep.bytes += b;
+                let sc = xmp::sidecar(src);
+                let tsc = xmp::sidecar(&target);
+                if sc.exists() && !tsc.exists() {
+                    let _ = fs::copy(&sc, &tsc);
+                }
+            }
+            Err(e) => rep.failed.push((name, e)),
+        }
+    }
+    if let Some(app) = app {
+        let _ = app.emit(
+            "copy-progress",
+            Progress { done: done0 + job.files.len(), total, name: String::new() },
+        );
+    }
+}
+
+/// Copie récursive d'une arborescence (archivage), vérifiée.
+pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Report) {
+    let mut all = Vec::new();
+    collect(src, &mut all);
+    let total = all.len();
+    for (i, f) in all.iter().enumerate() {
+        let rel = f.strip_prefix(src).unwrap_or(f);
+        let target = dst.join(rel);
+        let name = rel.display().to_string();
+        if let Some(app) = app {
+            let _ = app.emit("copy-progress", Progress { done: i, total, name: name.clone() });
+        }
+        if let Some(parent) = target.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                rep.failed.push((name, e.to_string()));
+                continue;
+            }
+        }
+        if target.exists() && same_file(f, &target) {
+            rep.skipped += 1;
+            continue;
+        }
+        match copy_verified(f, &target) {
+            Ok(b) => {
+                rep.copied += 1;
+                rep.bytes += b;
+            }
+            Err(e) => rep.failed.push((name, e)),
+        }
+    }
+    if let Some(app) = app {
+        let _ = app.emit("copy-progress", Progress { done: total, total, name: String::new() });
+    }
+    rep.dest = dst.display().to_string();
+}
+
+fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == ".DS_Store" || name == "Thumbs.db" || name.starts_with("._") {
+            continue;
+        }
+        let p = e.path();
+        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            collect(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+/// Met des fichiers à la corbeille, avec leur XMP s'il ne sert à aucun autre fichier.
+pub fn trash(files: &[String]) -> Result<usize, String> {
+    let set: HashSet<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let mut targets: Vec<PathBuf> = set.iter().cloned().collect();
+    for f in &set {
+        let sc = xmp::sidecar(f);
+        if !sc.exists() || targets.contains(&sc) {
+            continue;
+        }
+        let stem = f.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+        let shared = f
+            .parent()
+            .and_then(|d| fs::read_dir(d).ok())
+            .map(|rd| {
+                rd.flatten().any(|e| {
+                    let p = e.path();
+                    p != sc
+                        && !set.contains(&p)
+                        && p.file_stem().map(|s| s.to_string_lossy().to_lowercase()) == stem
+                })
+            })
+            .unwrap_or(false);
+        if !shared {
+            targets.push(sc);
+        }
+    }
+    trash::delete_all(&targets).map_err(|e| e.to_string())?;
+    Ok(set.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_and_patterns() {
+        assert_eq!(ymd(0), "1970-01-01");
+        assert_eq!(ymd(1_766_188_800_000), "2025-12-20");
+        assert_eq!(sanitize("Mariage: Kouamé/Yao?"), "Mariage- Kouamé-Yao-");
+    }
+
+    #[test]
+    fn copy_verifies_and_skips_duplicates() {
+        let base = std::env::temp_dir().join("planche_copy_test");
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("DSC_1.NEF"), vec![7u8; 100_000]).unwrap();
+        fs::write(src.join("DSC_1.JPG"), vec![8u8; 5000]).unwrap();
+        fs::write(src.join("DSC_1.xmp"), "<x/>").unwrap();
+        fs::write(src.join("DSC_2.NEF"), vec![9u8; 3000]).unwrap();
+        let files: Vec<String> = ["DSC_1.NEF", "DSC_1.JPG", "DSC_2.NEF"]
+            .iter()
+            .map(|f| src.join(f).to_string_lossy().into_owned())
+            .collect();
+        let dest = base.join("out");
+        let mut rep = Report::default();
+        copy_into(None, CopyJob { files: &files, dest: &dest, pattern: Some("Shoot_{n}"), start: 1, project: "P" }, 0, 3, &mut rep);
+        assert_eq!(rep.copied, 3, "{:?}", rep.failed);
+        assert!(dest.join("Shoot_001.NEF").exists());
+        assert!(dest.join("Shoot_001.JPG").exists());
+        assert!(dest.join("Shoot_001.xmp").exists());
+        assert!(dest.join("Shoot_002.NEF").exists());
+        let mut rep2 = Report::default();
+        copy_into(None, CopyJob { files: &files, dest: &dest, pattern: Some("Shoot_{n}"), start: 1, project: "P" }, 0, 3, &mut rep2);
+        assert_eq!((rep2.copied, rep2.skipped), (0, 3));
+    }
+}

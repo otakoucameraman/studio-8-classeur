@@ -1,0 +1,293 @@
+mod ai;
+mod drives;
+mod exifinfo;
+mod export;
+mod files;
+mod pool;
+mod preview;
+mod projects;
+mod render;
+mod scan;
+mod xmp;
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager};
+
+type R<T> = Result<T, String>;
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+// ---------- navigation ----------
+
+#[tauri::command]
+async fn list_folder(path: String, recursive: bool) -> R<Vec<scan::Entry>> {
+    blocking(move || scan::list(&path, recursive)).await
+}
+
+#[tauri::command]
+fn list_dirs(path: String) -> R<Vec<scan::Dir>> {
+    scan::list_dirs(&path)
+}
+
+#[tauri::command]
+fn home_dirs(app: AppHandle) -> Vec<scan::Dir> {
+    let p = app.path();
+    [
+        ("Accueil", p.home_dir()),
+        ("Bureau", p.desktop_dir()),
+        ("Images", p.picture_dir()),
+        ("Vidéos", p.video_dir()),
+        ("Téléchargements", p.download_dir()),
+    ]
+    .into_iter()
+    .filter_map(|(n, d)| d.ok().filter(|d| d.is_dir()).map(|d| scan::Dir { name: n.into(), path: d.to_string_lossy().into_owned() }))
+    .collect()
+}
+
+#[tauri::command]
+fn make_dir(path: String) -> R<()> {
+    std::fs::create_dir_all(path).map_err(|e| e.to_string())
+}
+
+// ---------- tri ----------
+
+#[tauri::command]
+async fn set_meta(paths: Vec<String>, rating: Option<i8>, label: Option<String>) -> R<()> {
+    blocking(move || {
+        let lab = label.as_deref().map(|l| if l.is_empty() { None } else { Some(l) });
+        for p in &paths {
+            xmp::update(Path::new(p), rating, lab).map_err(|e| format!("{p} : {e}"))?;
+        }
+        if let Some(first) = paths.first() {
+            projects::touch(Path::new(first));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn exif_info(path: String) -> R<Vec<(String, String)>> {
+    blocking(move || Ok(exifinfo::info(Path::new(&path)))).await
+}
+
+#[tauri::command]
+async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: Option<String>, start: Option<u32>, project: Option<String>) -> R<files::Report> {
+    blocking(move || {
+        let mut rep = files::Report::default();
+        let dest_p = PathBuf::from(&dest);
+        let total = files.len();
+        files::copy_into(
+            Some(&app),
+            files::CopyJob {
+                files: &files,
+                dest: &dest_p,
+                pattern: pattern.as_deref(),
+                start: start.unwrap_or(1),
+                project: project.as_deref().unwrap_or(""),
+            },
+            0,
+            total,
+            &mut rep,
+        );
+        rep.dest = dest;
+        projects::touch(&dest_p);
+        Ok(rep)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn trash_files(files: Vec<String>) -> R<usize> {
+    blocking(move || files::trash(&files)).await
+}
+
+#[tauri::command]
+fn save_video_thumb(path: String, data: Vec<u8>) -> R<()> {
+    render::save_video_thumb(Path::new(&path), &data)
+}
+
+#[tauri::command]
+fn cache_info() -> u64 {
+    render::cache_size()
+}
+
+#[tauri::command]
+fn clear_cache() -> R<()> {
+    render::clear_cache()
+}
+
+// ---------- disques ----------
+
+#[tauri::command]
+async fn volumes() -> R<Vec<drives::Volume>> {
+    blocking(|| Ok(drives::volumes())).await
+}
+
+#[tauri::command]
+fn register_drive(path: String, name: String, role: String) -> R<drives::DriveConfig> {
+    drives::register(Path::new(&path), &name, &role)
+}
+
+#[tauri::command]
+fn save_drive_config(path: String, config: drives::DriveConfig) -> R<()> {
+    drives::write_config(Path::new(&path), &config)
+}
+
+#[tauri::command]
+async fn ensure_tree(path: String, year: i32, month: u32, day: u32) -> R<u32> {
+    blocking(move || drives::ensure_tree(Path::new(&path), year, month, day)).await
+}
+
+// ---------- projets ----------
+
+#[tauri::command]
+async fn list_projects() -> R<Vec<projects::ProjectEntry>> {
+    blocking(|| Ok(projects::list_all())).await
+}
+
+#[tauri::command]
+fn update_project(path: String, project: projects::Project) -> R<()> {
+    projects::save(Path::new(&path), &project)
+}
+
+#[tauri::command]
+fn track_project(path: String, category: String, media: String) -> R<projects::Project> {
+    projects::track(Path::new(&path), &category, &media, None)
+}
+
+#[tauri::command]
+fn project_of(path: String) -> Option<(String, projects::Project)> {
+    let root = projects::find_root(Path::new(&path))?;
+    let p = projects::load(&root)?;
+    Some((root.to_string_lossy().into_owned(), p))
+}
+
+#[tauri::command]
+async fn scan_source(path: String) -> R<Vec<projects::SourceFile>> {
+    blocking(move || projects::scan_source(&path)).await
+}
+
+#[tauri::command]
+async fn import_shoot(app: AppHandle, req: projects::ImportReq) -> R<projects::ImportResult> {
+    blocking(move || projects::import(Some(&app), req)).await
+}
+
+#[tauri::command]
+async fn archive_project(app: AppHandle, path: String, archive: String) -> R<files::Report> {
+    blocking(move || projects::archive(Some(&app), Path::new(&path), Path::new(&archive))).await
+}
+
+#[tauri::command]
+async fn export_jpeg(app: AppHandle, req: export::ExportReq) -> R<export::ExportReport> {
+    blocking(move || export::export(Some(&app), req)).await
+}
+
+// ---------- Claude ----------
+
+#[tauri::command]
+async fn ai_suggest_import(key: String, files: Vec<String>, hint: String) -> R<ai::ImportSuggestion> {
+    ai::suggest_import(&key, &files, &hint).await
+}
+
+#[tauri::command]
+async fn ai_review(key: String, paths: Vec<String>, brief: String) -> R<ai::Review> {
+    ai::review(&key, &paths, &brief).await
+}
+
+// ---------- réglages ----------
+
+fn settings_path(app: &AppHandle) -> R<PathBuf> {
+    let d = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d.join("reglages.json"))
+}
+
+#[tauri::command]
+fn load_settings(app: AppHandle) -> Value {
+    settings_path(&app)
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, value: Value) -> R<()> {
+    let p = settings_path(&app)?;
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(tmp, p).map_err(|e| e.to_string())
+}
+
+/// Surveille les disques branchés/débranchés et prévient l'interface.
+fn watch_volumes(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last: Vec<String> = Vec::new();
+        loop {
+            let mut now: Vec<String> = drives::mounted().into_iter().map(|(_, p)| p.to_string_lossy().into_owned()).collect();
+            now.sort();
+            if now != last {
+                let added: Vec<String> = now.iter().filter(|p| !last.contains(p)).cloned().collect();
+                let first = last.is_empty();
+                last = now;
+                let _ = app.emit("volumes-changed", serde_json::json!({ "added": added, "initial": first }));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .setup(|app| {
+            let cache = app.path().app_cache_dir()?;
+            std::fs::create_dir_all(cache.join("thumbs"))?;
+            let _ = render::CACHE_DIR.set(cache);
+            watch_volumes(app.handle().clone());
+            Ok(())
+        })
+        .register_asynchronous_uri_scheme_protocol("thumb", |_ctx, req, res| render::handle(render::Kind::Thumb, req, res))
+        .register_asynchronous_uri_scheme_protocol("preview", |_ctx, req, res| render::handle(render::Kind::Preview, req, res))
+        .register_asynchronous_uri_scheme_protocol("full", |_ctx, req, res| render::handle(render::Kind::Full, req, res))
+        .register_asynchronous_uri_scheme_protocol("media", |_ctx, req, res| render::handle_media(req, res))
+        .invoke_handler(tauri::generate_handler![
+            list_folder,
+            list_dirs,
+            home_dirs,
+            make_dir,
+            set_meta,
+            exif_info,
+            copy_files,
+            trash_files,
+            save_video_thumb,
+            cache_info,
+            clear_cache,
+            volumes,
+            register_drive,
+            save_drive_config,
+            ensure_tree,
+            list_projects,
+            update_project,
+            track_project,
+            project_of,
+            scan_source,
+            import_shoot,
+            archive_project,
+            export_jpeg,
+            ai_suggest_import,
+            ai_review,
+            load_settings,
+            save_settings
+        ])
+        .run(tauri::generate_context!())
+        .expect("impossible de démarrer Planche");
+}

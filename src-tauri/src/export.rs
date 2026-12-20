@@ -1,0 +1,286 @@
+//! Export JPEG pour le client : taille, qualité, filigrane (texte ou logo PNG).
+
+use crate::files::{apply_pattern, Progress};
+use crate::render;
+use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
+use image::codecs::jpeg::JpegEncoder;
+use image::{imageops, DynamicImage, RgbImage, RgbaImage};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter};
+
+static FONT: &[u8] = include_bytes!("../assets/DejaVuSans-Bold.ttf");
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Watermark {
+    #[serde(default)]
+    pub text: String,
+    /// Logo PNG (avec transparence) : prioritaire sur le texte s'il est fourni.
+    pub logo: Option<String>,
+    /// center | bottom-right | bottom-left | tile
+    pub position: String,
+    /// 0.0 – 1.0
+    pub opacity: f32,
+    /// Largeur du filigrane en fraction de la largeur de la photo (0.05 – 0.9).
+    pub scale: f32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportReq {
+    pub files: Vec<String>,
+    pub dest: String,
+    /// Grand côté maximal en pixels (None = taille d'origine).
+    pub max_edge: Option<u32>,
+    /// Qualité JPEG 1 – 100.
+    pub quality: u8,
+    pub watermark: Option<Watermark>,
+    pub rename: Option<String>,
+    #[serde(default)]
+    pub project: String,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportReport {
+    pub exported: usize,
+    pub failed: Vec<(String, String)>,
+    pub dest: String,
+}
+
+fn text_mask(text: &str, size: f32) -> (u32, u32, Vec<f32>) {
+    let font = FontRef::try_from_slice(FONT).expect("police intégrée");
+    let sf = font.as_scaled(PxScale::from(size));
+    let mut x = 0.0;
+    let mut glyphs = Vec::new();
+    let mut prev = None;
+    for c in text.chars() {
+        let id = font.glyph_id(c);
+        if let Some(p) = prev {
+            x += sf.kern(p, id);
+        }
+        glyphs.push(id.with_scale_and_position(size, point(x, sf.ascent())));
+        x += sf.h_advance(id);
+        prev = Some(id);
+    }
+    let w = x.ceil().max(1.0) as u32 + 2;
+    let h = (sf.ascent() - sf.descent()).ceil().max(1.0) as u32 + 2;
+    let mut m = vec![0f32; (w * h) as usize];
+    for g in glyphs {
+        if let Some(o) = font.outline_glyph(g) {
+            let b = o.px_bounds();
+            o.draw(|gx, gy, c| {
+                let px = b.min.x as i32 + gx as i32;
+                let py = b.min.y as i32 + gy as i32;
+                if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h {
+                    let i = (py as u32 * w + px as u32) as usize;
+                    m[i] = m[i].max(c);
+                }
+            });
+        }
+    }
+    (w, h, m)
+}
+
+/// Filigrane rendu une fois : masque RGBA à poser sur chaque photo.
+fn stamp(wm: &Watermark, img_w: u32) -> Option<RgbaImage> {
+    let target = (img_w as f32 * wm.scale.clamp(0.03, 0.95)).max(16.0) as u32;
+    if let Some(logo) = wm.logo.as_ref().filter(|l| !l.is_empty()) {
+        let l = image::open(logo).ok()?.to_rgba8();
+        let h = (l.height() as f32 * target as f32 / l.width().max(1) as f32).max(1.0) as u32;
+        return Some(imageops::resize(&l, target, h, imageops::FilterType::Triangle));
+    }
+    if wm.text.trim().is_empty() {
+        return None;
+    }
+    let (w100, _, _) = text_mask(&wm.text, 100.0);
+    let size = 100.0 * target as f32 / w100 as f32;
+    let (w, h, m) = text_mask(&wm.text, size);
+    let shadow = (size / 18.0).max(1.0) as u32;
+    let mut out = RgbaImage::new(w + shadow, h + shadow);
+    // Ombre légère pour rester lisible sur les zones claires.
+    for y in 0..h {
+        for x in 0..w {
+            let a = m[(y * w + x) as usize];
+            if a > 0.0 {
+                let p = out.get_pixel_mut(x + shadow, y + shadow);
+                p.0 = [0, 0, 0, (a * 110.0) as u8];
+            }
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let a = m[(y * w + x) as usize];
+            if a > 0.0 {
+                let p = out.get_pixel_mut(x, y);
+                let below = p.0[3] as f32 / 255.0;
+                let alpha = a + below * (1.0 - a);
+                let v = (255.0 * a / alpha.max(0.001)) as u8;
+                p.0 = [v, v, v, (alpha * 255.0) as u8];
+            }
+        }
+    }
+    Some(out)
+}
+
+fn blend(img: &mut RgbImage, st: &RgbaImage, ox: i64, oy: i64, opacity: f32) {
+    let (iw, ih) = (img.width() as i64, img.height() as i64);
+    for y in 0..st.height() as i64 {
+        let ty = oy + y;
+        if ty < 0 || ty >= ih {
+            continue;
+        }
+        for x in 0..st.width() as i64 {
+            let tx = ox + x;
+            if tx < 0 || tx >= iw {
+                continue;
+            }
+            let s = st.get_pixel(x as u32, y as u32).0;
+            let a = s[3] as f32 / 255.0 * opacity;
+            if a <= 0.0 {
+                continue;
+            }
+            let d = img.get_pixel_mut(tx as u32, ty as u32);
+            for c in 0..3 {
+                d.0[c] = (s[c] as f32 * a + d.0[c] as f32 * (1.0 - a)) as u8;
+            }
+        }
+    }
+}
+
+pub fn apply_watermark(img: &mut RgbImage, wm: &Watermark) {
+    let Some(st) = stamp(wm, img.width()) else { return };
+    let (iw, ih) = (img.width() as i64, img.height() as i64);
+    let (sw, sh) = (st.width() as i64, st.height() as i64);
+    let margin = (iw.min(ih) as f32 * 0.03) as i64;
+    let op = wm.opacity.clamp(0.02, 1.0);
+    match wm.position.as_str() {
+        "bottom-right" => blend(img, &st, iw - sw - margin, ih - sh - margin, op),
+        "bottom-left" => blend(img, &st, margin, ih - sh - margin, op),
+        "tile" => {
+            let (gx, gy) = (sw + sw / 2, sh * 3);
+            let mut row = 0;
+            let mut y = -sh / 2;
+            while y < ih {
+                let shift = if row % 2 == 0 { 0 } else { gx / 2 };
+                let mut x = -shift;
+                while x < iw {
+                    blend(img, &st, x, y, op);
+                    x += gx;
+                }
+                y += gy;
+                row += 1;
+            }
+        }
+        _ => blend(img, &st, (iw - sw) / 2, (ih - sh) / 2, op),
+    }
+}
+
+fn unique(p: PathBuf) -> PathBuf {
+    if !p.exists() {
+        return p;
+    }
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
+    (1..10000)
+        .map(|i| dir.join(format!("{stem}-{i}.jpg")))
+        .find(|c| !c.exists())
+        .unwrap_or(p)
+}
+
+fn export_one(req: &ExportReq, src: &Path, n: u32, out_lock: &Mutex<()>) -> Result<(), String> {
+    let mut img: DynamicImage = render::load(src, 0)?;
+    if let Some(e) = req.max_edge {
+        if img.width().max(img.height()) > e {
+            img = img.resize(e, e, imageops::FilterType::Lanczos3);
+        }
+    }
+    let mut rgb = img.to_rgb8();
+    if let Some(wm) = &req.watermark {
+        apply_watermark(&mut rgb, wm);
+    }
+    let mut buf = Vec::new();
+    JpegEncoder::new_with_quality(&mut buf, req.quality.clamp(1, 100))
+        .encode_image(&rgb)
+        .map_err(|e| e.to_string())?;
+    let stem = match req.rename.as_deref().filter(|p| !p.trim().is_empty()) {
+        Some(p) => apply_pattern(p, src, n, &req.project),
+        None => src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+    };
+    let target = {
+        let _g = out_lock.lock().unwrap();
+        let t = unique(Path::new(&req.dest).join(format!("{stem}.jpg")));
+        fs::write(&t, &buf).map_err(|e| e.to_string())?;
+        t
+    };
+    drop(target);
+    Ok(())
+}
+
+pub fn export(app: Option<&AppHandle>, req: ExportReq) -> Result<ExportReport, String> {
+    fs::create_dir_all(&req.dest).map_err(|e| e.to_string())?;
+    let total = req.files.len();
+    let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let lock = Mutex::new(());
+    let failed = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 6);
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= total {
+                    break;
+                }
+                let src = Path::new(&req.files[i]);
+                let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                if let Err(e) = export_one(&req, src, i as u32 + 1, &lock) {
+                    failed.lock().unwrap().push((name.clone(), e));
+                }
+                let d = done.fetch_add(1, Ordering::SeqCst) + 1;
+                if let Some(app) = app {
+                    let _ = app.emit("copy-progress", Progress { done: d, total, name });
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    Ok(ExportReport { exported: total - failed.len(), failed, dest: req.dest })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watermark_and_export() {
+        let dir = std::env::temp_dir().join("planche_export_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("photo.jpg");
+        RgbImage::from_pixel(3000, 2000, image::Rgb([40, 90, 140])).save(&src).unwrap();
+        let wm = Watermark { text: "© Studio".into(), logo: None, position: "tile".into(), opacity: 0.5, scale: 0.3 };
+        let rep = export(
+            None,
+            ExportReq {
+                files: vec![src.to_string_lossy().into_owned()],
+                dest: dir.join("out").to_string_lossy().into_owned(),
+                max_edge: Some(1600),
+                quality: 60,
+                watermark: Some(wm),
+                rename: Some("Selection_{n}".into()),
+                project: "Test".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(rep.exported, 1, "{:?}", rep.failed);
+        let out = image::open(dir.join("out/Selection_001.jpg")).unwrap().to_rgb8();
+        assert_eq!(out.width(), 1600);
+        // Le filigrane a éclairci une partie de l'image.
+        assert!(out.pixels().any(|p| p.0[0] > 120));
+    }
+}

@@ -1,0 +1,123 @@
+//! Lecture des dossiers : fichiers médias avec leurs étoiles et couleurs.
+
+use crate::xmp;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+pub fn kind_of(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "nef" | "nrw" | "cr2" | "cr3" | "crw" | "arw" | "srf" | "sr2" | "raf" | "orf" | "rw2"
+        | "pef" | "dng" | "3fr" | "iiq" | "rwl" | "srw" | "x3f" | "erf" | "mef" | "mos" | "kdc" => "raw",
+        "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp" => "image",
+        "psd" | "psb" => "psd",
+        "mp4" | "mov" | "m4v" | "avi" | "mkv" | "mts" | "m2ts" | "mxf" | "webm" | "3gp" => "video",
+        _ => return None,
+    })
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub path: String,
+    pub name: String,
+    pub dir: String,
+    pub ext: String,
+    pub kind: &'static str,
+    pub size: u64,
+    pub mtime: u64,
+    pub rating: i8,
+    pub label: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Dir {
+    pub name: String,
+    pub path: String,
+}
+
+pub fn is_hidden(name: &str) -> bool {
+    name.starts_with('.')
+        || name.starts_with('$')
+        || name == "System Volume Information"
+        || name == "node_modules"
+}
+
+pub fn ms(t: std::io::Result<std::time::SystemTime>) -> u64 {
+    t.ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn list(root: &str, recursive: bool) -> Result<Vec<Entry>, String> {
+    let mut out = Vec::new();
+    walk(Path::new(root), recursive, 0, &mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn walk(dir: &Path, rec: bool, depth: u32, out: &mut Vec<Entry>) -> std::io::Result<()> {
+    let mut files = Vec::new();
+    let mut xmps: HashMap<String, ()> = HashMap::new();
+    let mut subdirs = Vec::new();
+    for e in fs::read_dir(dir)?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if is_hidden(&name) {
+            continue;
+        }
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            subdirs.push(e.path());
+            continue;
+        }
+        let p = e.path();
+        let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if ext == "xmp" {
+            if let Some(st) = p.file_stem() {
+                xmps.insert(st.to_string_lossy().to_lowercase(), ());
+            }
+        } else if let Some(k) = kind_of(&ext) {
+            files.push((e, name, ext, k));
+        }
+    }
+    let dir_s = dir.to_string_lossy().into_owned();
+    for (e, name, ext, kind) in files {
+        let p = e.path();
+        let md = e.metadata().ok();
+        let stem = p.file_stem().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let meta = if xmps.contains_key(&stem) { xmp::read(&p) } else { Default::default() };
+        out.push(Entry {
+            path: p.to_string_lossy().into_owned(),
+            name,
+            dir: dir_s.clone(),
+            ext,
+            kind,
+            size: md.as_ref().map(|m| m.len()).unwrap_or(0),
+            mtime: md.map(|m| ms(m.modified())).unwrap_or(0),
+            rating: meta.rating,
+            label: meta.label,
+        });
+    }
+    if rec && depth < 10 {
+        for d in subdirs {
+            let _ = walk(&d, rec, depth + 1, out);
+        }
+    }
+    Ok(())
+}
+
+pub fn list_dirs(path: &str) -> Result<Vec<Dir>, String> {
+    let mut v: Vec<Dir> = fs::read_dir(path)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            (!is_hidden(&name)).then(|| Dir { name, path: e.path().to_string_lossy().into_owned() })
+        })
+        .collect();
+    v.sort_by_key(|d| d.name.to_lowercase());
+    Ok(v)
+}

@@ -1,0 +1,105 @@
+# Planche
+
+Logiciel de tri et de gestion de photos et vidéos pour photographe et vidéaste, sur Mac et Windows.
+Il se veut rapide et stable, une alternative à Adobe Bridge.
+
+- **Tri instantané des RAW** (Nikon, Sony, Canon, Fuji, Olympus, Panasonic, Pentax, DNG). Planche affiche l'aperçu JPEG intégré par l'appareil, sans décoder le RAW, comme Photo Mechanic.
+- **Étoiles, couleurs et rejet** enregistrés dans des fichiers `.xmp`. Lightroom et Bridge les relisent.
+- **Paniers par couleur** : à retoucher, sélection client, à livrer… Un clic copie les fichiers dans le bon sous-dossier du projet.
+- **Projets suivis** avec un compte à rebours de livraison (client 7 jours, mariage 30 jours, modifiable par projet) et des notifications de retard ou d'oubli.
+- **Disques reconnus** : les baladeurs et le disque d'archives (par ex. « Kobayashi »). Au branchement, Planche prépare l'arborescence du mois et de la semaine, avec 4 dossiers prêts par semaine.
+- **Assistant d'import** : Planche s'ouvre quand une carte est branchée. On choisit les jours ou une plage horaire, puis mariage, client ou perso. Planche copie, vérifie et range tout seul. L'import depuis un dossier sert pour les séances en connecté.
+- **Export JPEG pour le client** en trois préréglages : sélection avec filigrane, anti-utilisation (filigrane en mosaïque et basse qualité), haute qualité sans filigrane. Le texte ou le logo du filigrane se règle.
+- **Powered by Claude** : suggestion du type et du nom de projet à l'import, et pré-sélection des photos (netteté, yeux fermés, doublons).
+
+## Installation
+
+Les installeurs se trouvent dans l'onglet **Releases** du dépôt GitHub. Ils sont construits automatiquement par GitHub Actions.
+
+### Mac
+1. Télécharger `Planche_x.x.x_universal.dmg` et glisser Planche dans Applications.
+2. L'application n'est pas signée par Apple. À la première ouverture, faire **clic droit, puis Ouvrir, puis Ouvrir**. Si macOS refuse encore, ouvrir le Terminal et lancer :
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Planche.app
+   ```
+3. Autoriser les notifications quand macOS le demande. Si nécessaire, autoriser aussi l'accès aux volumes amovibles.
+
+### Windows
+1. Télécharger `Planche_x.x.x_x64-setup.exe` (ou le `.msi`).
+2. Si SmartScreen affiche « Windows a protégé votre ordinateur », cliquer sur **Informations complémentaires**, puis **Exécuter quand même**.
+
+## Premiers pas
+
+1. **Brancher chaque disque.** Planche demande son nom et son rôle :
+   - **Baladeur** : disque de travail qui voyage.
+   - **Archive** : disque fixe, par exemple Kobayashi.
+
+   Planche écrit un petit fichier caché `.planche/disque.json` à la racine du disque. Le disque sera donc reconnu sur tous les ordinateurs où Planche est installé.
+2. **Réglages → Disques et dossiers** : noms des dossiers (PHOTOS/VIDEOS, PERSO/CLIENTS/MARIAGES), nombre de dossiers prêts par semaine, sous-dossiers d'un projet (`01_RAW`, `02_SELECTION`, `03_A_RETOUCHER`, `04_LIVRAISON`).
+3. **Réglages → Délais** : délais par défaut (client 7 jours, mariage 30 jours).
+4. **Réglages → Claude** : coller une clé API créée sur console.anthropic.com. L'utilisation est facturée à l'usage par Anthropic.
+
+Arborescence créée sur un baladeur :
+
+```
+PHOTOS/
+  CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/
+    Shooting studio Awa/01_RAW, 02_SELECTION, 03_A_RETOUCHER, 04_LIVRAISON
+    Client 2/  Client 3/  Client 4/      ← dossiers prêts à renommer
+  MARIAGES/…   PERSO/…
+VIDEOS/
+  CLIENTS/…/Shooting studio Awa/01_RUSHES, 02_MONTAGE, 03_EXPORT
+```
+
+Les semaines vont du 1er au 7, du 8 au 14, du 15 au 21, du 22 au 28, puis du 29 à la fin du mois.
+
+## Raccourcis (onglet Trier)
+
+| Touche | Action |
+|---|---|
+| 0 à 5 | Étoiles |
+| 6 / 7 / 8 / 9 / V | Rouge / jaune / vert / bleu / violet |
+| X | Rejeter |
+| Espace | Visionneuse plein écran (Z pour le zoom 100 %) |
+| C | Comparer 2 à 4 photos |
+| ← → | Photo précédente ou suivante |
+| Ctrl/Cmd + Z | Annuler |
+| Ctrl/Cmd + A / D | Tout sélectionner / désélectionner |
+| Ctrl/Cmd + F | Rechercher |
+| Ctrl/Cmd + E | Exporter en JPEG |
+| Ctrl/Cmd + Maj + C | Copier vers… |
+| Suppr | Mettre à la corbeille |
+| Tab | Masquer les panneaux |
+| Retour arrière | Dossier parent |
+
+## Limites connues
+
+- L'export JPEG d'un RAW utilise l'aperçu intégré par l'appareil (rendu boîtier). Il convient pour une sélection client. Pour une livraison retouchée, exporter depuis Lightroom.
+- Pour les fichiers Canon CR3, le zoom est limité à l'aperçu intégré (environ 1620 px).
+- Sous Windows, la lecture des vidéos HEVC/H.265 et ProRes dépend des codecs installés (extension « Vidéo HEVC » du Microsoft Store).
+- Les rappels de délai ne s'affichent que si Planche est ouvert. L'option « Lancer au démarrage » se trouve dans Réglages → Général.
+- La clé Claude est enregistrée en clair dans le fichier de réglages de l'ordinateur.
+
+## Développement
+
+Prérequis : Node 20 et Rust stable. Sous Linux, il faut aussi les dépendances de Tauri (webkit2gtk 4.1).
+
+```bash
+npm install
+```
+
+```bash
+npm run tauri dev
+```
+
+`npm run dev` seul ouvre l'interface dans un navigateur avec des données de démonstration.
+
+Tests du moteur :
+
+```bash
+cd src-tauri && cargo test --lib
+```
+
+Construire les installeurs : pousser un tag `v0.1.0`, ou lancer le workflow « Construire Planche » à la main dans l'onglet Actions. Les `.dmg`, `.msi` et `.exe` arrivent dans un brouillon de release.
+
+Tauri v2 (Rust), TypeScript et Vite.

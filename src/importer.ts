@@ -1,0 +1,227 @@
+// Écran « Importer » : carte ou dossier de capture → choix des jours/heures → type de projet → copie rangée.
+import { api, basename, Category, fileUrl, isTauri, join, listen, pickFolder, SourceFile, Volume } from "./api";
+import { openExport } from "./export-dialog";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtSize, h, plural, progressBar, saveSettings, settings, toast, weekPath, ymd } from "./ui";
+
+interface Item extends SourceFile { day: string; minutes: number; time: string }
+
+const DAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+
+function localKey(f: SourceFile): { day: string; minutes: number; time: string } {
+  if (f.taken && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(f.taken)) {
+    const hh = +f.taken.slice(11, 13), mm = +f.taken.slice(14, 16);
+    return { day: f.taken.slice(0, 10), minutes: hh * 60 + mm, time: f.taken.slice(11, 16) };
+  }
+  const d = new Date(f.mtime);
+  return { day: ymd(d), minutes: d.getHours() * 60 + d.getMinutes(), time: d.toTimeString().slice(0, 5) };
+}
+
+function dayTitle(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  const today = ymd(new Date());
+  const yest = ymd(new Date(Date.now() - 86_400_000));
+  const label = date.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  return (day === today ? "Aujourd'hui · " : day === yest ? "Hier · " : "") + DAYS[date.getDay()] + " " + label;
+}
+
+export class Importer {
+  root: HTMLElement;
+  source: string | null = null;
+  items: Item[] = [];
+  days = new Set<string>();
+  from = "00:00";
+  to = "23:59";
+  withVideos = true;
+  category: Category | null = null;
+  name = "";
+  client = "";
+  date = ymd(new Date());
+  deadline: number | null = null;
+  drive = "";
+  rename = "";
+  aiReason = "";
+  busy = false;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    app.onChange(() => { if (!this.source) this.render(); });
+    this.render();
+  }
+
+  /** Ouvre l'import sur une carte ou un dossier. */
+  async start(path: string) {
+    this.source = path;
+    this.items = [];
+    this.category = null; this.name = ""; this.client = ""; this.aiReason = "";
+    this.render();
+    try {
+      const list = await api.scanSource(path);
+      this.items = list.map((f) => ({ ...f, ...localKey(f) })).sort((a, b) => a.day.localeCompare(b.day) || a.minutes - b.minutes);
+      const days = [...new Set(this.items.map((i) => i.day))].sort();
+      this.days = new Set(days.slice(-1));
+      this.date = days[days.length - 1] ?? ymd(new Date());
+      this.from = "00:00"; this.to = "23:59";
+    } catch (e) {
+      toast("Lecture impossible : " + e, "err");
+      this.source = null;
+    }
+    this.render();
+  }
+
+  selected(): Item[] {
+    const [fh, fm] = this.from.split(":").map(Number), [th, tm] = this.to.split(":").map(Number);
+    const a = fh * 60 + fm, b = th * 60 + tm;
+    return this.items.filter((i) => this.days.has(i.day) && i.minutes >= a && i.minutes <= b && (this.withVideos || i.kind !== "video"));
+  }
+
+  render() {
+    if (!this.source) return this.renderStart();
+    if (!this.items.length) {
+      this.root.replaceChildren(h("div.imp", h("div.loading", h("div.spinner"), "Lecture de ", basename(this.source), " et des heures de prise de vue…")));
+      return;
+    }
+    const byDay = new Map<string, Item[]>();
+    for (const i of this.items) (byDay.get(i.day) ?? byDay.set(i.day, []).get(i.day)!).push(i);
+    const sel = this.selected();
+    const selPhotos = sel.filter((i) => i.kind !== "video").length;
+    const bytes = sel.reduce((s, i) => s + i.size, 0);
+
+    const dayRows = [...byDay.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([day, list]) => {
+      const photos = list.filter((i) => i.kind !== "video");
+      const hist = new Array(24).fill(0);
+      list.forEach((i) => hist[Math.floor(i.minutes / 60)]++);
+      const max = Math.max(...hist);
+      const on = this.days.has(day);
+      return h("div.day" + (on ? ".on" : ""), { onclick: () => { if (on) this.days.delete(day); else this.days.add(day); if (this.days.size === 1) this.date = [...this.days][0]; this.render(); } },
+        h("input", { type: "checkbox", checked: on }),
+        h("div.day-main",
+          h("div.strong", dayTitle(day)),
+          h("div.muted.small", plural(photos.length, "photo"), " · ", plural(list.length - photos.length, "vidéo"), ` · ${list[0].time} → ${list[list.length - 1].time}`),
+          h("div.hist", ...hist.map((n, hr) => h("i", { title: `${hr} h : ${n}`, style: `height:${max ? Math.max(n ? 12 : 0, (n / max) * 100) : 0}%` })))),
+        h("div.day-thumbs", ...photos.filter((_, k) => k % Math.max(1, Math.floor(photos.length / 5)) === 0).slice(0, 5).map((p) => h("img", { src: fileUrl("thumb", p.path, p.mtime), loading: "lazy" }))));
+    });
+
+    const baladeurs = app.baladeurs();
+    if (!this.drive || !baladeurs.some((v) => v.path === this.drive)) this.drive = baladeurs.find((v) => v.config?.name === settings.defaultDrive)?.path ?? baladeurs[0]?.path ?? "";
+    const drive = baladeurs.find((v) => v.path === this.drive);
+    const cat = drive?.config?.layout.categories.find((c) => c.key === this.category);
+    const destPreview = drive && cat && this.name
+      ? [drive.config!.name, drive.config!.layout.photos, cat.folder, ...weekPath(this.date), this.name].join(" › ")
+      : "";
+
+    const typeBtns = (["mariage", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
+      this.category = c; this.deadline = settings.deadlines[c]; this.render();
+      setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
+    } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", c === "perso" ? "sans délai" : `livraison ${settings.deadlines[c]} j`)));
+
+    const canGo = sel.length && this.category && this.name.trim() && this.drive && !this.busy;
+    this.root.replaceChildren(h("div.imp",
+      h("div.imp-head", h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"), h("h2", "Importer depuis ", h("span.accent", basename(this.source))), h("div.grow"),
+        h("span.muted", plural(this.items.length, "fichier"), " sur la source")),
+      h("div.imp-cols",
+        h("section.imp-col",
+          h("h3", "1. Quelles photos ?"),
+          h("div.days", ...dayRows),
+          h("div.row.wrap",
+            h("label.field.inline", h("span", "De"), h("input", { type: "time", value: this.from, onchange: (e: Event) => { this.from = (e.target as HTMLInputElement).value || "00:00"; this.render(); } })),
+            h("label.field.inline", h("span", "à"), h("input", { type: "time", value: this.to, onchange: (e: Event) => { this.to = (e.target as HTMLInputElement).value || "23:59"; this.render(); } })),
+            h("button.small", { onclick: () => { this.from = "00:00"; this.to = "23:59"; this.render(); } }, "Toute la journée"),
+            h("label.check", h("input", { type: "checkbox", checked: this.withVideos, onchange: (e: Event) => { this.withVideos = (e.target as HTMLInputElement).checked; this.render(); } }), "Avec les vidéos")),
+          h("div.card.soft.sum", h("strong", plural(selPhotos, "photo")), " et ", h("strong", plural(sel.length - selPhotos, "vidéo")), " · ", fmtSize(bytes),
+            !sel.length ? h("div.small.muted", "Cochez au moins un jour.") : null)),
+        h("section.imp-col",
+          h("h3", "2. C'est quoi ?"),
+          h("div.types", ...typeBtns),
+          h("label.field", h("span", "Nom du projet"), h("div.row",
+            h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "perso" ? "Série Abidjan la nuit" : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } }),
+            h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer"))),
+          this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null,
+          this.category && this.category !== "perso" ? h("label.field", h("span", "Client"), h("input", { type: "text", value: this.client, placeholder: "Nom du client", oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; } })) : null,
+          h("div.row.wrap",
+            h("label.field.inline", h("span", "Date du shooting"), h("input", { type: "date", value: this.date, onchange: (e: Event) => { this.date = (e.target as HTMLInputElement).value || this.date; this.render(); } })),
+            this.category && this.category !== "perso" ? h("label.field.inline", h("span", "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours")) : null),
+          h("label.field", h("span", "Disque de destination"),
+            baladeurs.length ? h("select", { onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...baladeurs.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, v.config!.name)))
+              : h("div.card.err.small", "Aucun disque Baladeur branché. Branchez votre disque de travail : Planche vous proposera de l'enregistrer.")),
+          h("label.field", h("span", "Renommer à l'import (facultatif)"), h("input", { type: "text", value: this.rename, placeholder: "Garder DSC_0001…", oninput: (e: Event) => { this.rename = (e.target as HTMLInputElement).value; } }), h("span.hint", "{projet}_{n} · {date}_{projet}_{n} · {nom}")),
+          destPreview ? h("div.dest", h("span.muted.small", "Rangé dans"), h("div.path", destPreview)) : null,
+          h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `Copier ${plural(sel.length, "fichier")}` : "Copier")),
+      )));
+  }
+
+  refreshGo() {
+    const b = this.root.querySelector("#imp-go") as HTMLButtonElement | null;
+    if (b) b.disabled = !(this.selected().length && this.category && this.name.trim() && this.drive && !this.busy);
+  }
+
+  renderStart() {
+    const cards = app.volumes.filter((v) => v.isCard);
+    this.root.replaceChildren(h("div.imp.start",
+      h("h2", "Importer un shooting"),
+      h("p.muted", "Branchez une carte : Planche l'ouvre ici automatiquement. Pour une séance en connecté, choisissez le dossier de capture."),
+      h("div.sources",
+        ...cards.map((c: Volume) => h("button.source", { onclick: () => this.start(c.path) }, h("span.big", "▣"), h("strong", c.name), h("span.muted.small", "Carte mémoire"))),
+        h("button.source", { onclick: async () => { const p = await pickFolder("Dossier à importer (capture en connecté, carte, dossier)"); if (p) this.start(p); } }, h("span.big", "📁"), h("strong", "Choisir un dossier…"), h("span.muted.small", "Capture en connecté, autre source"))),
+      !isTauri ? h("button.small", { onclick: () => this.start("/Volumes/NIKON Z 6_2") }, "Démo") : null));
+  }
+
+  async askClaude() {
+    const sel = this.selected();
+    if (!sel.length) return toast("Cochez d'abord les jours à importer");
+    if (!settings.claudeKey && isTauri) return toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000);
+    const btn = this.root.querySelector("button.claude") as HTMLButtonElement;
+    btn.disabled = true; btn.textContent = "✦ Claude regarde…";
+    try {
+      const s = await api.aiSuggestImport(settings.claudeKey, sel.map((i) => i.path), this.name);
+      this.category = s.category; this.name = s.projectName; this.aiReason = s.reason; this.deadline = settings.deadlines[s.category];
+    } catch (e) { toast(String(e), "err", 8000); }
+    this.render();
+  }
+
+  async run() {
+    const sel = this.selected();
+    if (!this.category || !this.name.trim() || !this.drive) return;
+    this.busy = true;
+    const prog = progressBar();
+    const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"), prog.el, h("p.muted.small", "Ne débranchez pas la carte ni le disque."));
+    this.root.querySelector(".imp-cols")!.replaceWith(box);
+    const off = await listen<{ done: number; total: number; name: string }>("copy-progress", (p) => prog.set(p.done, p.total, p.name));
+    try {
+      const r = await api.importShoot({
+        files: sel.map((i) => i.path), drive: this.drive, category: this.category, name: this.name.trim(), client: this.client,
+        date: this.date, deadlineDays: this.category === "perso" ? null : this.deadline, rename: this.rename || null, notes: "",
+      });
+      settings.defaultDrive = app.volumes.find((v) => v.path === this.drive)?.config?.name ?? ""; saveSettings();
+      const rep = r.report;
+      const photoDir = r.photoDir;
+      const photos = sel.filter((i) => i.kind !== "video");
+      const sub = app.volumes.find((v) => v.path === this.drive)?.config?.layout.photoSubdirs[0] ?? "";
+      const rawDir = photoDir ? (sub ? join(photoDir, sub) : photoDir) : "";
+      const exportNow = async () => {
+        const list = (await api.listFolder(rawDir, false)).filter((e) => e.kind !== "video").map((e) => e.path);
+        openExport(list, photoDir!, this.name);
+      };
+      box.replaceChildren(
+        h("div.done-ico", rep.failed.length ? "!" : "✓"),
+        h("h3", rep.failed.length ? "Copie terminée avec des erreurs" : "Copie terminée et vérifiée"),
+        h("p", plural(rep.copied, "fichier copié", "fichiers copiés"), rep.skipped ? ` · ${rep.skipped} déjà présents` : "", " · ", fmtSize(rep.bytes)),
+        rep.failed.length ? h("div.card.err.small", ...rep.failed.slice(0, 6).map(([n, e]) => h("div", n, " : ", e))) : null,
+        this.category !== "perso" && this.deadline ? h("p.muted", `Compte à rebours lancé : livraison dans ${plural(this.deadline, "jour")}. Vous serez prévenu si le projet n'avance pas.`) : null,
+        h("div.row.center",
+          photoDir ? h("button.primary", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: rawDir })) }, "Trier maintenant") : null,
+          photoDir && photos.length ? h("button", { onclick: exportNow }, "Exporter des JPEG pour le client…") : null,
+          h("button", { onclick: () => { this.source = null; this.render(); } }, "Terminer")),
+      );
+      if (photoDir && photos.length && this.category !== "perso") {
+        box.append(h("p.small.muted", "Astuce : « Exporter des JPEG » prépare la sélection client avec filigrane en un clic."));
+      }
+    } catch (e) {
+      toast("Import impossible : " + e, "err", 9000);
+      this.render();
+    } finally {
+      off();
+      this.busy = false;
+    }
+  }
+}

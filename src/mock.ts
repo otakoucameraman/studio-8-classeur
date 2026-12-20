@@ -1,0 +1,93 @@
+// Données fictives pour travailler sur l'interface dans un navigateur, hors application.
+const DAY = 86_400_000;
+const now = Date.now();
+const layout = {
+  photos: "PHOTOS", videos: "VIDEOS",
+  categories: [
+    { key: "perso", folder: "PERSO", prefix: "Projet" },
+    { key: "client", folder: "CLIENTS", prefix: "Client" },
+    { key: "mariage", folder: "MARIAGES", prefix: "Mariage" },
+  ],
+  weekly: true, placeholders: 4,
+  photoSubdirs: ["01_RAW", "02_SELECTION", "03_A_RETOUCHER", "04_LIVRAISON"],
+  videoSubdirs: ["01_RUSHES", "02_MONTAGE", "03_EXPORT"],
+};
+const volumes = [
+  { name: "Baladeur 1", path: "/Volumes/Baladeur 1", isCard: false, config: { id: "b1", name: "Baladeur 1", role: "baladeur", layout, created: now } },
+  { name: "Kobayashi", path: "/Volumes/Kobayashi", isCard: false, config: { id: "k", name: "Kobayashi", role: "archive", layout, created: now } },
+  { name: "NIKON Z 6_2", path: "/Volumes/NIKON Z 6_2", isCard: true, config: null },
+];
+const colors = ["red", "yellow", "green", "blue", "purple", null, null, null, null, null];
+function entries(dir: string) {
+  return Array.from({ length: 240 }, (_, i) => {
+    const video = i % 23 === 7;
+    const n = String(1200 + i).padStart(4, "0");
+    const ext = video ? "mov" : i % 9 === 0 ? "jpg" : "nef";
+    return {
+      path: `${dir}/DSC_${n}.${ext.toUpperCase()}`, name: `DSC_${n}.${ext.toUpperCase()}`, dir, ext,
+      kind: video ? "video" : ext === "jpg" ? "image" : "raw", size: video ? 812e6 : 28e6 + (i % 7) * 1e6,
+      mtime: now - (240 - i) * 60_000, rating: i % 17 === 3 ? -1 : (i * 7) % 6 === 0 ? (i % 5) + 1 : 0,
+      label: colors[i % colors.length],
+    };
+  });
+}
+function project(i: number, name: string, category: string, ageDays: number, deadline: number | null, status: string, touched: boolean, media = "photo") {
+  const created = now - ageDays * DAY;
+  return {
+    id: "p" + i, name, client: name.split(" ").pop(), category, media, created, shootDate: new Date(created).toISOString().slice(0, 10),
+    deadlineDays: deadline, status, deliveredAt: status === "livre" ? now - DAY : null, lastActivity: touched ? now - DAY / 3 : created,
+    archivedAt: null, archivePath: "", notes: "", path: `/Volumes/Baladeur 1/PHOTOS/${category.toUpperCase()}/2026/12 - Décembre/Semaine 3/${name}`,
+    drivePath: "/Volumes/Baladeur 1", driveName: "Baladeur 1", lastFileChange: created, fileCount: 300 + i * 41,
+  };
+}
+const projects = [
+  project(1, "Shooting studio Awa", "client", 9, 7, "retouche", true),
+  project(2, "Mariage Kouamé & Ama", "mariage", 12, 30, "tri", true),
+  project(3, "Portrait corporate Orange CI", "client", 3, 7, "tri", false),
+  project(4, "Mariage Kouamé & Ama", "mariage", 12, 30, "tri", false, "video"),
+  project(5, "Lookbook Maison Adjoa", "client", 6, 14, "a_livrer", true),
+  project(6, "Série Abidjan la nuit", "perso", 4, null, "tri", true),
+  project(7, "Anniversaire Koffi", "client", 15, 7, "livre", true),
+];
+function source() {
+  const out = [];
+  const base = new Date(); base.setHours(9, 0, 0, 0);
+  for (let d = 2; d >= 0; d--) {
+    const count = d === 0 ? 180 : d === 1 ? 64 : 22;
+    for (let i = 0; i < count; i++) {
+      const t = new Date(base.getTime() - d * DAY + (i / count) * 9 * 3600_000 + (d === 0 ? 5 * 3600_000 : 0));
+      const video = i % 30 === 5;
+      const n = String(3000 + out.length).padStart(4, "0");
+      const pad = (x: number) => String(x).padStart(2, "0");
+      out.push({
+        path: `/Volumes/NIKON Z 6_2/DCIM/100NCZ_6/DSC_${n}.${video ? "MOV" : "NEF"}`, name: `DSC_${n}.${video ? "MOV" : "NEF"}`,
+        kind: video ? "video" : "raw", size: video ? 9e8 : 3e7, mtime: t.getTime(),
+        taken: video ? null : `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:00`,
+      });
+    }
+  }
+  return out;
+}
+
+let settings: unknown = null;
+export async function mock(cmd: string, args: Record<string, unknown>): Promise<unknown> {
+  await new Promise((r) => setTimeout(r, 60));
+  switch (cmd) {
+    case "list_folder": return entries(String(args.path));
+    case "list_dirs": return ["01_RAW", "02_SELECTION", "03_A_RETOUCHER", "04_LIVRAISON"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
+    case "home_dirs": return [{ name: "Accueil", path: "/Users/moi" }, { name: "Images", path: "/Users/moi/Pictures" }];
+    case "volumes": return volumes;
+    case "list_projects": return projects;
+    case "scan_source": return source();
+    case "project_of": return [projects[0].path, projects[0]];
+    case "exif_info": return [["Appareil", "NIKON Z 6_2"], ["Objectif", "NIKKOR Z 50mm f/1.8 S"], ["Prise de vue", "2026-12-20 15:42:10"], ["Vitesse", "1/250 s"], ["Ouverture", "f/2.8"], ["ISO", "400"], ["Focale", "50 mm"]];
+    case "load_settings": return settings;
+    case "save_settings": settings = args.value; return null;
+    case "cache_info": return 412e6;
+    case "ensure_tree": return 0;
+    case "import_shoot": return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/x", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
+    case "ai_suggest_import": return { category: "client", projectName: "Shooting studio Awa", reason: "Fond uni et éclairage de studio, une seule personne : séance client en studio." };
+    case "ai_review": return { summary: "Série homogène. 4 photos floues, 2 avec les yeux fermés.", photos: (args.paths as string[]).map((_, i) => ({ index: i + 1, rating: i % 5 === 0 ? -1 : (i % 4) + 2, issues: i % 5 === 0 ? ["flou"] : [], note: "" })) };
+    default: return null;
+  }
+}
