@@ -109,11 +109,13 @@ pub fn drive_root_of(path: &Path) -> Option<PathBuf> {
 fn label(letter: char) -> String {
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new("cmd")
-        .args(["/C", &format!("vol {letter}:")])
+        // /U : sortie en UTF-16, pour que les noms accentués restent lisibles.
+        .args(["/U", "/C", &format!("vol {letter}:")])
         .creation_flags(0x0800_0000)
         .output();
     if let Ok(o) = out {
-        let s = String::from_utf8_lossy(&o.stdout);
+        let wide: Vec<u16> = o.stdout.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let s = String::from_utf16_lossy(&wide);
         if let Some(line) = s.lines().next() {
             // « Le volume dans le lecteur D s'appelle XXX » / « Volume in drive D is XXX »
             for sep in [" s'appelle ", " is "] {

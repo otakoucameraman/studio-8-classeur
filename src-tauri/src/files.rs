@@ -51,11 +51,18 @@ fn hash_file(p: &Path) -> std::io::Result<u64> {
 }
 
 /// Copie puis relit la destination pour comparer les empreintes.
+/// On écrit d'abord dans un fichier temporaire : un fichier déjà présent n'est
+/// remplacé qu'une fois la copie vérifiée.
 pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
+    let part = {
+        let mut n = dst.file_name().map(|s| s.to_os_string()).unwrap_or_default();
+        n.push(".planche-part");
+        dst.with_file_name(n)
+    };
     let run = || -> std::io::Result<Result<u64, String>> {
         let meta = fs::metadata(src)?;
         let mut r = File::open(src)?;
-        let mut w = File::create(dst)?;
+        let mut w = File::create(&part)?;
         let mut h = Xxh3::new();
         let mut buf = vec![0; 4 << 20];
         loop {
@@ -71,27 +78,30 @@ pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
             let _ = w.set_modified(t);
         }
         drop(w);
-        if hash_file(dst)? != h.digest() {
+        if hash_file(&part)? != h.digest() {
             return Ok(Err("vérification échouée : la copie ne correspond pas à l'original".into()));
         }
+        fs::rename(&part, dst)?;
         Ok(Ok(meta.len()))
     };
     match run() {
         Ok(Ok(n)) => Ok(n),
         Ok(Err(e)) => {
-            let _ = fs::remove_file(dst);
+            let _ = fs::remove_file(&part);
             Err(e)
         }
         Err(e) => {
-            let _ = fs::remove_file(dst);
+            let _ = fs::remove_file(&part);
             Err(e.to_string())
         }
     }
 }
 
-/// Même nom, même taille, même date : déjà copié.
+/// Même taille, même date et même contenu (empreinte) : déjà copié.
+/// La taille et la date seules ne suffisent pas : des RAW non compressés d'une
+/// même rafale ont souvent la même taille à la seconde près.
 fn same_file(a: &Path, b: &Path) -> bool {
-    match (fs::metadata(a), fs::metadata(b)) {
+    let quick = match (fs::metadata(a), fs::metadata(b)) {
         (Ok(x), Ok(y)) => {
             x.len() == y.len()
                 && match (x.modified(), y.modified()) {
@@ -103,7 +113,8 @@ fn same_file(a: &Path, b: &Path) -> bool {
                 }
         }
         _ => false,
-    }
+    };
+    quick && matches!((hash_file(a), hash_file(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 fn unique(p: PathBuf) -> PathBuf {
@@ -171,6 +182,12 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
     }
     let mut stems: HashMap<(PathBuf, String), String> = HashMap::new();
     let mut n = job.start;
+    // Noms (sans extension) déjà présents : la numérotation continue après eux
+    // au lieu de retomber sur « Projet_001 » d'un import précédent.
+    let numbered = job.pattern.map(|p| p.contains("{n}") || p.contains("{nnnn}")).unwrap_or(false);
+    let existing: HashSet<String> = fs::read_dir(job.dest)
+        .map(|rd| rd.flatten().filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().to_lowercase())).collect())
+        .unwrap_or_default();
     for (i, f) in job.files.iter().enumerate() {
         let src = Path::new(f);
         let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -184,10 +201,17 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
                 let k = (src.parent().map(Path::to_path_buf).unwrap_or_default(), orig_stem.to_lowercase());
                 stems
                     .entry(k)
-                    .or_insert_with(|| {
+                    .or_insert_with(|| loop {
                         let s = apply_pattern(p, src, n, job.project);
                         n += 1;
-                        s
+                        if !numbered || !existing.contains(&s.to_lowercase()) {
+                            break s;
+                        }
+                        // Même fichier déjà copié sous ce nom : on le reconnaîtra plus bas.
+                        let t = job.dest.join(match &ext { Some(e) => format!("{s}.{e}"), None => s.clone() });
+                        if t.exists() && same_file(src, &t) {
+                            break s;
+                        }
                     })
                     .clone()
             }
@@ -227,7 +251,7 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
 /// Copie récursive d'une arborescence (archivage), vérifiée.
 pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Report) {
     let mut all = Vec::new();
-    collect(src, &mut all);
+    collect(src, &mut all, &mut rep.failed);
     let total = all.len();
     for (i, f) in all.iter().enumerate() {
         let rel = f.strip_prefix(src).unwrap_or(f);
@@ -260,8 +284,14 @@ pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Repo
     rep.dest = dst.display().to_string();
 }
 
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
+fn collect(dir: &Path, out: &mut Vec<PathBuf>, errs: &mut Vec<(String, String)>) {
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            errs.push((dir.display().to_string(), format!("dossier illisible : {e}")));
+            return;
+        }
+    };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name == ".DS_Store" || name == "Thumbs.db" || name.starts_with("._") {
@@ -269,7 +299,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
         }
         let p = e.path();
         if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            collect(&p, out);
+            collect(&p, out, errs);
         } else {
             out.push(p);
         }
@@ -292,7 +322,8 @@ pub fn trash(files: &[String]) -> Result<usize, String> {
             .map(|rd| {
                 rd.flatten().any(|e| {
                     let p = e.path();
-                    p != sc
+                    let is_xmp = p.extension().map(|x| x.eq_ignore_ascii_case("xmp")).unwrap_or(false);
+                    !is_xmp
                         && !set.contains(&p)
                         && p.file_stem().map(|s| s.to_string_lossy().to_lowercase()) == stem
                 })
@@ -343,4 +374,33 @@ mod tests {
         copy_into(None, CopyJob { files: &files, dest: &dest, pattern: Some("Shoot_{n}"), start: 1, project: "P" }, 0, 3, &mut rep2);
         assert_eq!((rep2.copied, rep2.skipped), (0, 3));
     }
+
+    #[test]
+    fn same_size_burst_is_not_skipped_and_numbering_continues() {
+        let base = std::env::temp_dir().join("planche_burst_test");
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("A.ARW"), vec![1u8; 4000]).unwrap();
+        fs::write(src.join("B.ARW"), vec![2u8; 4000]).unwrap();
+        let t = std::time::SystemTime::now();
+        for n in ["A.ARW", "B.ARW"] {
+            File::options().write(true).open(src.join(n)).unwrap().set_modified(t).unwrap();
+        }
+        let dest = base.join("dst");
+        let job = |f: &str| src.join(f).to_string_lossy().into_owned();
+        let mut rep = Report::default();
+        let a = [job("A.ARW")];
+        copy_into(None, CopyJob { files: &a, dest: &dest, pattern: Some("{projet}_{n}"), start: 1, project: "P" }, 0, 1, &mut rep);
+        let b = [job("B.ARW")];
+        copy_into(None, CopyJob { files: &b, dest: &dest, pattern: Some("{projet}_{n}"), start: 1, project: "P" }, 0, 1, &mut rep);
+        assert_eq!(rep.copied, 2);
+        assert_eq!(fs::read(dest.join("P_002.ARW")).unwrap(), vec![2u8; 4000]);
+        // Même fichier recopié : reconnu, pas de doublon.
+        copy_into(None, CopyJob { files: &a, dest: &dest, pattern: Some("{projet}_{n}"), start: 1, project: "P" }, 0, 1, &mut rep);
+        assert_eq!(rep.skipped, 1);
+        assert!(!dest.join("P_003.ARW").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
 }

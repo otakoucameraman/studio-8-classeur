@@ -64,10 +64,11 @@ export const api = {
   ensureTree: (path: string, d = new Date()) =>
     call<number>("ensure_tree", { path, year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() }),
   listProjects: () => call<ProjectEntry[]>("list_projects"),
-  updateProject: (path: string, project: Project) => call<void>("update_project", { path, project }),
+  updateProject: (path: string, patch: Partial<Project>) => call<void>("update_project", { path, patch }),
   trackProject: (path: string, category: Category, media: string) => call<Project>("track_project", { path, category, media }),
   projectOf: (path: string) => call<[string, Project] | null>("project_of", { path }),
   scanSource: (path: string) => call<SourceFile[]>("scan_source", { path }),
+  sourceUnsupported: (path: string) => call<[string, number][]>("source_unsupported", { path }),
   importShoot: (req: Record<string, unknown>) => call<ImportResult>("import_shoot", { req }),
   archiveProject: (path: string, archive: string) => call<Report>("archive_project", { path, archive }),
   exportJpeg: (req: Record<string, unknown>) => call<ExportReport>("export_jpeg", { req }),
@@ -150,8 +151,14 @@ export async function focusWindow() {
 
 export const sep = () => (isTauri && navigator.userAgent.includes("Windows") ? "\\" : "/");
 export function join(...parts: string[]): string {
-  const s = parts[0]?.includes("\\") && !parts[0]?.includes("/") ? "\\" : "/";
+  const s = (parts[0]?.includes("\\") && !parts[0]?.includes("/")) || /^[A-Za-z]:$/.test(parts[0] ?? "") ? "\\" : "/";
   return parts.filter(Boolean).map((p, i) => (i === 0 ? p.replace(/[\\/]+$/, "") : p.replace(/^[\\/]+|[\\/]+$/g, ""))).join(s);
 }
 export function basename(p: string): string { return p.split(/[\\/]/).filter(Boolean).pop() ?? p; }
-export function dirname(p: string): string { const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")); return i > 0 ? p.slice(0, i) : p; }
+export function dirname(p: string): string {
+  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  if (i <= 0) return p.slice(0, i + 1) || p;
+  // « E:\Photos » -> « E:\ » (et non « E: », qui désigne le dossier courant du lecteur).
+  if (/^[A-Za-z]:$/.test(p.slice(0, i))) return p.slice(0, i + 1);
+  return p.slice(0, i);
+}

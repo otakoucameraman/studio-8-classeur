@@ -29,6 +29,8 @@ export class Importer {
   root: HTMLElement;
   source: string | null = null;
   items: Item[] = [];
+  loading = false;
+  unsupported: [string, number][] = [];
   days = new Set<string>();
   from = "00:00";
   to = "23:59";
@@ -49,10 +51,16 @@ export class Importer {
     this.render();
   }
 
+  /** Rien en cours : on peut ouvrir une nouvelle source sans rien écraser. */
+  idle(): boolean { return !this.busy && (!this.source || (!this.category && !this.name.trim())); }
+
   /** Ouvre l'import sur une carte ou un dossier. */
   async start(path: string) {
+    if (this.busy) { toast("Une copie est en cours : attendez la fin avant de changer de source."); return; }
     this.source = path;
     this.items = [];
+    this.unsupported = [];
+    this.loading = true;
     this.category = null; this.name = ""; this.client = ""; this.aiReason = "";
     this.render();
     try {
@@ -62,10 +70,12 @@ export class Importer {
       this.days = new Set(days.slice(-1));
       this.date = days[days.length - 1] ?? ymd(new Date());
       this.from = "00:00"; this.to = "23:59";
+      this.unsupported = (await api.sourceUnsupported(path).catch(() => null)) ?? [];
     } catch (e) {
       toast("Lecture impossible : " + e, "err");
       this.source = null;
     }
+    this.loading = false;
     this.render();
   }
 
@@ -77,8 +87,15 @@ export class Importer {
 
   render() {
     if (!this.source) return this.renderStart();
-    if (!this.items.length) {
+    if (this.loading) {
       this.root.replaceChildren(h("div.imp", h("div.loading", h("div.spinner"), "Lecture de ", basename(this.source), " et des heures de prise de vue…")));
+      return;
+    }
+    if (!this.items.length) {
+      this.root.replaceChildren(h("div.imp", h("div.card.soft",
+        h("h3", "Aucune photo ni vidéo dans ", basename(this.source)),
+        this.unsupported.length ? h("p.small", "Fichiers présents mais non pris en charge : ", this.unsupported.map(([e, n]) => `${n} ${e}`).join(", ")) : null,
+        h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"))));
       return;
     }
     const byDay = new Map<string, Item[]>();
@@ -129,7 +146,10 @@ export class Importer {
             h("button.small", { onclick: () => { this.from = "00:00"; this.to = "23:59"; this.render(); } }, "Toute la journée"),
             h("label.check", h("input", { type: "checkbox", checked: this.withVideos, onchange: (e: Event) => { this.withVideos = (e.target as HTMLInputElement).checked; this.render(); } }), "Avec les vidéos")),
           h("div.card.soft.sum", h("strong", plural(selPhotos, "photo")), " et ", h("strong", plural(sel.length - selPhotos, "vidéo")), " · ", fmtSize(bytes),
-            !sel.length ? h("div.small.muted", "Cochez au moins un jour.") : null)),
+            !sel.length ? h("div.small.muted", "Cochez au moins un jour.") : null),
+          this.unsupported.length ? h("div.card.err.small",
+            "Non importés (format non pris en charge) : ", this.unsupported.map(([e, n]) => `${n} ${e}`).join(", "),
+            ". Copiez-les à la main avant de formater la carte.") : null),
         h("section.imp-col",
           h("h3", "2. C'est quoi ?"),
           h("div.types", ...typeBtns),

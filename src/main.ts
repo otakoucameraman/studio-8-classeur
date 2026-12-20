@@ -16,6 +16,7 @@ async function main() {
   const show = (t: Tab) => {
     (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
+    if (t === "projets") projects.refresh();
     if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.grid.focus(); }, 0);
   };
   const drivesBox = h("div.drives");
@@ -56,8 +57,14 @@ async function main() {
       if (!v) continue;
       if (v.config) { await prepare(path); if (!initial) toast(`${v.config.name} branché`, "info"); }
       else if (v.isCard) {
-        if (!initial) { await focusWindow(); show("importer"); importer.start(v.path); notify("Planche", `Carte ${v.name} détectée : prête à importer`); }
-      } else if (!initial && !settings.ignoredDrives.includes(v.path)) { await focusWindow(); askDrive(v, () => projects.refresh()); }
+        if (!initial) {
+          await focusWindow();
+          // On n'écrase pas un import en cours ou un formulaire déjà rempli.
+          if (importer.idle()) { show("importer"); importer.start(v.path); }
+          else toast(`Carte ${v.name} détectée : elle apparaîtra dans « Changer de source » une fois l'import en cours terminé.`, "info", 8000);
+          notify("Planche", `Carte ${v.name} détectée : prête à importer`);
+        }
+      } else if (!initial && !settings.ignoredDrives.includes(v.name + "|" + v.path)) { await focusWindow(); askDrive(v, () => projects.refresh()); }
     }
     if (!initial) projects.refresh();
   };

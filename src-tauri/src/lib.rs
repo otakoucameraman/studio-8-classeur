@@ -150,8 +150,19 @@ async fn list_projects() -> R<Vec<projects::ProjectEntry>> {
 }
 
 #[tauri::command]
-fn update_project(path: String, project: projects::Project) -> R<()> {
-    projects::save(Path::new(&path), &project)
+fn update_project(path: String, patch: serde_json::Map<String, serde_json::Value>) -> R<()> {
+    // On fusionne seulement les champs modifiés dans la version sur le disque,
+    // pour ne pas écraser un changement fait ailleurs avec des données périmées.
+    let dir = Path::new(&path);
+    let cur = projects::load(dir).ok_or("projet introuvable (.planche.json)")?;
+    let mut v = serde_json::to_value(&cur).map_err(|e| e.to_string())?;
+    if let Some(o) = v.as_object_mut() {
+        for (k, x) in patch {
+            o.insert(k, x);
+        }
+    }
+    let p: projects::Project = serde_json::from_value(v).map_err(|e| e.to_string())?;
+    projects::save(dir, &p)
 }
 
 #[tauri::command]
@@ -169,6 +180,11 @@ fn project_of(path: String) -> Option<(String, projects::Project)> {
 #[tauri::command]
 async fn scan_source(path: String) -> R<Vec<projects::SourceFile>> {
     blocking(move || projects::scan_source(&path)).await
+}
+
+#[tauri::command]
+async fn source_unsupported(path: String) -> R<Vec<(String, usize)>> {
+    blocking(move || Ok(scan::unsupported(&path))).await
 }
 
 #[tauri::command]
@@ -227,15 +243,17 @@ fn save_settings(app: AppHandle, value: Value) -> R<()> {
 fn watch_volumes(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last: Vec<String> = Vec::new();
+        let mut started = false;
         loop {
             let mut now: Vec<String> = drives::mounted().into_iter().map(|(_, p)| p.to_string_lossy().into_owned()).collect();
             now.sort();
             if now != last {
                 let added: Vec<String> = now.iter().filter(|p| !last.contains(p)).cloned().collect();
-                let first = last.is_empty();
+                let first = !started;
                 last = now;
                 let _ = app.emit("volumes-changed", serde_json::json!({ "added": added, "initial": first }));
             }
+            started = true;
             std::thread::sleep(std::time::Duration::from_secs(3));
         }
     });
@@ -280,6 +298,7 @@ pub fn run() {
             track_project,
             project_of,
             scan_source,
+            source_unsupported,
             import_shoot,
             archive_project,
             export_jpeg,

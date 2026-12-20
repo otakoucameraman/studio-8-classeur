@@ -11,7 +11,7 @@ pub fn kind_of(ext: &str) -> Option<&'static str> {
     Some(match ext {
         "nef" | "nrw" | "cr2" | "cr3" | "crw" | "arw" | "srf" | "sr2" | "raf" | "orf" | "rw2"
         | "pef" | "dng" | "3fr" | "iiq" | "rwl" | "srw" | "x3f" | "erf" | "mef" | "mos" | "kdc" => "raw",
-        "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp" => "image",
+        "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp" | "heic" | "heif" | "hif" => "image",
         "psd" | "psb" => "psd",
         "mp4" | "mov" | "m4v" | "avi" | "mkv" | "mts" | "m2ts" | "mxf" | "webm" | "3gp" => "video",
         _ => return None,
@@ -69,7 +69,10 @@ fn walk(dir: &Path, rec: bool, depth: u32, out: &mut Vec<Entry>) -> std::io::Res
         }
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
-            subdirs.push(e.path());
+            // Vignettes Sony (PRIVATE/M4ROOT/THMBNL) : ce ne sont pas des photos.
+            if !name.eq_ignore_ascii_case("THMBNL") {
+                subdirs.push(e.path());
+            }
             continue;
         }
         let p = e.path();
@@ -120,4 +123,39 @@ pub fn list_dirs(path: &str) -> Result<Vec<Dir>, String> {
         .collect();
     v.sort_by_key(|d| d.name.to_lowercase());
     Ok(v)
+}
+
+/// Fichiers d'une source que Planche ne sait pas importer, par extension
+/// (sons, XML Sony…), pour prévenir avant de formater la carte.
+/// Les fichiers techniques des appareils (index, bases) sont ignorés.
+pub fn unsupported(root: &str) -> Vec<(String, usize)> {
+    const TECH: &[&str] = &[
+        "xmp", "ctg", "bdm", "cpi", "mpl", "int", "bnp", "dat", "bin", "thm", "lrf", "lrv", "ind", "ini", "db",
+        "tmp", "log", "smi", "planche-part", "json", "sav", "dsc",
+    ];
+    fn go(dir: &Path, depth: u32, acc: &mut HashMap<String, usize>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if is_hidden(&name) {
+                continue;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                if depth < 10 && !name.eq_ignore_ascii_case("THMBNL") && !name.eq_ignore_ascii_case("CANONMSC") {
+                    go(&e.path(), depth + 1, acc);
+                }
+                continue;
+            }
+            let ext = e.path().extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if kind_of(&ext).is_none() && !TECH.contains(&ext.as_str()) {
+                *acc.entry(if ext.is_empty() { "(sans extension)".into() } else { ext.to_uppercase() }).or_default() += 1;
+            }
+        }
+    }
+    let mut acc = HashMap::new();
+    go(Path::new(root), 0, &mut acc);
+    let mut v: Vec<_> = acc.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v
 }

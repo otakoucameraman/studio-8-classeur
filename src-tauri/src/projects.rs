@@ -56,8 +56,12 @@ pub fn load(dir: &Path) -> Option<Project> {
 }
 
 pub fn save(dir: &Path, p: &Project) -> Result<(), String> {
+    // Écriture atomique : un disque débranché en plein enregistrement ne
+    // laisse pas un fichier de projet à moitié écrit.
     let s = serde_json::to_string_pretty(p).map_err(|e| e.to_string())?;
-    fs::write(dir.join(FILE), s).map_err(|e| e.to_string())
+    let tmp = dir.join(".planche.json.tmp");
+    fs::write(&tmp, s).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, dir.join(FILE)).map_err(|e| e.to_string())
 }
 
 pub fn find_root(path: &Path) -> Option<PathBuf> {
@@ -261,7 +265,7 @@ fn parse_date(d: &str) -> Option<(i32, u32, u32)> {
     let y = it.next()?.parse().ok()?;
     let m: u32 = it.next()?.parse().ok()?;
     let dd: u32 = it.next()?.parse().ok()?;
-    ((1..=12).contains(&m) && (1..=31).contains(&dd)).then_some((y, m, dd))
+    ((1..=12).contains(&m) && dd >= 1 && dd <= drives::days_in_month(y, m)).then_some((y, m, dd))
 }
 
 pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, String> {

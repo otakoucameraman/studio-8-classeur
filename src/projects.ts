@@ -1,6 +1,6 @@
 // Écran « Projets » : délais de livraison, comptes à rebours, rappels, archivage.
-import { api, Category, listen, notify, ProjectEntry, reveal, Status } from "./api";
-import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, fmtDate, h, modal, plural, progressBar, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
+import { api, Category, listen, notify, Project, ProjectEntry, reveal, Status } from "./api";
+import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, daysLeft as calendarDaysLeft, fmtDate, h, modal, plural, progressBar, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
 const DAY = 86_400_000;
 
@@ -9,7 +9,7 @@ export interface Group { id: string; main: ProjectEntry; parts: ProjectEntry[] }
 
 export function daysLeft(p: ProjectEntry): number | null {
   if (!p.deadlineDays || p.status === "livre") return null;
-  return Math.ceil((p.created + p.deadlineDays * DAY - Date.now()) / DAY);
+  return calendarDaysLeft(p.created, p.deadlineDays);
 }
 export function touched(p: ProjectEntry): boolean {
   return p.lastActivity > p.created + 10 * 60_000 || p.lastFileChange > p.created + 10 * 60_000;
@@ -107,17 +107,17 @@ export class Projects {
     );
   }
 
-  async save(g: Group, change: (p: ProjectEntry) => void) {
+  /** N'envoie que les champs modifiés : le reste est relu sur le disque. */
+  async save(g: Group, patch: Partial<Project>) {
     for (const part of g.parts) {
-      change(part);
-      const { path, drivePath: _d, driveName: _n, lastFileChange: _l, fileCount: _f, ...proj } = part;
-      await api.updateProject(path, proj).catch((e) => toast("Échec : " + e, "err"));
+      Object.assign(part, patch);
+      await api.updateProject(part.path, patch).catch((e) => toast("Échec : " + e, "err"));
     }
     this.render();
   }
 
   setStatus(g: Group, s: Status) {
-    this.save(g, (p) => { p.status = s; p.deliveredAt = s === "livre" ? Date.now() : null; p.lastActivity = Date.now(); });
+    this.save(g, { status: s, deliveredAt: s === "livre" ? Date.now() : null, lastActivity: Date.now() });
     toast(`${g.main.name} : ${STATUS_LABEL[s]}`, "ok");
   }
 
@@ -133,7 +133,7 @@ export class Projects {
       h("label.field.inline", h("span", "Délai"), input, h("span", "jours")), due);
     m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), h("button.primary", { onclick: () => {
       const v = Math.max(1, +input.value || 7);
-      this.save(g, (x) => { x.deadlineDays = v; });
+      this.save(g, { deadlineDays: v });
       delete settings.notified[g.id]; saveSettings();
       m.close(); toast("Nouveau délai : " + plural(v, "jour"), "ok");
     } }, "Enregistrer"));

@@ -222,6 +222,10 @@ fn export_one(req: &ExportReq, src: &Path, n: u32, out_lock: &Mutex<()>) -> Resu
 }
 
 pub fn export(app: Option<&AppHandle>, req: ExportReq) -> Result<ExportReport, String> {
+    // Logo illisible (disque débranché…) : on refuse plutôt que d'exporter sans filigrane.
+    if let Some(logo) = req.watermark.as_ref().and_then(|w| w.logo.as_ref()).filter(|l| !l.is_empty()) {
+        image::open(logo).map_err(|e| format!("logo du filigrane illisible ({logo}) : {e}"))?;
+    }
     fs::create_dir_all(&req.dest).map_err(|e| e.to_string())?;
     let total = req.files.len();
     let next = AtomicUsize::new(0);

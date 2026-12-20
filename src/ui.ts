@@ -181,7 +181,17 @@ export const app = {
 };
 
 export function stars(n: number): string {
-  return n < 0 ? "✕" : "★".repeat(n) + "☆".repeat(5 - n);
+  if (n < 0) return "✕";
+  const k = Math.max(0, Math.min(5, Math.round(n) || 0));
+  return "★".repeat(k) + "☆".repeat(5 - k);
+}
+
+/** Jours restants avant la livraison, en jours de calendrier (minuit local) :
+ *  0 = à livrer aujourd'hui, négatif = en retard. */
+export function daysLeft(created: number, deadlineDays: number): number {
+  const due = new Date(created); due.setHours(0, 0, 0, 0); due.setDate(due.getDate() + deadlineDays);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return Math.round((due.getTime() - today.getTime()) / 86_400_000);
 }
 
 /** Barre de progression liée aux évènements « copy-progress ». */

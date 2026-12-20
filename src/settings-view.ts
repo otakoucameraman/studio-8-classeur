@@ -23,7 +23,7 @@ export function askDrive(v: Volume, onDone?: () => void) {
     h("p.muted.small", "Planche écrit une petite fiche cachée sur le disque : il sera reconnu sur tous vos ordinateurs (Mac et Windows)."),
   );
   m.foot.append(
-    h("button", { onclick: () => { settings.ignoredDrives.push(v.path); saveSettings(); m.close(); } }, "Ignorer ce disque"),
+    h("button", { onclick: () => { settings.ignoredDrives.push(v.name + "|" + v.path); saveSettings(); m.close(); } }, "Ignorer ce disque"),
     h("button.primary", { onclick: async () => {
       try {
         await api.registerDrive(v.path, name.value.trim() || v.name, role);

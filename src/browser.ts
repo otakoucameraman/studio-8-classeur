@@ -3,7 +3,7 @@ import { api, basename, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, p
 import { openExport } from "./export-dialog";
 import {
   $, app, ago, CATEGORY_LABEL, confirmBox, fmtDateTime, fmtSize, h, modal, plural, progressBar, saveSettings,
-  settings, stars, STATUS_LABEL, toast,
+  settings, stars, STATUS_LABEL, toast, daysLeft,
 } from "./ui";
 import { listen } from "./api";
 
@@ -357,7 +357,7 @@ export class Browser {
   onCellClick(ev: MouseEvent, i: number) {
     if (ev.button !== 0) return;
     const p = this.view[i].path;
-    if (ev.shiftKey && this.anchor >= 0) {
+    if (ev.shiftKey && this.anchor >= 0 && this.anchor < this.view.length) {
       const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
       if (!(ev.metaKey || ev.ctrlKey)) this.sel.clear();
       for (let k = a; k <= b; k++) this.sel.add(this.view[k].path);
@@ -403,19 +403,24 @@ export class Browser {
     if (!list.length) return;
     this.undo.push(list.map((e) => ({ path: e.path, rating: e.rating, label: e.label })));
     if (this.undo.length > 100) this.undo.shift();
-    for (const e of list) {
+    // Un RAW et son JPEG partagent le même XMP : on met les deux à jour.
+    const twinKey = (e: Entry) => e.dir + "/" + e.name.replace(/\.[^.]*$/, "").toLowerCase();
+    const keys = new Set(list.map(twinKey));
+    for (const e of this.all) {
+      if (!keys.has(twinKey(e))) continue;
       if (change.rating !== undefined) e.rating = change.rating;
       if (change.label !== undefined) e.label = change.label;
     }
     this.repaint(); this.renderBaskets(); this.scheduleInfo(); this.viewer?.refresh();
+    // On avance tout de suite, sans attendre l'écriture sur le disque.
+    if (advance && settings.autoAdvance && list.length === 1) {
+      if (this.viewer && !this.viewer.compare) this.viewer.go(1);
+      else if (!this.viewer) this.setCursor(this.cur + 1, false);
+    }
     try {
       await api.setMeta(list.map((e) => e.path), change.rating ?? null, change.label === undefined ? null : change.label ?? "");
     } catch (err) {
       toast("Échec de l'écriture XMP : " + err, "err");
-    }
-    if (advance && settings.autoAdvance && list.length === 1) {
-      if (this.viewer && !this.viewer.compare) this.viewer.go(1);
-      else if (!this.viewer) this.setCursor(this.cur + 1, false);
     }
   }
 
@@ -450,6 +455,10 @@ export class Browser {
       const gone = new Set(list.map((e) => e.path));
       this.all = this.all.filter((e) => !gone.has(e.path));
       this.refilter();
+      // La visionneuse doit montrer la photo qui a pris la place de celle supprimée.
+      if (this.viewer) {
+        this.viewer.reset();
+      }
       toast(plural(list.length, "fichier") + " à la corbeille", "ok");
     } catch (e) { toast("Échec : " + e, "err"); }
   }
@@ -472,12 +481,15 @@ export class Browser {
     if (mod && k.toLowerCase() === "f") { e.preventDefault(); ($(".search", this.filterBar) as HTMLInputElement)?.focus(); return; }
     if (mod && k.toLowerCase() === "e") { e.preventDefault(); this.exportSel(); return; }
     if (mod && e.shiftKey && k.toLowerCase() === "c") { e.preventDefault(); this.copyDialog(this.targets()); return; }
-    if (mod) return;
-    if (/^[0-5]$/.test(k)) { e.preventDefault(); this.rate(list, +k); return; }
-    const colorKey: Record<string, Color> = { "6": "red", "7": "yellow", "8": "green", "9": "blue", v: "purple", V: "purple" };
-    if (colorKey[k]) { e.preventDefault(); this.label(list, colorKey[k]); return; }
-    if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
     if (k === "Delete" || (k === "Backspace" && e.metaKey)) { e.preventDefault(); this.trash(list); return; }
+    if (mod) return;
+    // e.code : les chiffres marchent sans Maj sur un clavier AZERTY (& é " ' ( …).
+    const digit = /^(Digit|Numpad)([0-9])$/.exec(e.code)?.[2] ?? (/^[0-9]$/.test(k) ? k : null);
+    if (digit !== null && +digit <= 5) { e.preventDefault(); this.rate(list, +digit); return; }
+    const colorKey: Record<string, Color> = { "6": "red", "7": "yellow", "8": "green", "9": "blue" };
+    if (digit !== null && colorKey[digit]) { e.preventDefault(); this.label(list, colorKey[digit]); return; }
+    if (k === "v" || k === "V") { e.preventDefault(); this.label(list, "purple"); return; }
+    if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
     if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); return; }
     if (this.viewer) { this.viewer.onKey(e); return; }
     switch (k) {
@@ -535,11 +547,11 @@ export class Browser {
   }
 
   projectCard(path: string, p: Project): HTMLElement {
-    const left = p.deadlineDays ? Math.ceil((p.created + p.deadlineDays * 86_400_000 - Date.now()) / 86_400_000) : null;
+    const left = p.deadlineDays ? daysLeft(p.created, p.deadlineDays) : null;
     const status = h("select.small", { onchange: async (ev: Event) => {
       p.status = (ev.target as HTMLSelectElement).value as Project["status"];
       if (p.status === "livre") p.deliveredAt = Date.now();
-      await api.updateProject(path, p); toast("Statut : " + STATUS_LABEL[p.status], "ok"); this.renderInfo();
+      await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt ?? null }); toast("Statut : " + STATUS_LABEL[p.status], "ok"); this.renderInfo();
     } }, ...Object.entries(STATUS_LABEL).map(([v, t]) => h("option", { value: v, selected: p.status === v }, t)));
     return h("div.card.soft",
       h("div.small.muted", "Projet " + CATEGORY_LABEL[p.category]),
@@ -603,7 +615,7 @@ export class Browser {
         if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
         else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");
         if (color === "green" && this.project && this.project[1].status !== "livre") {
-          this.project[1].status = "a_livrer"; await api.updateProject(this.project[0], this.project[1]).catch(() => {}); this.renderInfo();
+          this.project[1].status = "a_livrer"; await api.updateProject(this.project[0], { status: "a_livrer" }).catch(() => {}); this.renderInfo();
         }
       } catch (e) { toast("Échec de la copie : " + e, "err"); (go as HTMLButtonElement).disabled = false; }
       finally { off(); }
@@ -680,7 +692,22 @@ class Viewer {
     return [this.b.view[this.i]].filter(Boolean);
   }
 
-  close() { this.el.remove(); this.b.viewer = null; this.b.setCursor(this.i, false); }
+  close() { panAbort?.abort(); this.el.remove(); this.b.viewer = null; this.b.setCursor(Math.min(this.i, this.b.view.length - 1), false); }
+
+  /** Après une suppression : on recale sur une photo qui existe encore. */
+  reset() {
+    if (this.compare) {
+      const alive = new Set(this.b.view.map((e) => e.path));
+      this.compare = this.compare.filter((e) => alive.has(e.path));
+      this.active = Math.min(this.active, this.compare.length - 1);
+      if (this.compare.length < 1) return this.close();
+    } else {
+      if (!this.b.view.length) return this.close();
+      this.i = Math.min(this.i, this.b.view.length - 1);
+    }
+    this.zoomed = false;
+    this.show();
+  }
 
   go(d: number) {
     if (this.compare) { this.active = (this.active + d + this.compare.length) % this.compare.length; this.refresh(); return; }
@@ -763,11 +790,17 @@ class Viewer {
   }
 }
 
+let panAbort: AbortController | null = null;
+
 function enablePan(el: HTMLElement) {
+  // Un seul jeu d'écouteurs sur window à la fois.
+  panAbort?.abort();
+  panAbort = new AbortController();
+  const signal = panAbort.signal;
   let sx = 0, sy = 0, sl = 0, st = 0, down = false, moved = false;
   el.addEventListener("mousedown", (e) => { down = true; moved = false; sx = e.clientX; sy = e.clientY; sl = el.scrollLeft; st = el.scrollTop; e.preventDefault(); });
-  window.addEventListener("mousemove", (e) => { if (!down) return; if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 4) moved = true; el.scrollLeft = sl - (e.clientX - sx); el.scrollTop = st - (e.clientY - sy); });
-  window.addEventListener("mouseup", () => { down = false; });
+  window.addEventListener("mousemove", (e) => { if (!down) return; if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 4) moved = true; el.scrollLeft = sl - (e.clientX - sx); el.scrollTop = st - (e.clientY - sy); }, { signal });
+  window.addEventListener("mouseup", () => { down = false; }, { signal });
   el.addEventListener("click", (e) => { if (moved) e.stopImmediatePropagation(); }, true);
 }
 

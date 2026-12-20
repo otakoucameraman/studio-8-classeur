@@ -140,8 +140,17 @@ fn set_prop(s: &str, name: &str, value: Option<&str>) -> String {
 
 /// Met à jour le XMP. `label` : None = inchangé, Some(None) = retirer, Some(Some(c)) = couleur.
 pub fn update(path: &Path, rating: Option<i8>, label: Option<Option<&str>>) -> io::Result<Meta> {
+    // Une seule écriture XMP à la fois : deux notes tapées vite ne s'écrasent pas.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let sc = sidecar(path);
-    let mut s = fs::read_to_string(&sc).unwrap_or_default();
+    // Fichier absent : on part du modèle. Illisible : on n'y touche surtout pas
+    // (il peut contenir les réglages Lightroom / Capture One).
+    let mut s = match fs::read(&sc) {
+        Ok(b) => String::from_utf8(b).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "XMP illisible (encodage)"))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
     if !s.contains("<rdf:Description") {
         s = TEMPLATE.to_string();
     }
