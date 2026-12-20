@@ -7,7 +7,7 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 export type Color = "red" | "yellow" | "green" | "blue" | "purple";
 export const COLORS: Color[] = ["red", "yellow", "green", "blue", "purple"];
 export type Kind = "raw" | "image" | "psd" | "video";
-export type Category = "perso" | "client" | "mariage";
+export type Category = "perso" | "client" | "mariage" | "evenement";
 
 export interface Entry {
   path: string; name: string; dir: string; ext: string; kind: Kind;

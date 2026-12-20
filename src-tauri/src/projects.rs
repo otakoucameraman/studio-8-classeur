@@ -131,6 +131,8 @@ pub fn main_category(name: &str) -> Option<&'static str> {
     }
     if n.contains("wedding") || n.contains("mariage") {
         Some("mariage")
+    } else if n.contains("evenement") || n.contains("événement") || n.contains("event") || n.contains("anniv") {
+        Some("evenement")
     } else if n.contains("perso") {
         Some("perso")
     } else if n == "client" || n == "clients" || n.starts_with("client ") || n.starts_with("clients ") {
@@ -327,6 +329,7 @@ pub fn default_deadline(cat: &str) -> Option<u32> {
     match cat {
         "client" => Some(7),
         "mariage" => Some(30),
+        "evenement" => Some(14),
         _ => None,
     }
 }
@@ -435,6 +438,11 @@ pub struct ImportReq {
     /// Vidéos d'un autre shooting : leur propre nom de projet. Vide = même shooting, même nom.
     #[serde(default)]
     pub video_name: Option<String>,
+    /// Dossiers choisis à la main par l'utilisateur (sinon rangement automatique par date).
+    #[serde(default)]
+    pub photo_dest: Option<String>,
+    #[serde(default)]
+    pub video_dest: Option<String>,
 }
 
 #[derive(Serialize, Default)]
@@ -455,14 +463,15 @@ fn parse_date(d: &str) -> Option<(i32, u32, u32)> {
 
 pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, String> {
     let root = PathBuf::from(&req.drive);
-    let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Studio 8 Sélection")?;
-    let cat: Category = cfg
-        .layout
-        .categories
-        .iter()
-        .find(|c| c.key == req.category)
-        .cloned()
-        .ok_or("type de projet inconnu")?;
+    // Dossiers choisis à la main : le disque n'a pas besoin d'être enregistré.
+    let all_custom = req.photo_dest.as_deref().is_some_and(|d| !d.trim().is_empty())
+        && req.video_dest.as_deref().is_some_and(|d| !d.trim().is_empty());
+    let cfg: DriveConfig = match drives::read_config(&root) {
+        Some(c) => c,
+        None if all_custom => DriveConfig { id: String::new(), name: String::new(), role: String::new(), layout: Default::default(), created: 0 },
+        None => return Err("dites d'abord si ce disque est un baladeur ou une archive, ou choisissez le dossier à la main".into()),
+    };
+    let cat: Category = cfg.layout.category(&req.category).ok_or("type de projet inconnu")?;
     let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
     let (photos, videos): (Vec<String>, Vec<String>) = req.files.iter().cloned().partition(|f| {
         let ext = Path::new(f).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -481,9 +490,20 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         let name = separate.unwrap_or(&req.name).to_string();
         let pid = if separate.is_some() { format!("{id}v") } else { id.clone() };
         let subdirs = if video { &l.video_subdirs } else { &l.photo_subdirs };
-        let week = drives::week_dir(&root, l, video, &cat, y, m, d);
-        let pdir = drives::project_dir(&week, &cat, &name, subdirs)?;
-        let dest = subdirs.first().map(|s| pdir.join(s)).unwrap_or_else(|| pdir.clone());
+        let custom = if video { &req.video_dest } else { &req.photo_dest };
+        let (pdir, dest) = match custom.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            Some(c) => {
+                let p = PathBuf::from(c);
+                fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+                (p.clone(), p)
+            }
+            None => {
+                let week = drives::week_dir(&root, l, video, &cat, y, m, d);
+                let pdir = drives::project_dir(&week, &cat, &name, subdirs)?;
+                let dest = subdirs.first().map(|s| pdir.join(s)).unwrap_or_else(|| pdir.clone());
+                (pdir, dest)
+            }
+        };
         files::copy_into(
             app,
             CopyJob { files: list, dest: &dest, pattern: req.rename.as_deref(), start: 1, project: &name },
@@ -525,7 +545,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
 pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     let root = PathBuf::from(&req.drive);
     let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Studio 8 Sélection")?;
-    let cat: Category = cfg.layout.categories.iter().find(|c| c.key == req.category).cloned().ok_or("type de projet inconnu")?;
+    let cat: Category = cfg.layout.category(&req.category).ok_or("type de projet inconnu")?;
     let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
     let l = &cfg.layout;
     let week = drives::week_dir(&root, l, false, &cat, y, m, d);
@@ -607,6 +627,8 @@ mod tests {
                 deliver_count: None,
                 assignee: String::new(),
                 video_name: None,
+                photo_dest: None,
+                video_dest: None,
             },
         )
         .unwrap();
@@ -645,6 +667,8 @@ mod auto_tests {
     fn folders_in_main_folders_become_projects() {
         assert_eq!(main_category("CLIENT"), Some("client"));
         assert_eq!(main_category("WEDDING"), Some("mariage"));
+        assert_eq!(main_category("ÉVÉNEMENTS"), Some("evenement"));
+        assert_eq!(main_category("Anniversaires"), Some("evenement"));
         assert_eq!(main_category("PROJÀET PERSO"), Some("perso"));
         assert_eq!(main_category("LIVRAISON CLIENTS"), None);
         assert_eq!(main_category("PHOTO RETOUCHE"), None);

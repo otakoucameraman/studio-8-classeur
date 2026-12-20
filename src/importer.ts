@@ -65,6 +65,9 @@ export class Importer {
   rename = "";
   /** Photos et vidéos du même shooting : même nom, un dossier PHOTOS et un dossier VIDEOS. */
   sameShoot = true;
+  /** Dossiers choisis à la main ("" = rangement automatique par date). */
+  photoDest = "";
+  videoDest = "";
   videoName = "";
   aiReason = "";
   busy = false;
@@ -86,7 +89,7 @@ export class Importer {
     this.unsupported = [];
     this.loading = true;
     this.category = null; this.name = ""; this.client = ""; this.aiReason = ""; this.deliverCount = null; this.assignee = "";
-    this.sameShoot = true; this.videoName = "";
+    this.sameShoot = true; this.videoName = ""; this.photoDest = ""; this.videoDest = "";
     this.render();
     try {
       const list = await api.scanSource(path);
@@ -151,17 +154,30 @@ export class Importer {
     const cat = drive?.config?.layout.categories.find((c) => c.key === this.category);
     const both = selPhotos > 0 && sel.length - selPhotos > 0;
     const vName = both && !this.sameShoot ? this.videoName.trim() : this.name.trim();
-    const destPreview = drive?.config && cat && this.name
-      ? [selPhotos ? [drive.config.name, drive.config.layout.photos, cat.folder, ...weekPath(this.date), this.name].join(" › ") : "",
-        sel.length - selPhotos ? [drive.config.name, drive.config.layout.videos, cat.folder, ...weekPath(this.date), vName || "…"].join(" › ") : ""].filter(Boolean).join("\n")
+    const nVideos = sel.length - selPhotos;
+    const auto = (video: boolean) => drive?.config && this.category
+      ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...weekPath(this.date), (video ? vName : this.name.trim()) || "…"].join(" › ")
       : "";
+    const destLine = (video: boolean) => {
+      const custom = video ? this.videoDest : this.photoDest;
+      const shown = custom || auto(video);
+      return h("div.dest-line",
+        h("span.small.muted", video ? "Vidéos" : "Photos"),
+        h("div.path.grow", shown || "Choisissez le type, le nom et le disque, ou un dossier à la main"),
+        h("button.small", { onclick: async () => {
+          const p = await pickFolder(video ? "Dossier où copier les vidéos" : "Dossier où copier les photos");
+          if (p) { if (video) this.videoDest = p; else this.photoDest = p; this.render(); }
+        } }, "Modifier…"),
+        custom ? h("button.small", { title: "Revenir au rangement automatique par date", onclick: () => { if (video) this.videoDest = ""; else this.photoDest = ""; this.render(); } }, "↺ Auto") : null);
+    };
+    const destOk = (!selPhotos || this.photoDest || drive?.config) && (!nVideos || this.videoDest || drive?.config);
 
-    const typeBtns = (["mariage", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
+    const typeBtns = (["mariage", "evenement", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
       this.category = c; this.deadline = settings.deadlines[c]; this.render();
       setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
     } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", c === "perso" ? "sans délai" : `livraison ${settings.deadlines[c]} j`)));
 
-    const canGo = sel.length && this.category && this.name.trim() && drive?.config && !this.busy && (!both || this.sameShoot || this.videoName.trim());
+    const canGo = sel.length && this.category && this.name.trim() && destOk && !this.busy && (!both || this.sameShoot || this.videoName.trim());
     this.root.replaceChildren(h("div.imp",
       h("div.imp-head", h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"), h("h2", "Importer depuis ", h("span.accent", basename(this.source))), h("div.grow"),
         h("span.muted", plural(this.items.length, "fichier"), " sur la source")),
@@ -183,7 +199,7 @@ export class Importer {
           h("h3", "2. C'est quoi ?"),
           h("div.types", ...typeBtns),
           h("label.field", h("span", "Nom du projet"), h("div.row",
-            h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "perso" ? "Série Abidjan la nuit" : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } }),
+            h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Série Abidjan la nuit" : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } }),
             h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer"))),
           this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null,
           both ? h("div.card.soft.same-shoot",
@@ -209,7 +225,7 @@ export class Importer {
             drive ? rolePicker(drive, () => this.render()) : null,
             drive && !drive.config ? h("span.hint", "Dites d'abord si ce disque est un baladeur (disque de travail) ou une archive.") : null),
           h("label.field", h("span", "Renommer à l'import (facultatif)"), h("input", { type: "text", value: this.rename, placeholder: "Garder DSC_0001…", oninput: (e: Event) => { this.rename = (e.target as HTMLInputElement).value; } }), h("span.hint", "{projet}_{n} · {date}_{projet}_{n} · {nom}")),
-          destPreview ? h("div.dest", h("span.muted.small", "Rangé dans"), h("div.path", destPreview)) : null,
+          sel.length ? h("div.dest", h("span.muted.small", "Rangé dans (vous pouvez modifier)"), selPhotos ? destLine(false) : null, nVideos ? destLine(true) : null) : null,
           h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `Copier ${plural(sel.length, "fichier")}` : "Copier")),
       )));
   }
@@ -217,7 +233,12 @@ export class Importer {
   refreshGo() {
     const b = this.root.querySelector("#imp-go") as HTMLButtonElement | null;
     const sel = this.selected(), both = sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video");
-    if (b) b.disabled = !(sel.length && this.category && this.name.trim() && app.volumes.find((v) => v.path === this.drive)?.config && !this.busy && (!both || this.sameShoot || this.videoName.trim()));
+    if (b) b.disabled = !(sel.length && this.category && this.name.trim() && this.destOk() && !this.busy && (!both || this.sameShoot || this.videoName.trim()));
+  }
+
+  destOk(): boolean {
+    const sel = this.selected(), cfg = app.volumes.find((v) => v.path === this.drive)?.config;
+    return (!sel.some((i) => i.kind !== "video") || !!this.photoDest || !!cfg) && (!sel.some((i) => i.kind === "video") || !!this.videoDest || !!cfg);
   }
 
   /** Cases à cocher par type de fichier, avec raccourcis « Tout / Photos seulement / Vidéos seulement ». */
@@ -272,7 +293,7 @@ export class Importer {
 
   async run() {
     const sel = this.selected();
-    if (!this.category || !this.name.trim() || !this.drive) return;
+    if (!this.category || !this.name.trim() || !this.destOk()) return;
     this.busy = true;
     const prog = progressBar();
     const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"), prog.el, h("p.muted.small", "Ne débranchez pas la carte ni le disque."));
@@ -284,6 +305,7 @@ export class Importer {
         date: this.date, deadlineDays: this.category === "perso" ? null : this.deadline, rename: this.rename || null, notes: "",
         deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: this.category === "perso" ? "" : this.assignee,
         videoName: this.sameShoot ? null : this.videoName.trim() || null,
+        photoDest: this.photoDest || null, videoDest: this.videoDest || null,
       });
       if (this.assignee && !settings.team.people.includes(this.assignee)) { settings.team.people.push(this.assignee); saveSettings(); }
       settings.defaultDrive = app.volumes.find((v) => v.path === this.drive)?.config?.name ?? ""; saveSettings();
@@ -291,7 +313,7 @@ export class Importer {
       const photoDir = r.photoDir;
       const photos = sel.filter((i) => i.kind !== "video");
       const sub = app.volumes.find((v) => v.path === this.drive)?.config?.layout.photoSubdirs[0] ?? "";
-      const rawDir = photoDir ? (sub ? join(photoDir, sub) : photoDir) : "";
+      const rawDir = photoDir ? (sub && !this.photoDest ? join(photoDir, sub) : photoDir) : "";
       // Les aperçus se préparent pendant qu'on lit le résultat : le tri sera fluide.
       if (rawDir) api.listFolder(rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
       const exportNow = async () => {

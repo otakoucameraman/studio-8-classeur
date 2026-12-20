@@ -964,7 +964,7 @@ export class Browser {
     const proj = this.project;
     const projBox = proj ? this.projectCard(proj[0], proj[1]) : this.folder ? h("div.card.soft",
       h("div.muted.small", "Ce dossier n'est pas suivi comme projet."),
-      h("div.row", ...(["client", "mariage", "perso"] as const).map((c) => h("button.small", { onclick: async () => {
+      h("div.row", ...(["client", "evenement", "mariage", "perso"] as const).map((c) => h("button.small", { onclick: async () => {
         const p = await api.trackProject(this.folder!, c, this.all.some((x) => x.kind === "video") && !this.all.some((x) => x.kind !== "video") ? "video" : "photo");
         this.project = [this.folder!, p]; this.renderInfo(); toast("Projet suivi : délai et rappels activés", "ok");
       } }, "Suivre (" + CATEGORY_LABEL[c] + ")")))) : null;

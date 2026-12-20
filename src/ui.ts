@@ -84,8 +84,8 @@ export function ago(ms: number): string {
 }
 export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-export const CATEGORY_LABEL: Record<Category, string> = { perso: "Perso", client: "Client", mariage: "Mariage" };
-export const CATEGORY_ICON: Record<Category, string> = { perso: "✦", client: "◆", mariage: "♥" };
+export const CATEGORY_LABEL: Record<Category, string> = { perso: "Perso", client: "Client", mariage: "Mariage", evenement: "Événement" };
+export const CATEGORY_ICON: Record<Category, string> = { perso: "✦", client: "◆", mariage: "♥", evenement: "★" };
 export const STATUS_LABEL = { tri: "À trier", retouche: "En retouche", a_livrer: "À livrer", livre: "Livré" } as const;
 
 // Arborescence par semaine (même règle que le moteur, pour afficher le chemin à l'avance).
@@ -144,7 +144,7 @@ export const DEFAULTS: Settings = {
   favorites: [],
   recent: [],
   renamePattern: "",
-  deadlines: { perso: null, client: 7, mariage: 30 },
+  deadlines: { perso: null, client: 7, mariage: 30, evenement: 14 },
   notify: true,
   autostart: false,
   notified: {},

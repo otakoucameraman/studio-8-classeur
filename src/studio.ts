@@ -94,7 +94,7 @@ export class Studio {
     let destBox: HTMLElement;
     if (this.target === "new") {
       destBox = h("div",
-        h("div.types.small-types", ...(["client", "mariage", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { disabled: dis, onclick: () => { this.category = c; this.renderSetup(); } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c])))),
+        h("div.types.small-types", ...(["client", "evenement", "mariage", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { disabled: dis, onclick: () => { this.category = c; this.renderSetup(); } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c])))),
         field("Nom du projet", h("input", { type: "text", value: this.name, disabled: dis, placeholder: "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
         this.category !== "perso" ? field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } })) : null,
         this.category !== "perso" ? field("Client", h("input", { type: "text", value: this.client, disabled: dis, placeholder: "Nom du client", oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; } })) : null,

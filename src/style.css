@@ -280,7 +280,7 @@ dl.exif dt { color: var(--fg3); } dl.exif dd { margin: 0; overflow-wrap: anywher
 .hist { display: flex; align-items: flex-end; gap: 1px; height: 22px; margin-top: 6px; }
 .hist i { flex: 1; background: var(--accent); opacity: .7; border-radius: 1px 1px 0 0; min-width: 2px; }
 .sum { font-size: 14px; }
-.types { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 6px; }
+.types { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 6px; }
 .type { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 14px 8px; border-radius: 10px; font-weight: 600; font-size: 14px; }
 .type-ico { font-size: 20px; }
 .type.mariage.on { border-color: #e07aa3; background: color-mix(in srgb, #e07aa3 16%, var(--bg3)); }
@@ -631,3 +631,10 @@ blockquote.small { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid va
 .unused-list { max-height: 320px; overflow: auto; background: rgba(0,0,0,.18); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
 .dest .path { white-space: pre-line; }
 .same-shoot { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.type.evenement.on { border-color: #f2a93b; background: color-mix(in srgb, #f2a93b 16%, var(--bg3)); }
+button.type.evenement .type-ico { background: linear-gradient(135deg, #ffc65c, #f08a24); }
+.prow.evenement { box-shadow: inset 4px 0 0 #f2a93b; }
+.prow.evenement .pcat { color: #f6b955; background: color-mix(in srgb, #f2a93b 16%, transparent); }
+.dest-line { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.dest-line .path { white-space: normal; word-break: break-word; }
+.dest-line .path { overflow: visible; text-overflow: clip; font-size: 12px; }

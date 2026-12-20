@@ -17,6 +17,15 @@ pub struct Category {
     pub prefix: String,
 }
 
+impl Layout {
+    /// Type de projet du disque ; un type ajouté après l'enregistrement du disque (Événement)
+    /// prend son dossier par défaut.
+    pub fn category(&self, key: &str) -> Option<Category> {
+        self.categories.iter().find(|c| c.key == key).cloned()
+            .or_else(|| Layout::default().categories.into_iter().find(|c| c.key == key))
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Layout {
@@ -39,6 +48,7 @@ impl Default for Layout {
                 cat("perso", "PERSO", "Projet"),
                 cat("client", "CLIENTS", "Client"),
                 cat("mariage", "MARIAGES", "Mariage"),
+                cat("evenement", "EVENEMENTS", "Evenement"),
             ],
             weekly: true,
             placeholders: 4,
@@ -446,12 +456,12 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         register(&root, "Baladeur 1", "baladeur").unwrap();
-        // 20 décembre : semaines 3 (15-21), 4 (22-28), 5 (29-31), pour 3 types x photo/vidéo.
+        // 20 décembre : semaines 3 (15-21), 4 (22-28), 5 (29-31), pour 4 types x photo/vidéo.
         let n = ensure_tree(&root, 2026, 12, 20).unwrap();
-        assert_eq!(n, 3 * 3 * 2);
+        assert_eq!(n, 3 * 4 * 2);
         assert!(!root.join("PHOTOS/PERSO/2027").exists());
         // En fin de mois, la 1re semaine du mois suivant est préparée.
-        assert_eq!(ensure_tree(&root, 2026, 12, 26).unwrap(), 6);
+        assert_eq!(ensure_tree(&root, 2026, 12, 26).unwrap(), 8);
         let w = root.join("PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc");
         assert!(w.join("Client 4/01_RAW").is_dir());
         assert!(!root.join("PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 1 - 01 au 07 déc").exists());

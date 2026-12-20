@@ -14,8 +14,9 @@ use std::path::Path;
 const MODEL: &str = "claude-opus-5-5";
 
 const SYSTEM: &str = "Tu assistes un photographe et vidéaste professionnel (Côte d'Ivoire). \
-Il range ses travaux en trois types : « perso » (projets et shootings personnels), « client » \
-(toute commande qui n'est pas un mariage : portraits, studio, entreprise, événements) et « mariage ». \
+Il range ses travaux en quatre types : « perso » (projets et shootings personnels), « client » \
+(commandes : portraits, studio, entreprise, produits), « evenement » (anniversaires, baptêmes, fêtes, \
+cérémonies et tout événement qui n'est pas un mariage) et « mariage ». \
 Réponds en français, de façon concise et concrète.";
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]
@@ -24,6 +25,7 @@ pub enum Category {
     Perso,
     Client,
     Mariage,
+    Evenement,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]

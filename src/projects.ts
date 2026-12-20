@@ -88,7 +88,7 @@ export class Projects {
       h("div.proj-head",
         h("h2", "Projets"),
         h("div.grow"),
-        h("div.seg", ...(["all", "client", "mariage", "perso"] as const).map((f) => h("button" + (this.filter === f ? ".on" : ""), { onclick: () => { this.filter = f; this.render(); } }, f === "all" ? "Tous" : CATEGORY_LABEL[f]))),
+        h("div.seg", ...(["all", "client", "evenement", "mariage", "perso"] as const).map((f) => h("button" + (this.filter === f ? ".on" : ""), { onclick: () => { this.filter = f; this.render(); } }, f === "all" ? "Tous" : CATEGORY_LABEL[f]))),
         h("label.check", h("input", { type: "checkbox", checked: this.showDelivered, onchange: (e: Event) => { this.showDelivered = (e.target as HTMLInputElement).checked; this.render(); } }), "Afficher les livrés"),
         h("button.icon", { title: "Actualiser", onclick: () => this.refresh() }, "↻")),
       h("div.kpis",

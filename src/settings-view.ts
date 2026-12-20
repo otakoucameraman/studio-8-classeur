@@ -134,9 +134,9 @@ function paniers(): HTMLElement {
 }
 
 function delais(): HTMLElement {
-  const row = (k: "client" | "mariage") => h("label.field.inline", h("span", CATEGORY_LABEL[k]),
+  const row = (k: "client" | "mariage" | "evenement") => h("label.field.inline", h("span", CATEGORY_LABEL[k]),
     h("input.num", { type: "number", min: 1, max: 365, value: settings.deadlines[k] ?? "", oninput: (e: Event) => { settings.deadlines[k] = +(e.target as HTMLInputElement).value || null; saveSettings(); } }), h("span", "jours"));
-  return h("div", h("p.muted.small", "Délai proposé à l'import. Vous pouvez le changer pour chaque projet (bouton « Délai » dans Projets)."), row("client"), row("mariage"),
+  return h("div", h("p.muted.small", "Délai proposé à l'import. Vous pouvez le changer pour chaque projet (bouton « Délai » dans Projets)."), row("client"), row("evenement"), row("mariage"),
     h("p.muted.small", "Les projets perso n'ont pas de délai ni de rappel."));
 }
 

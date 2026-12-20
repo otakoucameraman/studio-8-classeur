@@ -44,6 +44,8 @@ export const MAIN_KINDS: { key: string; label: string; re: RegExp; tone: string;
     svg: `<path d="M8 3 3.5 11.5h2.8L3 17h10l-3.3-5.5h2.8zM8 17v4"/><path d="M16.5 6.5 13.6 12h2L13.5 16H20l-2.1-4h2z"/><path d="M16.8 16v5"/>` },
   { key: "wedding", label: "Wedding", re: /wedding|mariage/, tone: "pink",
     svg: `<circle cx="9" cy="14.5" r="5"/><circle cx="15" cy="14.5" r="5"/><path d="M9.6 6.5 11 4.2h2l1.4 2.3L12 9.4z"/>` },
+  { key: "evenement", label: "Événement", re: /evenement|event|anniv/, tone: "amber",
+    svg: `<path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/>` },
   { key: "7jours", label: "7 jours", re: /^7.?jours?|sept jours/, tone: "amber",
     svg: `<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M10 13.5h4.2l-2.6 5"/>` },
   { key: "client", label: "Client", re: /^\d*[ _-]*clients?\b/, tone: "sky",
