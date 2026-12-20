@@ -866,6 +866,7 @@ export class Browser {
       if (list) kids.replaceChildren(...list.map((x) => this.treeNode(x)));
     }
     if (this.folder && (set.has(this.folder) || [...set].some((d) => isInside(this.folder!, d)))) await this.open(this.folder);
+    window.dispatchEvent(new Event("planche:fs-changed"));
   }
 
   refreshTreeIcons() {
@@ -1301,7 +1302,7 @@ function enablePan(el: HTMLElement) {
 }
 
 /** Vignette d'une vidéo : une image prise à 1 s par le lecteur vidéo du système, puis mise en cache. */
-function makeVideoThumb(e: Entry): Promise<boolean> {
+export function makeVideoThumb(e: Entry): Promise<boolean> {
   if (!isTauri) return Promise.resolve(false);
   return new Promise((resolve) => {
     const v = document.createElement("video");

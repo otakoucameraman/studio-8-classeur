@@ -2,6 +2,7 @@ import "./dom-patch";
 import "./style.css";
 import { dirname, focusWindow, isTauri, listen, notify } from "./api";
 import { Browser } from "./browser";
+import { Library } from "./library";
 import { Importer } from "./importer";
 import { Projects } from "./projects";
 import { Studio } from "./studio";
@@ -13,16 +14,18 @@ import { icon } from "./icons";
 import { runningJobs } from "./jobs";
 import { app, h, loadSettings, settings, toast } from "./ui";
 
-type Tab = "projets" | "trier" | "importer" | "studio" | "equipe" | "assistant";
+type Tab = "projets" | "bibliotheque" | "trier" | "importer" | "studio" | "equipe" | "assistant";
 
 async function main() {
   await loadSettings();
-  const views = { projets: h("main.view"), trier: h("main.view.browser"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
+  const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
     (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
+    if (t !== "assistant") lastTab = t;
     if (t === "projets") projects.refresh();
+    if (t === "bibliotheque") library.show();
     if (t === "studio") studio.show();
     if (t === "equipe") team.show();
     if (t === "assistant") assistant.show();
@@ -31,20 +34,23 @@ async function main() {
   const drivesBox = h("div.drives");
   const top = h("header.top",
     h("div.brand", h("span.logo"), "Studio 8 Sélection"),
-    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
     (() => { const b = h("button.small.update-btn", { title: "Rechercher une mise à jour de Studio 8 Sélection", onclick: () => checkForUpdate(true) }, "⟳ Mise à jour"); appVersion().then((v) => (b.textContent = "⟳ v" + v)); return b; })(),
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
-  document.body.append(top, views.projets, views.trier, views.importer, views.studio, views.equipe, views.assistant);
+  document.body.append(top, views.projets, views.bibliotheque, views.trier, views.importer, views.studio, views.equipe, views.assistant);
 
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
+  const library = new Library(views.bibliotheque, browser);
+  let lastTab: Tab = "projets";
   const importer = new Importer(views.importer);
   const studio = new Studio(views.studio);
   const team = new Team(views.equipe);
   const assistant = new Assistant(views.assistant, () => {
+    if (lastTab === "bibliotheque") return library.context();
     const f = browser.folder;
     if (!f) return { text: "", label: "" };
     const sel = browser.view.filter((e) => browser.sel.has(e.path));
@@ -57,8 +63,10 @@ async function main() {
   // Ce que Claude a changé se voit tout de suite dans Trier.
   const reloadBrowser = () => { if (browser.folder) browser.open(browser.folder).catch(() => {}); };
   listen("agent-changed", reloadBrowser);
+  listen("agent-changed", () => window.dispatchEvent(new Event("planche:fs-changed")));
   window.addEventListener("planche:agent-done", reloadBrowser);
   window.addEventListener("planche:agent-ask", () => { if (!document.hasFocus()) { notify("Claude attend votre accord", "Ouvrez l'onglet Assistant pour autoriser ou refuser."); } });
+  window.addEventListener("planche:ask-claude", (e) => { show("assistant"); assistant.input.value = (e as CustomEvent<string>).detail; assistant.send(); });
   window.addEventListener("planche:team-publish", () => projects.publish());
   window.addEventListener("planche:settings", (e) => openSettings((e as CustomEvent<string>).detail));
   // Le tableau d'équipe se met à jour tout seul, même sans ouvrir « Mes projets ».

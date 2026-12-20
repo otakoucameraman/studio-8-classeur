@@ -93,6 +93,14 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
   await new Promise((r) => setTimeout(r, 60));
   switch (cmd) {
     case "list_folder": return entries(String(args.path));
+    case "list_all": {
+      const p = String(args.path);
+      const dirs = (/^\/Volumes\/[^/]+$/.test(p) ? ["CLIENT", "MARIAGES", "PERSO", "EVENEMENTS"] : ["01_RAW", "02_SELECTION", "04_LIVRAISON"]).map((n) => ({ name: n, path: `${p}/${n}`, isDir: true, ext: "", kind: null, size: 0, mtime: Date.now() - 864e5, rating: 0, label: null }));
+      const files = (entries(p) as Array<Record<string, unknown>>).map((e) => ({ ...e, isDir: false }));
+      const other = [["Contrat client.pdf", "pdf", 240e3], ["Musique intro.mp3", "mp3", 6e6], ["Notes tournage.txt", "txt", 2e3]].map(([n, x, s]) => ({ name: n, path: `${p}/${n}`, isDir: false, ext: x, kind: null, size: s, mtime: Date.now() - 3600e3, rating: 0, label: null }));
+      return [...dirs, ...files, ...other];
+    }
+    case "open_default": return null;
     case "list_dirs": if (/^\/Volumes\/[^/]+$/.test(String(args.path))) return ["CLIENT", "LIVRAISON CLIENTS", "PHOTO RETOUCHE", "PROJÀET PERSO", "SEDJRAU", "VIDEO", "WEDDING", "7 jours"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
       return ["01_RAW", "02_SELECTION", "03_A_RETOUCHER", "04_LIVRAISON"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
     case "home_dirs": return [{ name: "Accueil", path: "/Users/moi" }, { name: "Images", path: "/Users/moi/Pictures" }];

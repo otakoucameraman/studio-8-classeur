@@ -34,6 +34,21 @@ async fn list_folder(path: String, recursive: bool) -> R<Vec<scan::Entry>> {
 }
 
 #[tauri::command]
+async fn list_all(path: String) -> R<Vec<scan::Item>> {
+    blocking(move || scan::list_all(&path)).await
+}
+
+/// Ouvre un fichier avec le logiciel habituel de l'ordinateur (Aperçu, Photos, DaVinci…).
+#[tauri::command]
+fn open_default(app: AppHandle, path: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    if !Path::new(&path).exists() {
+        return Err("fichier introuvable".into());
+    }
+    app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_dirs(path: String) -> R<Vec<scan::Dir>> {
     scan::list_dirs(&path)
 }
@@ -503,6 +518,8 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("media", |_ctx, req, res| render::handle_media(req, res))
         .invoke_handler(tauri::generate_handler![
             list_folder,
+            list_all,
+            open_default,
             list_dirs,
             home_dirs,
             make_dir,

@@ -10,10 +10,14 @@ use std::time::UNIX_EPOCH;
 pub fn kind_of(ext: &str) -> Option<&'static str> {
     Some(match ext {
         "nef" | "nrw" | "cr2" | "cr3" | "crw" | "arw" | "srf" | "sr2" | "raf" | "orf" | "rw2"
-        | "pef" | "dng" | "3fr" | "iiq" | "rwl" | "srw" | "x3f" | "erf" | "mef" | "mos" | "kdc" => "raw",
-        "jpg" | "jpeg" | "png" | "tif" | "tiff" | "webp" | "heic" | "heif" | "hif" => "image",
+        | "pef" | "dng" | "3fr" | "iiq" | "rwl" | "srw" | "x3f" | "erf" | "mef" | "mos" | "kdc"
+        | "fff" | "cap" | "gpr" | "mrw" | "dcr" | "rwz" | "ari" => "raw",
+        "jpg" | "jpeg" | "jfif" | "png" | "tif" | "tiff" | "webp" | "heic" | "heif" | "hif" | "gif"
+        | "bmp" | "avif" | "jxl" => "image",
         "psd" | "psb" => "psd",
-        "mp4" | "mov" | "m4v" | "avi" | "mkv" | "mts" | "m2ts" | "mxf" | "webm" | "3gp" => "video",
+        "mp4" | "mov" | "m4v" | "avi" | "mkv" | "mts" | "m2ts" | "mxf" | "webm" | "3gp" | "mpg"
+        | "mpeg" | "wmv" | "flv" | "vob" | "dv" | "mod" | "tod" | "insv" | "360" | "braw" | "r3d"
+        | "crm" | "nev" | "hevc" => "video",
         _ => return None,
     })
 }
@@ -111,6 +115,67 @@ fn walk(dir: &Path, rec: bool, depth: u32, out: &mut Vec<Entry>) -> std::io::Res
     Ok(())
 }
 
+/// Tout le contenu d'un dossier pour la Bibliothèque : dossiers, médias et autres fichiers.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub ext: String,
+    /// raw, image, psd, video, ou None pour un autre fichier (PDF, son, document…).
+    pub kind: Option<&'static str>,
+    pub size: u64,
+    pub mtime: u64,
+    pub rating: i8,
+    pub label: Option<String>,
+}
+
+pub fn list_all(path: &str) -> Result<Vec<Item>, String> {
+    let dir = Path::new(path);
+    let mut xmps = std::collections::HashSet::new();
+    let mut raw = Vec::new();
+    for e in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if is_hidden(&name) || name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("Thumbs.db") {
+            continue;
+        }
+        let p = e.path();
+        let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false)
+            || (!e.file_type().map(|t| t.is_file()).unwrap_or(true) && p.is_dir());
+        if !is_dir && ext == "xmp" {
+            if let Some(st) = p.file_stem() {
+                xmps.insert(st.to_string_lossy().to_lowercase());
+            }
+            continue;
+        }
+        raw.push((e, name, p, ext, is_dir));
+    }
+    let mut out: Vec<Item> = raw
+        .into_iter()
+        .map(|(e, name, p, ext, is_dir)| {
+            let md = e.metadata().ok();
+            let kind = if is_dir { None } else { kind_of(&ext) };
+            let stem = p.file_stem().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let meta = if kind.is_some() && xmps.contains(&stem) { xmp::read(&p) } else { Default::default() };
+            Item {
+                path: p.to_string_lossy().into_owned(),
+                name,
+                is_dir,
+                ext: if is_dir { String::new() } else { ext },
+                kind,
+                size: if is_dir { 0 } else { md.as_ref().map(|m| m.len()).unwrap_or(0) },
+                mtime: md.map(|m| ms(m.modified())).unwrap_or(0),
+                rating: meta.rating,
+                label: meta.label,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    Ok(out)
+}
+
 pub fn list_dirs(path: &str) -> Result<Vec<Dir>, String> {
     let mut v: Vec<Dir> = fs::read_dir(path)
         .map_err(|e| e.to_string())?
@@ -162,4 +227,27 @@ pub fn unsupported(root: &str) -> Vec<(String, usize)> {
     let mut v: Vec<_> = acc.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1));
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_all_shows_folders_and_every_file() {
+        let d = std::env::temp_dir().join(format!("planche-all-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("CLIENT")).unwrap();
+        for f in ["A.NEF", "A.xmp", "b.pdf", "c.MOV", ".DS_Store"] {
+            fs::write(d.join(f), b"x").unwrap();
+        }
+        let v = list_all(d.to_str().unwrap()).unwrap();
+        let names: Vec<&str> = v.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["CLIENT", "A.NEF", "b.pdf", "c.MOV"]);
+        assert!(v[0].is_dir);
+        assert_eq!(v[1].kind, Some("raw"));
+        assert_eq!(v[2].kind, None);
+        assert_eq!(v[3].kind, Some("video"));
+        let _ = fs::remove_dir_all(&d);
+    }
 }

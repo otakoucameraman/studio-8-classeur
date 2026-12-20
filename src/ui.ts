@@ -129,6 +129,16 @@ export interface Settings {
   folderColors: Record<string, string>;
   /** Symbole choisi pour un dossier (chemin → type, ou "none"). */
   folderIcons: Record<string, string>;
+  /** Bibliothèque : vue (icônes, liste, colonnes), aperçu, taille, dernier dossier. */
+  libMode: string;
+  libInfo: boolean;
+  libSize: number;
+  libLast: string;
+  libFacets: boolean;
+  libPairs: boolean;
+  libSearches: { name: string; query: string }[];
+  libRename: string;
+  libQuickInfo: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -157,6 +167,15 @@ export const DEFAULTS: Settings = {
   online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true },
   folderColors: {},
   folderIcons: {},
+  libMode: "icons",
+  libInfo: true,
+  libSize: 150,
+  libLast: "",
+  libFacets: false,
+  libPairs: false,
+  libSearches: [],
+  libRename: "{nom}_{n}",
+  libQuickInfo: false,
   presets: [
     { id: "selection", name: "Sélection client", desc: "1600 px · qualité moyenne · filigrane au centre", maxEdge: 1600, quality: 65, watermark: true, position: "center", opacity: 0.35, scale: 0.45, folder: "ENVOI_SELECTION" },
     { id: "protege", name: "Anti-utilisation", desc: "1000 px · très basse qualité · filigrane mosaïque", maxEdge: 1000, quality: 40, watermark: true, position: "tile", opacity: 0.3, scale: 0.3, folder: "ENVOI_SELECTION" },
