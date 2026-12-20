@@ -1,7 +1,7 @@
 // Réglages et enregistrement des disques.
 import { appVersion, checkForUpdate } from "./updates";
 import { api, COLORS, DriveConfig, setAutostart, Volume } from "./api";
-import { app, CATEGORY_LABEL, fmtSize, h, modal, saveSettings, settings, toast } from "./ui";
+import { app, CATEGORY_LABEL, fmtSize, h, modal, saveSettings, settings, toast, accessHelp } from "./ui";
 
 export async function refreshVolumes() {
   app.volumes = await api.volumes().catch(() => []);
@@ -25,7 +25,10 @@ export function askDrive(v: Volume, onDone?: () => void) {
   );
   m.foot.append(
     h("button", { onclick: () => { settings.ignoredDrives.push(v.name + "|" + v.path); saveSettings(); m.close(); } }, "Ignorer ce disque"),
-    h("button.primary", { onclick: async () => {
+    h("button.primary", { onclick: async (ev: Event) => {
+      const btn = ev.currentTarget as HTMLButtonElement;
+      if (btn.disabled) return;
+      btn.disabled = true;
       try {
         await api.registerDrive(v.path, name.value.trim() || v.name, role);
         if (role === "baladeur") {
@@ -33,7 +36,8 @@ export function askDrive(v: Volume, onDone?: () => void) {
           toast(`${name.value} est prêt : ${n ? "dossiers des semaines à venir créés" : "arborescence déjà en place"}`, "ok", 6000);
         } else toast(`${name.value} enregistré comme disque d'archive`, "ok");
         m.close(); await refreshVolumes(); onDone?.();
-      } catch (e) { toast("Impossible d'écrire sur ce disque : " + e, "err"); }
+      } catch (e) { if (!accessHelp(e)) toast("Impossible d'écrire sur ce disque : " + e, "err", 8000); }
+      finally { btn.disabled = false; }
     } }, "Utiliser ce disque"),
   );
 }

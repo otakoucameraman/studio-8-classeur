@@ -7,7 +7,7 @@ import { Projects } from "./projects";
 import { Studio } from "./studio";
 import { setBusyCheck, startUpdateChecks } from "./updates";
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
-import { app, h, loadSettings, settings, toast } from "./ui";
+import { accessHelp, app, h, loadSettings, settings, toast } from "./ui";
 
 type Tab = "projets" | "trier" | "importer" | "studio";
 
@@ -52,7 +52,7 @@ async function main() {
     try {
       const n = await api.ensureTree(path);
       if (n) { toast(`${v.config.name} : dossiers des semaines à venir prêts`, "ok", 6000); notify("Planche", `${v.config.name} : dossiers des semaines à venir prêts`); }
-    } catch (e) { toast(`${v.config.name} : ${e}`, "err"); }
+    } catch (e) { if (!accessHelp(e)) toast(`${v.config.name} : ${e}`, "err"); }
   };
   const onVolumes = async (added: string[], initial: boolean) => {
     await refreshVolumes();

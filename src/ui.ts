@@ -37,6 +37,8 @@ export const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNo
 export function toast(msg: string, kind: "ok" | "err" | "info" = "info", ms = 3800) {
   let box = $("#toasts");
   if (!box) document.body.append((box = h("div#toasts", { id: "toasts" })));
+  // Le même message déjà affiché n'est pas répété.
+  if ([...box.children].some((c) => c.textContent === msg && !c.classList.contains("out"))) return;
   const t = h("div.toast." + kind, msg);
   box.append(t);
   setTimeout(() => t.classList.add("out"), ms);
