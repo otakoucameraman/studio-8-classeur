@@ -40,6 +40,18 @@
     ],
     "macOS": {
       "minimumSystemVersion": "10.15"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAwQTcxRjcyQTJDQTY5QjIKUldTeWFjcWljaCtuQUtHbFZkbW5MRjB6aGZRYUswWjREaStjNW5DUkRVNlhRaDlWRFJ6bi9lMmgK",
+      "endpoints": [
+        "https://github.com/otakoucameraman/studio-8-classeur/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

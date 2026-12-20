@@ -44,13 +44,23 @@ jobs:
 
       - run: npm ci
 
+      # Chaque fabrication porte un numéro de version plus grand que la
+      # précédente : c'est ce qui permet aux apps installées de se mettre à jour.
+      - name: Numéro de version
+        shell: bash
+        run: |
+          node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.version='0.1.${{ github.run_number }}';require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Clé qui signe les mises à jour (Planche refuse celles qui ne sont pas signées).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
-          releaseName: Planche ${{ github.ref_type == 'tag' && github.ref_name || format('build {0}', github.run_number) }}
-          releaseBody: Installeurs Mac (.dmg) et Windows (.msi / .exe) — voir le README.
-          releaseDraft: true
+          tagName: v0.1.${{ github.run_number }}
+          releaseName: Planche 0.1.${{ github.run_number }}
+          releaseBody: "Mac Apple (M1…M4) : fichier aarch64.dmg · Mac Intel : x64.dmg · Windows : x64-setup.exe. Les versions déjà installées se mettent à jour toutes seules."
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

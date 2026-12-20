@@ -5,6 +5,7 @@ import { Browser } from "./browser";
 import { Importer } from "./importer";
 import { Projects } from "./projects";
 import { Studio } from "./studio";
+import { setBusyCheck, startUpdateChecks } from "./updates";
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
 import { app, h, loadSettings, settings, toast } from "./ui";
 
@@ -78,6 +79,8 @@ async function main() {
   projects.refresh();
   // Rappels et préparation des semaines : toutes les heures.
   setInterval(() => { projects.refresh(); app.volumes.forEach((v) => prepare(v.path)); }, 3600_000);
+  setBusyCheck(() => importer.busy || studio.running);
+  startUpdateChecks();
 
   const card = app.volumes.find((v) => v.isCard && !v.config);
   if (card) { show("importer"); importer.start(card.path); }

@@ -30,6 +30,9 @@ Les installeurs se trouvent dans l'onglet **Releases** du dépôt GitHub. Ils so
 1. Télécharger `Planche_x.x.x_x64-setup.exe` (ou le `.msi`).
 2. Si SmartScreen affiche « Windows a protégé votre ordinateur », cliquer sur **Informations complémentaires**, puis **Exécuter quand même**.
 
+### Mises à jour
+Planche vérifie au démarrage, puis toutes les 6 heures, s'il existe une nouvelle version. Il propose alors de l'installer en un clic et redémarre. On peut aussi lancer la vérification dans Réglages → Général → « Rechercher une mise à jour ». Les mises à jour sont signées : Planche refuse celles qui ne viennent pas de ce dépôt.
+
 ## Premiers pas
 
 1. **Brancher chaque disque.** Planche demande son nom et son rôle :

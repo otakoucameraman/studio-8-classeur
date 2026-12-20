@@ -29,6 +29,8 @@ ab_glyph = "0.2.33"
 schemars = "1.2.3"
 anthropic = { version = "0.3.0", features = ["schemars"] }
 notify = "8"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 [profile.dev.package."*"]
 opt-level = 2
