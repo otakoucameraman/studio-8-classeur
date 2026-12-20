@@ -80,6 +80,17 @@ jobs:
           tagName: v0.1.${{ github.run_number }}
           releaseName: Studio 8 Sélection 0.1.${{ github.run_number }}
           releaseBody: "Mac Apple (M1…M4) : fichier aarch64.dmg · Mac Intel : x64.dmg · Windows : x64-setup.exe. Les versions déjà installées se mettent à jour toutes seules."
-          releaseDraft: false
+          # Brouillon tant que Mac et Windows ne sont pas tous prêts : une version à moitié
+          # publiée ferait échouer la mise à jour sur les ordinateurs qui n'ont pas encore leur fichier.
+          releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publier la version (toutes les plateformes sont prêtes)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "v0.1.${{ github.run_number }}" -R "${{ github.repository }}" --draft=false --latest

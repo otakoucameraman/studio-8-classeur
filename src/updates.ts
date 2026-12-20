@@ -51,7 +51,9 @@ export async function checkForUpdate(manual = false): Promise<void> {
     m.foot.append(later, go);
   } catch (e) {
     // Hors connexion, ou version en cours de publication : on réessaiera plus tard.
-    if (manual) toast("Impossible de vérifier les mises à jour : " + e, "err", 7000);
+    // Version en ligne pas encore prête pour cet ordinateur (fabrication en cours) : rien d'anormal.
+    if (manual && /platforms|fallback/i.test(String(e))) toast("Une nouvelle version est en cours de publication pour votre ordinateur. Réessayez dans une demi-heure.", "info", 8000);
+    else if (manual) toast("Impossible de vérifier les mises à jour : " + e, "err", 7000);
   }
 }
 
