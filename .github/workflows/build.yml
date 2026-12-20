@@ -53,23 +53,28 @@ jobs:
 
       # Sans clé de signature, on fabrique quand même l'installeur (sans
       # fichiers de mise à jour automatique) au lieu d'échouer.
-      - name: Clé de mise à jour présente ?
+      - name: Clé de mise à jour valable ?
+        id: key
         shell: bash
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if [ -z "$KEY" ]; then
-            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY vide ou absent : installeur sans mise à jour automatique"
-            node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.bundle.createUpdaterArtifacts=false;require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
+          # La clé est un long texte d'un seul bloc (lettres, chiffres, + / =), sans tiret ni espace.
+          K=$(printf '%s' "$KEY" | tr -d ' \r\n')
+          if [ -n "$K" ] && printf '%s' "$K" | grep -Eq '^[A-Za-z0-9+/=]{200,}$'; then
+            echo "Clé valable (${#K} caractères)"
+            echo "ok=yes" >> "$GITHUB_OUTPUT"
           else
-            echo "Clé présente (${#KEY} caractères)"
+            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY vide ou mal collé (${#K} caractères) : installeur sans mise à jour automatique"
+            echo "ok=no" >> "$GITHUB_OUTPUT"
+            node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.bundle.createUpdaterArtifacts=false;require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
           fi
 
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Clé qui signe les mises à jour (Studio 8 Sélection refuse celles qui ne sont pas signées).
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ steps.key.outputs.ok == 'yes' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: v0.1.${{ github.run_number }}
