@@ -132,6 +132,10 @@ pub fn unsupported(root: &str) -> Vec<(String, usize)> {
     const TECH: &[&str] = &[
         "xmp", "ctg", "bdm", "cpi", "mpl", "int", "bnp", "dat", "bin", "thm", "lrf", "lrv", "ind", "ini", "db",
         "tmp", "log", "smi", "planche-part", "json", "sav", "dsc",
+        // Capture One : réglages, aperçus et caches (pas des photos).
+        "cos", "cof", "cot", "cop", "comask", "cosessiondb", "cocatalogdb", "codb", "cop2", "cos2",
+        // Lightroom / Photoshop / Bridge : aperçus et réglages.
+        "lrcat", "lrdata", "acr", "pp3", "dop", "on1",
     ];
     fn go(dir: &Path, depth: u32, acc: &mut HashMap<String, usize>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
