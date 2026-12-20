@@ -23,6 +23,8 @@ export class Assistant {
   ctxBox = h("label.as-ctx");
   withCtx = true;
   running = false;
+  /** Après « Arrêter » : on n'affiche plus ce que la tâche abandonnée envoie encore. */
+  stopped = false;
   working: HTMLElement | null = null;
 
   constructor(root: HTMLElement, private context: () => { text: string; label: string }) {
@@ -39,7 +41,7 @@ export class Assistant {
       h("div.as-foot", this.ctxBox, h("div.row", this.input, h("div.as-btns", this.micBtn, this.sendBtn, this.stopBtn))),
     );
     this.sendBtn.onclick = () => this.send();
-    this.stopBtn.onclick = () => { api.agentStop(); };
+    this.stopBtn.onclick = () => this.stop();
     this.micBtn.onclick = () => this.dictate();
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
@@ -81,8 +83,17 @@ export class Assistant {
       !settings.claudeKey && isTauri ? h("p.warn-text", "Ajoutez d'abord votre clé API Anthropic dans Réglages → Claude.") : null));
   }
 
+  stop() {
+    api.agentStop().catch(() => {});
+    if (!this.running) return;
+    this.stopped = true;
+    this.setRunning(false);
+    this.add(h("div.as-msg.err", "Arrêté. Rien d'autre ne sera fait."));
+    this.log.querySelectorAll(".as-confirm .row").forEach((r) => { if (r.querySelector("button")) r.replaceChildren(h("span.small.muted", "Annulé")); });
+  }
+
   reset() {
-    if (this.running) api.agentStop();
+    if (this.running) this.stop();
     api.agentReset();
     this.welcome();
   }
@@ -95,12 +106,13 @@ export class Assistant {
     this.input.value = "";
     this.add(h("div.as-msg.me", text));
     const c = this.context();
+    this.stopped = false;
     this.setRunning(true);
     try {
       await api.agentSend(settings.claudeKey, text, this.withCtx ? c.text : "");
     } catch (e) {
       // L'erreur est déjà affichée par l'évènement « error » ; sinon on la montre ici.
-      if (this.running) this.onEvent({ kind: "error", text: String(e) });
+      if (this.running && !this.stopped) this.onEvent({ kind: "error", text: String(e) });
     }
   }
 
@@ -119,6 +131,7 @@ export class Assistant {
   }
 
   onEvent(e: AgentEvent) {
+    if (this.stopped) { if (e.kind === "done" || e.kind === "error") window.dispatchEvent(new Event("planche:agent-done")); return; }
     switch (e.kind) {
       case "text": this.add(h("div.as-msg.claude", e.text)); break;
       case "tool": this.add(h("div.as-step", h("span.dot"), e.text)); break;
@@ -134,6 +147,7 @@ export class Assistant {
   }
 
   onConfirm(r: ConfirmReq) {
+    if (this.stopped) { api.agentConfirm(r.id, false); return; }
     const card = h("div.as-confirm",
       h("div.strong", r.title),
       r.detail ? h("div.small", r.detail) : null,

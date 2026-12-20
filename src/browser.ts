@@ -1,5 +1,5 @@
 // Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
-import { folderIcon, setFolderColor, TONES } from "./icons";
+import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, contextMenu, MenuItem } from "./menu";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
@@ -646,6 +646,24 @@ export class Browser {
       h("button.tone-dot.none", { title: "Couleur automatique (celle du dossier parent)", onclick: () => pick(null) }));
   }
 
+  iconRow(path: string): HTMLElement {
+    const cur = settings.folderIcons[path] ?? null;
+    const auto = kindKeyOf(path);
+    const pick = (k: string | null) => {
+      document.querySelector(".ctx")?.remove();
+      setFolderKind(path, k); saveSettings();
+      this.renderFolders(); this.refreshTreeIcons();
+    };
+    const btn = (k: string, title: string, inner: string) => {
+      const b = h("button.ico-pick" + ((cur ?? auto) === k || (k === "none" && cur === "none") ? ".on" : ""), { title, onclick: () => pick(k) });
+      b.innerHTML = inner; return b;
+    };
+    return h("div.row.icon-row", h("span.lbl", "Icône"),
+      ...MAIN_KINDS.map((k) => btn(k.key, k.label, symbolSvg(k.key))),
+      btn("none", "Aucune icône", "∅"),
+      cur ? h("button.ico-pick", { title: "Automatique (d'après le nom du dossier)", onclick: () => pick(null) }, "A") : null);
+  }
+
   cellMenu(ev: MouseEvent, i: number) {
     const e = this.view[i];
     if (!e) return;
@@ -680,6 +698,7 @@ export class Browser {
       { label: "Ouvrir", action: () => this.open(path) },
       { label: "Nouveau dossier dedans…", key: "Ctrl+Maj+N", action: () => this.newFolderIn(path) },
       { row: this.toneRow(path) },
+      { row: this.iconRow(path) },
       "-",
       { label: "Copier", key: "Ctrl+C", action: () => this.toClipboard([path], "copy") },
       { label: "Couper", key: "Ctrl+X", action: () => this.toClipboard([path], "cut") },

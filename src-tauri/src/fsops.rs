@@ -76,6 +76,23 @@ fn size_of(p: &Path) -> u64 {
     total
 }
 
+/// Mis à vrai par l'assistant quand on clique sur « Arrêter » : la copie en cours s'interrompt.
+pub static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn cancelled() -> bool {
+    CANCEL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Lecture qui s'arrête dès qu'on demande l'arrêt (gros fichiers vidéo).
+struct Stoppable<R>(R);
+impl<R: io::Read> io::Read for Stoppable<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if cancelled() {
+            return Err(io::Error::other("arrêté"));
+        }
+        self.0.read(buf)
+    }
+}
+
 /// Copie un fichier ou un dossier entier ; vérifie la taille de chaque fichier copié.
 fn copy_any(src: &Path, dst: &Path) -> io::Result<u64> {
     let md = fs::symlink_metadata(src)?;
@@ -90,7 +107,26 @@ fn copy_any(src: &Path, dst: &Path) -> io::Result<u64> {
     } else {
         // Copie dans un fichier temporaire, puis renommage : jamais de fichier à moitié copié.
         let tmp = dst.with_file_name(format!(".{}.part", dst.file_name().map(|s| s.to_string_lossy()).unwrap_or_default()));
-        let n = fs::copy(src, &tmp)?;
+        if cancelled() {
+            return Err(io::Error::other("arrêté"));
+        }
+        let n = (|| {
+            let mut from = Stoppable(io::BufReader::with_capacity(4 << 20, fs::File::open(src)?));
+            let mut to = io::BufWriter::with_capacity(4 << 20, fs::File::create(&tmp)?);
+            let n = io::copy(&mut from, &mut to)?;
+            io::Write::flush(&mut to)?;
+            if let Ok(t) = md.modified() {
+                let _ = to.get_ref().set_modified(t);
+            }
+            Ok::<u64, io::Error>(n)
+        })();
+        let n = match n {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(e);
+            }
+        };
         if n != md.len() {
             let _ = fs::remove_file(&tmp);
             return Err(io::Error::other("copie incomplète"));
@@ -151,6 +187,10 @@ pub fn move_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Resu
     for (i, src) in list.iter().enumerate() {
         let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         emit(app, i, list.len(), &name);
+        if cancelled() {
+            r.failed.push((name, "arrêté avant la fin".into()));
+            break;
+        }
         if src.parent() == Some(dest_p) {
             continue; // déjà dans ce dossier
         }
@@ -185,6 +225,10 @@ pub fn copy_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Resu
     for (i, src) in list.iter().enumerate() {
         let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         emit(app, i, list.len(), &name);
+        if cancelled() {
+            r.failed.push((name, "arrêté avant la fin".into()));
+            break;
+        }
         if src.is_dir() && inside(dest_p, src) {
             r.failed.push((name, "impossible de copier un dossier dans lui-même".into()));
             continue;

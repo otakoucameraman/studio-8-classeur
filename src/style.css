@@ -617,3 +617,10 @@ blockquote.small { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid va
 @media (max-width: 1320px) { .tabs button { padding-left: 9px; padding-right: 9px; } }
 .as-mic { background: #2f9a5b; border-color: #2f9a5b; color: #fff; font-weight: 600; }
 .as-mic:hover { background: #37b06a; border-color: #37b06a; }
+/* symbole gravé dans le dossier (comme les dossiers personnalisés de macOS) */
+.fsvg .sym { stroke: var(--fc-d); opacity: .95; }
+.fsvg .sym-light { stroke: rgba(255,255,255,.45); }
+.fsym { display: none; }
+.icon-row .ico-pick { width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; background: var(--bg3); border: 1px solid var(--line); color: var(--fg); }
+.icon-row .ico-pick.on { border-color: var(--accent); background: rgba(242,169,59,.15); }
+.icon-row .ico-pick:hover { background: var(--bg4); }

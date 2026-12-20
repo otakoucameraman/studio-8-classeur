@@ -86,7 +86,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
   await new Promise((r) => setTimeout(r, 60));
   switch (cmd) {
     case "list_folder": return entries(String(args.path));
-    case "list_dirs": if (/^\/Volumes\/[^/]+$/.test(String(args.path))) return ["Photo retouchée", "Wedding", "Projet perso", "7 jours", "Client", "Vidéo", "Cedro", "Livraison client"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
+    case "list_dirs": if (/^\/Volumes\/[^/]+$/.test(String(args.path))) return ["CLIENT", "LIVRAISON CLIENTS", "PHOTO RETOUCHE", "PROJÀET PERSO", "SEDJRAU", "VIDEO", "WEDDING", "7 jours"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
       return ["01_RAW", "02_SELECTION", "03_A_RETOUCHER", "04_LIVRAISON"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
     case "home_dirs": return [{ name: "Accueil", path: "/Users/moi" }, { name: "Images", path: "/Users/moi/Pictures" }];
     case "volumes": return volumes;

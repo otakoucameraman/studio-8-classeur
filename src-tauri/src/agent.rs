@@ -106,6 +106,7 @@ pub fn answer(id: u64, ok: bool) {
 
 pub fn stop() {
     STOP.store(true, Ordering::Relaxed);
+    fsops::CANCEL.store(true, Ordering::Relaxed);
     for (_, tx) in pending().lock().unwrap().drain() {
         let _ = tx.send(false);
     }
@@ -483,8 +484,10 @@ pub async fn send(app: AppHandle, key: String, message: String, context: String)
         return Err("Claude travaille déjà : attendez la fin ou arrêtez-le.".into());
     }
     STOP.store(false, Ordering::Relaxed);
+    fsops::CANCEL.store(false, Ordering::Relaxed);
     let result = run(&app, key.trim(), message, context).await;
     RUNNING.store(false, Ordering::SeqCst);
+    fsops::CANCEL.store(false, Ordering::Relaxed);
     match &result {
         Ok(()) => emit(&app, "done", "", None),
         Err(e) => emit(&app, "error", e.clone(), None),
@@ -509,11 +512,21 @@ async fn run(app: &AppHandle, key: &str, message: String, context: String) -> Re
         for t in tools() {
             params = params.add_tool(t);
         }
-        let mut reply = client.beta().messages().create(params).await.map_err(|e| e.to_string())?;
-        if STOP.load(Ordering::Relaxed) {
-            history().lock().unwrap().pop_if_user_tail();
-            return Err("Arrêté.".into());
-        }
+        // La requête peut durer une minute : « Arrêter » l'abandonne aussitôt.
+        let req = std::future::IntoFuture::into_future(client.beta().messages().create(params));
+        tokio::pin!(req);
+        let reply = loop {
+            tokio::select! {
+                r = &mut req => break r,
+                _ = tokio::time::sleep(Duration::from_millis(150)) => {
+                    if STOP.load(Ordering::Relaxed) {
+                        history().lock().unwrap().pop_if_user_tail();
+                        return Err("Arrêté.".into());
+                    }
+                }
+            }
+        };
+        let mut reply = reply.map_err(|e| e.to_string())?;
         // Les appels d'outils d'avant un bloc « fallback » viennent d'un modèle qui a refusé :
         // l'API les rejette si on les renvoie.
         if let Some(last_fb) = reply.content.iter().rposition(|b| b.kind() == "fallback") {
