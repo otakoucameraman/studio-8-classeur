@@ -107,6 +107,43 @@ async fn trash_files(files: Vec<String>) -> R<usize> {
     blocking(move || files::trash(&files)).await
 }
 
+/// Tableau d'équipe : chaque poste écrit l'état de ses projets dans un dossier
+/// partagé (Google Drive, Dropbox, OneDrive…) et lit celui des autres.
+#[tauri::command]
+async fn team_publish(dir: String, member: String, data: serde_json::Value) -> R<()> {
+    blocking(move || {
+        let d = Path::new(&dir).join("Planche équipe");
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        let name = files::sanitize(&member);
+        let name = if name.is_empty() { "poste".to_string() } else { name };
+        let tmp = d.join(format!(".{name}.json.tmp"));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, d.join(format!("{name}.json"))).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn team_read(dir: String) -> R<Vec<serde_json::Value>> {
+    blocking(move || {
+        let d = Path::new(&dir).join("Planche équipe");
+        let mut out = Vec::new();
+        let Ok(rd) = std::fs::read_dir(&d) else { return Ok(out) };
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with('.') || !n.ends_with(".json") {
+                continue;
+            }
+            // Fichier en cours de synchronisation : on l'ignore jusqu'au prochain passage.
+            if let Ok(v) = std::fs::read(e.path()).map_err(|_| ()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).map_err(|_| ())) {
+                out.push(v);
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn c1_status(dir: String) -> R<std::collections::HashMap<String, &'static str>> {
     blocking(move || Ok(captureone::status(&dir))).await
@@ -356,6 +393,8 @@ pub fn run() {
             trash_files,
             delete_files,
             c1_status,
+            team_publish,
+            team_read,
             c1_summary,
             save_video_thumb,
             cache_info,

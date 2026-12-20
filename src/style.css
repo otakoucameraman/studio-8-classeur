@@ -477,3 +477,24 @@ button.type.mariage.on { border-color: var(--pink); background: color-mix(in srg
 button.type.client.on { border-color: var(--sky); background: color-mix(in srgb, var(--sky) 12%, var(--bg3)); }
 button.type.perso.on { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 12%, var(--bg3)); }
 .prow .pcat { border-radius: 12px; }
+
+/* Équipe */
+nav.tabs button.tab-equipe .ico-svg { color: #a874f0; }
+.team, .team-setup { max-width: 1180px; margin: 0 auto; padding: 24px 28px; }
+.team-setup { max-width: 620px; }
+.team-hero { text-align: center; margin: 10px 0 18px; }
+.team-ico { font-size: 40px; display: inline-grid; place-items: center; width: 76px; height: 76px; border-radius: 22px; background: linear-gradient(135deg, #b993f7, #7d4fd6); margin-bottom: 10px; }
+.team-setup .card input { width: 100%; }
+.team .proj-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.team .search { width: 260px; border-radius: 9px; }
+.team-table-wrap { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; overflow: auto; }
+.team-table { width: 100%; border-collapse: collapse; }
+.team-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--fg3); padding: 10px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg2); }
+.team-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.team-table tr:last-child td { border-bottom: none; }
+.team-table tbody tr:hover { background: var(--bg3); }
+.pcat-mini { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; font-size: 13px; }
+.pcat-mini.mariage { color: var(--pink); background: color-mix(in srgb, var(--pink) 16%, transparent); }
+.pcat-mini.client { color: var(--sky); background: color-mix(in srgb, var(--sky) 16%, transparent); }
+.pcat-mini.perso { color: var(--teal); background: color-mix(in srgb, var(--teal) 16%, transparent); }
+.member { display: inline-block; padding: 3px 10px; border-radius: 20px; background: color-mix(in srgb, #a874f0 18%, transparent); color: #d2bbfa; font-size: 12px; font-weight: 600; }

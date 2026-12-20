@@ -1,5 +1,6 @@
 // Écran « Projets » : délais de livraison, comptes à rebours, rappels, archivage.
 import { api, C1Summary, Category, listen, notify, Project, ProjectEntry, reveal, Status } from "./api";
+import { publishTeam } from "./team";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, fmtDate, h, modal, plural, progressBar, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
@@ -36,6 +37,15 @@ export class Projects {
     this.loading = false;
     this.render();
     checkReminders(this.list);
+    this.publish();
+  }
+
+  /** Tableau d'équipe : publie une fois les avancements Capture One lus. */
+  async publish() {
+    if (!settings.team.dir || !settings.team.name) return;
+    const photos = this.list.filter((p) => p.media !== "video" && !this.c1Cache.has(p.path));
+    for (const p of photos) this.c1Cache.set(p.path, await api.c1Summary(p.path).catch(() => null));
+    publishTeam(this.list, this.c1Cache);
   }
 
   groups(): Group[] {

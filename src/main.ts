@@ -5,38 +5,44 @@ import { Browser } from "./browser";
 import { Importer } from "./importer";
 import { Projects } from "./projects";
 import { Studio } from "./studio";
+import { Team } from "./team";
 import { setBusyCheck, startUpdateChecks } from "./updates";
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
 import { accessHelp, app, h, loadSettings, settings, toast } from "./ui";
 
-type Tab = "projets" | "trier" | "importer" | "studio";
+type Tab = "projets" | "trier" | "importer" | "studio" | "equipe";
 
 async function main() {
   await loadSettings();
-  const views = { projets: h("main.view"), trier: h("main.view.browser"), importer: h("main.view"), studio: h("main.view") };
+  const views = { projets: h("main.view"), trier: h("main.view.browser"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
     (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
     if (t === "projets") projects.refresh();
     if (t === "studio") studio.show();
+    if (t === "equipe") team.show();
     if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.grid.focus(); }, 0);
   };
   const drivesBox = h("div.drives");
   const top = h("header.top",
     h("div.brand", h("span.logo"), "Planche"),
-    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
-  document.body.append(top, views.projets, views.trier, views.importer, views.studio);
+  document.body.append(top, views.projets, views.trier, views.importer, views.studio, views.equipe);
 
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const importer = new Importer(views.importer);
   const studio = new Studio(views.studio);
+  const team = new Team(views.equipe);
+  window.addEventListener("planche:team-publish", () => projects.publish());
+  // Le tableau d'équipe se met à jour tout seul, même sans ouvrir « Mes projets ».
+  setInterval(() => { if (settings.team.dir) projects.refresh(); }, 10 * 60_000);
 
   app.onChange(() => {
     drivesBox.replaceChildren(...app.volumes.filter((v) => v.config || v.isCard).map((v) =>

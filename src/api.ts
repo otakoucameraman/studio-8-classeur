@@ -62,6 +62,8 @@ export const api = {
     call<Report>("copy_files", { files, dest, pattern, start: 1, project }),
   trashFiles: (files: string[]) => call<number>("trash_files", { files }),
   /** Suppression définitive : renvoie [chemin, erreur] pour ce qui a échoué. */
+  teamPublish: (dir: string, member: string, data: unknown) => call<void>("team_publish", { dir, member, data }),
+  teamRead: (dir: string) => call<unknown[]>("team_read", { dir }),
   c1Status: (dir: string) => call<Record<string, "edited" | "exported">>("c1_status", { dir }),
   c1Summary: (path: string) => call<C1Summary>("c1_summary", { path }),
   deleteFiles: (files: string[]) => call<[string, string][]>("delete_files", { files }),

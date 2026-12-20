@@ -108,6 +108,13 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     }
     case "warm_cache": return null;
     case "delete_files": return [];
+    case "c1_summary": return { total: 341, edited: 120, exported: 80 };
+    case "c1_status": return {};
+    case "team_publish": return null;
+    case "team_read": return [
+      { member: "Studio", updated: Date.now() - 120000, rows: projects.filter((p: { media: string }) => p.media !== "video").map((p: Record<string, unknown>, i: number) => ({ ...p, photos: p.fileCount, edited: [120, 0, 380, 50, 0, 10][i % 6], exported: [80, 0, 200, 0, 0, 0][i % 6], member: "Studio", seen: Date.now() })) },
+      { member: "Awa (retouche)", updated: Date.now() - 3600000, rows: [{ id: "x1", name: "Mariage Koffi & Aïcha", client: "Koffi", category: "mariage", shootDate: "2026-12-12", created: Date.now() - 8 * 86400000, deadlineDays: 14, status: "retouche", driveName: "Baladeur 2", photos: 812, edited: 430, exported: 0, lastActivity: Date.now(), member: "Awa (retouche)", seen: Date.now() }] },
+    ];
     case "load_settings": return settings;
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;
