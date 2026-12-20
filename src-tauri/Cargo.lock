@@ -3016,6 +3016,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "trash",
+ "windows",
  "xxhash-rust",
 ]
 

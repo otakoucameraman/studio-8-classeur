@@ -107,6 +107,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return null;
     }
     case "warm_cache": return null;
+    case "delete_files": return [];
     case "load_settings": return settings;
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;

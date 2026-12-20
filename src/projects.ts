@@ -1,6 +1,7 @@
 // Écran « Projets » : délais de livraison, comptes à rebours, rappels, archivage.
-import { api, Category, listen, notify, Project, ProjectEntry, reveal, Status } from "./api";
-import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, daysLeft as calendarDaysLeft, fmtDate, h, modal, plural, progressBar, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
+import { api, C1Summary, Category, listen, notify, Project, ProjectEntry, reveal, Status } from "./api";
+import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
+import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, fmtDate, h, modal, plural, progressBar, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
 const DAY = 86_400_000;
 
@@ -9,7 +10,7 @@ export interface Group { id: string; main: ProjectEntry; parts: ProjectEntry[] }
 
 export function daysLeft(p: ProjectEntry): number | null {
   if (!p.deadlineDays || p.status === "livre") return null;
-  return calendarDaysLeft(p.created, p.deadlineDays);
+  return leftDays(p);
 }
 export function touched(p: ProjectEntry): boolean {
   return p.lastActivity > p.created + 10 * 60_000 || p.lastFileChange > p.created + 10 * 60_000;
@@ -81,7 +82,7 @@ export class Projects {
       : left === null ? h("span.pill", "Sans délai")
         : h("span.pill" + (left < 0 ? ".late" : left <= 2 ? ".warn" : ""), left < 0 ? `En retard · ${plural(-left, "jour")}` : left === 0 ? "Aujourd'hui" : `J-${left}`);
     const bar = p.deadlineDays && p.status !== "livre"
-      ? h("div.tl", h("div.tl-fill" + ((left ?? 1) < 0 ? ".late" : (left ?? 9) <= 2 ? ".warn" : ""), { style: `width:${Math.min(100, Math.max(3, ((Date.now() - p.created) / (p.deadlineDays * DAY)) * 100))}%` }))
+      ? h("div.tl", h("div.tl-fill" + ((left ?? 1) < 0 ? ".late" : (left ?? 9) <= 2 ? ".warn" : ""), { style: `width:${Math.min(100, Math.max(3, elapsed(p) * 100))}%` }))
       : null;
     const statusSel = h("select.small", { onchange: (e: Event) => this.setStatus(g, (e.target as HTMLSelectElement).value as Status) },
       ...Object.entries(STATUS_LABEL).map(([v, t]) => h("option", { value: v, selected: p.status === v }, t)));
@@ -94,6 +95,7 @@ export class Projects {
           CATEGORY_LABEL[p.category], " · shooting du ", p.shootDate ? fmtDate(new Date(p.shootDate + "T12:00").getTime()) : "?", " · ", p.driveName,
           " · ", g.parts.map((x) => `${x.media === "video" ? "vidéo" : "photos"} (${x.fileCount})`).join(" + ")),
         bar,
+        this.c1Badge(g),
         h("div.small" + (isTouched || p.status === "livre" ? ".muted" : ".idle-text"), isTouched ? "Dernière activité " + ago(Math.max(...g.parts.map(lastTouch))) : p.status === "livre" ? "" : "Pas encore touché depuis l'import · " + ago(p.created)),
       ),
       h("div.pside",
@@ -101,10 +103,27 @@ export class Projects {
         statusSel,
         h("div.row",
           h("button.small", { title: "Ouvrir pour trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path })) }, "Ouvrir"),
-          p.category !== "perso" ? h("button.small", { title: "Changer le délai (ex. délai supplémentaire accordé au client)", onclick: () => this.editDeadline(g) }, "Délai") : null,
+          h("button.small", { title: "Changer le délai (express, délai supplémentaire…), compté depuis le jour du shooting", onclick: () => this.editDeadline(g) }, "Délai"),
           h("button.small", { title: "Afficher dans le Finder / l'Explorateur", onclick: () => reveal(p.path) }, "⧉"),
           p.status === "livre" && archives.length ? h("button.small", { title: "Copier ce projet sur le disque d'archive", onclick: () => this.archive(g) }, p.archivedAt ? "Archivé ✓" : "Archiver") : null)),
     );
+  }
+
+  c1Cache = new Map<string, C1Summary | null>();
+  /** Avancement de la retouche (Capture One), lu en arrière-plan. */
+  c1Badge(g: Group): HTMLElement {
+    const part = g.parts.find((x) => x.media !== "video");
+    const el = h("div.small.c1-prog");
+    if (!part) return el;
+    const fill = (c: C1Summary | null) => {
+      if (!c || !c.total || !c.edited) return;
+      const pct = Math.round((c.edited / c.total) * 100);
+      el.replaceChildren(h("span", `✎ Retouche ${c.edited}/${c.total}`, c.exported ? ` · ✓ ${c.exported} exportées` : ""),
+        h("span.mini-bar", h("span", { style: `width:${pct}%` })));
+    };
+    if (this.c1Cache.has(part.path)) fill(this.c1Cache.get(part.path)!);
+    else api.c1Summary(part.path).then((c) => { this.c1Cache.set(part.path, c); fill(c); }, () => this.c1Cache.set(part.path, null));
+    return el;
   }
 
   /** N'envoie que les champs modifiés : le reste est relu sur le disque. */
@@ -122,21 +141,11 @@ export class Projects {
   }
 
   editDeadline(g: Group) {
-    const p = g.main;
-    const m = modal("Délai de livraison · " + p.name);
-    const input = h("input.num", { type: "number", min: 1, max: 365, value: p.deadlineDays ?? settings.deadlines[p.category] ?? 7 }) as HTMLInputElement;
-    const due = h("div.muted");
-    const upd = () => { due.textContent = "Livraison prévue le " + fmtDate(p.created + (+input.value || 0) * DAY); };
-    input.addEventListener("input", upd); upd();
-    m.body.append(h("p.muted.small", "Compté à partir de l'import (" + fmtDate(p.created) + ")."),
-      h("div.row", ...[7, 10, 14, 21, 30].map((d) => h("button.small", { onclick: () => { input.value = String(d); upd(); } }, d === 14 ? "2 semaines" : d + " j"))),
-      h("label.field.inline", h("span", "Délai"), input, h("span", "jours")), due);
-    m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), h("button.primary", { onclick: () => {
-      const v = Math.max(1, +input.value || 7);
-      this.save(g, { deadlineDays: v });
+    editDeadlineDialog(g.main, (patch) => {
+      this.save(g, patch);
       delete settings.notified[g.id]; saveSettings();
-      m.close(); toast("Nouveau délai : " + plural(v, "jour"), "ok");
-    } }, "Enregistrer"));
+      toast(patch.deadlineDays ? "Nouveau délai : " + plural(patch.deadlineDays, "jour") + " après le shooting" : "Délai retiré", "ok");
+    });
   }
 
   async archive(g: Group) {
@@ -172,7 +181,7 @@ export function checkReminders(list: ProjectEntry[]) {
   const msgs: string[] = [];
   const seen = new Set<string>();
   for (const p of list) {
-    if (seen.has(p.id) || p.status === "livre" || p.category === "perso" || !p.deadlineDays) continue;
+    if (seen.has(p.id) || p.status === "livre" || !p.deadlineDays) continue;
     seen.add(p.id);
     if (settings.notified[p.id] === today) continue;
     const left = daysLeft(p)!;

@@ -306,8 +306,8 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>, errs: &mut Vec<(String, String)>)
     }
 }
 
-/// Met des fichiers à la corbeille, avec leur XMP s'il ne sert à aucun autre fichier.
-pub fn trash(files: &[String]) -> Result<usize, String> {
+/// Fichiers à retirer : les fichiers demandés et leur XMP s'il ne sert à aucun autre fichier.
+fn with_sidecars(files: &[String]) -> (HashSet<PathBuf>, Vec<PathBuf>) {
     let set: HashSet<PathBuf> = files.iter().map(PathBuf::from).collect();
     let mut targets: Vec<PathBuf> = set.iter().cloned().collect();
     for f in &set {
@@ -333,13 +333,49 @@ pub fn trash(files: &[String]) -> Result<usize, String> {
             targets.push(sc);
         }
     }
+    (set, targets)
+}
+
+/// Met des fichiers à la corbeille, avec leur XMP s'il ne sert à aucun autre fichier.
+pub fn trash(files: &[String]) -> Result<usize, String> {
+    let (set, targets) = with_sidecars(files);
     trash::delete_all(&targets).map_err(|e| e.to_string())?;
     Ok(set.len())
+}
+
+/// Supprime définitivement (sans corbeille). Renvoie les fichiers qui n'ont pas pu l'être.
+pub fn delete_permanently(files: &[String]) -> Vec<(String, String)> {
+    let (_, targets) = with_sidecars(files);
+    let mut failed = Vec::new();
+    for t in targets {
+        if let Err(e) = fs::remove_file(&t) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                failed.push((t.to_string_lossy().into_owned(), e.to_string()));
+            }
+        }
+    }
+    failed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permanent_delete_takes_unshared_xmp_only() {
+        let d = std::env::temp_dir().join(format!("planche-del-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        for n in ["A.NEF", "A.xmp", "B.NEF", "B.JPG", "B.xmp"] {
+            fs::write(d.join(n), b"x").unwrap();
+        }
+        let f = |n: &str| d.join(n).to_string_lossy().into_owned();
+        assert!(delete_permanently(&[f("A.NEF"), f("B.NEF")]).is_empty());
+        assert!(!d.join("A.NEF").exists() && !d.join("A.xmp").exists());
+        assert!(!d.join("B.NEF").exists());
+        assert!(d.join("B.JPG").exists() && d.join("B.xmp").exists(), "le XMP partagé avec le JPEG reste");
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn dates_and_patterns() {

@@ -316,8 +316,13 @@ pub fn render(kind: Kind, path: &Path) -> R<(Vec<u8>, &'static str)> {
                 }
             }
             if k == Some("video") {
-                // Les vignettes vidéo sont fabriquées par l'interface puis enregistrées.
-                return Err("video".into());
+                // Vignette fabriquée par le moteur (appareil, Coup d'œil, ffmpeg) ;
+                // à défaut l'interface prend le relais avec le lecteur vidéo.
+                let b = video_thumb(path)?;
+                if let Some(cp) = cp {
+                    let _ = fs::write(cp, &b);
+                }
+                return Ok((b, "image/jpeg"));
             }
             let img = shrink(load(path, THUMB_EDGE)?, THUMB_EDGE);
             let b = encode(&img, 82)?;
@@ -368,6 +373,127 @@ pub fn render(kind: Kind, path: &Path) -> R<(Vec<u8>, &'static str)> {
             Ok((b, mime))
         }
     }
+}
+
+pub static RESOURCES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Une image de la vidéo, sans passer par le lecteur de l'interface.
+fn video_thumb(path: &Path) -> R<Vec<u8>> {
+    // 1. Vignette écrite par l'appareil (Sony : M4ROOT/THMBNL/C0001T01.JPG).
+    if let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) {
+        let stem = stem.to_string_lossy();
+        for d in [dir.join("THMBNL"), dir.parent().map(|p| p.join("THMBNL")).unwrap_or_default()] {
+            for n in [format!("{stem}T01.JPG"), format!("{stem}T01.jpg"), format!("{stem}.JPG"), format!("{stem}.THM")] {
+                if let Ok(img) = fs::read(d.join(&n)).map_err(s).and_then(|b| image::load_from_memory(&b).map_err(s)) {
+                    return encode(&shrink(img, THUMB_EDGE), 82);
+                }
+            }
+        }
+        // Canon : C0001.THM à côté du fichier.
+        if let Ok(img) = fs::read(dir.join(format!("{stem}.THM"))).map_err(s).and_then(|b| image::load_from_memory(&b).map_err(s)) {
+            return encode(&shrink(img, THUMB_EDGE), 82);
+        }
+    }
+    let tmp = std::env::temp_dir().join(format!("planche-vt-{}-{}", std::process::id(), key(path, "v").unwrap_or_default().replace(['/', '\\', ':'], "_")));
+    let _ = fs::create_dir_all(&tmp);
+    let out = (|| -> R<Vec<u8>> {
+        // 2. ffmpeg livré avec Planche (ou installé) : une image à 1 s.
+        if let Some(ff) = ffmpeg() {
+            let jpg = tmp.join("t.jpg");
+            let mut c = std::process::Command::new(&ff);
+            c.args(["-v", "error", "-y", "-ss", "1", "-i"]).arg(path)
+                .args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5"]).arg(&jpg)
+                .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            no_window(&mut c);
+            if c.status().map(|st| st.success()).unwrap_or(false) {
+                if let Ok(img) = fs::read(&jpg).map_err(s).and_then(|b| image::load_from_memory(&b).map_err(s)) {
+                    return encode(&shrink(img, THUMB_EDGE), 82);
+                }
+            }
+        }
+        // 3. Windows : la vignette que l'Explorateur sait déjà faire.
+        #[cfg(windows)]
+        if let Ok(img) = shell_thumb(path) {
+            return encode(&shrink(img, THUMB_EDGE), 82);
+        }
+        // 4. Mac : Coup d'œil, qui lit tout ce que le système sait lire.
+        #[cfg(target_os = "macos")]
+        {
+            let ok = std::process::Command::new("/usr/bin/qlmanage")
+                .args(["-t", "-s", "480", "-o"]).arg(&tmp).arg(path)
+                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                .status().map(|st| st.success()).unwrap_or(false);
+            if ok {
+                if let Some(png) = fs::read_dir(&tmp).ok().and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.extension().map(|x| x == "png").unwrap_or(false))) {
+                    if let Ok(img) = image::open(&png) {
+                        return encode(&shrink(img, THUMB_EDGE), 82);
+                    }
+                }
+            }
+        }
+        Err("video".into())
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    out
+}
+
+#[cfg(windows)]
+fn shell_thumb(path: &Path) -> R<DynamicImage> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).map_err(s)?;
+        let hbm = item.GetImage(SIZE { cx: 480, cy: 480 }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).map_err(s)?;
+        let mut bm = BITMAP::default();
+        GetObjectW(hbm.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _));
+        let (w, hgt) = (bm.bmWidth, bm.bmHeight);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -hgt,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (w.max(0) * hgt.max(0) * 4) as usize];
+        let dc = CreateCompatibleDC(None);
+        let n = GetDIBits(dc, hbm, 0, hgt as u32, Some(buf.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(hbm.into());
+        if n == 0 || buf.is_empty() {
+            return Err("vignette Windows indisponible".into());
+        }
+        for px in buf.chunks_exact_mut(4) {
+            px.swap(0, 2);
+            px[3] = 255;
+        }
+        let img = image::RgbaImage::from_raw(w as u32, hgt as u32, buf).ok_or("vignette")?;
+        Ok(DynamicImage::ImageRgba8(img))
+    }
+}
+
+fn no_window(_c: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        _c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+}
+
+fn ffmpeg() -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    if let Some(p) = RESOURCES.get().map(|r| r.join("ffmpeg").join(exe)).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file())
 }
 
 pub fn save_video_thumb(path: &Path, data: &[u8]) -> R<()> {
@@ -433,4 +559,27 @@ fn media(path: &Path, range: Option<String>) -> R<Response<Vec<u8>>> {
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .body(buf)
         .unwrap())
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+
+    #[test]
+    fn video_thumbnail_without_player() {
+        if ffmpeg().is_none() {
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("planche-vid-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let v = d.join("C0001.MP4");
+        let ok = std::process::Command::new(ffmpeg().unwrap())
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=640x360:rate=25"]).arg(&v)
+            .status().unwrap().success();
+        assert!(ok);
+        let b = video_thumb(&v).unwrap();
+        let img = image::load_from_memory(&b).unwrap();
+        assert!(img.width() >= 300);
+        let _ = fs::remove_dir_all(&d);
+    }
 }

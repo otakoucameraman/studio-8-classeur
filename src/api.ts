@@ -12,7 +12,10 @@ export type Category = "perso" | "client" | "mariage";
 export interface Entry {
   path: string; name: string; dir: string; ext: string; kind: Kind;
   size: number; mtime: number; rating: number; label: Color | null;
+  /** Capture One : retouchée, exportée (rempli après la lecture du dossier). */
+  c1?: "edited" | "exported";
 }
+export interface C1Summary { total: number; edited: number; exported: number }
 export interface Dir { name: string; path: string }
 export interface DriveCategory { key: Category; folder: string; prefix: string }
 export interface Layout {
@@ -58,6 +61,10 @@ export const api = {
   copyFiles: (files: string[], dest: string, pattern: string | null, project: string | null) =>
     call<Report>("copy_files", { files, dest, pattern, start: 1, project }),
   trashFiles: (files: string[]) => call<number>("trash_files", { files }),
+  /** Suppression définitive : renvoie [chemin, erreur] pour ce qui a échoué. */
+  c1Status: (dir: string) => call<Record<string, "edited" | "exported">>("c1_status", { dir }),
+  c1Summary: (path: string) => call<C1Summary>("c1_summary", { path }),
+  deleteFiles: (files: string[]) => call<[string, string][]>("delete_files", { files }),
   saveVideoThumb: (path: string, data: number[]) => call<void>("save_video_thumb", { path, data }),
   cacheInfo: () => call<number>("cache_info"),
   clearCache: () => call<void>("clear_cache"),

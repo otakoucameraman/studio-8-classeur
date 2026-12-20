@@ -7,6 +7,7 @@ import { Projects } from "./projects";
 import { Studio } from "./studio";
 import { setBusyCheck, startUpdateChecks } from "./updates";
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
+import { icon } from "./icons";
 import { accessHelp, app, h, loadSettings, settings, toast } from "./ui";
 
 type Tab = "projets" | "trier" | "importer" | "studio";
@@ -25,11 +26,11 @@ async function main() {
   const drivesBox = h("div.drives");
   const top = h("header.top",
     h("div.brand", h("span.logo"), "Planche"),
-    h("nav.tabs", ...([["projets", "Projets"], ["trier", "Trier"], ["importer", "Importer"], ["studio", "En connecté"]] as [Tab, string][]).map(([k, label]) => {
-      const b = h("button", { onclick: () => show(k) }, label); tabBtns.set(k, b); return b;
+    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+      const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
-    h("button.icon", { title: "Réglages", onclick: () => openSettings() }, "⚙"));
+    h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
   document.body.append(top, views.projets, views.trier, views.importer, views.studio);
 
   const projects = new Projects(views.projets);

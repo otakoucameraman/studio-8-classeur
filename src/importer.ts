@@ -1,7 +1,8 @@
 // Écran « Importer » : carte ou dossier de capture → choix des jours/heures → type de projet → copie rangée.
+import { dueDate } from "./deadline";
 import { api, basename, Category, fileUrl, isTauri, join, listen, pickFolder, SourceFile, Volume } from "./api";
 import { openExport } from "./export-dialog";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtSize, h, plural, progressBar, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtDate, fmtSize, h, plural, progressBar, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
 
 interface Item extends SourceFile { day: string; minutes: number; time: string }
 
@@ -160,7 +161,8 @@ export class Importer {
           this.category && this.category !== "perso" ? h("label.field", h("span", "Client"), h("input", { type: "text", value: this.client, placeholder: "Nom du client", oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; } })) : null,
           h("div.row.wrap",
             h("label.field.inline", h("span", "Date du shooting"), h("input", { type: "date", value: this.date, onchange: (e: Event) => { this.date = (e.target as HTMLInputElement).value || this.date; this.render(); } })),
-            this.category && this.category !== "perso" ? h("label.field.inline", h("span", "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours")) : null),
+            this.category && this.category !== "perso" ? h("label.field.inline", h("span", "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours après le shooting"),
+              h("button.small", { title: "Livraison express : 2 semaines après le shooting", onclick: () => { this.deadline = 14; this.render(); } }, "Express 2 sem.")) : null),
           h("label.field", h("span", "Disque de destination"),
             baladeurs.length ? h("select", { onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...baladeurs.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, v.config!.name)))
               : h("div.card.err.small", "Aucun disque Baladeur branché. Branchez votre disque de travail : Planche vous proposera de l'enregistrer.")),
@@ -229,7 +231,7 @@ export class Importer {
         h("h3", rep.failed.length ? "Copie terminée avec des erreurs" : "Copie terminée et vérifiée"),
         h("p", plural(rep.copied, "fichier copié", "fichiers copiés"), rep.skipped ? ` · ${rep.skipped} déjà présents` : "", " · ", fmtSize(rep.bytes)),
         rep.failed.length ? h("div.card.err.small", ...rep.failed.slice(0, 6).map(([n, e]) => h("div", n, " : ", e))) : null,
-        this.category !== "perso" && this.deadline ? h("p.muted", `Compte à rebours lancé : livraison dans ${plural(this.deadline, "jour")}. Vous serez prévenu si le projet n'avance pas.`) : null,
+        this.category !== "perso" && this.deadline ? h("p.muted", `Compte à rebours lancé : livraison le ${fmtDate(dueDate({ shootDate: this.date, created: Date.now(), deadlineDays: this.deadline })!)} (${plural(this.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,
         h("div.row.center",
           photoDir ? h("button.primary", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: rawDir })) }, "Trier maintenant") : null,
           photoDir && photos.length ? h("button", { onclick: exportNow }, "Exporter des JPEG pour le client…") : null,

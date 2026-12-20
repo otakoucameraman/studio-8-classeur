@@ -1,4 +1,5 @@
 mod ai;
+mod captureone;
 mod drives;
 mod exifinfo;
 mod export;
@@ -104,6 +105,21 @@ async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: O
 #[tauri::command]
 async fn trash_files(files: Vec<String>) -> R<usize> {
     blocking(move || files::trash(&files)).await
+}
+
+#[tauri::command]
+async fn c1_status(dir: String) -> R<std::collections::HashMap<String, &'static str>> {
+    blocking(move || Ok(captureone::status(&dir))).await
+}
+
+#[tauri::command]
+async fn c1_summary(path: String) -> R<captureone::Summary> {
+    blocking(move || Ok(captureone::summary(&path))).await
+}
+
+#[tauri::command]
+async fn delete_files(files: Vec<String>) -> R<Vec<(String, String)>> {
+    blocking(move || Ok(files::delete_permanently(&files))).await
 }
 
 #[tauri::command]
@@ -318,6 +334,7 @@ pub fn run() {
             std::fs::create_dir_all(cache.join("previews"))?;
             let _ = render::CACHE_DIR.set(cache);
             if let Ok(r) = app.path().resource_dir() {
+                let _ = render::RESOURCES.set(r.clone());
                 let _ = tether::RESOURCES.set(r);
             }
             std::thread::spawn(render::prune_previews);
@@ -337,6 +354,9 @@ pub fn run() {
             exif_info,
             copy_files,
             trash_files,
+            delete_files,
+            c1_status,
+            c1_summary,
             save_video_thumb,
             cache_info,
             clear_cache,
