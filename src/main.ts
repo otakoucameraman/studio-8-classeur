@@ -1,6 +1,6 @@
 import "./dom-patch";
 import "./style.css";
-import { api, dirname, focusWindow, isTauri, listen, notify } from "./api";
+import { dirname, focusWindow, isTauri, listen, notify } from "./api";
 import { Browser } from "./browser";
 import { Importer } from "./importer";
 import { Projects } from "./projects";
@@ -10,7 +10,7 @@ import { Assistant } from "./assistant";
 import { setBusyCheck, startUpdateChecks } from "./updates";
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
-import { accessHelp, app, h, loadSettings, settings, toast } from "./ui";
+import { app, h, loadSettings, settings, toast } from "./ui";
 
 type Tab = "projets" | "trier" | "importer" | "studio" | "equipe" | "assistant";
 
@@ -71,20 +71,12 @@ async function main() {
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 
   // Disques : branchement, débranchement, préparation des semaines.
-  const prepare = async (path: string) => {
-    const v = app.volumes.find((x) => x.path === path);
-    if (!v?.config || v.config.role !== "baladeur") return;
-    try {
-      const n = await api.ensureTree(path);
-      if (n) { toast(`${v.config.name} : dossiers des semaines à venir prêts`, "ok", 6000); notify("Studio 8 Sélection", `${v.config.name} : dossiers des semaines à venir prêts`); }
-    } catch (e) { if (!accessHelp(e)) toast(`${v.config.name} : ${e}`, "err"); }
-  };
   const onVolumes = async (added: string[], initial: boolean) => {
     await refreshVolumes();
     for (const path of added) {
       const v = app.volumes.find((x) => x.path === path);
       if (!v) continue;
-      if (v.config) { await prepare(path); if (!initial) toast(`${v.config.name} branché`, "info"); }
+      if (v.config) { if (!initial) toast(`${v.config.name} branché`, "info"); }
       else if (v.isCard) {
         if (!initial) {
           await focusWindow();
@@ -100,10 +92,9 @@ async function main() {
   await listen<{ added: string[]; initial: boolean }>("volumes-changed", (p) => onVolumes(p.added, p.initial));
 
   await refreshVolumes();
-  for (const v of app.volumes) if (v.config) prepare(v.path);
   projects.refresh();
-  // Rappels et préparation des semaines : toutes les heures.
-  setInterval(() => { projects.refresh(); app.volumes.forEach((v) => prepare(v.path)); }, 3600_000);
+  // Rappels : toutes les heures. Aucun dossier n'est créé d'avance : seulement à l'import.
+  setInterval(() => projects.refresh(), 3600_000);
   setBusyCheck(() => importer.busy || studio.running);
   startUpdateChecks();
 

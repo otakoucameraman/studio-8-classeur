@@ -16,7 +16,7 @@ export function askDrive(v: Volume, onDone?: () => void) {
   const roles = (["baladeur", "archive"] as const).map((r) => h("button.choice" + (r === role ? ".on" : ""), { onclick: (e: Event) => {
     role = r; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (e.currentTarget as HTMLElement).classList.add("on");
   } }, h("strong", r === "baladeur" ? "⛀ Baladeur" : "⛁ Archive"),
-    h("span.small.muted", r === "baladeur" ? "Disque de travail qui se déplace. Studio 8 Sélection y prépare les dossiers de chaque semaine." : "Disque fixe d'archivage. Studio 8 Sélection y copie les projets livrés.")));
+    h("span.small.muted", r === "baladeur" ? "Disque de travail qui se déplace. Les dossiers sont créés au fur et à mesure des imports." : "Disque fixe d'archivage. Studio 8 Sélection y copie les projets livrés.")));
   m.body.append(
     h("p", "« ", h("strong", v.name), " » vient d'être branché. Voulez-vous l'utiliser avec Studio 8 Sélection ?"),
     h("label.field", h("span", "Nom du disque"), name),
@@ -31,10 +31,7 @@ export function askDrive(v: Volume, onDone?: () => void) {
       btn.disabled = true;
       try {
         await api.registerDrive(v.path, name.value.trim() || v.name, role);
-        if (role === "baladeur") {
-          const n = await api.ensureTree(v.path);
-          toast(`${name.value} est prêt : ${n ? "dossiers des semaines à venir créés" : "arborescence déjà en place"}`, "ok", 6000);
-        } else toast(`${name.value} enregistré comme disque d'archive`, "ok");
+        toast(`${name.value} enregistré comme ${role === "archive" ? "disque d'archive" : "baladeur"}. Les dossiers seront créés au moment de chaque import.`, "ok", 6000);
         m.close(); await refreshVolumes(); onDone?.();
       } catch (e) { if (!accessHelp(e)) toast("Impossible d'écrire sur ce disque : " + e, "err", 8000); }
       finally { btn.disabled = false; }
@@ -50,7 +47,6 @@ export function roleLabel(v: Volume): string {
 export async function setDriveRole(v: Volume, role: "baladeur" | "archive"): Promise<boolean> {
   try {
     await api.registerDrive(v.path, v.config?.name ?? v.name, role);
-    if (role === "baladeur") await api.ensureTree(v.path).catch(() => 0);
     await refreshVolumes();
     toast(`${v.config?.name ?? v.name} : ${role === "archive" ? "disque d'archive" : "disque baladeur"}`, "ok");
     return true;
@@ -147,8 +143,7 @@ function driveEditor(v: Volume): HTMLElement {
     h("label.field", h("span", "Sous-dossiers d'un projet vidéo"), inp(l.videoSubdirs.join(", "), (s) => (l.videoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean)))),
     h("div.hint", "Exemple : ", `${l.photos}/${l.categories[1]?.folder}/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/${l.categories[1]?.prefix} 1/${l.photoSubdirs[0] ?? ""}`),
     h("div.row",
-      h("button.primary.small", { onclick: async () => { try { await api.saveDriveConfig(v.path, c); toast("Disque enregistré", "ok"); refreshVolumes(); } catch (e) { toast(String(e), "err"); } } }, "Enregistrer"),
-      c.role === "baladeur" ? h("button.small", { onclick: async () => { await api.saveDriveConfig(v.path, c); const n = await api.ensureTree(v.path); toast(n ? `${n} semaines préparées` : "Les semaines à venir existent déjà", "ok"); } }, "Préparer les semaines à venir") : null));
+      h("button.primary.small", { onclick: async () => { try { await api.saveDriveConfig(v.path, c); toast("Disque enregistré", "ok"); refreshVolumes(); } catch (e) { toast(String(e), "err"); } } }, "Enregistrer")));
 }
 
 function online(): HTMLElement {
