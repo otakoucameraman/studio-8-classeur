@@ -1,0 +1,181 @@
+// Planche · sélection client en ligne.
+// Le client ouvre /g/<code> et choisit ses photos ; Planche (avec la clé ADMIN_TOKEN)
+// met les photos en ligne et relit la sélection.
+//
+// Stockage R2 :
+//   g/<id>/manifest.json   titre, studio, nombre à choisir, liste des photos, expiration, PIN (haché)
+//   g/<id>/img/<nom>.jpg   photos en petite qualité, avec filigrane (préparées par Planche)
+//   g/<id>/selection.json  { picked: [...], validated, updated, comment }
+import PAGE from "./gallery.html";
+
+const ID = /^[A-Za-z0-9]{10,40}$/;
+const NAME = /^[^/\\]{1,180}\.jpg$/;
+
+const json = (data, status = 200, extra = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
+
+async function sha256(s) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function sameText(a, b) {
+  // Comparaison en temps constant (clé d'administration, PIN).
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+async function readJson(env, key) {
+  const o = await env.BUCKET.get(key);
+  return o ? o.json() : null;
+}
+
+async function manifest(env, id) {
+  const m = await readJson(env, `g/${id}/manifest.json`);
+  if (!m) return null;
+  if (m.expires && Date.now() > m.expires) return null;
+  return m;
+}
+
+async function pinOk(m, pin) {
+  return !m.pinHash || (pin && sameText(await sha256(m.salt + ":" + pin), m.pinHash));
+}
+
+async function removeGallery(env, id) {
+  let cursor;
+  do {
+    const l = await env.BUCKET.list({ prefix: `g/${id}/`, cursor });
+    if (l.objects.length) await env.BUCKET.delete(l.objects.map((o) => o.key));
+    cursor = l.truncated ? l.cursor : undefined;
+  } while (cursor);
+}
+
+async function admin(req, env, parts) {
+  const auth = req.headers.get("authorization") || "";
+  if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
+  // /api/admin/ping
+  if (parts[0] === "ping") return json({ ok: true });
+  // /api/admin/g/<id>/...
+  const [g, id, what, name] = parts;
+  if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
+  const base = `g/${id}/`;
+  if (what === "img" && req.method === "PUT") {
+    if (!NAME.test(name || "")) return json({ error: "nom de fichier invalide" }, 400);
+    await env.BUCKET.put(base + "img/" + name, req.body, { httpMetadata: { contentType: "image/jpeg" } });
+    return json({ ok: true });
+  }
+  if (what === "manifest" && req.method === "PUT") {
+    const m = await req.json();
+    const old = await readJson(env, base + "manifest.json");
+    const out = {
+      title: String(m.title || "").slice(0, 200),
+      studio: String(m.studio || "").slice(0, 120),
+      message: String(m.message || "").slice(0, 600),
+      target: Math.max(0, Math.min(5000, m.target | 0)),
+      photos: (Array.isArray(m.photos) ? m.photos : []).filter((p) => p && NAME.test(p.n)).map((p) => ({ n: p.n, w: p.w | 0, h: p.h | 0 })),
+      expires: m.expires ? +m.expires : 0,
+      created: old?.created || Date.now(),
+      updated: Date.now(),
+      salt: old?.salt || crypto.randomUUID(),
+      pinHash: null,
+    };
+    if (m.pin === undefined && old) out.pinHash = old.pinHash; // PIN inchangé
+    else if (m.pin) out.pinHash = await sha256(out.salt + ":" + String(m.pin));
+    await env.BUCKET.put(base + "manifest.json", JSON.stringify(out), { httpMetadata: { contentType: "application/json" } });
+    return json({ ok: true });
+  }
+  if (what === "selection" && req.method === "GET") {
+    const m = await readJson(env, base + "manifest.json");
+    if (!m) return json({ error: "galerie introuvable" }, 404);
+    const s = (await readJson(env, base + "selection.json")) || { picked: [], validated: false, updated: 0, comment: "" };
+    return json({ ...s, opened: s.opened || 0 });
+  }
+  if (what === "reopen" && req.method === "POST") {
+    const s = (await readJson(env, base + "selection.json")) || { picked: [] };
+    s.validated = false;
+    s.updated = Date.now();
+    await env.BUCKET.put(base + "selection.json", JSON.stringify(s));
+    return json({ ok: true });
+  }
+  if (!what && req.method === "DELETE") {
+    await removeGallery(env, id);
+    return json({ ok: true });
+  }
+  return json({ error: "action inconnue" }, 404);
+}
+
+async function client(req, env, parts, url) {
+  // /api/g/<id>            -> galerie + sélection
+  // /api/g/<id>/selection  -> enregistre la sélection
+  const [g, id, what] = parts;
+  if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
+  const m = await manifest(env, id);
+  if (!m) return json({ error: "Cette galerie n'existe pas ou a expiré." }, 404);
+  const pin = req.headers.get("x-pin") || url.searchParams.get("p") || "";
+  if (!(await pinOk(m, pin))) return json({ pin: true, error: pin ? "Code incorrect" : "Code demandé" }, 401);
+  const key = `g/${id}/selection.json`;
+  const s = (await readJson(env, key)) || { picked: [], validated: false, updated: 0, comment: "" };
+  if (!what && req.method === "GET") {
+    if (!s.opened) { s.opened = Date.now(); await env.BUCKET.put(key, JSON.stringify(s)); }
+    return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
+  }
+  if (what === "selection" && req.method === "POST") {
+    if (s.validated) return json({ error: "Sélection déjà validée. Contactez le studio pour la modifier." }, 409);
+    const b = await req.json().catch(() => ({}));
+    const names = new Set(m.photos.map((p) => p.n));
+    const picked = [...new Set((Array.isArray(b.picked) ? b.picked : []).filter((n) => names.has(n)))];
+    const out = { ...s, picked, comment: String(b.comment || "").slice(0, 2000), validated: !!b.validate, updated: Date.now() };
+    if (out.validated) out.validatedAt = Date.now();
+    await env.BUCKET.put(key, JSON.stringify(out));
+    return json({ ok: true, selection: out });
+  }
+  return json({ error: "action inconnue" }, 404);
+}
+
+async function image(req, env, id, name, url) {
+  if (!ID.test(id) || !NAME.test(name)) return new Response("Introuvable", { status: 404 });
+  const m = await manifest(env, id);
+  if (!m || !(await pinOk(m, url.searchParams.get("p") || ""))) return new Response("Introuvable", { status: 404 });
+  const o = await env.BUCKET.get(`g/${id}/img/${name}`);
+  if (!o) return new Response("Introuvable", { status: 404 });
+  return new Response(o.body, {
+    headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", etag: o.httpEtag, "x-robots-tag": "noindex" },
+  });
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    try {
+      if (parts[0] === "api" && parts[1] === "admin") return await admin(req, env, parts.slice(2));
+      if (parts[0] === "api") return await client(req, env, parts.slice(1), url);
+      if (parts[0] === "img" && parts.length === 3) return await image(req, env, parts[1], parts[2], url);
+      if (parts[0] === "g" && ID.test(parts[1] || "")) {
+        return new Response(PAGE, {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-cache",
+            "x-robots-tag": "noindex",
+            "referrer-policy": "no-referrer",
+            "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
+          },
+        });
+      }
+      return new Response("Planche · sélection client", { headers: { "content-type": "text/plain; charset=utf-8" } });
+    } catch (e) {
+      return json({ error: "Erreur du serveur : " + (e && e.message) }, 500);
+    }
+  },
+  // Ménage : supprime les galeries expirées.
+  async scheduled(_ev, env) {
+    const l = await env.BUCKET.list({ prefix: "g/", delimiter: "/" });
+    for (const p of l.delimitedPrefixes || []) {
+      const id = p.slice(2, -1);
+      const m = await readJson(env, `g/${id}/manifest.json`);
+      if (m && m.expires && Date.now() > m.expires + 86_400_000) await removeGallery(env, id);
+    }
+  },
+};

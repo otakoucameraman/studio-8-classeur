@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#111216">
+<title>Votre sélection</title>
+<style>
+:root{--bg:#111216;--card:#1b1d23;--line:#2a2d35;--text:#f4f1ea;--muted:#9a9ca5;--gold:#e8b64c;--pink:#ff5d8f;--ok:#3fcf8e;--warn:#f0a43a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.hidden{display:none!important}
+header{padding:28px 18px 10px;max-width:1300px;margin:0 auto}
+.studio{color:var(--gold);font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:12px}
+h1{font-size:clamp(24px,5vw,36px);line-height:1.15;margin:6px 0 6px;font-weight:750}
+.msg{color:var(--muted);margin:0 0 4px;white-space:pre-line}
+.how{color:var(--muted);font-size:14px;margin:8px 0 0}
+.tabs{position:sticky;top:0;z-index:5;background:rgba(17,18,22,.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.tabs-in{max-width:1300px;margin:0 auto;display:flex;gap:8px;padding:10px 14px;align-items:center}
+.tab{padding:8px 14px;border-radius:99px;background:var(--card);color:var(--muted);font-weight:600;font-size:14px}
+.tab.on{background:var(--text);color:#111}
+.saved{margin-left:auto;font-size:13px;color:var(--muted)}
+main{max-width:1300px;margin:0 auto;padding:10px 8px 140px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px}
+@media (max-width:520px){.grid{grid-template-columns:repeat(3,1fr);gap:3px}main{padding:6px 3px 140px}}
+.tile{position:relative;aspect-ratio:1;overflow:hidden;border-radius:6px;background:var(--card)}
+.tile img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s,filter .2s}
+.tile.on img{filter:brightness(.82)}
+.tile.on{outline:3px solid var(--pink);outline-offset:-3px}
+.heart{position:absolute;right:6px;bottom:6px;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.45);backdrop-filter:blur(4px)}
+.heart svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:2}
+.on .heart{background:var(--pink)}.on .heart svg{fill:#fff}
+.num{position:absolute;left:6px;top:6px;font-size:11px;color:#fff;background:rgba(0,0,0,.45);padding:1px 6px;border-radius:9px}
+.empty{color:var(--muted);text-align:center;padding:60px 20px}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(17,18,22,.96);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+.bar-in{max-width:1300px;margin:0 auto;display:flex;align-items:center;gap:14px}
+.count{flex:1;min-width:0}
+.count b{font-size:20px}
+.prog{height:6px;border-radius:6px;background:var(--line);margin-top:6px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--pink);width:0;transition:width .25s}
+.prog.full i{background:var(--ok)}.prog.over i{background:var(--warn)}
+.hint{font-size:13px;color:var(--muted);margin-top:3px}
+.btn{padding:14px 20px;border-radius:12px;background:var(--gold);color:#111;font-weight:750;white-space:nowrap}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.ghost{background:var(--card);color:var(--text)}
+.done{background:rgba(63,207,142,.12);border:1px solid rgba(63,207,142,.4);color:var(--text);border-radius:12px;padding:14px 16px;margin:12px 0 0}
+/* visionneuse */
+.viewer{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column;touch-action:pan-y}
+.v-top{display:flex;align-items:center;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;gap:10px;color:#ddd}
+.v-top .x{width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.1);font-size:22px}
+.v-img{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;position:relative}
+.v-img img{max-width:100%;max-height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none}
+.v-nav{position:absolute;top:50%;transform:translateY(-50%);width:52px;height:80px;font-size:34px;color:#fff;opacity:.7}
+.v-nav.l{left:0}.v-nav.r{right:0}
+@media (hover:none){.v-nav{display:none}}
+.v-bot{display:flex;justify-content:center;padding:14px 14px calc(18px + env(safe-area-inset-bottom))}
+.v-heart{display:flex;align-items:center;gap:10px;padding:14px 26px;border-radius:99px;background:rgba(255,255,255,.12);font-weight:700;font-size:17px}
+.v-heart svg{width:24px;height:24px;fill:none;stroke:#fff;stroke-width:2}
+.v-heart.on{background:var(--pink)}.v-heart.on svg{fill:#fff}
+/* fenêtres */
+.sheet-back{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--card);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom))}
+@media (min-width:600px){.sheet-back{align-items:center}.sheet{border-radius:18px}}
+.sheet h2{margin:0 0 8px;font-size:22px}
+.sheet p{color:var(--muted);margin:0 0 14px}
+textarea,input{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit}
+textarea{min-height:80px;resize:vertical}
+.row{display:flex;gap:10px;margin-top:16px}.row .btn{flex:1}
+.center{min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+.center input{max-width:220px;text-align:center;font-size:24px;letter-spacing:.3em;margin:14px 0}
+.err{color:#ff7a7a;min-height:1.4em}
+.spin{width:34px;height:34px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--gold);animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="app" class="center"><div class="spin"></div></div>
+<script>
+(() => {
+  const id = location.pathname.split("/").filter(Boolean)[1];
+  const app = document.getElementById("app");
+  const HEART = '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 3 5 6.5 5c2 0 3.6 1.1 4.5 2.6C11.9 6.1 13.5 5 15.5 5 19 5 21 8.6 19.6 11.8 17.5 16.4 12 21 12 21z"/></svg>';
+  let pin = localStorage.getItem("pin:" + id) || "";
+  let G = null, picked = new Set(), validated = false, filter = "all", saveT = 0, viewer = null;
+
+  const el = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (k === "html") e.innerHTML = v;
+      else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+    }
+    for (const k of kids.flat()) if (k != null && k !== false) e.append(k instanceof Node ? k : document.createTextNode(k));
+    return e;
+  };
+  const imgUrl = (n) => `/img/${id}/${encodeURIComponent(n)}${pin ? "?p=" + encodeURIComponent(pin) : ""}`;
+  const plural = (n, one, many = one + "s") => `${n} ${n > 1 ? many : one}`;
+
+  async function load() {
+    const r = await fetch(`/api/g/${id}`, { headers: { "x-pin": pin } });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 401 && d.pin) return askPin(pin ? "Code incorrect, réessayez." : "");
+    if (!r.ok) return fatal(d.error || "Galerie indisponible.");
+    G = d; picked = new Set(d.selection.picked || []); validated = !!d.selection.validated;
+    document.title = (G.title || "Sélection") + (G.studio ? " · " + G.studio : "");
+    render();
+  }
+
+  function fatal(msg) {
+    app.className = "center";
+    app.replaceChildren(el("h1", {}, "Oups"), el("p", { class: "msg" }, msg), el("p", { class: "how" }, "Contactez le studio pour recevoir un nouveau lien."));
+  }
+
+  function askPin(err) {
+    app.className = "center";
+    const inp = el("input", { inputmode: "numeric", autocomplete: "one-time-code", maxlength: "12", "aria-label": "Code" });
+    const go = () => { pin = inp.value.trim(); localStorage.setItem("pin:" + id, pin); app.replaceChildren(el("div", { class: "spin" })); load(); };
+    inp.addEventListener("keydown", (e) => e.key === "Enter" && go());
+    app.replaceChildren(el("h1", {}, "Vos photos"), el("p", { class: "msg" }, "Entrez le code que le studio vous a donné."), inp, el("div", { class: "err" }, err || ""), el("button", { class: "btn", onclick: go }, "Voir mes photos"));
+    setTimeout(() => inp.focus(), 50);
+  }
+
+  function render() {
+    app.className = "";
+    const target = G.target || 0;
+    const head = el("header", {},
+      G.studio ? el("div", { class: "studio" }, G.studio) : null,
+      el("h1", {}, G.title || "Vos photos"),
+      G.message ? el("p", { class: "msg" }, G.message) : null,
+      validated
+        ? el("div", { class: "done" }, el("b", {}, "Merci ! Votre sélection a bien été envoyée au studio."), el("div", { class: "hint" }, plural(picked.size, "photo choisie", "photos choisies") + ". Pour la modifier, contactez le studio."))
+        : el("p", { class: "how" }, `Touchez le cœur des photos que vous voulez garder${target ? ` (${plural(target, "photo")} à choisir)` : ""}. Touchez une photo pour la voir en grand. Vos choix sont enregistrés automatiquement : vous pouvez revenir plus tard.`));
+    const saved = el("span", { class: "saved", id: "saved" });
+    const tabs = el("div", { class: "tabs" }, el("div", { class: "tabs-in" },
+      el("button", { class: "tab" + (filter === "all" ? " on" : ""), onclick: () => { filter = "all"; render(); } }, `Toutes (${G.photos.length})`),
+      el("button", { class: "tab" + (filter === "mine" ? " on" : ""), onclick: () => { filter = "mine"; render(); } }, `Mes choix (${picked.size})`),
+      saved));
+    const list = shown();
+    const grid = el("div", { class: "grid" }, list.map((p) => tile(p)));
+    const main = el("main", {}, list.length ? grid : el("div", { class: "empty" }, "Aucune photo choisie pour l'instant. Touchez le cœur ♥ sur vos photos préférées."));
+    app.replaceChildren(head, tabs, main, bottom());
+  }
+
+  const shown = () => G.photos.filter((p) => filter === "all" || picked.has(p.n));
+  const indexOf = (n) => G.photos.findIndex((p) => p.n === n);
+
+  function tile(p) {
+    const t = el("div", { class: "tile" + (picked.has(p.n) ? " on" : "") },
+      el("img", { src: imgUrl(p.n), loading: "lazy", alt: "", onclick: () => openViewer(indexOf(p.n)) }),
+      el("span", { class: "num" }, String(indexOf(p.n) + 1)),
+      validated ? null : el("button", { class: "heart", "aria-label": "Choisir", html: HEART, onclick: (e) => { e.stopPropagation(); toggle(p.n); t.classList.toggle("on", picked.has(p.n)); refreshBar(); } }));
+    if (validated && picked.has(p.n)) t.append(el("span", { class: "heart", html: HEART }));
+    return t;
+  }
+
+  function bottom() {
+    const b = el("div", { class: "bar", id: "bar" });
+    fillBar(b);
+    return b;
+  }
+  function refreshBar() {
+    const b = document.getElementById("bar"); if (b) fillBar(b);
+    document.querySelectorAll(".tab")[1] && (document.querySelectorAll(".tab")[1].textContent = `Mes choix (${picked.size})`);
+  }
+  function fillBar(b) {
+    const n = picked.size, t = G.target || 0;
+    const pct = t ? Math.min(100, (n / t) * 100) : (n ? 100 : 0);
+    const prog = el("div", { class: "prog" + (t && n > t ? " over" : t && n === t ? " full" : "") }, el("i", { style: `width:${pct}%` }));
+    let hint = "";
+    if (validated) hint = "Sélection envoyée ✓";
+    else if (!t) hint = n ? "Validez quand vous avez fini." : "Choisissez vos photos préférées.";
+    else if (n < t) hint = `Encore ${plural(t - n, "photo")} à choisir.`;
+    else if (n === t) hint = "C'est parfait ! Vous pouvez valider.";
+    else hint = `${plural(n - t, "photo")} de plus que prévu : retirez-en ou le studio vous recontactera.`;
+    b.replaceChildren(el("div", { class: "bar-in" },
+      el("div", { class: "count" }, el("b", {}, String(n)), t ? ` / ${t} photos choisies` : ` ${n > 1 ? "photos choisies" : "photo choisie"}`, prog, el("div", { class: "hint" }, hint)),
+      validated ? null : el("button", { class: "btn", disabled: n === 0, onclick: confirmValidate }, "Valider")));
+  }
+
+  function toggle(n) {
+    if (validated) return;
+    picked.has(n) ? picked.delete(n) : picked.add(n);
+    clearTimeout(saveT);
+    const s = document.getElementById("saved"); if (s) s.textContent = "…";
+    saveT = setTimeout(() => save(false), 700);
+  }
+
+  async function save(validate, comment = "") {
+    const r = await fetch(`/api/g/${id}/selection`, {
+      method: "POST", headers: { "content-type": "application/json", "x-pin": pin },
+      body: JSON.stringify({ picked: [...picked], validate, comment }),
+    }).catch(() => null);
+    const s = document.getElementById("saved");
+    if (!r || !r.ok) {
+      const d = r ? await r.json().catch(() => ({})) : {};
+      if (s) s.textContent = "⚠ Non enregistré";
+      if (r && r.status === 409) { validated = true; render(); }
+      alert(d.error || "Connexion impossible. Vérifiez votre connexion internet puis réessayez.");
+      return false;
+    }
+    if (s) s.textContent = "Enregistré ✓";
+    return true;
+  }
+
+  function confirmValidate() {
+    const n = picked.size, t = G.target || 0;
+    const note = el("textarea", { placeholder: "Un message pour le studio ? (facultatif)" });
+    const back = el("div", { class: "sheet-back", onclick: (e) => e.target === back && back.remove() });
+    const sheet = el("div", { class: "sheet" },
+      el("h2", {}, "Envoyer ma sélection ?"),
+      el("p", {}, `Vous avez choisi ${plural(n, "photo")}${t ? ` sur ${t} prévues` : ""}. Après l'envoi, vous ne pourrez plus la modifier vous-même.`),
+      note,
+      el("div", { class: "row" },
+        el("button", { class: "btn ghost", onclick: () => back.remove() }, "Revoir"),
+        el("button", { class: "btn", onclick: async (e) => { e.target.disabled = true; clearTimeout(saveT); if (await save(true, note.value)) { validated = true; back.remove(); window.scrollTo(0, 0); render(); } else e.target.disabled = false; } }, "Envoyer")));
+    back.append(sheet);
+    document.body.append(back);
+  }
+
+  function openViewer(i) {
+    const list = G.photos;
+    let cur = i;
+    const img = el("img", { alt: "" });
+    const counter = el("span", {});
+    const heart = el("button", { class: "v-heart" });
+    const paint = () => {
+      const p = list[cur];
+      img.src = imgUrl(p.n);
+      counter.textContent = `${cur + 1} / ${list.length}`;
+      heart.className = "v-heart" + (picked.has(p.n) ? " on" : "");
+      heart.innerHTML = HEART + (validated ? (picked.has(p.n) ? "Choisie" : "Non choisie") : picked.has(p.n) ? "Choisie" : "Choisir");
+      [list[cur + 1], list[cur - 1]].forEach((q) => q && (new Image().src = imgUrl(q.n)));
+    };
+    const go = (d) => { cur = Math.max(0, Math.min(list.length - 1, cur + d)); paint(); };
+    heart.addEventListener("click", () => { if (validated) return; toggle(list[cur].n); paint(); });
+    const close = () => { viewer.remove(); viewer = null; document.removeEventListener("keydown", key); render(); };
+    const key = (e) => { if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); else if (e.key === " ") { e.preventDefault(); heart.click(); } };
+    document.addEventListener("keydown", key);
+    const area = el("div", { class: "v-img" }, img, el("button", { class: "v-nav l", onclick: () => go(-1) }, "‹"), el("button", { class: "v-nav r", onclick: () => go(1) }, "›"));
+    let sx = 0, sy = 0;
+    area.addEventListener("touchstart", (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    area.addEventListener("touchend", (e) => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1); });
+    let lastTap = 0;
+    img.addEventListener("click", () => { const now = Date.now(); if (now - lastTap < 300) heart.click(); lastTap = now; });
+    viewer = el("div", { class: "viewer" }, el("div", { class: "v-top" }, el("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕"), counter), area, el("div", { class: "v-bot" }, heart));
+    document.body.append(viewer);
+    paint();
+  }
+
+  if (!id) fatal("Lien incomplet."); else load();
+})();
+</script>
+</body>
+</html>

@@ -182,7 +182,7 @@ pub struct Summary {
     pub sel_exported: usize,
 }
 
-fn is_selection(name: &str) -> bool {
+pub fn is_selection(name: &str) -> bool {
     let n = name.to_lowercase().replace(['é', 'è'], "e");
     n.contains("select") || n.contains("choix")
 }

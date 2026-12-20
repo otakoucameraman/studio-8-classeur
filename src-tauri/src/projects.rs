@@ -41,6 +41,8 @@ pub struct Project {
     pub deliver_count: Option<u32>,
     /// Personne qui s'occupe de la retouche.
     pub assignee: String,
+    /// Galerie de sélection en ligne envoyée au client.
+    pub gallery: Option<crate::online::Gallery>,
 }
 
 #[derive(Serialize, Clone, Debug)]

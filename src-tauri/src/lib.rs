@@ -4,6 +4,7 @@ mod drives;
 mod exifinfo;
 mod export;
 mod files;
+mod online;
 mod pool;
 mod preview;
 mod projects;
@@ -299,6 +300,38 @@ async fn export_jpeg(app: AppHandle, req: export::ExportReq) -> R<export::Export
     blocking(move || export::export(Some(&app), req)).await
 }
 
+// ---------- sélection client en ligne ----------
+
+#[tauri::command]
+async fn online_ping(cfg: online::Cfg) -> R<()> {
+    blocking(move || online::ping(&cfg)).await
+}
+
+#[tauri::command]
+async fn gallery_publish(app: AppHandle, cfg: online::Cfg, req: online::PublishReq) -> R<online::PublishReport> {
+    blocking(move || online::publish(Some(&app), &cfg, req)).await
+}
+
+#[tauri::command]
+async fn gallery_selection(cfg: online::Cfg, project: String) -> R<online::Selection> {
+    blocking(move || online::selection(&cfg, &project)).await
+}
+
+#[tauri::command]
+async fn gallery_apply(project: String, picked: Vec<String>) -> R<online::ApplyReport> {
+    blocking(move || online::apply(&project, &picked)).await
+}
+
+#[tauri::command]
+async fn gallery_reopen(cfg: online::Cfg, project: String) -> R<()> {
+    blocking(move || online::reopen(&cfg, &project)).await
+}
+
+#[tauri::command]
+async fn gallery_remove(cfg: online::Cfg, project: String) -> R<()> {
+    blocking(move || online::remove(&cfg, &project)).await
+}
+
 // ---------- Claude ----------
 
 #[tauri::command]
@@ -419,6 +452,12 @@ pub fn run() {
             import_shoot,
             archive_project,
             export_jpeg,
+            online_ping,
+            gallery_publish,
+            gallery_selection,
+            gallery_apply,
+            gallery_reopen,
+            gallery_remove,
             ai_suggest_import,
             ai_review,
             load_settings,

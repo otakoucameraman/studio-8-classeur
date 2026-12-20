@@ -1,0 +1,19 @@
+# Sélection client en ligne : petit serveur Cloudflare (Worker + stockage R2).
+# Déploiement : npx wrangler deploy (le secret ADMIN_TOKEN se règle avec « wrangler secret put »).
+name = "planche-selection"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "planche-selection"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
+# Ménage quotidien : galeries expirées.
+[triggers]
+crons = ["17 3 * * *"]

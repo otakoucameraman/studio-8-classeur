@@ -32,7 +32,14 @@ export interface Project {
   deliverCount: number | null;
   /** Personne qui s'occupe de la retouche. */
   assignee: string;
+  /** Galerie de sélection en ligne envoyée au client. */
+  gallery?: Gallery | null;
 }
+export interface Gallery { id: string; url: string; published: number; count: number; pin: string; expires: number; files: Record<string, string>; appliedAt: number | null; appliedCount: number }
+export interface Selection { picked: string[]; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null }
+export interface OnlineCfg { url: string; token: string }
+export interface PublishReport { gallery: Gallery; uploaded: number; failed: [string, string][] }
+export interface ApplyReport { copied: number; already: number; missing: string[]; dest: string }
 export type Status = "tri" | "retouche" | "a_livrer" | "livre";
 export interface ProjectEntry extends Project {
   path: string; drivePath: string; driveName: string; lastFileChange: number; fileCount: number;
@@ -95,6 +102,12 @@ export const api = {
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),
   archiveProject: (path: string, archive: string) => call<Report>("archive_project", { path, archive }),
   exportJpeg: (req: Record<string, unknown>) => call<ExportReport>("export_jpeg", { req }),
+  onlinePing: (cfg: OnlineCfg) => call<void>("online_ping", { cfg }),
+  galleryPublish: (cfg: OnlineCfg, req: Record<string, unknown>) => call<PublishReport>("gallery_publish", { cfg, req }),
+  gallerySelection: (cfg: OnlineCfg, project: string) => call<Selection>("gallery_selection", { cfg, project }),
+  galleryApply: (project: string, picked: string[]) => call<ApplyReport>("gallery_apply", { project, picked }),
+  galleryReopen: (cfg: OnlineCfg, project: string) => call<void>("gallery_reopen", { cfg, project }),
+  galleryRemove: (cfg: OnlineCfg, project: string) => call<void>("gallery_remove", { cfg, project }),
   aiSuggestImport: (key: string, files: string[], hint: string) => call<ImportSuggestion>("ai_suggest_import", { key, files, hint }),
   aiReview: (key: string, paths: string[], brief: string) => call<Review>("ai_review", { key, paths, brief }),
   loadSettings: () => call<unknown>("load_settings"),
@@ -149,6 +162,16 @@ export async function reveal(path: string) {
   if (!isTauri) return;
   const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
   await revealItemInDir(path);
+}
+
+export async function openUrl(url: string) {
+  if (!isTauri) { window.open(url, "_blank"); return; }
+  const { openUrl } = await import("@tauri-apps/plugin-opener");
+  await openUrl(url);
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
 export async function notify(title: string, body: string) {

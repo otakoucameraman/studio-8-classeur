@@ -46,7 +46,7 @@ export function openSettings(tab = "general") {
   const m = modal("Réglages", { wide: true });
   const tabs: [string, string, () => HTMLElement][] = [
     ["general", "Général", general], ["paniers", "Couleurs et paniers", paniers], ["delais", "Délais", delais],
-    ["disques", "Disques et dossiers", disques], ["claude", "Claude", claude], ["raccourcis", "Raccourcis", raccourcis],
+    ["disques", "Disques et dossiers", disques], ["online", "Sélection en ligne", online], ["claude", "Claude", claude], ["raccourcis", "Raccourcis", raccourcis],
   ];
   const nav = h("nav.tabs-v");
   const pane = h("div.tab-pane");
@@ -126,6 +126,24 @@ function driveEditor(v: Volume): HTMLElement {
     h("div.row",
       h("button.primary.small", { onclick: async () => { try { await api.saveDriveConfig(v.path, c); toast("Disque enregistré", "ok"); refreshVolumes(); } catch (e) { toast(String(e), "err"); } } }, "Enregistrer"),
       c.role === "baladeur" ? h("button.small", { onclick: async () => { await api.saveDriveConfig(v.path, c); const n = await api.ensureTree(v.path); toast(n ? `${n} semaines préparées` : "Les semaines à venir existent déjà", "ok"); } }, "Préparer les semaines à venir") : null));
+}
+
+function online(): HTMLElement {
+  const o = settings.online;
+  const status = h("span.muted.small");
+  const field = (label: string, key: "url" | "token" | "studio", type: string, ph: string, hint?: string) =>
+    h("label.field", h("span", label), h("input", { type, value: o[key], placeholder: ph, oninput: (e: Event) => { o[key] = (e.target as HTMLInputElement).value.trim(); saveSettings(); status.textContent = ""; } }), hint ? h("span.hint", hint) : null);
+  return h("div",
+    h("p", "Envoyez à un client un lien où il choisit lui-même ses photos (depuis son téléphone). Planche met en ligne des copies légères avec filigrane, puis copie les originaux choisis dans le dossier Sélection du projet."),
+    field("Adresse du serveur", "url", "url", "https://planche-selection.….workers.dev"),
+    field("Clé du serveur", "token", "password", "Clé secrète", "Donnée une seule fois à l'installation du serveur. Elle reste sur cet ordinateur : ne la partagez qu'avec vos collaborateurs."),
+    field("Nom du studio (affiché au client)", "studio", "text", "Studio 8"),
+    h("div.row", h("button.small", { onclick: async () => {
+      status.textContent = "Test…";
+      try { await api.onlinePing({ url: o.url, token: o.token }); status.textContent = "✓ Connexion réussie"; status.className = "ok-text small"; }
+      catch (e) { status.textContent = "✕ " + e; status.className = "err-text small"; }
+    } }, "Tester la connexion"), status),
+    h("p.muted.small", "Ensuite : Projets → bouton « En ligne » sur un projet photo."));
 }
 
 function claude(): HTMLElement {

@@ -41,6 +41,7 @@ async function main() {
   const studio = new Studio(views.studio);
   const team = new Team(views.equipe);
   window.addEventListener("planche:team-publish", () => projects.publish());
+  window.addEventListener("planche:settings", (e) => openSettings((e as CustomEvent<string>).detail));
   // Le tableau d'équipe se met à jour tout seul, même sans ouvrir « Mes projets ».
   setInterval(() => { if (settings.team.dir) projects.refresh(); }, 10 * 60_000);
 

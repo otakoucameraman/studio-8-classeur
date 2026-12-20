@@ -3,6 +3,7 @@ import { api, C1Summary, Category, listen, notify, Project, ProjectEntry, reveal
 import { publishTeam } from "./team";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
+import { fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, fmtDate, h, modal, plural, progressBar, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
 const DAY = 86_400_000;
@@ -47,7 +48,23 @@ export class Projects {
     const photos = this.list.filter((p) => p.media !== "video" && !this.c1Cache.has(p.path) && (settings.team.dir || p.deliverCount));
     for (const p of photos) this.c1Cache.set(p.path, await api.c1Summary(p.path).catch(() => null));
     followReminders(this.list, this.c1Cache);
+    this.pollSelections();
     if (settings.team.dir && settings.team.name) publishTeam(this.list, this.c1Cache);
+  }
+
+  /** Sélections en ligne : relues en arrière-plan, notification quand le client valide. */
+  async pollSelections() {
+    if (!onlineReady()) return;
+    const today = ymd(new Date());
+    for (const p of this.list.filter((x) => x.gallery?.id && !x.gallery.appliedAt && x.status !== "livre")) {
+      const s = await fetchSelection(p);
+      const key = "sel:" + p.id;
+      if (s?.validated && settings.notify && !settings.notified[key]) {
+        settings.notified[key] = today; saveSettings();
+        notify("Planche · sélection reçue", `${p.client || p.name} a choisi ${plural(s.picked.length, "photo")}. Ouvrez Projets → En ligne pour la récupérer.`);
+      }
+    }
+    this.render();
   }
 
   groups(): Group[] {
@@ -108,6 +125,7 @@ export class Projects {
           " · ", g.parts.map((x) => `${x.media === "video" ? "vidéo" : "photos"} (${x.fileCount})`).join(" + ")),
         bar,
         this.c1Badge(g),
+        galleryChip(p, selCache.get(p.path)),
         h("div.small" + (isTouched || p.status === "livre" ? ".muted" : ".idle-text"), isTouched ? "Dernière activité " + ago(Math.max(...g.parts.map(lastTouch))) : p.status === "livre" ? "" : "Pas encore touché depuis l'import · " + ago(p.created)),
       ),
       h("div.pside",
@@ -116,6 +134,7 @@ export class Projects {
         h("div.row",
           h("button.small", { title: "Ouvrir pour trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path })) }, "Ouvrir"),
           p.category !== "perso" ? h("button.small", { title: "Photos à livrer et personne qui retouche", onclick: () => this.editFollow(g) }, "Suivi") : null,
+          p.media !== "video" ? h("button.small" + (p.gallery?.id ? ".on" : ""), { title: "Envoyer un lien au client pour qu'il choisisse ses photos", onclick: () => openGallery(p, () => this.render()) }, "En ligne") : null,
           h("button.small", { title: "Changer le délai (express, délai supplémentaire…), compté depuis le jour du shooting", onclick: () => this.editDeadline(g) }, "Délai"),
           h("button.small", { title: "Afficher dans le Finder / l'Explorateur", onclick: () => reveal(p.path) }, "⧉"),
           p.status === "livre" && archives.length ? h("button.small", { title: "Copier ce projet sur le disque d'archive", onclick: () => this.archive(g) }, p.archivedAt ? "Archivé ✓" : "Archiver") : null)),

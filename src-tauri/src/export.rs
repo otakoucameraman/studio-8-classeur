@@ -192,21 +192,27 @@ fn unique(p: PathBuf) -> PathBuf {
         .unwrap_or(p)
 }
 
-fn export_one(req: &ExportReq, src: &Path, n: u32, out_lock: &Mutex<()>) -> Result<(), String> {
+/// Prépare une photo en JPEG (taille, filigrane) : renvoie les octets et les dimensions.
+pub fn render_jpeg(src: &Path, max_edge: Option<u32>, quality: u8, wm: Option<&Watermark>) -> Result<(Vec<u8>, u32, u32), String> {
     let mut img: DynamicImage = render::load(src, 0)?;
-    if let Some(e) = req.max_edge {
+    if let Some(e) = max_edge {
         if img.width().max(img.height()) > e {
             img = img.resize(e, e, imageops::FilterType::Lanczos3);
         }
     }
     let mut rgb = img.to_rgb8();
-    if let Some(wm) = &req.watermark {
+    if let Some(wm) = wm {
         apply_watermark(&mut rgb, wm);
     }
     let mut buf = Vec::new();
-    JpegEncoder::new_with_quality(&mut buf, req.quality.clamp(1, 100))
+    JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100))
         .encode_image(&rgb)
         .map_err(|e| e.to_string())?;
+    Ok((buf, rgb.width(), rgb.height()))
+}
+
+fn export_one(req: &ExportReq, src: &Path, n: u32, out_lock: &Mutex<()>) -> Result<(), String> {
+    let (buf, _, _) = render_jpeg(src, req.max_edge, req.quality, req.watermark.as_ref())?;
     let stem = match req.rename.as_deref().filter(|p| !p.trim().is_empty()) {
         Some(p) => apply_pattern(p, src, n, &req.project),
         None => src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
