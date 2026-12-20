@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Planche lit et range vos photos et vidéos sur les disques externes et les cartes mémoire.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Planche lit et range vos photos et vidéos sur les disques réseau.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Planche affiche et trie les photos et vidéos de votre Bureau.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Planche affiche et trie les photos et vidéos de vos Documents.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Planche affiche et trie les photos et vidéos de vos Téléchargements.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>Planche peut lire les photos de votre bibliothèque.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Planche pilote votre appareil photo branché par câble pour le shooting en connecté.</string>
+</dict>
+</plist>

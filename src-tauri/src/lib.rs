@@ -212,6 +212,15 @@ fn warm_cache(paths: Vec<String>, previews: bool, keep: Option<bool>) {
     render::warm(paths, previews, keep.unwrap_or(false));
 }
 
+/// Ouvre Réglages Système → Confidentialité → Accès complet au disque (Mac).
+#[tauri::command]
+fn open_disk_access_settings() {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+        .status();
+}
+
 #[tauri::command]
 fn tether_running() -> bool {
     tether::running()
@@ -344,6 +353,7 @@ pub fn run() {
             tether_start,
             tether_stop,
             tether_running,
+            open_disk_access_settings,
             warm_cache,
             import_shoot,
             archive_project,

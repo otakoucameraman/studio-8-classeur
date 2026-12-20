@@ -3,7 +3,7 @@ import { api, basename, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, p
 import { openExport } from "./export-dialog";
 import {
   $, app, ago, CATEGORY_LABEL, confirmBox, fmtDateTime, fmtSize, h, modal, plural, progressBar, saveSettings,
-  settings, stars, STATUS_LABEL, toast, daysLeft,
+  settings, stars, STATUS_LABEL, toast, daysLeft, accessHelp,
 } from "./ui";
 import { listen } from "./api";
 
@@ -99,7 +99,7 @@ export class Browser {
           const dirs = await api.listDirs(d.path);
           kids.replaceChildren(...dirs.map((x) => this.treeNode(x)));
           if (!dirs.length) caret.style.visibility = "hidden";
-        } catch { caret.style.visibility = "hidden"; }
+        } catch (e) { caret.style.visibility = "hidden"; loaded = false; accessHelp(e); }
       }
       node.classList.toggle("open");
     };
@@ -180,7 +180,7 @@ export class Browser {
       // Prépare tous les aperçus en arrière-plan : navigation fluide ensuite.
       api.warmCache(this.view.filter((e) => e.kind !== "video").map((e) => e.path));
     } catch (e) {
-      toast("Impossible de lire ce dossier : " + e, "err");
+      if (!accessHelp(e)) toast("Impossible de lire ce dossier : " + e, "err", 8000);
       this.status.textContent = "";
     } finally {
       this.loading = false;

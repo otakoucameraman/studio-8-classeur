@@ -78,6 +78,7 @@ export const api = {
   tetherStart: (req: TetherReq) => call<void>("tether_start", { req }),
   tetherStop: () => call<void>("tether_stop"),
   tetherRunning: () => call<boolean>("tether_running"),
+  openDiskAccessSettings: () => call<void>("open_disk_access_settings"),
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),
   archiveProject: (path: string, archive: string) => call<Report>("archive_project", { path, archive }),
   exportJpeg: (req: Record<string, unknown>) => call<ExportReport>("export_jpeg", { req }),

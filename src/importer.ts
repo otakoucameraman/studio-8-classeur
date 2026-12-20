@@ -1,7 +1,7 @@
 // Écran « Importer » : carte ou dossier de capture → choix des jours/heures → type de projet → copie rangée.
 import { api, basename, Category, fileUrl, isTauri, join, listen, pickFolder, SourceFile, Volume } from "./api";
 import { openExport } from "./export-dialog";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtSize, h, plural, progressBar, saveSettings, settings, toast, weekPath, ymd } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtSize, h, plural, progressBar, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
 
 interface Item extends SourceFile { day: string; minutes: number; time: string }
 
@@ -72,7 +72,7 @@ export class Importer {
       this.from = "00:00"; this.to = "23:59";
       this.unsupported = (await api.sourceUnsupported(path).catch(() => null)) ?? [];
     } catch (e) {
-      toast("Lecture impossible : " + e, "err");
+      if (!accessHelp(e)) toast("Lecture impossible : " + e, "err", 8000);
       this.source = null;
     }
     this.loading = false;

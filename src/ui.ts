@@ -211,3 +211,32 @@ export function progressBar(): { el: HTMLElement; set: (done: number, total: num
     },
   };
 }
+
+/** Accès refusé par macOS : on explique comment autoriser Planche une fois pour toutes. */
+export function isAccessDenied(err: unknown): boolean {
+  return /Operation not permitted|os error 1\b|Permission denied|os error 13\b/i.test(String(err));
+}
+
+let accessShown = false;
+export function accessHelp(err: unknown): boolean {
+  if (!isAccessDenied(err)) return false;
+  if (accessShown) return true;
+  accessShown = true;
+  const mac = navigator.userAgent.includes("Mac");
+  const m = modal("Autoriser Planche à lire vos disques", { onClose: () => { accessShown = false; } });
+  m.body.append(
+    h("p", mac
+      ? "macOS empêche Planche de lire ce dossier. Pour ne plus jamais avoir à autoriser dossier par dossier, donnez-lui l'accès une fois pour toutes :"
+      : "Windows refuse l'accès à ce dossier. Vérifiez qu'il n'est pas protégé ou ouvert par un autre logiciel."),
+    mac ? h("ol",
+      h("li", "Cliquez sur « Ouvrir les Réglages » ci-dessous."),
+      h("li", "Dans « Accès complet au disque », activez ", h("strong", "Planche"), ". S'il n'est pas dans la liste, cliquez sur « + » et choisissez Planche dans Applications."),
+      h("li", "Quittez Planche (Cmd + Q) et rouvrez-le.")) : null,
+    h("p.small.muted", "Détail : " + String(err)),
+  );
+  m.foot.append(
+    h("button", { onclick: () => m.close() }, "Fermer"),
+    mac ? h("button.primary", { onclick: () => { api.openDiskAccessSettings().catch(() => {}); } }, "Ouvrir les Réglages") : null,
+  );
+  return true;
+}
