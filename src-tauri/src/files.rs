@@ -15,6 +15,27 @@ pub struct Progress {
     pub done: usize,
     pub total: usize,
     pub name: String,
+    /// Tâche à laquelle appartient cette progression : plusieurs copies peuvent tourner en même temps.
+    pub job: String,
+}
+
+thread_local! {
+    static JOB: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Tâche en cours sur ce fil (à reprendre dans chaque fil de travail lancé).
+pub fn set_job(id: &str) {
+    JOB.with(|j| *j.borrow_mut() = id.to_string());
+}
+
+pub fn job() -> String {
+    JOB.with(|j| j.borrow().clone())
+}
+
+impl Progress {
+    pub fn new(done: usize, total: usize, name: impl Into<String>) -> Self {
+        Progress { done, total, name: name.into(), job: job() }
+    }
 }
 
 #[derive(Serialize, Default)]
@@ -192,7 +213,7 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
         let src = Path::new(f);
         let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         if let Some(app) = app {
-            let _ = app.emit("copy-progress", Progress { done: done0 + i, total, name: name.clone() });
+            let _ = app.emit("copy-progress", Progress::new(done0 + i, total, name.clone()));
         }
         let ext = src.extension().map(|s| s.to_string_lossy().into_owned());
         let orig_stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -243,7 +264,7 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
     if let Some(app) = app {
         let _ = app.emit(
             "copy-progress",
-            Progress { done: done0 + job.files.len(), total, name: String::new() },
+            Progress::new(done0 + job.files.len(), total, String::new()),
         );
     }
 }
@@ -258,7 +279,7 @@ pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Repo
         let target = dst.join(rel);
         let name = rel.display().to_string();
         if let Some(app) = app {
-            let _ = app.emit("copy-progress", Progress { done: i, total, name: name.clone() });
+            let _ = app.emit("copy-progress", Progress::new(i, total, name.clone()));
         }
         if let Some(parent) = target.parent() {
             if let Err(e) = fs::create_dir_all(parent) {
@@ -279,7 +300,7 @@ pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Repo
         }
     }
     if let Some(app) = app {
-        let _ = app.emit("copy-progress", Progress { done: total, total, name: String::new() });
+        let _ = app.emit("copy-progress", Progress::new(total, total, String::new()));
     }
     rep.dest = dst.display().to_string();
 }

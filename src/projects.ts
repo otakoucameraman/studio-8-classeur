@@ -1,11 +1,12 @@
+import { runJob } from "./jobs";
 // Écran « Projets » : délais de livraison, comptes à rebours, rappels, archivage.
-import { api, C1Summary, Category, listen, notify, Project, ProjectEntry, reveal, Status } from "./api";
+import { api, C1Summary, Category, notify, Project, ProjectEntry, reveal, Status } from "./api";
 import { publishTeam } from "./team";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
 import { fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
-import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, fmtDate, h, modal, plural, progressBar, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
+import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, fmtDate, h, plural, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
 const DAY = 86_400_000;
 
@@ -199,21 +200,16 @@ export class Projects {
     const archives = app.archives();
     const target = archives[0];
     if (!(await confirmBox("Archiver", `Copier « ${g.main.name} » (${g.parts.length > 1 ? "photos et vidéos" : g.main.media === "video" ? "vidéos" : "photos"}) sur ${target.config!.name} ? La copie est vérifiée ; rien n'est supprimé du disque Baladeur.`, "Archiver"))) return;
-    const m = modal("Archivage sur " + target.config!.name);
-    const prog = progressBar();
-    m.body.append(prog.el);
-    const off = await listen<{ done: number; total: number; name: string }>("copy-progress", (x) => prog.set(x.done, x.total, x.name));
     try {
       let copied = 0, failed = 0;
       for (const part of g.parts) {
-        const r = await api.archiveProject(part.path, target.path);
+        const r = await runJob(`Archivage « ${part.name} » → ${target.config!.name}`, (job) => api.archiveProject(part.path, target.path, job),
+          (x) => `${plural(x.copied, "fichier")} archivé(s)${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
         copied += r.copied; failed += r.failed.length;
       }
-      m.close();
       toast(failed ? `${failed} fichiers en échec pendant l'archivage` : `Archivé et vérifié : ${plural(copied, "fichier")}`, failed ? "err" : "ok", 7000);
       this.refresh();
-    } catch (e) { m.close(); toast("Archivage impossible : " + e, "err"); }
-    finally { off(); }
+    } catch (e) { toast("Archivage impossible : " + e, "err"); }
   }
 }
 

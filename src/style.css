@@ -638,3 +638,9 @@ button.type.evenement .type-ico { background: linear-gradient(135deg, #ffc65c, #
 .dest-line { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 .dest-line .path { white-space: normal; word-break: break-word; }
 .dest-line .path { overflow: visible; text-overflow: clip; font-size: 12px; }
+.update-btn { white-space: nowrap; margin-right: 6px; }
+.jobs-dock { position: fixed; right: 18px; bottom: 18px; z-index: 950; width: 360px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.jobs-dock .job { pointer-events: auto; background: var(--bg2); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px; box-shadow: 0 12px 30px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: 6px; }
+.jobs-dock .job .row { align-items: center; gap: 8px; }
+.jobs-dock .job.ok { border-color: color-mix(in srgb, var(--green, #4caf7a) 60%, var(--line2)); }
+.jobs-dock .job.err { border-color: #d05a5a; }

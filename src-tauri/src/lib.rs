@@ -81,8 +81,9 @@ async fn exif_info(path: String) -> R<Vec<(String, String)>> {
 }
 
 #[tauri::command]
-async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: Option<String>, start: Option<u32>, project: Option<String>) -> R<files::Report> {
+async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: Option<String>, start: Option<u32>, project: Option<String>, job: Option<String>) -> R<files::Report> {
     blocking(move || {
+        files::set_job(job.as_deref().unwrap_or(""));
         let mut rep = files::Report::default();
         let dest_p = PathBuf::from(&dest);
         let total = files.len();
@@ -299,30 +300,30 @@ async fn source_unsupported(path: String) -> R<Vec<(String, usize)>> {
 }
 
 #[tauri::command]
-async fn import_shoot(app: AppHandle, req: projects::ImportReq) -> R<projects::ImportResult> {
-    blocking(move || projects::import(Some(&app), req)).await
+async fn import_shoot(app: AppHandle, req: projects::ImportReq, job: Option<String>) -> R<projects::ImportResult> {
+    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); projects::import(Some(&app), req) }).await
 }
 
 #[tauri::command]
-async fn archive_project(app: AppHandle, path: String, archive: String) -> R<files::Report> {
-    blocking(move || projects::archive(Some(&app), Path::new(&path), Path::new(&archive))).await
+async fn archive_project(app: AppHandle, path: String, archive: String, job: Option<String>) -> R<files::Report> {
+    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); projects::archive(Some(&app), Path::new(&path), Path::new(&archive)) }).await
 }
 
 #[tauri::command]
-async fn export_jpeg(app: AppHandle, req: export::ExportReq) -> R<export::ExportReport> {
-    blocking(move || export::export(Some(&app), req)).await
+async fn export_jpeg(app: AppHandle, req: export::ExportReq, job: Option<String>) -> R<export::ExportReport> {
+    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); export::export(Some(&app), req) }).await
 }
 
 // ---------- dossiers : déplacer, copier, renommer, supprimer, livraison ----------
 
 #[tauri::command]
-async fn move_paths(app: AppHandle, items: Vec<String>, dest: String) -> R<fsops::OpReport> {
-    blocking(move || fsops::move_paths(Some(&app), &items, &dest)).await
+async fn move_paths(app: AppHandle, items: Vec<String>, dest: String, job: Option<String>) -> R<fsops::OpReport> {
+    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); fsops::move_paths(Some(&app), &items, &dest) }).await
 }
 
 #[tauri::command]
-async fn copy_paths(app: AppHandle, items: Vec<String>, dest: String) -> R<fsops::OpReport> {
-    blocking(move || fsops::copy_paths(Some(&app), &items, &dest)).await
+async fn copy_paths(app: AppHandle, items: Vec<String>, dest: String, job: Option<String>) -> R<fsops::OpReport> {
+    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); fsops::copy_paths(Some(&app), &items, &dest) }).await
 }
 
 #[tauri::command]
@@ -393,8 +394,8 @@ async fn online_ping(cfg: online::Cfg) -> R<()> {
 }
 
 #[tauri::command]
-async fn gallery_publish(app: AppHandle, cfg: online::Cfg, req: online::PublishReq) -> R<online::PublishReport> {
-    blocking(move || online::publish(Some(&app), &cfg, req)).await
+async fn gallery_publish(app: AppHandle, cfg: online::Cfg, req: online::PublishReq, job: Option<String>) -> R<online::PublishReport> {
+    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); online::publish(Some(&app), &cfg, req) }).await
 }
 
 #[tauri::command]

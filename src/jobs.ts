@@ -1,0 +1,54 @@
+// Tâches en cours (copies, imports, exports, archivage…) : plusieurs peuvent tourner en même
+// temps ; chacune a sa carte et sa barre dans le panneau en bas à droite.
+import { listen } from "./api";
+import { h, progressBar } from "./ui";
+
+type Prog = { done: number; total: number; name?: string; job?: string };
+const cards = new Map<string, (p: Prog) => void>();
+let dock: HTMLElement | null = null;
+let listening: Promise<unknown> | null = null;
+export let runningJobs = 0;
+
+function ensureDock(): HTMLElement {
+  if (!dock) { dock = h("div.jobs-dock"); document.body.append(dock); }
+  if (!listening) listening = listen<Prog>("copy-progress", (p) => { if (p.job) cards.get(p.job)?.(p); });
+  return dock;
+}
+
+const fmtLeft = (s: number) => (s >= 3600 ? `≈ ${Math.floor(s / 3600)} h ${Math.ceil((s % 3600) / 60)} min` : s >= 60 ? `≈ ${Math.ceil(s / 60)} min` : `≈ ${Math.max(1, Math.ceil(s))} s`);
+
+/** Lance une tâche longue et affiche sa progression. `fn` reçoit l'identifiant à passer au moteur. */
+export async function runJob<T>(title: string, fn: (job: string) => Promise<T>, summary?: (r: T) => string): Promise<T> {
+  const d = ensureDock();
+  await listening;
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const prog = progressBar();
+  const state = h("span.small.muted", "démarrage…");
+  const card = h("div.job", h("div.row", h("strong.grow", title), state), prog.el);
+  d.append(card);
+  runningJobs++;
+  const t0 = Date.now();
+  cards.set(id, (p) => {
+    prog.set(p.done, p.total, p.name);
+    if (p.done > 0 && p.total > p.done) state.textContent = fmtLeft(((Date.now() - t0) / p.done) * (p.total - p.done) / 1000) + " restant";
+  });
+  const close = h("button.mini", { title: "Fermer", onclick: () => card.remove() }, "✕");
+  try {
+    const r = await fn(id);
+    card.classList.add("ok");
+    state.textContent = "✓ terminé";
+    if (summary) prog.el.replaceWith(h("div.small", summary(r)));
+    card.querySelector(".row")!.append(close);
+    setTimeout(() => card.remove(), 12000);
+    return r;
+  } catch (e) {
+    card.classList.add("err");
+    state.textContent = "✗ échec";
+    prog.el.replaceWith(h("div.small", String(e)));
+    card.querySelector(".row")!.append(close);
+    throw e;
+  } finally {
+    cards.delete(id);
+    runningJobs--;
+  }
+}

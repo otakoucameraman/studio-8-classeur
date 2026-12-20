@@ -1,10 +1,11 @@
 // Écran « Importer » : carte ou dossier de capture → choix des jours/heures → type de projet → copie rangée.
 import { dueDate } from "./deadline";
 import { people } from "./suivi";
-import { api, basename, Category, fileUrl, isTauri, join, listen, pickFolder, SourceFile, Volume } from "./api";
+import { api, basename, Category, fileUrl, isTauri, join, notify, pickFolder, SourceFile, Volume } from "./api";
+import { runJob } from "./jobs";
 import { openExport } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtDate, fmtSize, h, plural, progressBar, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtDate, fmtSize, h, plural, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
 
 interface Item extends SourceFile { day: string; minutes: number; time: string }
 
@@ -70,7 +71,9 @@ export class Importer {
   videoDest = "";
   videoName = "";
   aiReason = "";
-  busy = false;
+  /** Imports en cours (plusieurs possibles en même temps). */
+  copies = 0;
+  get busy() { return this.copies > 0; }
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -79,11 +82,10 @@ export class Importer {
   }
 
   /** Rien en cours : on peut ouvrir une nouvelle source sans rien écraser. */
-  idle(): boolean { return !this.busy && (!this.source || (!this.category && !this.name.trim())); }
+  idle(): boolean { return !this.source || (!this.category && !this.name.trim()); }
 
   /** Ouvre l'import sur une carte ou un dossier. */
   async start(path: string) {
-    if (this.busy) { toast("Une copie est en cours : attendez la fin avant de changer de source."); return; }
     this.source = path;
     this.items = [];
     this.unsupported = [];
@@ -177,7 +179,7 @@ export class Importer {
       setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
     } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", c === "perso" ? "sans délai" : `livraison ${settings.deadlines[c]} j`)));
 
-    const canGo = sel.length && this.category && this.name.trim() && destOk && !this.busy && (!both || this.sameShoot || this.videoName.trim());
+    const canGo = sel.length && this.category && this.name.trim() && destOk && (!both || this.sameShoot || this.videoName.trim());
     this.root.replaceChildren(h("div.imp",
       h("div.imp-head", h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"), h("h2", "Importer depuis ", h("span.accent", basename(this.source))), h("div.grow"),
         h("span.muted", plural(this.items.length, "fichier"), " sur la source")),
@@ -233,7 +235,7 @@ export class Importer {
   refreshGo() {
     const b = this.root.querySelector("#imp-go") as HTMLButtonElement | null;
     const sel = this.selected(), both = sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video");
-    if (b) b.disabled = !(sel.length && this.category && this.name.trim() && this.destOk() && !this.busy && (!both || this.sameShoot || this.videoName.trim()));
+    if (b) b.disabled = !(sel.length && this.category && this.name.trim() && this.destOk() && (!both || this.sameShoot || this.videoName.trim()));
   }
 
   destOk(): boolean {
@@ -294,53 +296,63 @@ export class Importer {
   async run() {
     const sel = this.selected();
     if (!this.category || !this.name.trim() || !this.destOk()) return;
-    this.busy = true;
-    const prog = progressBar();
-    const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"), prog.el, h("p.muted.small", "Ne débranchez pas la carte ni le disque."));
+    // Tout ce dont la copie a besoin est figé ici : on peut préparer un autre import pendant ce temps.
+    const c = {
+      category: this.category, name: this.name.trim(), date: this.date, deadline: this.deadline, drive: this.drive,
+      photoDest: this.photoDest, assignee: this.assignee, source: this.source,
+    };
+    const req = {
+      files: sel.map((i) => i.path), drive: this.drive, category: this.category, name: c.name, client: this.client,
+      date: this.date, deadlineDays: this.category === "perso" ? null : this.deadline, rename: this.rename || null, notes: "",
+      deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: this.category === "perso" ? "" : this.assignee,
+      videoName: !this.sameShoot && sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video") ? this.videoName.trim() || null : null,
+      photoDest: this.photoDest || null, videoDest: this.videoDest || null,
+    };
+    this.copies++;
+    const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"),
+      h("p.muted", "La progression s'affiche en bas à droite. Ne débranchez pas la carte ni le disque."),
+      h("button", { onclick: () => { this.source = null; this.render(); } }, "Préparer un autre import pendant la copie"));
     this.root.querySelector(".imp-cols")!.replaceWith(box);
-    const off = await listen<{ done: number; total: number; name: string }>("copy-progress", (p) => prog.set(p.done, p.total, p.name));
     try {
-      const r = await api.importShoot({
-        files: sel.map((i) => i.path), drive: this.drive, category: this.category, name: this.name.trim(), client: this.client,
-        date: this.date, deadlineDays: this.category === "perso" ? null : this.deadline, rename: this.rename || null, notes: "",
-        deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: this.category === "perso" ? "" : this.assignee,
-        videoName: !this.sameShoot && sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video") ? this.videoName.trim() || null : null,
-        photoDest: this.photoDest || null, videoDest: this.videoDest || null,
-      });
-      if (this.assignee && !settings.team.people.includes(this.assignee)) { settings.team.people.push(this.assignee); saveSettings(); }
-      const usedCfg = app.volumes.find((v) => v.path === this.drive)?.config;
+      const r = await runJob(`Import « ${c.name} » · ${plural(sel.length, "fichier")}`, (job) => api.importShoot(req, job),
+        (x) => `${plural(x.report.copied, "fichier copié", "fichiers copiés")}${x.report.failed.length ? ` · ${x.report.failed.length} en échec` : ""}`);
+      if (c.assignee && !settings.team.people.includes(c.assignee)) { settings.team.people.push(c.assignee); saveSettings(); }
+      const usedCfg = app.volumes.find((v) => v.path === c.drive)?.config;
       if (usedCfg) { settings.defaultDrive = usedCfg.name; saveSettings(); }
       const rep = r.report;
       const photoDir = r.photoDir;
       const photos = sel.filter((i) => i.kind !== "video");
-      const sub = app.volumes.find((v) => v.path === this.drive)?.config?.layout.photoSubdirs[0] ?? "";
-      const rawDir = photoDir ? (sub && !this.photoDest ? join(photoDir, sub) : photoDir) : "";
+      const sub = usedCfg?.layout.photoSubdirs[0] ?? "";
+      const rawDir = photoDir ? (sub && !c.photoDest ? join(photoDir, sub) : photoDir) : "";
       // Les aperçus se préparent pendant qu'on lit le résultat : le tri sera fluide.
       if (rawDir) api.listFolder(rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
+      if (rep.failed.length) toast(`Import « ${c.name} » : ${rep.failed.length} fichier(s) en échec`, "err", 9000);
+      else toast(`Import « ${c.name} » terminé et vérifié`, "ok", 5000);
+      notify("Studio 8 Sélection", `Import « ${c.name} » terminé : ${plural(rep.copied, "fichier copié", "fichiers copiés")}`);
+      if (!box.isConnected) return; // l'utilisateur prépare déjà un autre import
       const exportNow = async () => {
         const list = (await api.listFolder(rawDir, false)).filter((e) => e.kind !== "video").map((e) => e.path);
-        openExport(list, photoDir!, this.name);
+        openExport(list, photoDir!, c.name);
       };
       box.replaceChildren(
         h("div.done-ico", rep.failed.length ? "!" : "✓"),
         h("h3", rep.failed.length ? "Copie terminée avec des erreurs" : "Copie terminée et vérifiée"),
         h("p", plural(rep.copied, "fichier copié", "fichiers copiés"), rep.skipped ? ` · ${rep.skipped} déjà présents` : "", " · ", fmtSize(rep.bytes)),
         rep.failed.length ? h("div.card.err.small", ...rep.failed.slice(0, 6).map(([n, e]) => h("div", n, " : ", e))) : null,
-        this.category !== "perso" && this.deadline ? h("p.muted", `Compte à rebours lancé : livraison le ${fmtDate(dueDate({ shootDate: this.date, created: Date.now(), deadlineDays: this.deadline })!)} (${plural(this.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,
+        c.category !== "perso" && c.deadline ? h("p.muted", `Compte à rebours lancé : livraison le ${fmtDate(dueDate({ shootDate: c.date, created: Date.now(), deadlineDays: c.deadline })!)} (${plural(c.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,
         h("div.row.center",
           photoDir ? h("button.primary", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: rawDir })) }, "Trier maintenant") : null,
           photoDir && photos.length ? h("button", { onclick: exportNow }, "Exporter des JPEG pour le client…") : null,
           h("button", { onclick: () => { this.source = null; this.render(); } }, "Terminer")),
       );
-      if (photoDir && photos.length && this.category !== "perso") {
+      if (photoDir && photos.length && c.category !== "perso") {
         box.append(h("p.small.muted", "Astuce : « Exporter des JPEG » prépare la sélection client avec filigrane en un clic."));
       }
     } catch (e) {
-      toast("Import impossible : " + e, "err", 9000);
-      this.render();
+      toast(`Import « ${c.name} » impossible : ` + e, "err", 9000);
+      if (box.isConnected) this.render();
     } finally {
-      off();
-      this.busy = false;
+      this.copies--;
     }
   }
 }

@@ -1,6 +1,7 @@
+import { runJob } from "./jobs";
 // Fenêtre « Exporter des JPEG pour le client » : réglages tout prêts, filigrane, aperçu.
-import { api, fileUrl, join, listen, pickFile, pickFolder, reveal } from "./api";
-import { h, modal, plural, progressBar, saveSettings, settings, toast } from "./ui";
+import { api, fileUrl, join, pickFile, pickFolder, reveal } from "./api";
+import { h, modal, plural, saveSettings, settings, toast } from "./ui";
 
 export function openExport(files: string[], baseFolder: string, projectName: string) {
   const m = modal(`Exporter ${plural(files.length, "photo")} en JPEG`, { wide: true });
@@ -54,7 +55,6 @@ export function openExport(files: string[], baseFolder: string, projectName: str
     drawOverlay();
   } }, h("strong", p.name), h("span.small.muted", p.desc)));
 
-  const prog = progressBar(); prog.el.style.display = "none";
   m.body.append(
     h("div.presets", ...presetBtns),
     h("div.export-grid",
@@ -67,24 +67,20 @@ export function openExport(files: string[], baseFolder: string, projectName: str
         h("label.field", h("span", "Renommer"), rename, h("span.hint", "{projet}_{n} → " + (projectName || "Projet") + "_001.jpg")),
       )),
     h("p.muted.small", "Les RAW sont exportés à partir de l'aperçu JPEG de l'appareil (rendu boîtier) : parfait pour une sélection. Pour une livraison retouchée, exportez depuis Lightroom ou Capture One."),
-    prog.el,
   );
   drawOverlay();
   const go = h("button.primary", { onclick: async () => {
-    (go as HTMLButtonElement).disabled = true; prog.el.style.display = "";
     saveSettings();
-    const off = await listen<{ done: number; total: number; name: string }>("copy-progress", (p) => prog.set(p.done, p.total, p.name));
+    m.close();
     try {
-      const r = await api.exportJpeg({
+      const r = await runJob(`Export JPEG · ${plural(files.length, "photo")}`, (job) => api.exportJpeg({
         files, dest: st.dest, maxEdge: st.maxEdge, quality: st.quality, rename: rename.value || null, project: projectName,
         watermark: st.useWm ? { text: wm.text, logo: wm.logo, position: wm.position, opacity: wm.opacity, scale: wm.scale } : null,
-      });
-      m.close();
+      }, job), (x) => plural(x.exported, "photo exportée", "photos exportées") + (x.failed.length ? ` · ${x.failed.length} en échec` : ""));
       if (r.failed.length) toast(`${r.exported} exportées, ${r.failed.length} en échec : ${r.failed[0][1]}`, "err", 9000);
       else toast(plural(r.exported, "photo exportée", "photos exportées"), "ok");
       reveal(r.dest);
-    } catch (e) { toast("Échec de l'export : " + e, "err"); (go as HTMLButtonElement).disabled = false; }
-    finally { off(); }
+    } catch (e) { toast("Échec de l'export : " + e, "err"); }
   } }, "Exporter");
   m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
 }

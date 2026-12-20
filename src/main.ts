@@ -7,9 +7,10 @@ import { Projects } from "./projects";
 import { Studio } from "./studio";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
-import { setBusyCheck, startUpdateChecks } from "./updates";
+import { appVersion, checkForUpdate, setBusyCheck, startUpdateChecks } from "./updates";
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
+import { runningJobs } from "./jobs";
 import { app, h, loadSettings, settings, toast } from "./ui";
 
 type Tab = "projets" | "trier" | "importer" | "studio" | "equipe" | "assistant";
@@ -34,6 +35,7 @@ async function main() {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
+    (() => { const b = h("button.small.update-btn", { title: "Rechercher une mise à jour de Studio 8 Sélection", onclick: () => checkForUpdate(true) }, "⟳ Mise à jour"); appVersion().then((v) => (b.textContent = "⟳ v" + v)); return b; })(),
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
   document.body.append(top, views.projets, views.trier, views.importer, views.studio, views.equipe, views.assistant);
 
@@ -95,7 +97,7 @@ async function main() {
   projects.refresh();
   // Rappels : toutes les heures. Aucun dossier n'est créé d'avance : seulement à l'import.
   setInterval(() => projects.refresh(), 3600_000);
-  setBusyCheck(() => importer.busy || studio.running);
+  setBusyCheck(() => importer.busy || studio.running || runningJobs > 0);
   startUpdateChecks();
 
   const card = app.volumes.find((v) => v.isCard && !v.config);

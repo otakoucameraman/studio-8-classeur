@@ -1,6 +1,7 @@
 // Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, contextMenu, MenuItem } from "./menu";
+import { runJob } from "./jobs";
 import { cleanUnused, setDriveRole } from "./settings-view";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
@@ -8,10 +9,9 @@ import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
 import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
 import { openExport } from "./export-dialog";
 import {
-  $, app, ago, CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, fmtSize, h, modal, plural, progressBar, saveSettings,
+  $, app, ago, CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
   settings, stars, STATUS_LABEL, toast, accessHelp,
 } from "./ui";
-import { listen } from "./api";
 
 type Undo =
   | { t: "meta"; items: { path: string; rating: number; label: Color | null }[] }
@@ -775,14 +775,12 @@ export class Browser {
     paths = paths.filter((p) => !(how === "move" && dirname(p) === dest));
     if (!paths.length) { toast("Déjà dans ce dossier"); return false; }
     if (paths.some((p) => isInside(dest, p))) { toast("Impossible de mettre un dossier dans lui-même", "err"); return false; }
-    const prog = progressBar();
-    const box = h("div.op-progress", h("div.strong", `${how === "move" ? "Déplacement" : "Copie"} de ${plural(paths.length, "élément")}…`), prog.el);
-    const show = setTimeout(() => document.body.append(box), 400);
-    const un = await listen<{ done: number; total: number; name?: string }>("copy-progress", (p) => prog.set(p.done, p.total, p.name));
     let r: OpReport | null = null;
-    try { r = how === "move" ? await api.movePaths(paths, dest) : await api.copyPaths(paths, dest); }
-    catch (e) { toast("Échec : " + e, "err", 8000); }
-    finally { un(); clearTimeout(show); box.remove(); }
+    try {
+      r = await runJob(`${how === "move" ? "Déplacement" : "Copie"} de ${plural(paths.length, "élément")} → ${basename(dest)}`,
+        (job) => how === "move" ? api.movePaths(paths, dest, job) : api.copyPaths(paths, dest, job),
+        (x) => `${plural(x.done, "élément")} ${how === "move" ? "déplacé(s)" : "copié(s)"}${x.failed.length ? ` · ${x.failed.length} échec(s)` : ""}`);
+    } catch (e) { toast("Échec : " + e, "err", 8000); }
     if (!r) return false;
     if (how === "move" && r.moves.length) {
       this.undo.push({ t: "moves", moves: r.moves, what: plural(r.moves.length, "élément") });
@@ -1095,31 +1093,28 @@ export class Browser {
     } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", settings.labels[c].folder)));
     const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { dest = p; destLabel.textContent = p; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
     const rename = h("input", { type: "text", placeholder: "Laisser vide pour garder les noms d'origine", value: settings.renamePattern }) as HTMLInputElement;
-    const prog = progressBar();
-    prog.el.style.display = "none";
     m.body.append(
       h("p.muted.small", this.project ? `Dans le projet « ${this.project[1].name} »` : "Dans le dossier courant"),
       h("div.choices", ...opts, other), destLabel,
       h("label.field", h("span", "Renommer (facultatif)"), rename,
         h("span.hint", "{projet} nom du projet · {n} numéro 001 · {date} date · {nom} nom d'origine. Exemple : {projet}_{n}")),
-      h("p.muted.small", "Chaque copie est relue et vérifiée. Les XMP (étoiles, couleurs) suivent les fichiers. Les fichiers déjà présents à l'identique sont ignorés."),
-      prog.el,
+      h("p.muted.small", "Chaque copie est relue et vérifiée. Les XMP (étoiles, couleurs) suivent les fichiers. Les fichiers déjà présents à l'identique sont ignorés. La progression s'affiche en bas à droite : vous pouvez continuer à travailler et lancer d'autres copies."),
     );
     const go = h("button.primary", { onclick: async () => {
       if (!dest) return toast("Choisissez une destination");
-      (go as HTMLButtonElement).disabled = true; prog.el.style.display = "";
-      const off = await listen<{ done: number; total: number; name: string }>("copy-progress", (p) => prog.set(p.done, p.total, p.name));
+      settings.renamePattern = rename.value; saveSettings();
+      m.close();
+      const project = this.project;
       try {
-        const r = await api.copyFiles(list.map((e) => e.path), dest, rename.value || null, this.project?.[1].name ?? basename(base));
-        settings.renamePattern = rename.value; saveSettings();
-        m.close();
+        const r = await runJob(`Copie${color ? ` du panier « ${settings.labels[color].name} »` : ""} de ${plural(list.length, "fichier")} → ${basename(dest)}`,
+          (job) => api.copyFiles(list.map((e) => e.path), dest, rename.value || null, project?.[1].name ?? basename(base), job),
+          (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
         if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
         else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");
-        if (color === "green" && this.project && this.project[1].status !== "livre") {
-          this.project[1].status = "a_livrer"; await api.updateProject(this.project[0], { status: "a_livrer" }).catch(() => {}); this.renderInfo();
+        if (color === "green" && project && project[1].status !== "livre") {
+          project[1].status = "a_livrer"; await api.updateProject(project[0], { status: "a_livrer" }).catch(() => {}); this.renderInfo();
         }
-      } catch (e) { toast("Échec de la copie : " + e, "err"); (go as HTMLButtonElement).disabled = false; }
-      finally { off(); }
+      } catch (e) { toast("Échec de la copie : " + e, "err"); }
     } }, "Copier");
     m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
   }

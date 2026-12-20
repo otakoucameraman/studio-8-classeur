@@ -276,9 +276,11 @@ pub fn export(app: Option<&AppHandle>, req: ExportReq) -> Result<ExportReport, S
     let lock = Mutex::new(());
     let failed = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 6);
+    let job = crate::files::job();
     std::thread::scope(|sc| {
         for _ in 0..threads {
             sc.spawn(|| loop {
+                crate::files::set_job(&job);
                 let i = next.fetch_add(1, Ordering::SeqCst);
                 if i >= total {
                     break;
@@ -290,7 +292,7 @@ pub fn export(app: Option<&AppHandle>, req: ExportReq) -> Result<ExportReport, S
                 }
                 let d = done.fetch_add(1, Ordering::SeqCst) + 1;
                 if let Some(app) = app {
-                    let _ = app.emit("copy-progress", Progress { done: d, total, name });
+                    let _ = app.emit("copy-progress", Progress::new(d, total, name));
                 }
             });
         }

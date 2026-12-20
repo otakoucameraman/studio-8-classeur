@@ -124,7 +124,8 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false) {
     if (!files.length) return;
     (go as HTMLButtonElement).disabled = true; prog.el.style.display = "";
     o.studio = studio.value.trim(); o.maxEdge = st.maxEdge; o.watermark = st.wm; o.days = st.days; saveSettings();
-    const off = await listen<{ done: number; total: number; name: string }>("copy-progress", (x) => prog.set(x.done, x.total, x.name));
+    const job = "pub" + Date.now().toString(36);
+    const off = await listen<{ done: number; total: number; name: string; job?: string }>("copy-progress", (x) => { if (x.job === job) prog.set(x.done, x.total, x.name); });
     try {
       const wm = settings.watermark;
       // En ajout, les photos déjà en ligne sont gardées (elles ne sont pas renvoyées).
@@ -134,7 +135,7 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false) {
         target: Math.max(0, Math.round(+target.value || 0)), pin: pin.value.trim(),
         maxEdge: st.maxEdge, quality: st.maxEdge <= 1200 ? 55 : 62, expiresDays: st.days,
         watermark: st.wm ? { text: wm.text || "©", logo: wm.logo, position: "center", opacity: 0.35, scale: 0.45 } : null,
-      });
+      }, job);
       m.close();
       p.gallery = r.gallery;
       if (+target.value > 0 && !p.deliverCount) p.deliverCount = Math.round(+target.value);

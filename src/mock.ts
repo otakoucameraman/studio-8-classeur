@@ -82,6 +82,13 @@ export function mockListen(event: string, cb: (p: unknown) => void): () => void 
 function emit(event: string, p: unknown) { bus.get(event)?.forEach((cb) => cb(p)); }
 let tetherTimer: number | null = null;
 let mockConfirm: (() => void) | null = null;
+async function fakeProgress(job: string, total: number, ms: number) {
+  for (let i = 1; i <= total; i += Math.max(1, Math.round(total / 20))) {
+    await new Promise((r) => setTimeout(r, ms / 20));
+    emit("copy-progress", { done: i, total, name: `DSC_${3000 + i}.NEF`, job });
+  }
+}
+
 export async function mock(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   await new Promise((r) => setTimeout(r, 60));
   switch (cmd) {
@@ -114,6 +121,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "c1_summary": return { total: 341, edited: 120, exported: 80, selected: 8, selEdited: 5, selExported: 2 };
     case "c1_status": return {};
     case "move_paths": case "copy_paths": {
+      await fakeProgress(args.job as string, (args.items as string[]).length * 10, 2500);
       const items = args.items as string[]; const dest = String(args.dest);
       return { done: items.length, bytes: items.length * 24e6, moves: cmd === "move_paths" ? items.map((p) => [p, dest + "/" + p.split("/").pop()]) : [], renamed: [], failed: [], dest };
     }
@@ -156,7 +164,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "gallery_apply": return { copied: 8, already: 0, missing: [], dest: "/Volumes/Baladeur 1/…/02_SELECTION" };
     case "gallery_publish": {
       const total = (args.req as { files: string[] }).files.length;
-      for (let i = 1; i <= total; i += 7) setTimeout(() => emit("copy-progress", { done: Math.min(i, total), total, name: "DSC_" + (3000 + i) + ".jpg" }), i * 8);
+      for (let i = 1; i <= total; i += 7) setTimeout(() => emit("copy-progress", { done: Math.min(i, total), total, name: "DSC_" + (3000 + i) + ".jpg", job: args.job }), i * 8);
       await new Promise((r) => setTimeout(r, total * 8 + 50));
       return { gallery: { id: "N3wGa11eryX9pQ2m", url: "https://planche-selection.studio8.workers.dev/g/N3wGa11eryX9pQ2m", published: now, count: total, pin: (args.req as { pin: string }).pin, expires: now + 60 * DAY, files: {}, appliedAt: null, appliedCount: 0 }, uploaded: total, failed: [] };
     }
@@ -172,7 +180,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "ensure_tree": return 0;
     case "unused_dirs": return [(args.path as string) + "/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 4 - 22 au 28 déc", (args.path as string) + "/PHOTOS/MARIAGES/2027", (args.path as string) + "/VIDEOS"];
     case "remove_unused_dirs": return (args.dirs as string[]).length;
-    case "import_shoot": return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/x", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
+    case "import_shoot": await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/x", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
     case "ai_suggest_import": return { category: "client", projectName: "Shooting studio Awa", reason: "Fond uni et éclairage de studio, une seule personne : séance client en studio." };
     case "ai_review": return { summary: "Série homogène. 4 photos floues, 2 avec les yeux fermés.", photos: (args.paths as string[]).map((_, i) => ({ index: i + 1, rating: i % 5 === 0 ? -1 : (i % 4) + 2, issues: i % 5 === 0 ? ["flou"] : [], note: "" })) };
     default: return null;

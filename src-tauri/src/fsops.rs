@@ -157,7 +157,7 @@ fn move_one(src: &Path, dst: &Path) -> io::Result<u64> {
 
 fn emit(app: Option<&AppHandle>, done: usize, total: usize, name: &str) {
     if let Some(app) = app {
-        let _ = app.emit("copy-progress", Progress { done, total, name: name.to_string() });
+        let _ = app.emit("copy-progress", Progress::new(done, total, name));
     }
 }
 
