@@ -339,35 +339,56 @@ pub fn ensure_tree(root: &Path, y: i32, m: u32, d: u32) -> Result<u32, String> {
     Ok(created)
 }
 
-fn has_files(dir: &Path) -> bool {
-    let Ok(rd) = fs::read_dir(dir) else { return false };
-    rd.flatten().any(|e| {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini" || name.starts_with("._") {
-            return false;
-        }
-        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            has_files(&e.path())
-        } else {
-            true
-        }
-    })
+fn is_junk(name: &str) -> bool {
+    name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini" || name.starts_with("._")
 }
 
-/// Dossiers inutilisés : sous les dossiers PHOTOS / VIDEOS gérés par l'application, ceux qui ne
-/// contiennent aucun fichier (même plus bas). On renvoie le plus haut dossier vide de chaque branche.
+/// Le dossier contient-il un vrai fichier (même plus bas) ? En cas de doute (lecture impossible,
+/// disque capricieux), on répond oui : un dossier illisible n'est jamais considéré comme vide.
+fn has_files(dir: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else { return true };
+    for e in rd {
+        let Ok(e) = e else { return true };
+        let Ok(t) = e.file_type() else { return true };
+        let name = e.file_name().to_string_lossy().into_owned();
+        if t.is_dir() {
+            if has_files(&e.path()) {
+                return true;
+            }
+        } else if !is_junk(&name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Dossiers inutilisés : sous PHOTOS / VIDEOS, à l'intérieur de chaque dossier de type (CLIENTS,
+/// MARIAGES…), ceux qui ne contiennent aucun fichier, même plus bas. Les dossiers de base restent.
 pub fn unused_dirs(root: &Path) -> Result<Vec<String>, String> {
     let c = read_config(root).ok_or("disque non enregistré")?;
     let mut out = Vec::new();
     let mut bases = vec![c.layout.photos.clone(), c.layout.videos.clone()];
     bases.dedup();
-    for b in bases.iter().filter(|b| !b.trim().is_empty()) {
-        let base = root.join(b);
-        if base.is_dir() {
-            collect_unused(&base, &mut out);
+    for b in bases.iter().filter(|b| safe_rel(b)) {
+        for cat in sub_dirs(&root.join(b)) {
+            for d in sub_dirs(&cat) {
+                collect_unused(&d, &mut out);
+            }
         }
     }
     Ok(out.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+}
+
+fn safe_rel(p: &str) -> bool {
+    let p = Path::new(p.trim());
+    !p.as_os_str().is_empty() && p.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+fn sub_dirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+    let mut v: Vec<PathBuf> = rd.flatten().filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false)).map(|e| e.path()).collect();
+    v.sort();
+    v
 }
 
 fn collect_unused(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -375,12 +396,26 @@ fn collect_unused(dir: &Path, out: &mut Vec<PathBuf>) {
         out.push(dir.to_path_buf());
         return;
     }
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    let mut subs: Vec<PathBuf> = rd.flatten().filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false)).map(|e| e.path()).collect();
-    subs.sort();
-    for s in subs {
+    for s in sub_dirs(dir) {
         collect_unused(&s, out);
     }
+}
+
+/// Retire un dossier vide de bas en haut : seuls les petits fichiers système (.DS_Store…) sont
+/// effacés, et `remove_dir` refuse tout dossier qui contiendrait encore quelque chose.
+fn remove_empty(dir: &Path) -> std::io::Result<()> {
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let t = e.file_type()?;
+        if t.is_dir() {
+            remove_empty(&e.path())?;
+        } else if is_junk(&e.file_name().to_string_lossy()) {
+            fs::remove_file(e.path())?;
+        } else {
+            return Err(std::io::Error::other("fichier présent"));
+        }
+    }
+    fs::remove_dir(dir)
 }
 
 /// Supprime les dossiers listés, seulement s'ils sont sur ce disque et toujours vides.
@@ -388,10 +423,11 @@ pub fn remove_unused(root: &Path, dirs: &[String]) -> Result<usize, String> {
     let mut n = 0;
     for d in dirs {
         let p = Path::new(d);
-        if p == root || !p.starts_with(root) || !p.is_dir() || has_files(p) {
+        let inside = p.strip_prefix(root).map(|r| r.components().count() >= 3 && r.components().all(|c| matches!(c, std::path::Component::Normal(_)))).unwrap_or(false);
+        if !inside || !p.is_dir() || has_files(p) {
             continue;
         }
-        if fs::remove_dir_all(p).is_ok() {
+        if remove_empty(p).is_ok() {
             n += 1;
         }
     }
@@ -448,6 +484,7 @@ mod tests {
         assert!(keep.join("DSC_1.NEF").exists());
         assert!(unused_dirs(&root).unwrap().is_empty());
         assert!(root.join("PHOTOS/CLIENTS/2026/Projet Awa").exists());
+        assert!(root.join("PHOTOS/MARIAGES").is_dir() && root.join("VIDEOS/PERSO").is_dir(), "les dossiers de base restent");
     }
 
     #[test]

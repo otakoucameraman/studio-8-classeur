@@ -464,8 +464,10 @@ fn parse_date(d: &str) -> Option<(i32, u32, u32)> {
 pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, String> {
     let root = PathBuf::from(&req.drive);
     // Dossiers choisis à la main : le disque n'a pas besoin d'être enregistré.
-    let all_custom = req.photo_dest.as_deref().is_some_and(|d| !d.trim().is_empty())
-        && req.video_dest.as_deref().is_some_and(|d| !d.trim().is_empty());
+    let set = |d: &Option<String>| d.as_deref().is_some_and(|d| !d.trim().is_empty());
+    let has_video = |f: &String| scan::kind_of(&Path::new(f).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default()) == Some("video");
+    let all_custom = (set(&req.photo_dest) || !req.files.iter().any(|f| !has_video(f)))
+        && (set(&req.video_dest) || !req.files.iter().any(|f| has_video(f)));
     let cfg: DriveConfig = match drives::read_config(&root) {
         Some(c) => c,
         None if all_custom => DriveConfig { id: String::new(), name: String::new(), role: String::new(), layout: Default::default(), created: 0 },

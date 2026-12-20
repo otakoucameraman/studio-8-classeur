@@ -157,12 +157,17 @@ fn cached_stamp(wm: &Watermark, img_w: u32) -> Option<std::sync::Arc<RgbaImage>>
     use std::collections::HashMap;
     use std::sync::{Arc, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<RgbaImage>>>>> = OnceLock::new();
-    let key = format!("{}|{:?}|{}|{img_w}", wm.text, wm.logo, wm.scale);
+    // Le logo remplacé sur le disque (même nom) est relu : sa date et sa taille font partie de la clé.
+    let stamp_of = |l: &String| fs::metadata(l).ok().map(|m| (m.len(), m.modified().ok()));
+    let key = format!("{}|{:?}|{:?}|{}|{img_w}", wm.text, wm.logo, wm.logo.as_ref().map(stamp_of), wm.scale);
     let cache = CACHE.get_or_init(Default::default);
     if let Some(v) = cache.lock().unwrap().get(&key) {
         return v.clone();
     }
     let v = stamp(wm, img_w).map(Arc::new);
+    if v.is_none() && wm.logo.as_ref().is_some_and(|l| !l.is_empty()) {
+        return None; // logo momentanément illisible : on réessaiera à la photo suivante
+    }
     let mut c = cache.lock().unwrap();
     if c.len() > 32 {
         c.clear();

@@ -304,11 +304,12 @@ export class Importer {
         files: sel.map((i) => i.path), drive: this.drive, category: this.category, name: this.name.trim(), client: this.client,
         date: this.date, deadlineDays: this.category === "perso" ? null : this.deadline, rename: this.rename || null, notes: "",
         deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: this.category === "perso" ? "" : this.assignee,
-        videoName: this.sameShoot ? null : this.videoName.trim() || null,
+        videoName: !this.sameShoot && sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video") ? this.videoName.trim() || null : null,
         photoDest: this.photoDest || null, videoDest: this.videoDest || null,
       });
       if (this.assignee && !settings.team.people.includes(this.assignee)) { settings.team.people.push(this.assignee); saveSettings(); }
-      settings.defaultDrive = app.volumes.find((v) => v.path === this.drive)?.config?.name ?? ""; saveSettings();
+      const usedCfg = app.volumes.find((v) => v.path === this.drive)?.config;
+      if (usedCfg) { settings.defaultDrive = usedCfg.name; saveSettings(); }
       const rep = r.report;
       const photoDir = r.photoDir;
       const photos = sel.filter((i) => i.kind !== "video");
