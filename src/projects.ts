@@ -83,7 +83,6 @@ export class Projects {
     const shown = gs
       .filter((g) => (this.filter === "all" || g.main.category === this.filter) && (this.showDelivered || g.main.status !== "livre"))
       .sort((a, b) => (daysLeft(a.main) ?? 9999) - (daysLeft(b.main) ?? 9999) || b.main.created - a.main.created);
-    const vols = app.volumes.filter((v) => v.config);
 
     this.root.replaceChildren(h("div.proj",
       h("div.proj-head",
@@ -95,12 +94,12 @@ export class Projects {
       h("div.kpis",
         kpi(late.length, "en retard", "late"), kpi(soon.length, "à livrer sous 3 jours", "warn"),
         kpi(untouched.length, "pas encore touchés", "idle"), kpi(open.length, "en cours", "")),
-      !vols.length ? h("div.card.soft.center",
-        h("p.strong", "Aucun disque Studio 8 Sélection branché"),
-        h("p.muted", "Les projets sont enregistrés sur vos disques externes. Branchez votre disque Baladeur ou d'archive pour les voir ici.")) : null,
+      !this.loading && !this.list.length ? h("div.card.soft.center",
+        h("p.strong", "Aucun projet trouvé sur les disques branchés"),
+        h("p.muted", "Chaque dossier rangé dans CLIENT, WEDDING ou PROJET PERSO (sur n'importe quel disque, archive comprise) devient un projet tout seul. Les imports aussi.")) : null,
       this.loading && !this.list.length ? h("div.loading", h("div.spinner"), "Recherche des projets sur les disques…") : null,
       h("div.plist", ...shown.map((g) => this.row(g))),
-      !this.loading && vols.length && !shown.length ? h("p.muted.center", "Aucun projet ici. Importez un shooting pour démarrer un compte à rebours.") : null,
+      !this.loading && this.list.length && !shown.length ? h("p.muted.center", "Aucun projet dans ce filtre. Cochez « Afficher les livrés » pour voir les anciens.") : null,
     ));
   }
 

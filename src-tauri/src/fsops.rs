@@ -452,6 +452,56 @@ fn subdir(root: &Path, pred: fn(&str) -> bool) -> Option<PathBuf> {
     v.into_iter().next()
 }
 
+/// Mots significatifs d'un nom de dossier (sans accents, sans les mots courants).
+fn name_tokens(s: &str) -> Vec<String> {
+    let plain: String = s.to_lowercase().chars().map(|c| match c {
+        'à' | 'â' | 'ä' => 'a', 'é' | 'è' | 'ê' | 'ë' => 'e', 'î' | 'ï' => 'i', 'ô' | 'ö' => 'o', 'ù' | 'û' | 'ü' => 'u', 'ç' => 'c',
+        c if c.is_alphanumeric() => c,
+        _ => ' ',
+    }).collect();
+    const COMMON: &[&str] = &["shooting", "photo", "photos", "client", "clients", "mariage", "wedding", "studio", "seance", "les", "des", "and", "livraison", "selection", "video", "videos"];
+    plain.split_whitespace().filter(|w| w.len() >= 3 && !COMMON.contains(w) && !w.chars().all(|c| c.is_ascii_digit())).map(String::from).collect()
+}
+
+/// Livraison rangée ailleurs que dans le projet (ex. « LIVRAISON CLIENTS/Awa ») :
+/// on cherche, près du projet, un dossier de livraison dont un sous-dossier porte le même nom.
+fn delivery_elsewhere(root: &Path) -> Option<PathBuf> {
+    let want = name_tokens(&root.file_name()?.to_string_lossy());
+    if want.is_empty() {
+        return None;
+    }
+    let dirs = |d: &Path| -> Vec<PathBuf> {
+        fs::read_dir(d).into_iter().flatten().flatten()
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path()).collect()
+    };
+    let mut best: Option<(usize, PathBuf)> = None;
+    for anc in root.ancestors().skip(1).take(4) {
+        for liv in dirs(anc).into_iter().filter(|d| is_delivery(&d.file_name().unwrap_or_default().to_string_lossy())) {
+            let mut stack: Vec<(PathBuf, u32)> = dirs(&liv).into_iter().map(|d| (d, 1)).collect();
+            while let Some((d, depth)) = stack.pop() {
+                let got = name_tokens(&d.file_name().unwrap_or_default().to_string_lossy());
+                let score = got.iter().filter(|t| want.contains(t)).count();
+                if score > 0 && best.as_ref().map_or(true, |(b, _)| score > *b) {
+                    best = Some((score, d.clone()));
+                }
+                if depth < 3 {
+                    stack.extend(dirs(&d).into_iter().map(|x| (x, depth + 1)));
+                }
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Dossier de livraison d'un projet : dedans, sinon rangé à part sous le même nom.
+fn delivery_of(root: &Path) -> Option<PathBuf> {
+    subdir(root, is_delivery).or_else(|| delivery_elsewhere(root))
+}
+
 #[derive(Serialize, Default, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryCheck {
@@ -473,7 +523,7 @@ pub struct DeliveryCheck {
 pub fn check_delivery(project: &str, selection: Option<&str>, delivery: Option<&str>) -> DeliveryCheck {
     let root = crate::projects::find_root(Path::new(project)).unwrap_or_else(|| PathBuf::from(project));
     let sel_dir = selection.map(PathBuf::from).or_else(|| subdir(&root, crate::captureone::is_selection));
-    let liv_dir = delivery.map(PathBuf::from).or_else(|| subdir(&root, is_delivery));
+    let liv_dir = delivery.map(PathBuf::from).or_else(|| delivery_of(&root));
     let mut r = DeliveryCheck {
         selection_dir: sel_dir.as_ref().map(|p| p.to_string_lossy().into_owned()),
         delivery_dir: liv_dir.as_ref().map(|p| p.to_string_lossy().into_owned()),
@@ -518,7 +568,7 @@ pub fn check_delivery(project: &str, selection: Option<&str>, delivery: Option<&
 pub fn delivered_in(dir: &str) -> Vec<String> {
     let d = Path::new(dir);
     let Some(root) = crate::projects::find_root(d) else { return Vec::new() };
-    let Some(liv) = subdir(&root, is_delivery) else { return Vec::new() };
+    let Some(liv) = delivery_of(&root) else { return Vec::new() };
     if d.starts_with(&liv) {
         return Vec::new();
     }
@@ -529,6 +579,18 @@ pub fn delivered_in(dir: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivery_found_in_separate_folder() {
+        let t = tmp("liv-ailleurs");
+        let proj = t.join("CLIENT").join("Shooting Awa Koné");
+        let liv = t.join("LIVRAISON CLIENTS").join("Awa Kone 12-2026");
+        fs::create_dir_all(&proj).unwrap();
+        fs::create_dir_all(&liv).unwrap();
+        fs::create_dir_all(t.join("LIVRAISON CLIENTS").join("Mariage Ama")).unwrap();
+        assert_eq!(delivery_of(&proj), Some(liv));
+        let _ = fs::remove_dir_all(&t);
+    }
 
     fn tmp(tag: &str) -> PathBuf {
         let t = std::env::temp_dir().join(format!("planche-fsops-{tag}-{}", crate::projects::now()));

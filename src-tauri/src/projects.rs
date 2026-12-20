@@ -122,17 +122,144 @@ fn find_projects(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Tous les projets des disques Studio 8 Sélection branchés.
+/// Type de projet d'un dossier principal d'après son nom (CLIENT, WEDDING, PROJET PERSO…).
+pub fn main_category(name: &str) -> Option<&'static str> {
+    let n: String = name.to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == ' ').collect();
+    let n = n.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
+    if n.contains("livr") || n.contains("retouch") {
+        return None;
+    }
+    if n.contains("wedding") || n.contains("mariage") {
+        Some("mariage")
+    } else if n.contains("perso") {
+        Some("perso")
+    } else if n == "client" || n == "clients" || n.starts_with("client ") || n.starts_with("clients ") {
+        Some("client")
+    } else {
+        None
+    }
+}
+
+/// Nombre de photos/vidéos, date du plus ancien et du plus récent fichier.
+fn span(dir: &Path, depth: u32, acc: &mut (usize, u64, u64)) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(md) = e.metadata() else { continue };
+        if md.is_dir() {
+            if depth < 3 {
+                span(&e.path(), depth + 1, acc);
+            }
+            continue;
+        }
+        let ext = Path::new(&name).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if scan::kind_of(&ext).is_some() {
+            let t = scan::ms(md.modified());
+            acc.0 += 1;
+            acc.1 = if acc.1 == 0 { t } else { acc.1.min(t) };
+            acc.2 = acc.2.max(t);
+        }
+        if acc.0 > 5000 {
+            return;
+        }
+    }
+}
+
+/// Un dossier rangé dans CLIENT, WEDDING ou PROJET PERSO devient un projet tout seul.
+/// Date du shooting = date de ses plus anciens fichiers. Un dossier sans nouveau
+/// fichier depuis plus de 45 jours est considéré comme déjà livré (modifiable ensuite).
+fn auto_track(dir: &Path, category: &str) -> Option<()> {
+    if dir.join(FILE).exists() {
+        return Some(());
+    }
+    let mut acc = (0usize, 0u64, 0u64);
+    span(dir, 0, &mut acc);
+    let n = now();
+    let (first, last) = if acc.0 == 0 { (n, n) } else { (acc.1, acc.2) };
+    let videos_only = acc.0 > 0 && {
+        let list = scan::list(&dir.to_string_lossy(), true).unwrap_or_default();
+        !list.is_empty() && list.iter().all(|e| e.kind == "video")
+    };
+    let old = n.saturating_sub(last) > 45 * 86_400_000;
+    let p = Project {
+        id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{n}", dir.display()).as_bytes())),
+        name: dir.file_name()?.to_string_lossy().into_owned(),
+        category: category.into(),
+        media: if videos_only { "video".into() } else { "photo".into() },
+        created: first,
+        shoot_date: files::ymd(first),
+        deadline_days: default_deadline(category),
+        status: if old { "livre".into() } else { "tri".into() },
+        delivered_at: if old { Some(last) } else { None },
+        last_activity: last,
+        ..Default::default()
+    };
+    save(dir, &p).ok()
+}
+
+/// Dossiers principaux d'un disque (à la racine ou un niveau en dessous) et leurs sous-dossiers = projets.
+fn auto_projects(root: &Path, out: &mut Vec<PathBuf>) {
+    let subdirs = |d: &Path| -> Vec<PathBuf> {
+        fs::read_dir(d).into_iter().flatten().flatten()
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !scan::is_hidden(&e.file_name().to_string_lossy()))
+            .map(|e| e.path()).collect()
+    };
+    let mut mains: Vec<(PathBuf, &'static str)> = Vec::new();
+    for a in subdirs(root) {
+        let name = a.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        if let Some(c) = main_category(&name) {
+            mains.push((a, c));
+            continue;
+        }
+        for b in subdirs(&a) {
+            let name = b.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+            if let Some(c) = main_category(&name) {
+                mains.push((b, c));
+            }
+        }
+    }
+    for (m, cat) in mains {
+        for d in subdirs(&m) {
+            if auto_track(&d, cat).is_some() {
+                out.push(d);
+            }
+        }
+    }
+}
+
+/// Une image disque d'installation (.dmg ouvert) n'est pas un disque de travail.
+pub fn is_installer_volume(root: &Path) -> bool {
+    fs::read_dir(root).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".app"))
+}
+
+/// Tous les projets des disques branchés : ceux des disques enregistrés, et les
+/// dossiers rangés dans CLIENT / WEDDING / PROJET PERSO de n'importe quel disque.
 pub fn list_all() -> Vec<ProjectEntry> {
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for v in drives::volumes() {
-        let Some(c) = v.config else { continue };
-        let root = PathBuf::from(&v.path);
-        let mut dirs = Vec::new();
-        for top in [&c.layout.photos, &c.layout.videos] {
-            find_projects(&root.join(top), 6, &mut dirs);
+        if v.is_card {
+            continue;
         }
+        let root = PathBuf::from(&v.path);
+        if is_installer_volume(&root) {
+            continue;
+        }
+        let mut dirs = Vec::new();
+        if let Some(c) = &v.config {
+            for top in [&c.layout.photos, &c.layout.videos] {
+                find_projects(&root.join(top), 6, &mut dirs);
+            }
+        }
+        auto_projects(&root, &mut dirs);
+        let drive_name = v.config.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| v.name.clone());
         for d in dirs {
+            if !seen.insert(d.clone()) {
+                continue;
+            }
             let Some(p) = load(&d) else { continue };
             let (mut last, mut count) = (0, 0);
             if p.status != "livre" {
@@ -142,7 +269,7 @@ pub fn list_all() -> Vec<ProjectEntry> {
                 project: p,
                 path: d.to_string_lossy().into_owned(),
                 drive_path: v.path.clone(),
-                drive_name: c.name.clone(),
+                drive_name: drive_name.clone(),
                 last_file_change: last,
                 file_count: count,
             });
@@ -448,5 +575,33 @@ mod tests {
             .join("PHOTOS/MARIAGES/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Mariage Kouamé & Awa/01_RAW/DSC_0002.NEF")
             .exists());
         assert!(load(&pd).unwrap().archived_at.is_some());
+    }
+}
+
+#[cfg(test)]
+mod auto_tests {
+    use super::*;
+
+    #[test]
+    fn folders_in_main_folders_become_projects() {
+        assert_eq!(main_category("CLIENT"), Some("client"));
+        assert_eq!(main_category("WEDDING"), Some("mariage"));
+        assert_eq!(main_category("PROJÀET PERSO"), Some("perso"));
+        assert_eq!(main_category("LIVRAISON CLIENTS"), None);
+        assert_eq!(main_category("PHOTO RETOUCHE"), None);
+        let t = std::env::temp_dir().join(format!("s8-auto-{}", now()));
+        fs::create_dir_all(t.join("CLIENT").join("Awa")).unwrap();
+        fs::write(t.join("CLIENT").join("Awa").join("DSC_0001.NEF"), b"x").unwrap();
+        fs::create_dir_all(t.join("WEDDING").join("Kouame & Ama")).unwrap();
+        fs::create_dir_all(t.join("LIVRAISON CLIENTS").join("Awa")).unwrap();
+        let mut out = Vec::new();
+        auto_projects(&t, &mut out);
+        out.sort();
+        assert_eq!(out.len(), 2);
+        let p = load(&t.join("CLIENT").join("Awa")).unwrap();
+        assert_eq!(p.category, "client");
+        assert_eq!(p.status, "tri");
+        assert_eq!(load(&t.join("WEDDING").join("Kouame & Ama")).unwrap().category, "mariage");
+        let _ = fs::remove_dir_all(&t);
     }
 }

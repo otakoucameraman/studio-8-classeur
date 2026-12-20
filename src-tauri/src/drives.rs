@@ -184,6 +184,8 @@ pub fn mounted() -> Vec<(String, PathBuf)> {
 pub fn volumes() -> Vec<Volume> {
     mounted()
         .into_iter()
+        // Un installeur ouvert (.dmg) n'est pas un disque de travail.
+        .filter(|(_, p)| !crate::projects::is_installer_volume(p))
         .map(|(name, p)| Volume {
             is_card: ["DCIM", "PRIVATE/M4ROOT", "AVCHD", "CLIP"].iter().any(|d| p.join(d).is_dir()),
             config: read_config(&p),
