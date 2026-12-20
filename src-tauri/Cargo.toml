@@ -34,6 +34,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 reqwest = { version = "0.13", features = ["blocking", "json"] }
 getrandom = "0.3"
+fast_image_resize = { version = "5", features = ["image"] }
 
 [profile.dev.package."*"]
 opt-level = 2

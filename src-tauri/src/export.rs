@@ -152,8 +152,27 @@ fn blend(img: &mut RgbImage, st: &RgbaImage, ox: i64, oy: i64, opacity: f32) {
     }
 }
 
+/// Le filigrane (et le logo) ne se prépare qu'une fois par largeur de photo, pas à chaque photo.
+fn cached_stamp(wm: &Watermark, img_w: u32) -> Option<std::sync::Arc<RgbaImage>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<RgbaImage>>>>> = OnceLock::new();
+    let key = format!("{}|{:?}|{}|{img_w}", wm.text, wm.logo, wm.scale);
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(v) = cache.lock().unwrap().get(&key) {
+        return v.clone();
+    }
+    let v = stamp(wm, img_w).map(Arc::new);
+    let mut c = cache.lock().unwrap();
+    if c.len() > 32 {
+        c.clear();
+    }
+    c.insert(key, v.clone());
+    v
+}
+
 pub fn apply_watermark(img: &mut RgbImage, wm: &Watermark) {
-    let Some(st) = stamp(wm, img.width()) else { return };
+    let Some(st) = cached_stamp(wm, img.width()) else { return };
     let (iw, ih) = (img.width() as i64, img.height() as i64);
     let (sw, sh) = (st.width() as i64, st.height() as i64);
     let margin = (iw.min(ih) as f32 * 0.03) as i64;
@@ -194,13 +213,11 @@ fn unique(p: PathBuf) -> PathBuf {
 
 /// Prépare une photo en JPEG (taille, filigrane) : renvoie les octets et les dimensions.
 pub fn render_jpeg(src: &Path, max_edge: Option<u32>, quality: u8, wm: Option<&Watermark>) -> Result<(Vec<u8>, u32, u32), String> {
-    let mut img: DynamicImage = render::load(src, 0)?;
-    if let Some(e) = max_edge {
-        if img.width().max(img.height()) > e {
-            img = img.resize(e, e, imageops::FilterType::Lanczos3);
-        }
-    }
-    let mut rgb = img.to_rgb8();
+    let img: DynamicImage = render::load(src, 0)?;
+    let mut rgb = match max_edge {
+        Some(e) if img.width().max(img.height()) > e => fast_resize(img.into_rgb8(), e),
+        _ => img.into_rgb8(),
+    };
     if let Some(wm) = wm {
         apply_watermark(&mut rgb, wm);
     }
@@ -209,6 +226,21 @@ pub fn render_jpeg(src: &Path, max_edge: Option<u32>, quality: u8, wm: Option<&W
         .encode_image(&rgb)
         .map_err(|e| e.to_string())?;
     Ok((buf, rgb.width(), rgb.height()))
+}
+
+/// Réduction Lanczos3 accélérée (instructions SIMD du processeur) : même netteté, bien plus rapide
+/// que le redimensionnement de la bibliothèque image.
+fn fast_resize(img: RgbImage, edge: u32) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let k = edge as f32 / w.max(h) as f32;
+    let (tw, th) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
+    let mut dst = RgbImage::new(tw, th);
+    let opts = fast_image_resize::ResizeOptions::new()
+        .resize_alg(fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Lanczos3));
+    match fast_image_resize::Resizer::new().resize(&img, &mut dst, &opts) {
+        Ok(()) => dst,
+        Err(_) => imageops::resize(&img, tw, th, imageops::FilterType::Lanczos3),
+    }
 }
 
 fn export_one(req: &ExportReq, src: &Path, n: u32, out_lock: &Mutex<()>) -> Result<(), String> {
@@ -292,5 +324,37 @@ mod tests {
         assert_eq!(out.width(), 1600);
         // Le filigrane a éclairci une partie de l'image.
         assert!(out.pixels().any(|p| p.0[0] > 120));
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore]
+    fn bench_export() {
+        let dir = std::env::temp_dir().join("planche_export_bench");
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("big.jpg");
+        if !src.exists() {
+            let img = RgbImage::from_fn(6000, 4000, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x * y) % 239) as u8]));
+            img.save(&src).unwrap();
+        }
+        let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, position: "tile".into(), opacity: 0.4, scale: 0.3 };
+        let t = Instant::now();
+        let img = render::load(&src, 0).unwrap();
+        eprintln!("décodage {:?}", t.elapsed());
+        let t = Instant::now();
+        let small = DynamicImage::ImageRgb8(fast_resize(img.to_rgb8(), 2048));
+        eprintln!("redimension Lanczos3 {:?}", t.elapsed());
+        let mut rgb = small.to_rgb8();
+        let t = Instant::now();
+        apply_watermark(&mut rgb, &wm);
+        eprintln!("filigrane {:?}", t.elapsed());
+        let t = Instant::now();
+        let _ = render_jpeg(&src, Some(2048), 85, Some(&wm)).unwrap();
+        eprintln!("total {:?}", t.elapsed());
     }
 }
