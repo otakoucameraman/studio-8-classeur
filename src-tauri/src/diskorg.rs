@@ -63,9 +63,9 @@ const K_XMP: u8 = 4;
 
 /// Paquets de logiciels (bibliothèque Photos, Final Cut…) : un seul bloc, jamais ouvert.
 /// « lrdata » : aperçus Lightroom (des centaines de milliers de petits fichiers), jamais lus un par un.
-const PACKAGES: &[&str] = &["lrdata", "photoslibrary", "fcpbundle", "lrlibrary", "aplibrary", "imovielibrary", "app", "tvlibrary", "musiclibrary", "dvr", "cocatalog"];
+pub(crate) const PACKAGES: &[&str] = &["lrdata", "photoslibrary", "fcpbundle", "lrlibrary", "aplibrary", "imovielibrary", "app", "tvlibrary", "musiclibrary", "dvr", "cocatalog"];
 /// Fichiers compagnons d'une photo (même nom) : XMP, RawTherapee, DxO, ON1, vignettes vidéo.
-const SIDECAR_EXT: &[&str] = &[".xmp", ".pp3", ".dop", ".on1", ".thm", ".lrv"];
+pub(crate) const SIDECAR_EXT: &[&str] = &[".xmp", ".pp3", ".dop", ".on1", ".thm", ".lrv"];
 /// Dossiers système ignorés (en plus des dossiers cachés).
 const SKIP_DIRS: &[&str] = &["$RECYCLE.BIN", "System Volume Information", "RECYCLER", "Recycled", "lost+found", "Backups.backupdb", "msdownld.tmp", "node_modules"];
 
@@ -422,11 +422,11 @@ fn now_ms() -> u64 {
     projects::now()
 }
 
-fn ext_of(name: &str) -> String {
+pub(crate) fn ext_of(name: &str) -> String {
     Path::new(name).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-fn kind_code(name: &str) -> u8 {
+pub(crate) fn kind_code(name: &str) -> u8 {
     let ext = ext_of(name);
     if ext == "xmp" {
         return K_XMP;
@@ -439,7 +439,7 @@ fn kind_code(name: &str) -> u8 {
     }
 }
 
-fn is_media(k: u8) -> bool {
+pub(crate) fn is_media(k: u8) -> bool {
     k <= K_VID
 }
 
@@ -465,13 +465,13 @@ fn rel_of(root: &Path, p: &Path) -> String {
 
 /// Nom comparable : accents composés (NFC) et sans majuscules. Les disques APFS, exFAT et NTFS
 /// ignorent la casse, et certains gardent les accents décomposés (« Août » en deux caractères).
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     s.nfc().collect::<String>().to_lowercase()
 }
 
 /// Même nom de dossier (casse et forme des accents ignorées).
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a == b || fold(a) == fold(b)
 }
 
@@ -481,7 +481,7 @@ fn inside(rel: &str, parent: &str) -> bool {
     r == p || r.starts_with(&format!("{p}/"))
 }
 
-fn join_rel(a: &str, b: &str) -> String {
+pub(crate) fn join_rel(a: &str, b: &str) -> String {
     match (a.is_empty(), b.is_empty()) {
         (true, _) => b.into(),
         (_, true) => a.into(),
@@ -489,11 +489,11 @@ fn join_rel(a: &str, b: &str) -> String {
     }
 }
 
-fn last_comp(rel: &str) -> &str {
+pub(crate) fn last_comp(rel: &str) -> &str {
     rel.rsplit('/').next().unwrap_or(rel)
 }
 
-fn parent_rel(rel: &str) -> &str {
+pub(crate) fn parent_rel(rel: &str) -> &str {
     rel.rsplit_once('/').map(|(p, _)| p).unwrap_or("")
 }
 
@@ -625,6 +625,87 @@ fn generic_container(name: &str) -> bool {
     w.iter().all(|x| x.chars().all(|c| c.is_ascii_digit()) || month(x) || VOCAB.contains(&x.as_str()))
 }
 
+/// Rôle d'un sous-dossier dans un shooting (pour réduire les sous-dossiers au rangement).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SubRole {
+    /// « RAW », « 01_RAW », « Originaux », « 100MSDCF » : les photos remontent dans le projet.
+    Raw,
+    /// « Sélection », « Selects », « Choix » : va dans 02_SELECTION.
+    Selection,
+    /// « Retouches », « Export », « Final », « Livraison » : va dans 04_LIVRAISON (vidéo : 03_EXPORT).
+    Delivery,
+    /// « 03_A_RETOUCHER » : ne sert plus (c'est la sélection) ; retiré s'il est vide.
+    Old,
+    Keep,
+}
+
+/// Mots d'un nom de dossier, sans accents ni majuscules ; le numéro de rangement en tête
+/// (« 01_ », « 3 - ») est retiré.
+fn role_words(name: &str) -> Vec<String> {
+    let f = crate::shoots::fold(&fold(name.trim()));
+    let ws: Vec<String> = f.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    let numbered = ws.len() > 1 && ws[0].len() <= 2 && ws[0].chars().all(|c| c.is_ascii_digit());
+    if numbered { ws[1..].to_vec() } else { ws }
+}
+
+fn sub_role(name: &str, video: bool) -> SubRole {
+    const RAW: &[&str] = &["raw", "raws", "brut", "bruts", "original", "originals", "originaux", "nef", "arw", "cr2", "cr3", "raf", "dng", "rush", "rushes", "dcim"];
+    const DELIVERY: &[&str] = &[
+        "retouche", "retouches", "retouchee", "retouchees", "retouch", "retouched", "export", "exports", "exporte", "exportes", "exportee",
+        "exportees", "final", "finale", "finals", "finales", "finaux", "livraison", "livraisons", "livrable", "livrables",
+        "livree", "livrees", "edited", "rendu", "rendus", "master", "masters",
+    ];
+    const SELECTION: &[&str] = &["selection", "selections", "select", "selects", "selec", "choix"];
+    let t = name.trim();
+    // Dossier d'appareil : « 100MSDCF », « 101NIKON », « 100_FUJI ».
+    let b = t.as_bytes();
+    let camera = b.len() == 8 && b[..3].iter().all(u8::is_ascii_digit) && b[3..].iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') && b[3..].iter().any(u8::is_ascii_alphabetic);
+    let w = role_words(t);
+    if w.is_empty() {
+        return SubRole::Keep;
+    }
+    if camera || (w.len() == 1 && RAW.contains(&w[0].as_str())) {
+        return SubRole::Raw;
+    }
+    if w.iter().any(|x| x == "retoucher") {
+        return SubRole::Old;
+    }
+    // « Final Cut » : pas une livraison. « ENVOI_SELECTION », « Sélection web » : petites images
+    // (filigrane) envoyées au client, à ne jamais mélanger aux vraies photos.
+    if w.iter().any(|x| ["cut", "envoi", "web", "filigrane", "watermark"].contains(&x.as_str())) {
+        return SubRole::Keep;
+    }
+    if w.iter().any(|x| DELIVERY.contains(&x.as_str())) {
+        return SubRole::Delivery;
+    }
+    if !video && w.iter().any(|x| SELECTION.contains(&x.as_str())) {
+        return SubRole::Selection;
+    }
+    SubRole::Keep
+}
+
+/// Dossier de travail où les photos sont copiées exprès (sélection du client, livraison,
+/// envoi web…) : ses fichiers ne sont pas des doublons à supprimer.
+pub(crate) fn is_work_copy(name: &str) -> bool {
+    matches!(sub_role(name, false), SubRole::Selection | SubRole::Delivery | SubRole::Old) || role_words(name).iter().any(|w| w == "envoi" || w == "web")
+}
+
+/// Dossier de travail de la fiche qui reçoit ce rôle (« 02_SELECTION », « 04_LIVRAISON », « 03_EXPORT »).
+fn work_target(l: &drives::Layout, video: bool, role: SubRole) -> Option<String> {
+    let key = match role {
+        SubRole::Selection => "selection",
+        SubRole::Delivery if video => "export",
+        SubRole::Delivery => "livraison",
+        _ => return None,
+    };
+    l.subdirs(video).iter().find(|s| role_words(s).iter().any(|w| w.starts_with(key))).cloned()
+}
+
+/// Le chemin est-il du côté VIDEOS de l'arborescence ?
+fn in_videos(l: &drives::Layout, rel: &str) -> bool {
+    same(rel.split('/').next().unwrap_or(""), &l.videos)
+}
+
 /// Nom parlant (pas « DCIM », « 100NIKON », « Nouveau dossier », une date seule…).
 fn meaningful(name: &str) -> bool {
     let l = name.trim().to_lowercase();
@@ -686,7 +767,7 @@ impl Drop for WorkGuard {
     }
 }
 
-fn work_guard(root: &Path) -> Result<WorkGuard, String> {
+pub(crate) fn work_guard(root: &Path) -> Result<WorkGuard, String> {
     let k = drive_key(root);
     let mut w = WORK.lock().unwrap_or_else(|e| e.into_inner());
     if w.contains(&k) {
@@ -696,11 +777,11 @@ fn work_guard(root: &Path) -> Result<WorkGuard, String> {
     Ok(WorkGuard(k))
 }
 
-fn cancelled(job: &str) -> bool {
+pub(crate) fn cancelled(job: &str) -> bool {
     !job.is_empty() && CANCELS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|j| j == job)
 }
 
-fn clear_cancel(job: &str) {
+pub(crate) fn clear_cancel(job: &str) {
     CANCELS.lock().unwrap_or_else(|e| e.into_inner()).retain(|j| j != job);
 }
 
@@ -989,7 +1070,7 @@ fn tree_pos(l: &drives::Layout, rel: &str) -> Pos {
     }
 }
 
-fn skip_dir(name: &str) -> bool {
+pub(crate) fn skip_dir(name: &str) -> bool {
     scan::is_hidden(name) || SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name))
 }
 
@@ -1262,6 +1343,19 @@ fn decide(l: &drives::Layout, recs: &[DRec], special_below: &[bool], media_below
         let name = last_comp(&r.rel);
         let forced = generic_container(name) || tree_pos(l, &r.rel) == Pos::Tree;
         if !special_below[d] && !forced {
+            // « Awa/RAW », « Awa/Retouches », « Awa/Sélection » : un seul shooting, même si les
+            // retouches ont été faites des semaines après (sinon chaque sous-dossier deviendrait
+            // un projet à part et les retouches seraient séparées de leurs photos).
+            let with_media: Vec<usize> = r.kids.iter().copied().filter(|&k| media_below[k] > 0).collect();
+            let roles = with_media.iter().filter(|&&k| sub_role(last_comp(&recs[k].rel), false) != SubRole::Keep).count();
+            let work = with_media.iter().any(|&k| matches!(sub_role(last_comp(&recs[k].rel), false), SubRole::Selection | SubRole::Delivery | SubRole::Old));
+            let own_media = r.files.iter().any(|f| is_media(f.kind));
+            let raw = own_media || with_media.iter().any(|&k| sub_role(last_comp(&recs[k].rel), false) == SubRole::Raw);
+            // La plupart des sous-dossiers ont un rôle (« Making of » en plus ne gêne pas).
+            if work && raw && roles * 2 >= with_media.len() && meaningful(name) {
+                out.push(Draft::Folder(d, "dossier"));
+                return;
+            }
             let mut days = Vec::new();
             for s in subtree(recs, d) {
                 dir_days(&recs[s], &mut days);
@@ -1280,7 +1374,7 @@ fn decide(l: &drives::Layout, recs: &[DRec], special_below: &[bool], media_below
     }
 }
 
-fn layout_of(root: &Path) -> drives::Layout {
+pub(crate) fn layout_of(root: &Path) -> drives::Layout {
     drives::read_config(root).map(|c| c.layout).unwrap_or_default()
 }
 
@@ -1571,7 +1665,7 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
 // ---------- catalogues : dossiers de photos qu'ils utilisent ----------
 
 /// Dossiers (chemins tels que le catalogue les a écrits) qui contiennent des photos du catalogue.
-fn catalog_folders(db: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn catalog_folders(db: &Path) -> Result<Vec<String>, String> {
     use rusqlite::{Connection, OpenFlags};
     let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
     let has = |t: &str| c.query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1", [t], |_| Ok(())).is_ok();
@@ -1624,7 +1718,7 @@ fn catalog_folders(db: &Path) -> Result<Vec<String>, String> {
 
 /// Chemin écrit dans un catalogue -> chemin relatif au disque (le disque a pu changer de nom
 /// ou de lettre : on garde la fin du chemin qui existe sur ce disque).
-fn catalog_rel(root: &Path, cat_dir: &str, p: &str) -> Option<String> {
+pub(crate) fn catalog_rel(root: &Path, cat_dir: &str, p: &str) -> Option<String> {
     let p = p.replace('\\', "/");
     let comps: Vec<&str> = if let Some(r) = p.strip_prefix("@cat/") {
         // Relatif au dossier du catalogue (« ../Photos/2019/ »).
@@ -1725,9 +1819,41 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
                 Pos::Project(k, y, m, a) => (k, format!("{y:04}-{m:02}-{a:02}")),
                 _ => ("divers".into(), day.clone()),
             };
+            let pos_date = date.clone();
+            // Jour du shooting : le nom du dossier (« Awa - 12 décembre »), sinon la fiche du
+            // projet, sinon les photos (si elles sont du même mois), sinon la place du dossier.
+            let date = if crate::shoots::project_date(&own).is_some() {
+                pos_date.clone()
+            } else if let Some(d) = projects::load(&abs(root, &u.rel)).map(|p| p.shoot_date).filter(|d| parse_date(d).is_some()) {
+                d
+            } else if parse_date(&day).is_some() && day.get(..7) == pos_date.get(..7) {
+                day.clone()
+            } else {
+                pos_date
+            };
             set(u, &cat, own, date, 100, "Déjà rangé selon la convention du studio : on n'y touche pas.");
             u.fixed = true;
             u.checked = false;
+            // Rangé avec une ancienne organisation (semaine, « 12 - Décembre », dossier du jour) :
+            // refait au format actuel, sans toucher au contenu.
+            // (Mode « nouveautés » : dossier pas lu, donc pas de contenu connu, laissé en place.)
+            if u.category != "divers" && u.raw + u.image + u.video > 0 {
+                u.fixed = false;
+                let (want, want_video) = base_dests(l, u);
+                if want.is_empty() || (same(&want, &u.rel) && want_video.is_empty() && !needs_flatten(root, l, u)) {
+                    u.fixed = true;
+                } else if same(&want, &u.rel) {
+                    u.checked = true;
+                    u.reason = if want_video.is_empty() {
+                        "Déjà au bon endroit, mais trop de sous-dossiers : photos remontées dans le dossier, retouches dans la livraison.".into()
+                    } else {
+                        "Déjà au bon endroit, mais des vidéos sont mélangées aux photos : elles iront côté VIDEOS.".into()
+                    };
+                } else {
+                    u.checked = true;
+                    u.reason = "Rangé avec l'ancienne organisation : refait au format actuel (Année › Mois › Client - date), photos directement dans le dossier.".into();
+                }
+            }
         }
         "logiciel" => {
             set(u, "divers", own, day, 100, "Bibliothèque d'un logiciel (Photos, Final Cut…) : laissée à sa place.");
@@ -1770,9 +1896,14 @@ fn apply_rules(root: &Path, l: &drives::Layout, st: &mut State) {
         if u.media.is_empty() {
             u.media = media_of(u).into();
         }
-        if u.kind == "range" || u.kind == "logiciel" {
+        if u.kind == "logiciel" {
             u.fixed = true;
             u.checked = false;
+        }
+        // Un projet « déjà rangé » est réexaminé à chaque fois (gratuit) : s'il suit une ancienne
+        // organisation, il est proposé au rangement.
+        if u.kind == "range" && u.source != "manuel" && u.status != "done" && u.status != "failed" {
+            u.source.clear();
         }
         if u.source.is_empty() {
             rule(root, l, u);
@@ -2122,8 +2253,11 @@ fn base_dests(l: &drives::Layout, u: &Unit) -> (String, String) {
     // Par client et date : PHOTOS/…/2026/Décembre/Awa - 12 décembre (vidéos : même nom dans VIDEOS).
     let folder = l.project_folder(&name, y, m, d);
     let side = |video: bool| join_rel(&path_rel(&drives::shoot_parent(Path::new(""), l, video, &cat, y, m, d)), &folder);
-    let whole = ["session", "catalogue", "projet"].contains(&u.kind.as_str());
+    let whole = ["session", "catalogue", "projet", "range"].contains(&u.kind.as_str());
     match (whole, u.media.as_str()) {
+        // Vidéos mélangées aux photos : elles vont dans VIDEOS (sauf séance Capture One dedans).
+        (true, "mixte") if u.kind == "range" && !in_videos(l, &u.rel) && !u.has_c1 => (side(false), side(true)),
+        (true, _) if u.kind == "range" => (side(in_videos(l, &u.rel)), String::new()),
         (true, "video") if u.kind == "projet" => (side(true), String::new()),
         (true, _) => (side(false), String::new()),
         (false, "video") => (side(true), String::new()),
@@ -2225,7 +2359,8 @@ fn plan_dests_for(root: &Path, l: &drives::Layout, st: &mut State, only: Option<
         u.dest = pick(d, &mut note);
         u.dest_video = pick(v, &mut note);
         u.note = note;
-        if !u.dest.is_empty() && u.kind != "vrac" && inside(&u.dest, &u.rel) {
+        let in_place = u.kind == "range" && same(&u.dest, &u.rel);
+        if !u.dest.is_empty() && u.kind != "vrac" && inside(&u.dest, &u.rel) && !in_place {
             u.dest.clear();
             u.dest_video.clear();
             u.note = "Déjà au bon endroit.".into();
@@ -2384,7 +2519,7 @@ pub fn update(store: &Path, root: &Path, edits: &[Edit], bulk: Option<&str>) -> 
 
 // ---------- D. application, reprise, annulation ----------
 
-fn check_writable(root: &Path) -> Result<(), String> {
+pub(crate) fn check_writable(root: &Path) -> Result<(), String> {
     let d = root.join(drives::MARKER_DIR);
     let p = d.join(".essai-ecriture");
     fs::create_dir_all(&d).and_then(|_| fs::write(&p, b"ok")).and_then(|_| fs::remove_file(&p)).map_err(|_| {
@@ -2678,6 +2813,138 @@ fn register_project(cx: &mut Ctx, u: &Unit, rel: &str, media: &str, suffix: &str
     Ok(true)
 }
 
+/// Déplace `from` vers `to` si la place est libre ; sinon, dossier par dossier, ce qui peut
+/// l'être. Ce qui ne peut pas bouger reste où il est (rien n'est écrasé).
+fn move_free(cx: &mut Ctx, unit: u32, from: &str, to: &str, depth: u8) -> Result<(), String> {
+    let (fa, ta) = (abs(cx.root, from), abs(cx.root, to));
+    if fs::symlink_metadata(&fa).is_err() {
+        return Ok(());
+    }
+    if fs::symlink_metadata(&ta).is_err() {
+        return cx.mv(unit, from, to);
+    }
+    if depth > 6 || !fa.is_dir() || !ta.is_dir() {
+        return Ok(());
+    }
+    let mut names: Vec<String> = fs::read_dir(&fa).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !junk(n)).collect();
+    names.sort();
+    for n in names {
+        move_free(cx, unit, &join_rel(from, &n), &join_rel(to, &n), depth + 1)?;
+    }
+    if !has_files(&fa) {
+        let _ = fs::remove_dir_all(&fa);
+    }
+    Ok(())
+}
+
+/// Verse le contenu de `from` dans `to` : les fichiers d'une même photo restent ensemble
+/// (« nom (2) » si le nom est pris), les sous-dossiers suivent. Avec `flat`, les sous-dossiers
+/// d'appareil (« RAW/100MSDCF ») sont vidés eux aussi dans `to`. Le dossier vidé est retiré.
+fn merge_into(cx: &mut Ctx, unit: u32, from: &str, to: &str, flat: bool, video: bool, depth: u8) -> Result<(), String> {
+    let src = abs(cx.root, from);
+    if !src.is_dir() || same(from, to) {
+        return Ok(());
+    }
+    if fs::symlink_metadata(abs(cx.root, to)).is_err() {
+        return cx.mv(unit, from, to);
+    }
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    for e in fs::read_dir(&src).map_err(|e| format!("« {from} » illisible : {e}"))?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => dirs.push(name),
+            Ok(t) if t.is_file() && !junk(&name) => files.push(name),
+            _ => {}
+        }
+    }
+    files.sort();
+    dirs.sort();
+    if !files.is_empty() {
+        cx.move_group(unit, from, &files, to)?;
+    }
+    for d in dirs {
+        let (f, t) = (join_rel(from, &d), join_rel(to, &d));
+        if d.eq_ignore_ascii_case("CaptureOne") || skip_dir(&d) || closed_dir(&src.join(&d), &d) || depth >= 6 {
+            // Réglages Capture One (déjà suivis photo par photo), aperçus, projet ou séance entiers.
+            move_free(cx, unit, &f, &t, 0)?;
+        } else if flat && sub_role(&d, video) == SubRole::Raw {
+            merge_into(cx, unit, &f, to, true, video, depth + 1)?;
+        } else {
+            merge_into(cx, unit, &f, &t, false, video, depth + 1)?;
+        }
+    }
+    if !has_files(&src) {
+        let _ = fs::remove_dir_all(&src);
+    }
+    Ok(())
+}
+
+/// Le projet a-t-il des sous-dossiers à réduire (« 01_RAW », « Retouches » à côté de 04_LIVRAISON…) ?
+fn needs_flatten(root: &Path, l: &drives::Layout, u: &Unit) -> bool {
+    if !l.raw_in_root {
+        return false;
+    }
+    let (dir, video) = (abs(root, &u.rel), in_videos(l, &u.rel));
+    fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.eq_ignore_ascii_case("CaptureOne") || skip_dir(&name) || closed_dir(&e.path(), &name) {
+            return false;
+        }
+        match sub_role(&name, video) {
+            SubRole::Keep => false,
+            SubRole::Old => !has_files(&e.path()),
+            SubRole::Raw => true,
+            role => work_target(l, video, role).is_some_and(|t| !same(&t, &name)),
+        }
+    })
+}
+
+/// Réduit les sous-dossiers d'un projet qui vient d'être rangé : les photos (ou rushes) de
+/// « 01_RAW », « RAW », « 100MSDCF »… remontent directement dans le projet, les retouches et
+/// exports vont dans la livraison, les sélections dans la sélection ; un ancien dossier
+/// « à retoucher » vide est retiré. Rien n'est supprimé ni écrasé ; tout s'annule.
+fn normalize_project(cx: &mut Ctx, l: &drives::Layout, unit: u32, dest: &str, video: bool) -> Result<(), String> {
+    if !l.raw_in_root {
+        return Ok(());
+    }
+    let dir = abs(cx.root, dest);
+    let mut subs: Vec<String> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    subs.sort();
+    for name in subs {
+        if name.eq_ignore_ascii_case("CaptureOne") || skip_dir(&name) || closed_dir(&dir.join(&name), &name) {
+            continue;
+        }
+        let from = join_rel(dest, &name);
+        match sub_role(&name, video) {
+            // Dossier resté vide (ses vidéos sont parties côté VIDEOS…) : retiré, sauf un dossier de travail.
+            SubRole::Keep => {
+                if !l.subdirs(video).iter().any(|s| same(s, &name)) && !has_files(&dir.join(&name)) {
+                    let _ = fs::remove_dir_all(dir.join(&name));
+                }
+            }
+            SubRole::Old => {
+                if !has_files(&dir.join(&name)) {
+                    let _ = fs::remove_dir_all(dir.join(&name));
+                }
+            }
+            SubRole::Raw => merge_into(cx, unit, &from, dest, true, video, 0)?,
+            role => {
+                let Some(t) = work_target(l, video, role) else { continue };
+                if !same(&name, &t) {
+                    merge_into(cx, unit, &from, &join_rel(dest, &t), false, video, 0)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Range un bloc. Renvoie (dossiers déplacés, fiches projet créées).
 fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u32, String), String>) -> Result<(Vec<(String, String)>, usize), String> {
     let mut dir_moves = Vec::new();
@@ -2685,7 +2952,9 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
     if u.dest.is_empty() {
         return Ok((dir_moves, 0));
     }
-    if inside(&u.dest, &u.rel) {
+    // Projet déjà au bon endroit : seul l'intérieur est refait.
+    let in_place = u.kind == "range" && same(&u.dest, &u.rel);
+    if inside(&u.dest, &u.rel) && !in_place {
         return Err("destination à l'intérieur du dossier lui-même".into());
     }
     let divers = u.category == "divers";
@@ -2728,7 +2997,7 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
 
     // Dossier entier (shooting, séance Capture One, catalogue, projet suivi).
     let src = abs(cx.root, &u.rel);
-    let pdest = cx.resolve(u.id, "photo", &u.dest, prev_dest)?;
+    let pdest = if in_place { u.rel.clone() } else { cx.resolve(u.id, "photo", &u.dest, prev_dest)? };
     if !src.exists() {
         if cx.already(&u.rel).is_some() || abs(cx.root, &pdest).exists() && prev_dest.contains_key(&(u.id, "photo".to_string())) {
             // Déjà déplacé lors d'un essai interrompu.
@@ -2736,7 +3005,7 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
             return Err(format!("« {} » est introuvable (déplacé ou supprimé depuis l'analyse ?)", u.rel));
         }
     } else {
-        if !u.dest_video.is_empty() && u.kind == "dossier" {
+        if !u.dest_video.is_empty() && ["dossier", "range"].contains(&u.kind.as_str()) {
             // Mixte : les vidéos vont dans VIDEOS, même nom de projet, même sous-dossiers.
             let vdest = cx.resolve(u.id, "video", &u.dest_video, prev_dest)?;
             let (groups, blocks) = videos_in(cx.root, &u.rel);
@@ -2749,20 +3018,33 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
                     cx.mv(u.id, &from, &to)?;
                 }
             }
+            normalize_project(cx, l, u.id, &vdest, true)?;
             add_work_dirs(cx, u.id, l, &vdest, true)?;
             if register_project(cx, u, &vdest, "video", "v")? {
                 nproj += 1;
             }
         }
-        cx.mv(u.id, &u.rel, &pdest)?;
-        cx.files += u.raw + u.image + u.video + u.other;
-        dir_moves.push((u.rel.clone(), pdest.clone()));
-        if u.kind == "dossier" && !divers {
-            add_work_dirs(cx, u.id, l, &pdest, u.media == "video")?;
+        if !in_place {
+            cx.mv(u.id, &u.rel, &pdest)?;
+            dir_moves.push((u.rel.clone(), pdest.clone()));
         }
+        cx.files += u.raw + u.image + u.video + u.other;
+    }
+    // Shooting, projet suivi ou projet rangé à l'ancienne : le moins de sous-dossiers possible,
+    // puis les dossiers de travail de la fiche. (Séances Capture One et catalogues : intacts.)
+    if !divers && ["dossier", "projet", "range"].contains(&u.kind.as_str()) && abs(cx.root, &pdest).is_dir() {
+        let video = if u.kind == "range" { in_videos(l, &pdest) } else { u.media == "video" };
+        normalize_project(cx, l, u.id, &pdest, video)?;
+        add_work_dirs(cx, u.id, l, &pdest, video)?;
     }
     if !divers && u.kind != "catalogue" {
-        let media = if u.kind == "projet" { u.media.as_str() } else if u.media == "video" { "video" } else { "photo" };
+        let media = if u.kind == "projet" {
+            u.media.as_str()
+        } else if u.media == "video" || (u.kind == "range" && in_videos(l, &pdest)) {
+            "video"
+        } else {
+            "photo"
+        };
         if register_project(cx, u, &pdest, media, "")? {
             nproj += 1;
         }
@@ -3071,12 +3353,12 @@ pub fn forget(store: &Path, root: &Path) -> Result<(), String> {
     save_state(store, root, &st)
 }
 
-fn junk(name: &str) -> bool {
+pub(crate) fn junk(name: &str) -> bool {
     name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini" || name.starts_with("._")
 }
 
 /// Le dossier contient-il un vrai fichier (même plus bas) ? En cas de doute : oui.
-fn has_files(dir: &Path) -> bool {
+pub(crate) fn has_files(dir: &Path) -> bool {
     let Ok(rd) = fs::read_dir(dir) else { return true };
     for e in rd {
         let Ok(e) = e else { return true };
@@ -3102,7 +3384,12 @@ pub fn empty_dirs(store: &Path, root: &Path) -> Vec<String> {
         let mut top: Option<String> = None;
         while !cur.is_empty() {
             let first = cur.split('/').next().unwrap_or("");
-            if same(first, &l.photos) || same(first, &l.videos) || same(first, TRIAGE) || first == drives::MARKER_DIR {
+            if same(first, TRIAGE) || first == drives::MARKER_DIR {
+                break;
+            }
+            // Dans PHOTOS / VIDEOS : jamais le dossier du type ni l'année, seulement ce qu'il y a
+            // dessous (ancien mois « 12 - Décembre », semaine, jour, dossiers préparés vides).
+            if (same(first, &l.photos) || same(first, &l.videos)) && cur.split('/').count() <= 3 {
                 break;
             }
             let p = abs(root, &cur);
@@ -3152,7 +3439,7 @@ pub fn duplicates(store: &Path, root: &Path) -> Vec<DupGroup> {
 
 // ---------- commandes ----------
 
-fn store(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn store(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("rangement-disques"))
 }
 
@@ -3951,7 +4238,8 @@ mod tests {
     fn day_tree_plan_and_apply() {
         let (root, store) = tmp("daytree");
         drives::register(&root, "B", "baladeur").unwrap();
-        // Rangé dans les anciennes arborescences (semaine, jour) ou la nouvelle : reste à sa place.
+        // Rangé dans les anciennes arborescences (semaine, jour) : refait au format actuel.
+        // Dans la nouvelle : reste à sa place.
         put(&root, "PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi/01_RAW/k.NEF", "2023-04-03");
         put(&root, "PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou/b.NEF", "2023-04-12");
         put(&root, "PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril/y.NEF", "2023-04-20");
@@ -3965,10 +4253,13 @@ mod tests {
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
         let st = load_state(&store, &root).unwrap();
-        for r in ["PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi", "PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou", "PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril"] {
-            let u = unit(&st, "range", r);
-            assert!(u.fixed && !u.checked, "{r}");
-        }
+        let yao = unit(&st, "range", "PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril");
+        assert!(yao.fixed && !yao.checked && yao.dest.is_empty());
+        let koffi = unit(&st, "range", "PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi").clone();
+        assert!(!koffi.fixed && koffi.checked, "{koffi:#?}");
+        assert_eq!(koffi.dest, "PHOTOS/CLIENTS/2023/Avril/Shooting Koffi - 03 avril");
+        let bintou = unit(&st, "range", "PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou").clone();
+        assert_eq!(bintou.dest, "PHOTOS/CLIENTS/2023/Avril/Bintou - 12 avril");
         assert_eq!(unit(&st, "range", "PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril").date, "2023-04-20");
         let v = st.units.iter().find(|u| u.kind == "vrac" && u.day == "2023-02-02").unwrap().clone();
         assert!(v.dest.starts_with("PHOTOS/CLIENTS/2023/Février/") && v.dest.ends_with(" - 02 février"), "{}", v.dest);
@@ -3985,17 +4276,26 @@ mod tests {
         let mut subs = subdirs_of(&d);
         subs.sort();
         assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
-        // Shooting entier : photos dans PHOTOS, vidéos dans VIDEOS ; « Sélection » vaut 02_SELECTION.
+        // Shooting entier : photos dans PHOTOS, vidéos dans VIDEOS ; « Sélection » devient 02_SELECTION.
         let (pd, vd) = (abs(&root, &m.dest), abs(&root, &m.dest_video));
         assert!(pd.join("DSC_20.NEF").is_file() && vd.join("clips/C0001.MP4").is_file());
-        let subs = subdirs_of(&pd);
-        assert!(subs.contains(&"04_LIVRAISON".to_string()) && subs.contains(&"Sélection".to_string()), "{subs:?}");
-        assert!(!subs.contains(&"02_SELECTION".to_string()), "{subs:?}");
+        let mut subs = subdirs_of(&pd);
+        subs.sort();
+        assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
+        assert!(pd.join("02_SELECTION/DSC_20.NEF").is_file());
         assert!(vd.join("02_MONTAGE").is_dir() && vd.join("03_EXPORT").is_dir());
         assert!(!pd.join("03_A_RETOUCHER").exists() && !pd.join("01_RAW").exists());
-        assert!(root.join("PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi/01_RAW/k.NEF").is_file());
-        assert!(root.join("PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou/b.NEF").is_file());
+        // Anciens formats : projet à sa nouvelle place, photos remontées de 01_RAW, ancien dossier parti.
+        let kd = abs(&root, &koffi.dest);
+        assert!(kd.join("k.NEF").is_file() && !kd.join("01_RAW").exists(), "{:?}", subdirs_of(&kd));
+        assert!(kd.join("04_LIVRAISON").is_dir() && kd.join("02_SELECTION").is_dir());
+        assert!(!root.join("PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi").exists());
+        assert!(abs(&root, &bintou.dest).join("b.NEF").is_file() && !root.join("PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou").exists());
         assert!(root.join("PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril/y.NEF").is_file());
+        // Les anciens dossiers vidés (mois numéroté, semaine, jour) sont proposés au ménage.
+        let empty: Vec<String> = empty_dirs(&store, &root).iter().map(|p| rel_of(&root, Path::new(p))).collect();
+        assert!(empty.contains(&"PHOTOS/CLIENTS/2023/04 - Avril".to_string()) && empty.contains(&"PHOTOS/CLIENTS/2023/Avril/12 avril".to_string()), "{empty:?}");
+        assert!(!empty.iter().any(|e| e == "PHOTOS/CLIENTS/2023" || e == "PHOTOS/CLIENTS/2023/Avril"), "{empty:?}");
         // Annuler : tout revient, y compris sans les dossiers de travail ajoutés dans le dossier
         // déplacé entier (ils sont revenus avec lui et sont retirés là où ils sont).
         let u = undo(None, &store, &root, "").unwrap();
@@ -4008,6 +4308,106 @@ mod tests {
         assert!(root.join("Bureau/IMG_1.JPG").is_file());
         assert!(!pd.exists() && !vd.exists() && !d.exists());
         assert!(!root.join("PHOTOS/CLIENTS/2023/Mai").exists() && !root.join("VIDEOS").exists());
+        assert!(root.join("PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi/01_RAW/k.NEF").is_file(), "l'ancien projet revient tel qu'il était");
+        assert!(root.join("PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou/b.NEF").is_file() && !kd.exists());
+    }
+
+    #[test]
+    fn sub_roles() {
+        use SubRole::*;
+        for (n, r) in [
+            ("01_RAW", Raw), ("RAW", Raw), ("Originaux", Raw), ("100MSDCF", Raw), ("101NIKON", Raw), ("DCIM", Raw), ("NEF", Raw),
+            ("Retouches", Delivery), ("Photos retouchées", Delivery), ("04_LIVRAISON", Delivery), ("JPEG final", Delivery), ("Export HD", Delivery),
+            ("Sélection", Selection), ("02_SELECTION", Selection), ("Selects", Selection), ("Choix cliente", Selection),
+            ("03_A_RETOUCHER", Old), ("À retoucher", Old),
+            ("Making of", Keep), ("Drone", Keep), ("JPEG", Keep), ("Final Cut", Keep), ("ENVOI_SELECTION", Keep), ("20231201", Keep), ("Awa", Keep),
+        ] {
+            assert_eq!(sub_role(n, false), r, "{n}");
+        }
+        assert_eq!(sub_role("Sélection", true), Keep);
+        assert_eq!(sub_role("01_RUSHES", true), Raw);
+        let l = drives::Layout::default();
+        assert_eq!(work_target(&l, false, Delivery).as_deref(), Some("04_LIVRAISON"));
+        assert_eq!(work_target(&l, false, Selection).as_deref(), Some("02_SELECTION"));
+        assert_eq!(work_target(&l, true, Delivery).as_deref(), Some("03_EXPORT"));
+    }
+
+    #[test]
+    fn project_already_in_place_is_flattened_and_videos_leave() {
+        let (root, store) = tmp("surplace");
+        drives::register(&root, "B", "baladeur").unwrap();
+        let awa = "PHOTOS/CLIENTS/2024/Mars/Awa - 02 mars";
+        put(&root, &format!("{awa}/01_RAW/DSC_1.ARW"), "2024-03-02");
+        put(&root, &format!("{awa}/DSC_1.ARW"), "2024-03-02"); // même nom : jamais écrasé
+        put(&root, &format!("{awa}/Retouches/DSC_1.jpg"), "2024-03-09");
+        put(&root, &format!("{awa}/clips/C0001.MP4"), "2024-03-02");
+        fs::create_dir_all(root.join(awa).join("03_A_RETOUCHER")).unwrap();
+        let ok = "PHOTOS/CLIENTS/2024/Mars/Bintou - 03 mars";
+        put(&root, &format!("{ok}/DSC_5.ARW"), "2024-03-03");
+        put(&root, &format!("{ok}/04_LIVRAISON/DSC_5.jpg"), "2024-03-03");
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        assert!(unit(&st, "range", ok).fixed);
+        let u = unit(&st, "range", awa).clone();
+        assert!(u.checked && !u.fixed, "{u:#?}");
+        assert_eq!((u.dest.as_str(), u.dest_video.as_str()), (awa, "VIDEOS/CLIENTS/2024/Mars/Awa - 02 mars"));
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!(rep.failed, 0, "{:?}", rep.errors);
+        let d = root.join(awa);
+        assert!(d.join("DSC_1.ARW").is_file() && d.join("DSC_1 (2).ARW").is_file() && d.join("04_LIVRAISON/DSC_1.jpg").is_file());
+        let mut subs = subdirs_of(&d);
+        subs.sort();
+        assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
+        assert!(root.join("VIDEOS/CLIENTS/2024/Mars/Awa - 02 mars/clips/C0001.MP4").is_file());
+        // Relancé : plus rien à faire.
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        assert!(load_state(&store, &root).unwrap().units.iter().all(|u| u.fixed), "deuxième passage inutile");
+        let un = undo(None, &store, &root, "").unwrap();
+        assert!(un.failed.is_empty(), "{:?}", un.failed);
+        assert!(d.join("01_RAW/DSC_1.ARW").is_file() && d.join("DSC_1.ARW").is_file() && d.join("Retouches/DSC_1.jpg").is_file() && d.join("clips/C0001.MP4").is_file());
+    }
+
+    #[test]
+    fn shooting_with_raw_and_retouch_folders_becomes_one_flat_project() {
+        let (root, store) = tmp("aplat");
+        drives::register(&root, "B", "baladeur").unwrap();
+        // Les retouches ont été faites trois semaines après : c'est quand même un seul shooting.
+        put(&root, "Vrac/Mariage Kone/RAW/100MSDCF/DSC_1.ARW", "2024-03-02");
+        put(&root, "Vrac/Mariage Kone/RAW/100MSDCF/DSC_2.ARW", "2024-03-02");
+        put(&root, "Vrac/Mariage Kone/RAW/100MSDCF/DSC_2.xmp", "2024-03-02");
+        put(&root, "Vrac/Mariage Kone/RAW/CaptureOne/Settings153/DSC_1.ARW.cos", "2024-03-02");
+        put(&root, "Vrac/Mariage Kone/Retouches/DSC_1.jpg", "2024-03-25");
+        put(&root, "Vrac/Mariage Kone/Retouches/Noir et blanc/DSC_2.jpg", "2024-03-25");
+        put(&root, "Vrac/Mariage Kone/Sélection/DSC_2.ARW", "2024-03-02");
+        put(&root, "Vrac/Mariage Kone/À retoucher/.DS_Store", "2024-03-02");
+        put(&root, "Vrac/Mariage Kone/Making of/IMG_9.JPG", "2024-03-02");
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        assert_eq!(st.units.iter().filter(|u| u.rel.starts_with("Vrac")).count(), 1, "{:#?}", st.units.iter().map(|u| (&u.kind, &u.rel)).collect::<Vec<_>>());
+        let u = unit(&st, "dossier", "Vrac/Mariage Kone").clone();
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!(rep.failed, 0, "{:?}", rep.errors);
+        let d = abs(&root, &u.dest);
+        // Photos directement dans le projet, avec leurs réglages.
+        assert!(d.join("DSC_1.ARW").is_file() && d.join("DSC_2.ARW").is_file() && d.join("DSC_2.xmp").is_file());
+        assert!(d.join("CaptureOne/Settings153/DSC_1.ARW.cos").is_file());
+        // Retouches dans la livraison (sous-dossier gardé), sélection dans la sélection.
+        assert!(d.join("04_LIVRAISON/DSC_1.jpg").is_file() && d.join("04_LIVRAISON/Noir et blanc/DSC_2.jpg").is_file());
+        assert!(d.join("02_SELECTION/DSC_2.ARW").is_file());
+        let mut subs = subdirs_of(&d);
+        subs.sort();
+        assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON", "CaptureOne", "Making of"]);
+        // Annuler : tout revient comme avant.
+        let un = undo(None, &store, &root, "").unwrap();
+        assert!(un.failed.is_empty(), "{:?}", un.failed);
+        let b = root.join("Vrac/Mariage Kone");
+        assert!(b.join("RAW/100MSDCF/DSC_1.ARW").is_file() && b.join("RAW/100MSDCF/DSC_2.xmp").is_file());
+        assert!(b.join("RAW/CaptureOne/Settings153/DSC_1.ARW.cos").is_file());
+        assert!(b.join("Retouches/Noir et blanc/DSC_2.jpg").is_file() && b.join("Sélection/DSC_2.ARW").is_file() && b.join("Making of/IMG_9.JPG").is_file());
+        assert!(!d.exists());
     }
 
     fn subdirs_of(d: &Path) -> Vec<String> {

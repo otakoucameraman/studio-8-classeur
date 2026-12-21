@@ -985,3 +985,14 @@ button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-wei
 .dk-unused { max-height: 160px; overflow: auto; }
 @media (max-width: 900px) { .dk-cats { grid-template-columns: repeat(3, 1fr); } .dk-cols { grid-template-columns: 1fr; } }
 .card.warn-card { border: 1px solid color-mix(in srgb, var(--orange, #f0a030) 55%, transparent); background: color-mix(in srgb, var(--orange, #f0a030) 8%, var(--bg2)); }
+
+/* Supprimer les doublons */
+.dd-sec { margin-top: 14px; }
+.dd-list { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.dd-row { display: flex; gap: 10px; align-items: flex-start; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: default; }
+.dd-row:last-child { border-bottom: none; }
+label.dd-row { cursor: pointer; }
+.dd-row input[type=checkbox] { margin-top: 3px; flex: none; }
+.dd-main { min-width: 0; flex: 1; }
+.dd-del { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--red) 70%, transparent); }
+.dd-keep { color: #8fd29b; font-weight: 600; }

@@ -292,6 +292,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     };
     case "start_dictation": return true;
     case "delivered_in": return entries(String(args.dir)).slice(0, 5).map((e) => e.name);
+    case "delivery_folder": return args.project + "/04_LIVRAISON";
     case "check_delivery": return {
       selection_dir: args.project + "/02_SELECTION", delivery_dir: args.project + "/04_LIVRAISON", selected: 40, delivered: 39,
       ok: Array.from({ length: 36 }, (_, i) => `DSC_${String(1000 + i * 3)}`),

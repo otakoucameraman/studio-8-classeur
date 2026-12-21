@@ -6,7 +6,7 @@ import { cleanUnused, setDriveRole } from "./settings-view";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
-import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
+import { api, basename, C1Summary, copyText, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
 import { openExport } from "./export-dialog";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
@@ -1078,6 +1078,14 @@ export class Browser {
         p.status = "livre"; p.deliveredAt = Date.now();
         await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt }); toast("Projet marqué livré", "ok"); this.renderInfo();
       }) }, "Vérifier la livraison")),
+      h("div.row", h("button.small", { title: "Le dossier à part pour les photos retouchées, prêtes à livrer. Exportez-les ici depuis Capture One ou Lightroom : le chemin est copié, il suffit de le coller.", onclick: async () => {
+        try {
+          const d = await api.deliveryFolder(path);
+          const copied = await copyText(d);
+          await reveal(d);
+          toast(`Dossier des retouches ouvert : ${basename(d)}.${copied ? " Son chemin est copié : collez-le comme destination d'export dans Capture One." : ""}`, "ok", 7000);
+        } catch (e) { toast("Impossible d'ouvrir le dossier des retouches : " + e, "err", 7000); }
+      } }, "📂 Mes photos retouchées")),
       h("div.row", status, h("button.small", { title: "Changer le délai (compté depuis le jour du shooting)", onclick: () => editDeadlineDialog(p, async (patch) => {
         Object.assign(p, patch);
         await api.updateProject(path, patch).then(() => toast("Délai enregistré", "ok"), (e) => toast("Échec : " + e, "err"));

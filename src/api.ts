@@ -125,6 +125,8 @@ export const api = {
   newFolder: (parent: string, name: string) => call<string>("new_folder", { parent, name }),
   dirStats: (path: string) => call<DirStats>("dir_stats", { path }),
   deleteDir: (path: string, permanent: boolean) => call<void>("delete_dir", { path, permanent }),
+  /** Dossier des photos retouchées à livrer (04_LIVRAISON), créé s'il manque. */
+  deliveryFolder: (project: string) => call<string>("delivery_folder", { project }),
   checkDelivery: (project: string, selection: string | null = null, delivery: string | null = null) =>
     call<DeliveryCheck>("check_delivery", { project, selection, delivery }),
   agentSend: (key: string, message: string, context: string) => call<void>("agent_send", { key, message, context }),

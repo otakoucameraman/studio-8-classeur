@@ -502,6 +502,25 @@ fn delivery_of(root: &Path) -> Option<PathBuf> {
     subdir(root, is_delivery).or_else(|| delivery_elsewhere(root))
 }
 
+/// Dossier des photos retouchées à livrer du projet (celui qui existe, sinon créé : 04_LIVRAISON,
+/// ou 03_EXPORT pour un projet vidéo).
+pub fn delivery_folder(project: &str) -> Result<String, String> {
+    let root = crate::projects::find_root(Path::new(project)).unwrap_or_else(|| PathBuf::from(project));
+    if !root.is_dir() {
+        return Err("Le dossier du projet est introuvable.".into());
+    }
+    let d = match subdir(&root, is_delivery) {
+        Some(d) => d,
+        None => {
+            let video = crate::projects::load(&root).is_some_and(|p| p.media == "video");
+            let d = root.join(if video { "03_EXPORT" } else { "04_LIVRAISON" });
+            std::fs::create_dir_all(&d).map_err(|e| format!("Création du dossier impossible : {e}"))?;
+            d
+        }
+    };
+    Ok(d.to_string_lossy().into_owned())
+}
+
 #[derive(Serialize, Default, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryCheck {
@@ -671,5 +690,18 @@ mod tests {
         let v = collect(&[t.to_string_lossy().into_owned()], Some("photo"), 100);
         assert_eq!(v.len(), 8);
         let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn delivery_folder_is_found_or_created() {
+        let d = std::env::temp_dir().join(format!("s8-livr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("A/Livraison finale")).unwrap();
+        fs::create_dir_all(d.join("B")).unwrap();
+        let get = |n: &str| delivery_folder(&d.join(n).to_string_lossy()).unwrap();
+        assert!(get("A").ends_with("Livraison finale"));
+        assert!(get("B").ends_with("04_LIVRAISON") && d.join("B/04_LIVRAISON").is_dir());
+        assert!(delivery_folder(&d.join("absent").to_string_lossy()).is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 }

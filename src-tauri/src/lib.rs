@@ -10,6 +10,7 @@ mod agent;
 mod agent_memory;
 mod dictation;
 mod diskcheck;
+mod dedupe;
 mod diskorg;
 mod online;
 mod organize;
@@ -507,6 +508,12 @@ async fn delete_dir(path: String, permanent: bool) -> R<()> {
     blocking(move || fsops::delete_dir(&path, permanent)).await
 }
 
+/// Dossier des photos retouchées à livrer d'un projet (créé s'il manque).
+#[tauri::command]
+async fn delivery_folder(project: String) -> R<String> {
+    blocking(move || fsops::delivery_folder(&project)).await
+}
+
 #[tauri::command]
 async fn check_delivery(project: String, selection: Option<String>, delivery: Option<String>) -> R<fsops::DeliveryCheck> {
     blocking(move || Ok(fsops::check_delivery(&project, selection.as_deref(), delivery.as_deref()))).await
@@ -773,6 +780,7 @@ pub fn run() {
             dir_stats,
             delete_dir,
             check_delivery,
+            delivery_folder,
             delivered_in,
             agent_send,
             agent_confirm,
@@ -811,6 +819,8 @@ pub fn run() {
             diskorg::diskorg_empty_dirs,
             diskorg::diskorg_remove_empty,
             diskorg::diskorg_duplicates,
+            dedupe::dedupe_scan,
+            dedupe::dedupe_apply,
             load_settings,
             save_settings
         ])

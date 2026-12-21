@@ -11,6 +11,7 @@ import { runJob, runningJobs } from "./jobs";
 import type { MenuItem } from "./menu";
 import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast, shootFolderPath } from "./ui";
 import { rolePicker } from "./settings-view";
+import { openDedupe } from "./dedupe";
 
 // ---------- types (mêmes noms que le moteur, en camelCase) ----------
 
@@ -399,6 +400,7 @@ export function diskOrganizerMenuItems(root: string, news?: DkNews | null): Menu
   return [
     { label: "✨ Ranger tout le disque avec Claude…", disabled: !!card, action: () => void openDiskOrganizer(root) },
     { label: news?.count ? `Ranger les nouveautés (${fmtN(news.count)})…` : "Ranger les nouveautés…", disabled: !!card || !news?.harmonized, action: () => void openDiskOrganizer(root, { incremental: true }) },
+    { label: "🧹 Supprimer les doublons…", disabled: !!card, action: () => { if (opened.has(root)) toast("Fermez d'abord la fenêtre de rangement de ce disque."); else openDedupe(root); } },
     ...(news?.canUndo ? [{ label: "Annuler le dernier rangement…", action: () => void undoLastDiskRun(root) }] : []),
     ...(news?.hasPlan ? [{ label: "Abandonner le plan de rangement…", action: () => void forgetDiskPlan(root) }] : []),
   ];
@@ -689,7 +691,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
           h("h3", "Ce qui est sûr"),
           h("ul.dk-safe",
             h("li", h("b", "Rien ne bouge"), " avant votre clic sur « Ranger » (étape 4). Vous relisez tout avant."),
-            h("li", "Aucun fichier n'est ", h("b", "supprimé"), " ni ", h("b", "écrasé"), ". Les doublons sont seulement signalés."),
+            h("li", "Aucun fichier n'est ", h("b", "supprimé"), " ni ", h("b", "écrasé"), ". Les doublons s'enlèvent à part, avec « Supprimer les doublons »."),
             h("li", "Les sessions ", h("b", "Capture One"), " et catalogues ", h("b", "Lightroom"), " bougent en entier : ils continuent de marcher."),
             h("li", "Tout reste sur le même disque : c'est ", h("b", "instantané"), ", rien n'est copié."),
             h("li", "Vous pouvez ", h("b", "mettre en pause"), ", reprendre plus tard, et ", h("b", "annuler"), " le rangement."))),
@@ -753,7 +755,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         stat(by((u) => u.placed), "déjà rangés", "ne bougeront pas"),
         stat(by((u) => u.kind === "captureone" || u.kind === "lightroom"), "Capture One / Lightroom", "bougent en entier"),
         stat(by((u) => u.kind === "vrac"), "lots en vrac", "regroupés par jour"),
-        stat(inv.units.reduce((s, u) => s + u.dupes, 0), "doublons possibles", "signalés, jamais supprimés")),
+        stat(inv.units.reduce((s, u) => s + u.dupes, 0), "doublons possibles", "à enlever avec « Supprimer les doublons »")),
       inv.skipped ? h("p.small.muted", `${plural(inv.skipped, "dossier")} système ou illisible${inv.skipped > 1 ? "s" : ""} laissé${inv.skipped > 1 ? "s" : ""} de côté.`) : null,
       est);
     put(m.foot, closeBtn());
@@ -1045,7 +1047,8 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       const list = plan.dups;
       return h("div",
         h("div.card.soft", h("b", "Doublons possibles"), h("p.small.muted", { style: "margin:4px 0 0" },
-          "Ces fichiers existent en plusieurs exemplaires (même nom, même taille). ", h("b", "Rien n'est supprimé"), " : vérifiez-les vous-même plus tard, une fois le disque rangé.")),
+          "Ces fichiers existent en plusieurs exemplaires (même nom, même taille). Le rangement ne supprime rien. Pour les enlever, utilisez « Supprimer les doublons » : chaque fichier est comparé à son double, puis l'exemplaire en trop part à la corbeille."),
+          h("button", { style: "margin-top:8px", disabled: busy, onclick: () => { if (busy) return; m.close(); openDedupe(root); } }, "🧹 Supprimer les doublons…")),
         !list.length ? h("p.muted", "Aucun doublon trouvé.")
           : h("div.dk-dups", ...list.slice(0, MAX).map((d) => h("div.dk-dup",
             h("div", h("b", d.name), h("span.muted.small", `  ${fmtSize(d.size || 1)} · ${d.paths.length} exemplaires`)),

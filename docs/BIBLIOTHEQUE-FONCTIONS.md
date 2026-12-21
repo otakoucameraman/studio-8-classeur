@@ -165,6 +165,29 @@ VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre/
 - **Anciens disques** : la fiche du disque est mise à jour toute seule à la lecture (version 3). Aucun fichier ni dossier n'est déplacé ou supprimé : les anciens projets (semaines, « 12 - Décembre », 01_RAW…) restent où ils sont et sont toujours reconnus.
 - **Dossiers vides** : au démarrage, Studio 8 peut proposer de jeter les dossiers vides inutiles (03_A_RETOUCHER, 01_RAW, 01_RUSHES, « Client N » préparés, semaines, jours ou mois vides). Il ne propose jamais 02_SELECTION, 04_LIVRAISON, 02_MONTAGE, 03_EXPORT, ni un dossier de shooting vide créé il y a moins de 7 jours. Rien n'est jeté sans votre clic.
 
+### Ranger refait aussi l'ancien
+
+« Ranger tout le disque » reprend aussi les projets rangés avec une ancienne organisation (semaines, « 12 - Décembre », dossier du jour, 01_RAW) :
+
+- ils passent au format Année › Mois › Client - date ;
+- les photos de RAW, 01_RAW, 100MSDCF… remontent directement dans le dossier du client ;
+- les dossiers Retouches, Export, Final… vont dans **04_LIVRAISON**, les sélections dans **02_SELECTION** ;
+- les vidéos mélangées aux photos vont côté VIDEOS ;
+- les anciens dossiers vidés sont proposés à la corbeille à la fin.
+
+Les séances Capture One ne sont jamais ouvertes. Rien n'est écrasé, tout s'annule.
+
+Bouton **📂 Mes photos retouchées** (fiche du projet) : ouvre 04_LIVRAISON et copie son chemin, à coller comme destination d'export.
+
+## Supprimer les doublons
+
+Clic droit sur un disque → **🧹 Supprimer les doublons…** Gratuit, sans Claude.
+
+- Cherche les dossiers identiques et les photos ou vidéos présentes plusieurs fois.
+- Montre la liste ; on décoche ce qu'on veut garder.
+- Chaque fichier est comparé octet par octet, puis l'exemplaire en trop part à la corbeille.
+- Jamais touchés : séances Capture One, catalogues Lightroom, dossiers de sélection, de retouches et de livraison.
+
 ## Shooting dans l'application
 
 Écran **Shooting** : chaque photo prise arrive aussitôt dans le dossier du projet (règle ci-dessus) et s'affiche en grand. On capture, on regarde, on note ; pas de retouche ici.
