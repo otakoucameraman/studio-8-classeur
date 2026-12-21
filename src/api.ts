@@ -70,6 +70,8 @@ export interface TetherReq { mode: "camera" | "folder"; watch: string | null; de
 export interface Watermark { text: string; logo: string | null; position: string; opacity: number; scale: number }
 export interface ExportReport { exported: number; failed: [string, string][]; dest: string }
 export interface ImportSuggestion { category: Category; projectName: string; reason: string }
+/** Réglages de la planche contact PDF. */
+export interface ContactOpts { title: string; columns: number; page: "A4" | "A3" | "Letter"; landscape: boolean; showNames: boolean; showRating: boolean; footer: string }
 export interface Review { photos: { index: number; rating: number; issues: string[]; note: string }[]; summary: string }
 
 async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -150,6 +152,10 @@ export const api = {
   galleryRemove: (cfg: OnlineCfg, project: string) => call<void>("gallery_remove", { cfg, project }),
   aiSuggestImport: (key: string, files: string[], hint: string) => call<ImportSuggestion>("ai_suggest_import", { key, files, hint }),
   aiReview: (key: string, paths: string[], brief: string) => call<Review>("ai_review", { key, paths, brief }),
+  /** Pivote sans perte : 1 = 90° à droite, -1 = 90° à gauche. Renvoie [chemin, erreur] pour ce qui a échoué. */
+  rotateFiles: (paths: string[], turns: number) => call<[string, string][]>("rotate_files", { paths, turns }),
+  /** Planche contact PDF : renvoie le chemin du PDF créé. */
+  contactSheet: (paths: string[], dest: string, opts: ContactOpts, job?: string) => call<string>("contact_sheet", { paths, dest, opts, job }),
   loadSettings: () => call<unknown>("load_settings"),
   saveSettings: (value: unknown) => call<void>("save_settings", { value }),
 };
@@ -157,9 +163,16 @@ export const api = {
 let convert: ((p: string, s: string) => string) | null = null;
 if (isTauri) import("@tauri-apps/api/core").then((m) => (convert = m.convertFileSrc));
 
+/** Version d'affichage par fichier, augmentée après une rotation : la WebView garde les images
+ *  un an en cache, et une rotation écrite dans le XMP ne change pas la date du fichier. */
+const rotVersion = new Map<string, number>();
+export function bumpVersion(path: string) { rotVersion.set(path, (rotVersion.get(path) ?? 0) + 1); }
+
 /** URL d'un fichier servie par un protocole interne (thumb, preview, full, media). */
 export function fileUrl(scheme: "thumb" | "preview" | "full" | "media", path: string, v?: number | string): string {
-  if (!isTauri) return mockUrl(path);
+  const r = rotVersion.get(path);
+  if (r && scheme !== "media") v = (v ?? "") + "-r" + r;
+  if (!isTauri) return mockUrl(path, r);
   const base = convert
     ? convert(path, scheme)
     : navigator.userAgent.includes("Windows")
@@ -168,11 +181,12 @@ export function fileUrl(scheme: "thumb" | "preview" | "full" | "media", path: st
   return v !== undefined ? `${base}?v=${v}` : base;
 }
 
-function mockUrl(path: string): string {
+function mockUrl(path: string, turns = 0): string {
   let h = 0;
   for (const c of path) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const a = h % 360, b = (a + 40 + (h % 80)) % 360;
-  const portrait = h % 4 === 0;
+  // En démo, chaque rotation inverse l'orientation de l'image fictive.
+  const portrait = (h % 4 === 0) !== (turns % 2 === 1);
   const [w, hh] = portrait ? [400, 600] : [600, 400];
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hh}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${a},45%,55%)"/><stop offset="1" stop-color="hsl(${b},50%,22%)"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/><circle cx="${w * 0.6}" cy="${hh * 0.42}" r="${Math.min(w, hh) * 0.16}" fill="rgba(255,240,220,.55)"/><rect x="0" y="${hh * 0.72}" width="100%" height="${hh * 0.28}" fill="rgba(0,0,0,.25)"/></svg>`;
   return "data:image/svg+xml;utf8," + encodeURIComponent(svg);

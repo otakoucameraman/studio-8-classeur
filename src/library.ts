@@ -1,9 +1,13 @@
 // Bibliothèque : naviguer dans tous les fichiers comme dans le Finder, en icônes,
 // en liste ou en colonnes, les regarder, les noter et les ranger.
-import { api, basename, Color, COLORS, dirname, Entry, fileUrl, Iptc, IptcPatch, Kind, pickFolder, reveal, Shot } from "./api";
+import { api, basename, bumpVersion, Color, COLORS, ContactOpts, dirname, Entry, fileUrl, Iptc, IptcPatch, isTauri, Kind, pickFolder, reveal, Shot } from "./api";
 import type { Browser } from "./browser";
 import { makeVideoThumb } from "./browser";
 import { folderIcon } from "./icons";
+import { runJob } from "./jobs";
+import { openOrganizer } from "./organize";
+import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./stacks";
+import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools";
 import { askName, contextMenu, MenuItem } from "./menu";
 import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, h, modal, plural, saveSettings, settings, toast } from "./ui";
 
@@ -135,12 +139,18 @@ export class Library {
     cameras: new Set<string>(), lenses: new Set<string>(), isos: new Set<string>(), focals: new Set<string>(), keywords: new Set<string>() };
   /** Infos de prise de vue déjà lues (clé « chemin|mtime »). */
   shots = new Map<string, Shot>();
+  /** EXIF déjà lu des photos qu'on vient de pivoter : il suit la nouvelle date du fichier au prochain chargement. */
+  carryShots = new Map<string, Shot>();
   shotTok = 0;
   shotProg: { done: number; total: number } | null = null;
   iptcOpen = false;
   /** Ce qui a été tapé dans la fiche IPTC et pas encore enregistré (gardé si le panneau se refait). */
   iptcDraft: { key: string; vals: Record<string, string> } = { key: "", vals: {} };
   facetBox = h("div.lib-facets");
+  /** Piles (rafales) : celles du dossier affiché, l'index chemin → pile, et les piles ouvertes. */
+  stacks: Stack<Item>[] = [];
+  stackOf = new Map<string, Stack<Item>>();
+  expanded = new Set<string>();
 
   side = h("aside.lib-side");
   bar = h("div.lib-bar");
@@ -199,10 +209,17 @@ export class Library {
     const save = h("button.icon", { title: "Enregistrer cette recherche à gauche (collection intelligente)", onclick: () => this.saveSearch() }, "☆");
     const facets = h("button" + (settings.libFacets ? ".on" : ""), { title: "Filtres par type, étoiles, couleur, jour, appareil, objectif, ISO, focale et mot-clé, avec les nombres", onclick: (e: Event) => { settings.libFacets = !settings.libFacets; saveSettings(); (e.currentTarget as HTMLElement).classList.toggle("on", settings.libFacets); this.facetBox.style.display = settings.libFacets ? "" : "none"; this.reapply(); } }, "⚲ Filtres");
     const pairs = h("label.check", { title: "Une seule vignette pour un RAW et son JPEG (comme Capture One et Bridge)" }, h("input", { type: "checkbox", checked: settings.libPairs, onchange: (e: Event) => { settings.libPairs = (e.target as HTMLInputElement).checked; saveSettings(); this.apply(); } }), "RAW+JPEG ensemble");
+    const gap = h("select.small.lib-gap", { title: "Écart maximal entre deux vues d'une même pile", style: settings.libStacks ? "" : "display:none",
+      onchange: (e: Event) => { settings.libStackGap = +(e.target as HTMLSelectElement).value; saveSettings(); this.reapply(); } },
+      ...[1, 2, 5, 10, 30].map((n) => h("option", { value: n, selected: settings.libStackGap === n }, `≤ ${n} s`)));
+    const stacks = h("label.check", { title: "Regrouper les rafales (photos prises à quelques secondes d'écart) en une seule vignette. G pour ouvrir ou fermer une pile." },
+      h("input", { type: "checkbox", checked: settings.libStacks, onchange: (e: Event) => { settings.libStacks = (e.target as HTMLInputElement).checked; saveSettings(); gap.style.display = settings.libStacks ? "" : "none"; this.reapply(); } }), "Piles");
     this.bar.replaceChildren(
-      h("div.grp", back, fwd, up), modes, sort, this.search, save, facets, deep, pairs, h("div.grow"), size,
+      h("div.grp", back, fwd, up), modes, sort, this.search, save, facets, deep, pairs, stacks, gap, h("div.grow"), size,
       h("button", { title: "Nouveau dossier (Cmd/Ctrl + Maj + N)", onclick: () => this.newFolder() }, "＋ Dossier"),
       h("button", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
+      h("button", { title: "Planche contact PDF des photos (sélection, ou tout le dossier)", onclick: () => this.contactSheet() }, "▦ Planche"),
+      h("button.claude", { title: "Claude regarde ce dossier et propose un rangement : arborescence, noms et couleurs. Rien n'est fait sans votre accord.", onclick: () => this.organize() }, "✨ Ranger avec Claude"),
       h("button.claude", { title: "Demander à Claude de chercher, trier ou ranger ici", onclick: () => this.askClaude() }, "✦ Claude"),
       h("button.icon", { title: "Afficher / masquer l'aperçu (Cmd/Ctrl + I)", onclick: () => this.togglePanel() }, "ⓘ"),
     );
@@ -313,6 +330,8 @@ export class Library {
       }
       if (tok !== this.loadToken) return;
       this.items = items;
+      for (const x of items) { const sh = this.carryShots.get(x.path); if (sh && !this.shots.has(this.shotKey(x))) this.shots.set(this.shotKey(x), sh); }
+      this.carryShots.clear();
     } catch (e) {
       if (tok !== this.loadToken) return;
       this.items = [];
@@ -355,7 +374,7 @@ export class Library {
   get exifFilterOn() { const fc = this.facets; return settings.libFacets && fc.cameras.size + fc.lenses.size + fc.isos.size + fc.focals.size > 0; }
 
   afterShots() {
-    if (this.exifFilterOn || this.sortKey === "taken" || this.query.trim()) this.reapply();
+    if (this.exifFilterOn || this.sortKey === "taken" || this.query.trim() || settings.libStacks) this.reapply();
     else this.renderFacets();
   }
 
@@ -425,6 +444,31 @@ export class Library {
       return true;
     });
     this.shown = pool.filter((it) => matches(it, f, it.isDir ? undefined : this.shotOf(it))).sort((a, b) => (Number(b.isDir) - Number(a.isDir)) || s * by[this.sortKey](a, b) * (this.sortKey === "name" || this.sortKey === "type" ? 1 : -1));
+    // Piles : sur ce qui reste visible (après RAW+JPEG, filtres et recherche), par heure de prise de vue.
+    // Une photo dont l'EXIF n'est pas encore lu n'est pas empilée (la pile se forme à la lecture).
+    // RAW+JPEG non regroupés : un RAW et son JPEG sont UNE vue (même heure), pas une rafale.
+    // On empile les RAW seuls, puis chaque JPEG jumeau rejoint la pile de son RAW.
+    const twin = new Map<string, Item>();
+    if (settings.libStacks && !settings.libPairs) {
+      const raws = new Map<string, Item>();
+      for (const it of this.shown) if (it.kind === "raw") raws.set(dirname(it.path) + "|" + stemOf(it.name), it);
+      for (const it of this.shown) if (it.kind === "image") { const r = raws.get(dirname(it.path) + "|" + stemOf(it.name)); if (r) twin.set(r.path, it); }
+    }
+    const twins = new Set(twin.values());
+    this.stacks = settings.libStacks ? buildStacks(this.shown, {
+      gapMs: (settings.libStackGap || 2) * 1000,
+      key: (it) => (this.shotOf(it)?.taken ? this.takenOf(it) : null),
+      dirOf: (it) => dirname(it.path),
+      eligible: (it) => isPhoto(it) && !twins.has(it),
+    }) : [];
+    if (twin.size) for (const st of this.stacks) st.members = st.members.flatMap((m) => { const j = twin.get(m.path); return j ? [m, j] : [m]; });
+    this.stackOf = stackIndex(this.stacks);
+    // Une pile ouverte disparue reste ouverte si sa photo attend seulement la lecture de son EXIF (après une rotation…).
+    for (const id of [...this.expanded]) if (!this.stacks.some((x) => x.id === id)) {
+      const it = this.items.find((x) => x.path === id);
+      if (!it || this.shotOf(it)) this.expanded.delete(id);
+    }
+    if (this.stacks.length) this.shown = flattenStacks(this.shown, this.stacks, this.expanded);
     // Le fichier courant reste le même fichier après un tri, une recherche ou un filtre.
     this.cur = curPath ? this.shown.findIndex((x) => x.path === curPath) : -1;
     this.sel = new Set([...this.sel].filter((p) => this.shown.some((x) => x.path === p)));
@@ -478,7 +522,7 @@ export class Library {
 
   // ---------- renommer en série (Bridge, FastStone, Lightroom) ----------
 
-  async batchRename(list = this.targets().filter((x) => !x.isDir)) {
+  async batchRename(list = this.withStacks(this.targets()).filter((x) => !x.isDir)) {
     if (!list.length) return;
     const m = modal(`Renommer ${plural(list.length, "fichier")}`);
     const pat = h("input", { type: "text", value: settings.libRename || "{nom}_{n}", spellcheck: false }) as HTMLInputElement;
@@ -548,7 +592,14 @@ export class Library {
     const files = this.shown.length - dirs;
     const bytes = this.shown.reduce((s, x) => s + x.size, 0);
     const sel = this.sel.size ? ` · ${plural(this.sel.size, "sélectionné")}` : "";
-    this.status.textContent = `${plural(dirs, "dossier")} · ${plural(files, "fichier")} · ${fmtSize(bytes)}${this.items.length !== this.shown.length ? ` (filtré sur ${this.items.length})` : ""}${sel}`;
+    const st = stackCounts(this.stacks, this.expanded);
+    // Les JPEG des photos cachées dans une pile fermée (RAW+JPEG ensemble) ne sont pas filtrés non plus.
+    const hiddenPairs = this.stacks.filter((x) => !this.expanded.has(x.id)).flatMap((x) => x.members.filter((m) => m !== x.top && m.pair).map((m) => m.pair!));
+    const bytesAll = bytes + hiddenPairs.reduce((t, m) => t + m.size, 0) + this.stacks.reduce((t, x) => t + (this.expanded.has(x.id) ? 0 : x.members.reduce((u, m) => u + (m === x.top ? 0 : m.size), 0)), 0);
+    const pile = st.stacks ? ` · ${plural(st.stacks, "pile")}${st.hidden ? ` (${plural(st.hidden, "photo")} dedans)` : ""}` : "";
+    // Les photos rangées dans une pile fermée ne sont pas « filtrées » : on les compte.
+    const visible = this.shown.length + st.hidden + this.shown.filter((x) => x.pair).length + hiddenPairs.length;
+    this.status.textContent = `${plural(dirs, "dossier")} · ${plural(files + st.hidden, "fichier")} · ${fmtSize(bytesAll)}${pile}${this.items.length !== visible ? ` (filtré sur ${this.items.length})` : ""}${sel}`;
   }
 
   thumb(it: Item, cls = "img"): HTMLElement {
@@ -568,15 +619,26 @@ export class Library {
 
   badges(it: Item): HTMLElement | null {
     if (it.isDir || !it.kind) return null;
-    return h("span.badges", it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
+    const stk = this.stackOf.get(it.path);
+    const open = !!stk && this.expanded.has(stk.id);
+    const sb = stk && (open ? stk.members[0] === it : stk.top === it)
+      ? h("span.stackb" + (open ? ".open" : ""), { title: open ? "Réduire la pile (G)" : `Pile de ${stk.members.length} vues prises en rafale · cliquer pour l'ouvrir (G)`,
+        onmousedown: (e: Event) => e.stopPropagation(), onclick: (e: Event) => { e.stopPropagation(); this.toggleStack(stk); } }, (open ? "▾ " : "▤ ") + stk.members.length)
+      : null;
+    return h("span.badges", sb, it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
   }
 
   wire(el: HTMLElement, it: Item, i: number) {
     el.dataset.path = it.path;
+    const stk = this.stackOf.get(it.path);
+    if (stk) {
+      if (!this.expanded.has(stk.id)) el.classList.add("stk-top");
+      else { el.classList.add("stk-open"); if (stk.members[0] === it) el.classList.add("stk-start"); if (stk.members[stk.members.length - 1] === it) el.classList.add("stk-end"); }
+    }
     el.addEventListener("mousedown", (ev) => { if (ev.button === 0) this.click(i, ev); });
     el.addEventListener("dblclick", () => this.openItem(it));
     el.addEventListener("contextmenu", (ev) => { if (!this.sel.has(it.path)) this.select(i, false); this.itemMenu(ev); });
-    this.browser.dragSource(el, () => { if (!this.sel.has(it.path)) this.select(i, false); return this.withPairs(this.targets()).map((x) => x.path); });
+    this.browser.dragSource(el, () => { if (!this.sel.has(it.path)) this.select(i, false); return this.withAll(this.targets()).map((x) => x.path); });
     if (it.isDir) this.browser.dropTarget(el, it.path);
   }
 
@@ -733,6 +795,7 @@ export class Library {
       h("div.pi-actions",
         it.isDir ? h("button.primary", { onclick: () => this.go(it.path) }, "Ouvrir") : isPlayable(it) ? h("button.primary", { onclick: () => this.quickLook() }, "Regarder (Espace)") : null,
         it.isDir ? null : h("button", { onclick: () => this.openDefault(it) }, "Ouvrir avec l'application"),
+        isPhoto(it) ? h("div.grp.pi-rot", h("button", { title: "Pivoter à gauche ([)", onclick: () => this.rotate(-1) }, "↺"), h("button", { title: "Pivoter à droite (])", onclick: () => this.rotate(1) }, "↻")) : null,
         h("button", { onclick: () => reveal(it.path) }, navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder")),
     ));
     if (it.isDir) {
@@ -949,6 +1012,31 @@ export class Library {
   /** La sélection avec les JPEG cachés derrière leur RAW. */
   withPairs(list: Item[]): Item[] { return list.flatMap((x) => (x.pair ? [x, x.pair] : [x])); }
 
+  /** La sélection avec toutes les vues des piles fermées (comme Bridge : une pile fermée = toutes ses photos). */
+  withStacks(list: Item[]): Item[] {
+    const seen = new Set<string>();
+    return list.flatMap((x) => { const st = this.stackOf.get(x.path); return st && !this.expanded.has(st.id) && st.top === x ? st.members : [x]; })
+      .filter((x) => !seen.has(x.path) && !!seen.add(x.path));
+  }
+
+  /** Pour copier, déplacer, supprimer… : piles fermées dépliées, puis JPEG des paires. */
+  withAll(list: Item[]): Item[] { return this.withPairs(this.withStacks(list)); }
+
+  /** Ouvre ou ferme une pile en gardant la photo courante. */
+  toggleStack(st: Stack<Item>, open = !this.expanded.has(st.id)) {
+    if (open) this.expanded.add(st.id); else this.expanded.delete(st.id);
+    const cur = this.shown[this.cur];
+    const keep = cur && st.members.includes(cur) ? (open ? cur : st.top) : cur;
+    if (!open) for (const m of st.members) if (m !== st.top) this.sel.delete(m.path);
+    this.reapply();
+    if (keep) { this.cur = this.shown.indexOf(keep); this.paint(); }
+  }
+
+  toggleAllStacks(open: boolean) {
+    if (open) this.stacks.forEach((x) => this.expanded.add(x.id)); else this.expanded.clear();
+    this.reapply();
+  }
+
   gridCols(): number {
     const cells = this.main.querySelectorAll<HTMLElement>(".lib-cell");
     if (cells.length < 2) return 1;
@@ -976,7 +1064,7 @@ export class Library {
     if (!target || target.isDir) return;
     if (!isPlayable(target)) return this.openDefault(target);
     this.quick?.close();
-    const sel = this.targets().filter((x) => x.kind && x.kind !== "video");
+    const sel = this.withStacks(this.targets()).filter((x) => x.kind && x.kind !== "video");
     this.quick = new QuickLook(this, target, compare && sel.length >= 2 ? sel.slice(0, 4) : null);
   }
 
@@ -1036,7 +1124,7 @@ export class Library {
   }
 
   async trash() {
-    const list = this.withPairs(this.targets());
+    const list = this.withAll(this.targets());
     if (!list.length) return;
     if (list.length === 1 && list[0].isDir) { await this.browser.deleteFolder(list[0].path); return this.refresh(); }
     const dirs = list.filter((x) => x.isDir).length;
@@ -1051,7 +1139,7 @@ export class Library {
   }
 
   copy(mode: "copy" | "cut") {
-    const list = this.withPairs(this.targets());
+    const list = this.withAll(this.targets());
     if (!list.length) return;
     this.clip = { mode, paths: list.map((x) => x.path) };
     toast(`${plural(list.length, "élément")} ${mode === "cut" ? "coupé(s)" : "copié(s)"} · Cmd/Ctrl + V dans le dossier voulu`, "info", 2500);
@@ -1066,6 +1154,75 @@ export class Library {
     await this.refresh();
   }
 
+  // ---------- rotation sans perte ----------
+
+  /** Pivote d'un quart de tour (1 = à droite, -1 = à gauche) : EXIF du JPEG ou XMP, jamais les pixels du RAW. */
+  async rotate(turns: number, only?: Item[]) {
+    // Depuis la visionneuse (only) : la photo vue et son JPEG ; sinon la sélection, piles fermées comprises.
+    const list = (only ? this.withPairs(only) : this.withAll(this.targets())).filter(isPhoto);
+    if (!list.length) return toast("Choisissez d'abord une photo.");
+    const fails = await api.rotateFiles(list.map((x) => x.path), turns).catch((e) => list.map((x) => [x.path, String(e)] as [string, string]));
+    const bad = new Set(fails.map((f) => f[0]));
+    for (const x of list) if (!bad.has(x.path)) bumpVersion(x.path);
+    // L'heure de prise de vue ne change pas en pivotant : l'EXIF déjà lu suit le fichier (la pile reste formée et ouverte).
+    for (const x of list) { const sh = this.shotOf(x); if (sh && !bad.has(x.path)) this.carryShots.set(x.path, sh); }
+    const ok = list.length - bad.size;
+    if (bad.size) toast(`${plural(ok, "photo")} pivotée(s) · ${bad.size} échec(s) : ${basename(fails[0][0])} : ${fails[0][1]}`, "err", 8000);
+    else toast(`${turns > 0 ? "↻" : "↺"} ${plural(ok, "photo")} pivotée(s)`, "ok", 1400);
+    // La date d'un JPEG change (balise EXIF réécrite) : on relit le dossier.
+    await this.refresh();
+    this.quick?.reload();
+  }
+
+  // ---------- planche contact PDF ----------
+
+  contactSheet(list?: Item[]) {
+    if (!list) {
+      const sel = this.targets().filter((x) => this.sel.has(x.path));
+      list = this.withStacks(sel.length > 1 ? sel : this.shown).filter((x) => x.kind);
+    }
+    if (!list.length) return toast("Aucune photo ni vidéo ici pour la planche.");
+    const files = list;
+    const c = settings.libContact;
+    const m = modal(`Planche contact · ${plural(files.length, "fichier")}`);
+    const title = h("input", { type: "text", value: this.cwd ? basename(this.cwd) : "Planche contact" }) as HTMLInputElement;
+    const cols = h("select", ...[3, 4, 5, 6, 7, 8].map((n) => h("option", { value: n, selected: c.columns === n }, `${n} par ligne`))) as HTMLSelectElement;
+    const page = h("select", ...(["A4", "A3"] as const).map((p) => h("option", { value: p, selected: c.page === p }, p))) as HTMLSelectElement;
+    const check = (on: boolean) => h("input", { type: "checkbox", checked: on }) as HTMLInputElement;
+    const land = check(c.landscape), names = check(c.showNames), stars = check(c.showRating);
+    const footer = h("input", { type: "text", value: c.footer }) as HTMLInputElement;
+    let dest = this.cwd ?? "";
+    const destLabel = h("div.path", dest || "—");
+    m.body.append(
+      h("label.field", h("span", "Titre"), title),
+      h("div.row", h("label.field", h("span", "Colonnes"), cols), h("label.field", h("span", "Format"), page)),
+      h("div.row", h("label.check", land, "Paysage"), h("label.check", names, "Noms des fichiers"), h("label.check", stars, "Étoiles")),
+      h("label.field", h("span", "Bas de page"), footer),
+      h("div.field", h("span", "Enregistrer dans"), destLabel, h("button.small", { onclick: async () => { const p = await pickFolder("Enregistrer la planche dans…", dest || undefined); if (p) { dest = p; destLabel.textContent = p; } } }, "Changer…")),
+      h("p.small.muted", "Un fichier PDF à envoyer au client ou à imprimer. Un PDF déjà là n'est jamais remplacé : le nouveau prend « (2) »."));
+    m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), h("button.primary", { onclick: async () => {
+      if (!dest) return toast("Choisissez où enregistrer la planche.");
+      settings.libContact = { columns: +cols.value, page: page.value as "A4" | "A3", landscape: land.checked, showNames: names.checked, showRating: stars.checked, footer: footer.value };
+      saveSettings(); m.close();
+      const opts: ContactOpts = { title: title.value.trim() || "Planche contact", ...settings.libContact };
+      try {
+        const pdf = await runJob(`Planche contact · ${plural(files.length, "fichier")}`, (job) => api.contactSheet(files.map((x) => x.path), dest, opts, job), (p) => basename(p));
+        toast(`Planche contact prête : ${basename(pdf)}`, "ok", 9000, { label: "Ouvrir", run: () => void api.openDefault(pdf).catch((e) => toast("Impossible d'ouvrir : " + e, "err")) });
+        if (dest === this.cwd) void this.refresh();
+      } catch (e) { toast("Planche contact impossible : " + e, "err", 8000); }
+    } }, "Créer le PDF"));
+    title.focus(); title.select();
+  }
+
+  // ---------- ranger avec Claude ----------
+
+  organize(root = this.cwd) {
+    if (!root) return toast("Ouvrez d'abord un dossier.");
+    if (!isTauri && !settings.claudeKey) toast("Démo : Claude n'est pas appelé, le plan affiché est un exemple.", "info", 4000);
+    // L'évènement recharge la Bibliothèque (et les autres vues qui l'écoutent).
+    void openOrganizer(root, { refresh: () => window.dispatchEvent(new Event("planche:fs-changed")) });
+  }
+
   // ---------- menus ----------
 
   itemMenu(ev: MouseEvent) {
@@ -1073,6 +1230,9 @@ export class Library {
     const one = list.length === 1 ? list[0] : null;
     const media = list.filter((x) => x.kind);
     const photos = list.filter(isPhoto);
+    const cmp = this.withStacks(list).filter((x) => x.kind && x.kind !== "video");
+    const stk = one ? this.stackOf.get(one.path) : undefined;
+    const rot = this.withStacks(list).filter(isPhoto);
     const items: MenuItem[] = [
       one?.isDir ? { label: "Ouvrir", key: "Entrée", action: () => this.go(one.path) } : null,
       one && !one.isDir && isPlayable(one) ? { label: "Regarder", key: "Espace", action: () => this.quickLook(one) } : null,
@@ -1084,16 +1244,22 @@ export class Library {
       media.length ? "-" : null,
       photos.length ? { label: "Ajouter des mots-clés…", action: () => this.addKeywordsDialog(photos) } : null,
       photos.length ? { label: "Appliquer le modèle studio (auteur, copyright)", action: () => void this.applyPreset(photos) } : null,
-      photos.length ? "-" : null,
+      rot.length ? { label: "Pivoter à gauche", key: "[", action: () => void this.rotate(-1) } : null,
+      rot.length ? { label: "Pivoter à droite", key: "]", action: () => void this.rotate(1) } : null,
+      stk ? { label: this.expanded.has(stk.id) ? "Réduire la pile" : `Développer la pile (${stk.members.length})`, key: "G", action: () => this.toggleStack(stk) } : null,
+      this.stacks.length > 1 ? { label: this.expanded.size ? "Tout réduire" : "Tout développer", action: () => this.toggleAllStacks(!this.expanded.size) } : null,
+      photos.length || stk ? "-" : null,
       { label: "Copier", key: "Cmd/Ctrl+C", action: () => this.copy("copy") },
       { label: "Couper", key: "Cmd/Ctrl+X", action: () => this.copy("cut") },
       { label: "Coller ici", key: "Cmd/Ctrl+V", disabled: !this.clip, action: () => this.paste(one?.isDir ? one.path : this.cwd) },
       one ? { label: "Renommer…", key: "F2", action: () => this.rename(one) } : null,
       list.filter((x) => !x.isDir).length > 1 ? { label: "Renommer en série…", key: "Maj+F2", action: () => this.batchRename() } : null,
-      media.length >= 2 && media.length <= 4 ? { label: `Comparer les ${media.length}`, key: "C", action: () => this.quickLook(undefined, true) } : null,
+      cmp.length >= 2 && cmp.length <= 4 ? { label: `Comparer les ${cmp.length}`, key: "C", action: () => this.quickLook(undefined, true) } : null,
       { label: "Diaporama", key: "P", action: () => this.slideshow() },
+      media.length ? { label: "Planche contact PDF…", action: () => this.contactSheet(this.withStacks(list).filter((x) => x.kind)) } : null,
       { label: "Nouveau dossier…", key: "Cmd/Ctrl+Maj+N", action: () => this.newFolder() },
       "-",
+      one?.isDir ? { label: "✨ Ranger avec Claude…", action: () => this.organize(one.path) } : null,
       { label: "Demander à Claude…", action: () => this.askClaude() },
       "-",
       { label: "Mettre à la corbeille", key: "Suppr", danger: true, action: () => this.trash() },
@@ -1111,8 +1277,11 @@ export class Library {
       { label: "Colonnes", key: "Cmd/Ctrl+3", action: () => this.setMode("columns") },
       "-",
       { label: "Trier ce dossier", action: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) },
+      { label: "Planche contact PDF…", action: () => this.contactSheet() },
+      { label: "✨ Ranger avec Claude…", action: () => this.organize() },
+      this.stacks.length ? { label: this.expanded.size ? "Réduire toutes les piles" : "Développer toutes les piles", action: () => this.toggleAllStacks(!this.expanded.size) } : null,
       { label: "Actualiser", key: "Cmd/Ctrl+R", action: () => this.refresh() },
-    ]);
+    ].filter(Boolean) as MenuItem[]);
   }
 
   // ---------- Claude ----------
@@ -1188,6 +1357,9 @@ export class Library {
       case "F2": { e.preventDefault(); if (e.shiftKey || this.targets().length > 1) return void this.batchRename(); const it = this.shown[this.cur]; if (it) this.rename(it); return; }
       case "c": case "C": e.preventDefault(); return this.quickLook(undefined, true);
       case "p": case "P": e.preventDefault(); return this.slideshow();
+      case "[": e.preventDefault(); return void this.rotate(-1);
+      case "]": e.preventDefault(); return void this.rotate(1);
+      case "g": case "G": { e.preventDefault(); const it = this.shown[this.cur]; const st = it && this.stackOf.get(it.path); if (st) this.toggleStack(st); else if (this.stacks.length) toast("Cette photo n'est pas dans une pile."); return; }
       case "Escape": this.sel.clear(); this.paint(); return;
     }
     if (/^[0-5]$/.test(k)) { e.preventDefault(); return void this.rate(+k); }
@@ -1208,6 +1380,13 @@ class QuickLook {
   timer = 0;
   delay = 4;
   infoOn = !!settings.libQuickInfo;
+  /** Aides à la lecture : loupe (L), écrêtage (J), netteté (F). */
+  loupeOn = false;
+  clipOn = !!settings.libClip;
+  focusOn = !!settings.libFocus;
+  loupe: { destroy(): void } | null = null;
+  offs: (() => void)[] = [];
+  toolTok = 0;
 
   constructor(private lib: Library, private it: Item, private compare: Item[] | null = null) {
     this.el.append(this.bar, h("div.q-body", this.stage, this.side));
@@ -1216,7 +1395,49 @@ class QuickLook {
     this.render();
   }
 
+  /** Retire loupe et calques (avant de changer d'image ou de fermer). */
+  clearTools() {
+    this.toolTok++;
+    this.loupe?.destroy(); this.loupe = null;
+    this.offs.forEach((f) => f()); this.offs = [];
+  }
+
+  /** Pose les aides sur les images affichées (photos seulement, pas vidéo, PDF ni son). */
+  tools() {
+    this.clearTools();
+    const tok = this.toolTok;
+    const imgs = [...this.stage.querySelectorAll<HTMLImageElement>("img.q-img")];
+    if (!imgs.length) return;
+    // En comparaison, chaque case a ses calques (images réduites : c'est rapide).
+    for (const img of imgs) {
+      const put = (c: HTMLCanvasElement | null) => { if (c && img.isConnected && tok === this.toolTok) this.offs.push(showOverlay(img, c)); };
+      if (this.clipOn) void clipOverlay(img).then(put);
+      if (this.focusOn) void focusOverlay(img).then(put);
+    }
+    if (this.loupeOn && !this.compare && !this.zoomed) this.loupe = attachLoupe(this.stage, imgs[0], fileUrl("full", this.it.path, this.it.mtime));
+  }
+
+  toggleTool(t: "loupe" | "clip" | "focus") {
+    if (t === "loupe") { this.loupeOn = !this.loupeOn; if (this.loupeOn && this.zoomed) { this.zoomed = false; } }
+    if (t === "clip") { this.clipOn = !this.clipOn; settings.libClip = this.clipOn; saveSettings(); }
+    if (t === "focus") { this.focusOn = !this.focusOn; settings.libFocus = this.focusOn; saveSettings(); }
+    if (!this.isPhotoView()) toast("Ces aides marchent sur les photos seulement.", "info", 2000);
+    this.render();
+  }
+
+  isPhotoView() { return (this.compare ?? [this.it]).some((x) => x.kind && x.kind !== "video"); }
+
+  /** Après une rotation ou un rechargement : reprend les mêmes fichiers dans la nouvelle liste. */
+  reload() {
+    const byPath = new Map(this.lib.shown.map((x) => [x.path, x]));
+    for (const st of this.lib.stacks) for (const m of st.members) if (!byPath.has(m.path)) byPath.set(m.path, m);
+    this.it = byPath.get(this.it.path) ?? this.it;
+    if (this.compare) this.compare = this.compare.map((x) => byPath.get(x.path) ?? x);
+    this.render();
+  }
+
   close() {
+    this.clearTools();
     this.stop();
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     this.stage.querySelectorAll("video,audio").forEach((m) => (m as HTMLMediaElement).pause());
@@ -1249,6 +1470,9 @@ class QuickLook {
   step(d: number): boolean {
     const list = this.lib.shown;
     let i = list.indexOf(this.it);
+    // Photo rechargée (autre objet) ou cachée dans une pile fermée : on repart de son chemin, sinon de la tête de sa pile.
+    if (i < 0) i = list.findIndex((x) => x.path === this.it.path);
+    if (i < 0) { const st = this.lib.stackOf.get(this.it.path); if (st) i = list.indexOf(st.top); }
     do { i += d; } while (i >= 0 && i < list.length && (list[i].isDir || !isPlayable(list[i])));
     if (i < 0 || i >= list.length) return false;
     this.lib.select(i, false);
@@ -1264,7 +1488,8 @@ class QuickLook {
     }
     if (it.kind) {
       const zoom = this.zoomed && !small;
-      const img = h("img" + (zoom ? ".zoom" : ""), { src: fileUrl(zoom ? "full" : "preview", it.path, it.mtime), onclick: () => { if (small) return; this.zoomed = !this.zoomed; this.render(); } }) as HTMLImageElement;
+      // crossOrigin AVANT src : les aides (écrêtage, netteté) lisent les pixels sans recharger l'image.
+      const img = h("img.q-img" + (zoom ? ".zoom" : ""), { crossOrigin: "anonymous", src: fileUrl(zoom ? "full" : "preview", it.path, it.mtime), onclick: () => { if (small) return; this.zoomed = !this.zoomed; this.render(); } }) as HTMLImageElement;
       img.onerror = () => { if (!img.dataset.alt) { img.dataset.alt = "1"; img.src = fileUrl("media", it.path); } else img.replaceWith(cant("Aperçu impossible pour ce fichier.")); };
       return img;
     }
@@ -1276,6 +1501,7 @@ class QuickLook {
 
   render() {
     const it = this.it;
+    this.clearTools();
     this.stage.querySelectorAll("video,audio").forEach((m) => (m as HTMLMediaElement).pause());
     if (this.compare) {
       this.stage.replaceChildren(h("div.q-compare.n" + this.compare.length, ...this.compare.map((x) => {
@@ -1294,14 +1520,24 @@ class QuickLook {
       h("b.q-name", it.name), h("span.muted", this.compare ? `Comparaison de ${this.compare.length} · cliquez pour choisir` : `${i + 1} / ${this.lib.shown.length} · ${fmtSize(it.size)}`),
       media ? h("span.q-meta", media.rating > 0 ? "★".repeat(media.rating) : media.rating < 0 ? "✕ rejetée" : "", media.label ? h("span.dot." + media.label) : "") : null,
       h("div.grow"),
-      h("span.muted.small.q-help", "← → suivant · 0-5 étoiles · 6-9 couleurs · X rejeter · I infos · P diaporama"),
+      h("span.muted.small.q-help", "← → suivant · 0-5 étoiles · 6-9 couleurs · X rejeter · [ ] pivoter · L loupe · J écrêtage · F netteté · I infos · P diaporama"),
+      ...(this.isPhotoView() ? [
+        h("button" + (this.loupeOn ? ".on" : ""), { title: "Loupe : survolez l'image, molette pour 100 / 200 / 400 % (L)", disabled: !!this.compare, onclick: () => this.toggleTool("loupe") }, "🔍 Loupe"),
+        h("button" + (this.clipOn ? ".on" : ""), { title: "Alertes d'écrêtage : blancs brûlés en rouge, noirs bouchés en bleu (J)", onclick: () => this.toggleTool("clip") }, "Écrêtage"),
+        h("button" + (this.focusOn ? ".on" : ""), { title: "Masque de netteté : les zones nettes en vert (F)", onclick: () => this.toggleTool("focus") }, "Netteté"),
+        h("div.grp", h("button.icon", { title: "Pivoter à gauche ([)", onclick: () => this.rotate(-1) }, "↺"), h("button.icon", { title: "Pivoter à droite (])", onclick: () => this.rotate(1) }, "↻")),
+      ] : []),
       this.compare ? null : h("button" + (this.playing ? ".on" : ""), { title: "Diaporama (P)", onclick: () => (this.playing ? this.stop() : this.play(), this.render()) }, this.playing ? "❚❚ Pause" : "▶ Diaporama"),
       this.playing ? h("select.small", { title: "Durée par photo", onchange: (e: Event) => { this.delay = +(e.target as HTMLSelectElement).value; } }, ...[2, 3, 4, 6, 10].map((n) => h("option", { value: n, selected: n === this.delay }, n + " s"))) : null,
       h("button" + (this.infoOn ? ".on" : ""), { title: "Infos et histogramme (I)", onclick: () => this.toggleInfo() }, "ⓘ Infos"),
       h("button", { onclick: () => this.lib.openDefault(it) }, "Ouvrir avec l'application"),
       h("button.icon", { title: "Fermer (Échap)", onclick: () => this.close() }, "✕"));
     this.renderSide();
+    this.tools();
   }
+
+  /** Pivote la photo affichée (en comparaison : la photo choisie seulement). */
+  rotate(turns: number) { if (this.it.kind && this.it.kind !== "video") void this.lib.rotate(turns, [this.it]); }
 
   toggleInfo() { this.infoOn = !this.infoOn; settings.libQuickInfo = this.infoOn; saveSettings(); this.render(); }
 
@@ -1328,6 +1564,12 @@ class QuickLook {
     if (k === "ArrowRight" || k === "ArrowDown") { e.preventDefault(); if (this.compare) return this.cycle(1); this.step(1); return; }
     if (k === "ArrowLeft" || k === "ArrowUp") { e.preventDefault(); if (this.compare) return this.cycle(-1); this.step(-1); return; }
     if (k === "i" || k === "I") { e.preventDefault(); return this.toggleInfo(); }
+    if (!(e.metaKey || e.ctrlKey)) {
+      if (k === "l" || k === "L") { e.preventDefault(); return this.toggleTool("loupe"); }
+      if (k === "j" || k === "J") { e.preventDefault(); return this.toggleTool("clip"); }
+      if (k === "f" || k === "F") { e.preventDefault(); return this.toggleTool("focus"); }
+      if (k === "[" || k === "]") { e.preventDefault(); return this.rotate(k === "]" ? 1 : -1); }
+    }
     if ((k === "p" || k === "P") && !this.compare) { e.preventDefault(); this.playing ? this.stop() : this.play(); this.render(); return; }
     // En comparaison, on note seulement la photo choisie (pas toutes les photos comparées).
     const only = this.compare ? [this.it] : undefined;

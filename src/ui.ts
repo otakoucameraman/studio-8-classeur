@@ -34,12 +34,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(sel: K | string, attrs:
 
 export const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector(s) as T;
 
-export function toast(msg: string, kind: "ok" | "err" | "info" = "info", ms = 3800) {
+export function toast(msg: string, kind: "ok" | "err" | "info" = "info", ms = 3800, action?: { label: string; run: () => void }) {
   let box = $("#toasts");
   if (!box) document.body.append((box = h("div#toasts", { id: "toasts" })));
   // Le même message déjà affiché n'est pas répété.
-  if ([...box.children].some((c) => c.textContent === msg && !c.classList.contains("out"))) return;
-  const t = h("div.toast." + kind, msg);
+  if ([...box.children].some((c) => c.firstChild?.textContent === msg && !c.classList.contains("out"))) return;
+  const t = h("div.toast." + kind, h("span", msg), action ? h("button.mini.toast-act", { onclick: () => { action.run(); t.remove(); } }, action.label) : null);
   box.append(t);
   setTimeout(() => t.classList.add("out"), ms);
   setTimeout(() => t.remove(), ms + 400);
@@ -143,6 +143,15 @@ export interface Settings {
   libKeywordSets: string[];
   /** Modèle de métadonnées du studio (auteur, copyright, lieu). */
   libIptcPreset: { creator: string; rights: string; city: string; country: string };
+  /** Piles : regrouper les rafales (vues à quelques secondes d'écart). */
+  libStacks: boolean;
+  /** Écart maximal entre deux vues d'une même pile, en secondes. */
+  libStackGap: number;
+  /** Visionneuse : alertes d'écrêtage et masque de netteté gardés allumés. */
+  libClip: boolean;
+  libFocus: boolean;
+  /** Dernière planche contact (titre mis à part). */
+  libContact: { columns: number; page: "A4" | "A3"; landscape: boolean; showNames: boolean; showRating: boolean; footer: string };
 }
 
 export const DEFAULTS: Settings = {
@@ -182,6 +191,11 @@ export const DEFAULTS: Settings = {
   libQuickInfo: false,
   libKeywordSets: ["Mariage", "Portrait", "Anniversaire", "Corporate", "Studio", "Extérieur", "Famille", "Détails"],
   libIptcPreset: { creator: "Sixtine Studio 8", rights: "© Sixtine Studio 8", city: "Abidjan", country: "Côte d'Ivoire" },
+  libStacks: false,
+  libStackGap: 2,
+  libClip: false,
+  libFocus: false,
+  libContact: { columns: 5, page: "A4", landscape: false, showNames: true, showRating: true, footer: "© Sixtine Studio 8" },
   presets: [
     { id: "selection", name: "Sélection client", desc: "1600 px · qualité moyenne · filigrane au centre", maxEdge: 1600, quality: 65, watermark: true, position: "center", opacity: 0.35, scale: 0.45, folder: "ENVOI_SELECTION" },
     { id: "protege", name: "Anti-utilisation", desc: "1000 px · très basse qualité · filigrane mosaïque", maxEdge: 1000, quality: 40, watermark: true, position: "tile", opacity: 0.3, scale: 0.3, folder: "ENVOI_SELECTION" },
@@ -207,6 +221,8 @@ export async function loadSettings() {
     if (!Array.isArray(s.presets) || !s.presets.length) settings.presets = structuredClone(DEFAULTS.presets);
     if (!Array.isArray(s.libKeywordSets)) settings.libKeywordSets = [...DEFAULTS.libKeywordSets];
     settings.libIptcPreset = { ...DEFAULTS.libIptcPreset, ...(s.libIptcPreset ?? {}) };
+    settings.libContact = { ...DEFAULTS.libContact, ...(s.libContact ?? {}) };
+    if (![1, 2, 5, 10, 30].includes(Number(s.libStackGap))) settings.libStackGap = DEFAULTS.libStackGap;
   }
 }
 

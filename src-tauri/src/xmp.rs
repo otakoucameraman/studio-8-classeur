@@ -506,6 +506,37 @@ pub fn update_iptc(path: &Path, p: &IptcPatch) -> io::Result<Iptc> {
     Ok(parse_iptc(&s))
 }
 
+// ---------- orientation (rotation sans perte) ----------
+
+const NS_TIFF: &str = "http://ns.adobe.com/tiff/1.0/";
+
+/// Orientation EXIF (1 à 8) notée dans le XMP (tiff:Orientation), comme
+/// l'écrivent Lightroom, Bridge et Capture One. Elle prime sur celle du fichier.
+pub fn orientation(path: &Path) -> Option<u8> {
+    let s = fs::read_to_string(sidecar(path)).ok()?;
+    find_val(&s, "tiff:Orientation")
+        .and_then(|v| v.trim().parse::<u8>().ok())
+        .filter(|o| (1..=8).contains(o))
+}
+
+/// Écrit l'orientation dans le XMP sans toucher au reste (réglages Lightroom…).
+pub fn set_orientation(path: &Path, o: u8) -> io::Result<()> {
+    if !(1..=8).contains(&o) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "orientation invalide"));
+    }
+    edit(path, |s| {
+        let mut s = set_prop(&s, "tiff:Orientation", Some(&o.to_string()));
+        if !s.contains("xmlns:tiff=") {
+            if let Some(i) = s.find("<rdf:Description") {
+                let at = i + "<rdf:Description".len();
+                s = format!("{} xmlns:tiff=\"{NS_TIFF}\"{}", &s[..at], &s[at..]);
+            }
+        }
+        s
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -686,5 +717,31 @@ mod tests {
         let h2 = remove_hierarchical(&h, &["mariage".into()]);
         assert!(!h2.contains("lr:hierarchicalSubject>"));
         assert!(h2.contains("<dc:subject>"));
+    }
+
+    #[test]
+    fn orientation_in_sidecar() {
+        let dir = tmp_dir("orient");
+        let img = dir.join("DSC_0003.NEF");
+        assert_eq!(orientation(&img), None);
+        set_orientation(&img, 6).unwrap();
+        assert_eq!(orientation(&img), Some(6));
+        let s = std::fs::read_to_string(sidecar(&img)).unwrap();
+        assert!(s.contains("xmlns:tiff=") && s.contains("tiff:Orientation=\"6\""));
+        // Les notes et réglages existants restent en place.
+        update(&img, Some(4), None).unwrap();
+        set_orientation(&img, 8).unwrap();
+        assert_eq!(orientation(&img), Some(8));
+        assert_eq!(read(&img).rating, 4);
+        assert_eq!(std::fs::read_to_string(sidecar(&img)).unwrap().matches("xmlns:tiff=").count(), 1);
+        // XMP Lightroom avec élément et namespace déjà là.
+        let img2 = dir.join("DSC_0004.NEF");
+        std::fs::write(sidecar(&img2), r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" crs:Exposure2012="+0.50"><tiff:Orientation>1</tiff:Orientation></rdf:Description></rdf:RDF></x:xmpmeta>"#).unwrap();
+        assert_eq!(orientation(&img2), Some(1));
+        set_orientation(&img2, 3).unwrap();
+        assert_eq!(orientation(&img2), Some(3));
+        assert!(std::fs::read_to_string(sidecar(&img2)).unwrap().contains("crs:Exposure2012"));
+        assert!(set_orientation(&img2, 9).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

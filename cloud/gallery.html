@@ -45,6 +45,7 @@ main{max-width:1300px;margin:0 auto;padding:10px 8px 140px}
 .btn{padding:14px 20px;border-radius:12px;background:var(--gold);color:#111;font-weight:750;white-space:nowrap}
 .btn:disabled{opacity:.4;cursor:default}
 .btn.ghost{background:var(--card);color:var(--text)}
+.sheet .btn.ghost{background:var(--line)}
 .done{background:rgba(63,207,142,.12);border:1px solid rgba(63,207,142,.4);color:var(--text);border-radius:12px;padding:14px 16px;margin:12px 0 0}
 /* visionneuse */
 .viewer{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column;touch-action:pan-y}
@@ -83,7 +84,9 @@ textarea{min-height:80px;resize:vertical}
   const app = document.getElementById("app");
   const HEART = '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 3 5 6.5 5c2 0 3.6 1.1 4.5 2.6C11.9 6.1 13.5 5 15.5 5 19 5 21 8.6 19.6 11.8 17.5 16.4 12 21 12 21z"/></svg>';
   let pin = localStorage.getItem("pin:" + id) || "";
-  let G = null, picked = new Set(), validated = false, filter = "all", saveT = 0, viewer = null;
+  let G = null, picked = new Set(), validated = false, filter = "all", saveT = 0, viewer = null, dirty = false;
+  // Ouvert depuis Planche (« Voir comme le client ») : ne compte pas comme une ouverture par le client.
+  const preview = new URLSearchParams(location.search).has("apercu");
 
   const el = (tag, attrs = {}, ...kids) => {
     const e = document.createElement(tag);
@@ -99,7 +102,8 @@ textarea{min-height:80px;resize:vertical}
   const plural = (n, one, many = one + "s") => `${n} ${n > 1 ? many : one}`;
 
   async function load() {
-    const r = await fetch(`/api/g/${id}`, { headers: { "x-pin": pin } });
+    const r = await fetch(`/api/g/${id}${preview ? "?apercu" : ""}`, { headers: { "x-pin": pin } }).catch(() => null);
+    if (!r) return fatal("Connexion impossible. Vérifiez votre connexion internet puis rechargez la page.", true);
     const d = await r.json().catch(() => ({}));
     if (r.status === 401 && d.pin) return askPin(pin ? "Code incorrect, réessayez." : "");
     if (!r.ok) return fatal(d.error || "Galerie indisponible.");
@@ -108,9 +112,10 @@ textarea{min-height:80px;resize:vertical}
     render();
   }
 
-  function fatal(msg) {
+  function fatal(msg, retry = false) {
     app.className = "center";
-    app.replaceChildren(el("h1", {}, "Oups"), el("p", { class: "msg" }, msg), el("p", { class: "how" }, "Contactez le studio pour recevoir un nouveau lien."));
+    app.replaceChildren(el("h1", {}, "Oups"), el("p", { class: "msg" }, msg),
+      retry ? el("button", { class: "btn", onclick: () => location.reload() }, "Réessayer") : el("p", { class: "how" }, "Contactez le studio pour recevoir un nouveau lien."));
   }
 
   function askPin(err) {
@@ -182,12 +187,21 @@ textarea{min-height:80px;resize:vertical}
   function toggle(n) {
     if (validated) return;
     picked.has(n) ? picked.delete(n) : picked.add(n);
-    clearTimeout(saveT);
+    clearTimeout(saveT); dirty = true;
     const s = document.getElementById("saved"); if (s) s.textContent = "…";
     saveT = setTimeout(() => save(false), 700);
   }
+  // Téléphone verrouillé ou onglet fermé juste après un choix : on enregistre tout de suite.
+  const flush = () => {
+    if (!dirty || validated) return;
+    clearTimeout(saveT); dirty = false;
+    fetch(`/api/g/${id}/selection`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-pin": pin }, body: JSON.stringify({ picked: [...picked], validate: false }) }).catch(() => {});
+  };
+  addEventListener("pagehide", flush);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush());
 
   async function save(validate, comment = "") {
+    dirty = false;
     const r = await fetch(`/api/g/${id}/selection`, {
       method: "POST", headers: { "content-type": "application/json", "x-pin": pin },
       body: JSON.stringify({ picked: [...picked], validate, comment }),
@@ -196,6 +210,7 @@ textarea{min-height:80px;resize:vertical}
     if (!r || !r.ok) {
       const d = r ? await r.json().catch(() => ({})) : {};
       if (s) s.textContent = "⚠ Non enregistré";
+      if (!validate) dirty = true;
       if (r && r.status === 409) { validated = true; render(); }
       alert(d.error || "Connexion impossible. Vérifiez votre connexion internet puis réessayez.");
       return false;

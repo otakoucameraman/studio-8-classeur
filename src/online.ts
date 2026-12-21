@@ -8,10 +8,12 @@ export const onlineReady = () => !!(settings.online.url && settings.online.token
 
 /** Dernière sélection connue de chaque projet (chemin -> sélection). */
 export const selCache = new Map<string, Selection | null>();
+/** Dernière erreur de lecture (ex. galerie expirée et effacée en ligne). */
+const selErr = new Map<string, string>();
 
 export async function fetchSelection(p: ProjectEntry): Promise<Selection | null> {
   if (!p.gallery?.id || !onlineReady()) return null;
-  const s = await api.gallerySelection(cfg(), p.path).catch(() => null);
+  const s = await api.gallerySelection(cfg(), p.path).then((s) => { selErr.delete(p.path); return s; }, (e) => { selErr.set(p.path, String(e)); return null; });
   selCache.set(p.path, s);
   return s;
 }
@@ -163,7 +165,7 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false) 
       h("div.row.wrap",
         h("button.primary", { onclick: async () => toast((await copyText(text)) ? "Message et lien copiés : collez-les dans WhatsApp ou un SMS" : "Copie impossible", "ok") }, "Copier le message"),
         h("button", { onclick: () => openUrl("https://wa.me/?text=" + encodeURIComponent(text)) }, "Envoyer par WhatsApp"),
-        h("button", { onclick: () => openUrl(g.url) }, "Voir comme le client")),
+        h("button", { onclick: () => openUrl(g.url + "?apercu") }, "Voir comme le client")),
       h("div.small.muted", `${plural(g.count, "photo")} en ligne depuis le ${fmtDate(g.published)}`, g.expires ? ` · effacée automatiquement le ${fmtDate(g.expires)}` : "")),
     state, actions,
   );
@@ -174,7 +176,9 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false) 
   const picked = s?.picked ?? [];
   const n = p.deliverCount ?? 0;
   state.replaceChildren(
-    !s ? h("p.muted", "Sélection illisible pour le moment (connexion internet ?).")
+    !s ? (/n'existe plus/.test(selErr.get(p.path) ?? "")
+      ? h("div", h("div.strong.warn-text", "La galerie n'existe plus en ligne"), h("div.muted", "Elle a expiré ou a été effacée. « Ajouter des photos… » la remet en ligne avec le même lien."))
+      : h("p.muted", "Sélection illisible pour le moment (connexion internet ?)."))
       : s.validated ? h("div", h("div.strong.ok-text", `✓ Sélection validée par le client${s.validatedAt ? " le " + fmtDateTime(s.validatedAt) : ""}`),
         h("div", `${plural(picked.length, "photo choisie", "photos choisies")}${n ? ` sur ${n} prévues` : ""}${n && picked.length > n ? ` · ${picked.length - n} en plus` : ""}`),
         s.comment ? h("blockquote.small", "« " + s.comment + " »") : null)

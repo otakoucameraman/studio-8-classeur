@@ -81,8 +81,19 @@ pub fn handle(kind: Kind, req: Request<Vec<u8>>, responder: UriSchemeResponder) 
 fn key(path: &Path, tag: &str) -> Option<String> {
     let m = fs::metadata(path).ok()?;
     let mt = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis();
-    let h = xxhash_rust::xxh3::xxh3_64(format!("{}|{}|{}|{}", path.display(), m.len(), mt, tag).as_bytes());
+    // L'orientation du XMP (rotation sans perte) change l'image sans changer le fichier.
+    let xo = crate::xmp::orientation(path).unwrap_or(0);
+    let h = xxhash_rust::xxh3::xxh3_64(format!("{}|{}|{}|{}|{}", path.display(), m.len(), mt, tag, xo).as_bytes());
     Some(format!("{h:016x}"))
+}
+
+/// Oublie vignette et aperçus d'un fichier (à appeler avant de le tourner).
+pub fn forget(path: &Path) {
+    for c in [thumb_cache_path(path), preview_cache_path(path)].into_iter().flatten() {
+        let _ = fs::remove_file(c);
+    }
+    let ks: Vec<String> = ["p", "f"].iter().filter_map(|t| key(path, t)).collect();
+    mem().lock().unwrap().retain(|(k, _, _)| !ks.contains(k));
 }
 
 pub fn thumb_cache_path(path: &Path) -> Option<PathBuf> {
@@ -229,8 +240,30 @@ fn jpeg_exif_orientation(bytes: &[u8]) -> u8 {
         .unwrap_or(1)
 }
 
-/// Aperçu JPEG intégré (RAW, PSD) : octets + orientation à appliquer.
+/// Aperçu JPEG intégré (RAW, PSD) : octets + orientation à appliquer
+/// (celle du XMP si la photo a été tournée, sinon celle de l'appareil).
 pub fn embedded(path: &Path, min_edge: u32) -> R<(Vec<u8>, u8, u32)> {
+    let (b, o, e) = embedded_native(path, min_edge)?;
+    Ok((b, crate::xmp::orientation(path).unwrap_or(o), e))
+}
+
+/// Orientation propre au fichier, sans tenir compte du XMP.
+pub fn file_orientation(path: &Path) -> u8 {
+    let k = scan::kind_of(&ext_of(path));
+    if !matches!(k, Some("raw") | Some("psd")) {
+        let o = ImageReader::open(path)
+            .ok()
+            .and_then(|r| r.with_guessed_format().ok())
+            .and_then(|r| r.into_decoder().ok())
+            .and_then(|mut d| d.orientation().ok());
+        if let Some(o) = o {
+            return o.to_exif();
+        }
+    }
+    embedded_native(path, 1).map(|(_, o, _)| o).unwrap_or(1)
+}
+
+fn embedded_native(path: &Path, min_edge: u32) -> R<(Vec<u8>, u8, u32)> {
     let (mut src, e) = preview::analyze(path).map_err(s)?;
     let j = e.pick(min_edge).ok_or("aucun aperçu intégré")?;
     let b = preview::read_jpeg(&mut src, &j).map_err(s)?;
@@ -246,7 +279,9 @@ fn decode_file(path: &Path) -> R<DynamicImage> {
     let mut r = ImageReader::open(path).map_err(s)?.with_guessed_format().map_err(s)?;
     r.no_limits();
     let mut d = r.into_decoder().map_err(s)?;
-    let o = d.orientation().unwrap_or(Orientation::NoTransforms);
+    let o = crate::xmp::orientation(path)
+        .and_then(Orientation::from_exif)
+        .unwrap_or_else(|| d.orientation().unwrap_or(Orientation::NoTransforms));
     let mut img = DynamicImage::from_decoder(d).map_err(s)?;
     img.apply_orientation(o);
     Ok(img)
@@ -354,10 +389,12 @@ pub fn render(kind: Kind, path: &Path) -> R<(Vec<u8>, &'static str)> {
             if let Some(hit) = mem_get(&mk) {
                 return Ok(hit);
             }
+            // Tournée par le XMP : le fichier tel quel serait affiché de travers.
+            let as_is = crate::xmp::orientation(path).is_none();
             let (b, mime): (Vec<u8>, &'static str) = match ext.as_str() {
-                "jpg" | "jpeg" => (fs::read(path).map_err(s)?, "image/jpeg"),
-                "png" => (fs::read(path).map_err(s)?, "image/png"),
-                "webp" => (fs::read(path).map_err(s)?, "image/webp"),
+                "jpg" | "jpeg" if as_is => (fs::read(path).map_err(s)?, "image/jpeg"),
+                "png" if as_is => (fs::read(path).map_err(s)?, "image/png"),
+                "webp" if as_is => (fs::read(path).map_err(s)?, "image/webp"),
                 _ if matches!(k, Some("raw") | Some("psd")) => {
                     let (b, o, _) = embedded(path, 0)?;
                     if o <= 1 {

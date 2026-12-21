@@ -8,6 +8,7 @@ import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
 import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
 import { openExport } from "./export-dialog";
+import { openOrganizer } from "./organize";
 import {
   $, app, ago, CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
   settings, stars, STATUS_LABEL, toast, accessHelp,
@@ -736,6 +737,7 @@ export class Browser {
         saveSettings(); this.buildSide();
       } },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
+      { label: "✦ Ranger avec Claude…", action: () => openOrganizer(path, { refresh: () => { this.refreshTreeIcons(); void this.reload([path, dirname(path)]); } }) },
       "-",
       { label: "Supprimer le dossier…", key: "Suppr", danger: true, action: () => this.deleteFolder(path) },
     ];

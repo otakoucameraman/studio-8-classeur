@@ -116,6 +116,8 @@ fn check(r: reqwest::Result<reqwest::blocking::Response>) -> Result<reqwest::blo
     let msg = r.json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_default();
     Err(match st.as_u16() {
         401 => "clé du serveur de sélection refusée (Réglages → Sélection en ligne)".into(),
+        404 if msg.contains("galerie introuvable") => "la galerie n'existe plus en ligne (expirée ou supprimée)".into(),
+        413 => "photo trop lourde pour le serveur de sélection".into(),
         _ => format!("serveur de sélection : erreur {st} {msg}"),
     })
 }
@@ -155,20 +157,23 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
     if req.files.is_empty() {
         return Err("aucune photo à envoyer".into());
     }
+    let client = http()?;
     let mut g = proj.gallery.clone().unwrap_or_default();
     if g.id.is_empty() {
         g.id = new_id()?;
+    } else if !g.files.is_empty() && gone(&client, &base, cfg, &g.id)? {
+        // Galerie effacée en ligne entre-temps (expirée) : tout est renvoyé.
+        g.files.clear();
     }
     // Noms en ligne : nom du fichier d'origine (sans extension) + .jpg, sans doublon.
     let by_rel: BTreeMap<String, String> = g.files.iter().map(|(n, r)| (r.clone(), n.clone())).collect();
     let mut taken = std::collections::HashSet::new();
-    let mut plan: Vec<(String, PathBuf, bool)> = Vec::new(); // (nom, original, déjà en ligne)
-    for f in &req.files {
-        let src = PathBuf::from(f);
+    let mut plan: Vec<(String, PathBuf, PathBuf, bool)> = Vec::new(); // (nom, original, image à montrer, déjà en ligne)
+    for (src, show) in pairs(&req.files) {
         let r = rel(&root, &src);
         if let Some(n) = by_rel.get(&r).filter(|n| !taken.contains(*n)) {
             taken.insert(n.clone());
-            plan.push((n.clone(), src, true));
+            plan.push((n.clone(), src, show, true));
             continue;
         }
         let stem = safe_name(&src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
@@ -179,10 +184,9 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
             i += 1;
         }
         taken.insert(name.clone());
-        plan.push((name, src, false));
+        plan.push((name, src, show, false));
     }
 
-    let client = http()?;
     let total = plan.len();
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
@@ -198,9 +202,9 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
                 if i >= total {
                     break;
                 }
-                let (name, src, online) = &plan[i];
+                let (name, src, show, online) = &plan[i];
                 if !*online {
-                    let res = render_jpeg(src, Some(req.max_edge), req.quality, req.watermark.as_ref()).and_then(|(buf, w, h)| {
+                    let res = render_jpeg(show, Some(req.max_edge), req.quality, req.watermark.as_ref()).and_then(|(buf, w, h)| {
                         let url = format!("{base}/api/admin/g/{}/img/{}", g.id, urlencode(name));
                         // Deux essais : les connexions mobiles coupent parfois.
                         let mut last = Ok(());
@@ -216,7 +220,7 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
                         Ok(wh) => {
                             sizes.lock().unwrap().insert(name.clone(), wh);
                         }
-                        Err(e) => failed.lock().unwrap().push((src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), e)),
+                        Err(e) => failed.lock().unwrap().push((i, src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), e)),
                     }
                 }
                 let d = done.fetch_add(1, Ordering::SeqCst) + 1;
@@ -226,17 +230,18 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
             });
         }
     });
-    let failed = failed.into_inner().unwrap();
+    let mut failed = failed.into_inner().unwrap();
+    failed.sort();
     let sizes = sizes.into_inner().unwrap();
     if failed.len() == total {
-        return Err(failed.first().map(|f| f.1.clone()).unwrap_or_default());
+        return Err(failed.first().map(|f| f.2.clone()).unwrap_or_default());
     }
-    let failed_names: std::collections::HashSet<_> = failed.iter().map(|f| f.0.clone()).collect();
+    let failed_idx: std::collections::HashSet<usize> = failed.iter().map(|f| f.0).collect();
+    let failed: Vec<(String, String)> = failed.into_iter().map(|(_, n, e)| (n, e)).collect();
     let mut files = BTreeMap::new();
     let mut photos = Vec::new();
-    for (name, src, online) in &plan {
-        let fname = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        if !online && failed_names.contains(&fname) {
+    for (i, (name, src, _, _)) in plan.iter().enumerate() {
+        if failed_idx.contains(&i) {
             continue;
         }
         let (w, h) = sizes.get(name).copied().unwrap_or((0, 0));
@@ -269,6 +274,66 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
     }
     projects::save(&root, &proj)?;
     Ok(PublishReport { gallery: g, uploaded: sizes.len(), failed })
+}
+
+/// La galerie n'existe plus sur le serveur (effacée par le ménage des galeries expirées).
+fn gone(client: &reqwest::blocking::Client, base: &str, cfg: &Cfg, id: &str) -> Result<bool, String> {
+    let r = client.get(format!("{base}/api/admin/g/{id}/selection")).bearer_auth(cfg.token.trim()).send();
+    if matches!(&r, Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND) {
+        return Ok(true);
+    }
+    check(r).map(|_| false)
+}
+
+/// Prise de vue RAW + JPEG : les deux fichiers d'une même photo (même nom, même dossier) ne font
+/// qu'une photo en ligne. L'original gardé est le RAW ; l'image montrée est le JPEG de l'appareil.
+fn pairs(files: &[String]) -> Vec<(PathBuf, PathBuf)> {
+    let kind = |p: &Path| crate::scan::kind_of(&p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default());
+    let mut order: Vec<(PathBuf, String)> = Vec::new();
+    let mut groups: BTreeMap<(PathBuf, String), Vec<PathBuf>> = BTreeMap::new();
+    for f in files {
+        let p = PathBuf::from(f);
+        let k = (p.parent().map(Path::to_path_buf).unwrap_or_default(), p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default());
+        let g = groups.entry(k.clone()).or_default();
+        if g.is_empty() {
+            order.push(k);
+        }
+        if !g.contains(&p) {
+            g.push(p);
+        }
+    }
+    order
+        .into_iter()
+        .map(|k| {
+            let g = &groups[&k];
+            let orig = g.iter().find(|p| kind(p) == Some("raw")).unwrap_or(&g[0]).clone();
+            let show = g.iter().find(|p| kind(p) == Some("image")).unwrap_or(&orig).clone();
+            (orig, show)
+        })
+        .collect()
+}
+
+/// Même contenu, octet par octet.
+fn same_content(a: &Path, b: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) else { return false };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    let (Ok(mut fa), Ok(mut fb)) = (fs::File::open(a), fs::File::open(b)) else { return false };
+    let (mut ba, mut bb) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    loop {
+        let n = match fa.read(&mut ba) {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if n == 0 {
+            return true;
+        }
+        if fb.read_exact(&mut bb[..n]).is_err() || ba[..n] != bb[..n] {
+            return false;
+        }
+    }
 }
 
 fn gallery_of(project: &str) -> Result<(PathBuf, projects::Project, Gallery), String> {
@@ -333,9 +398,21 @@ pub fn apply(project: &str, picked: &[String]) -> Result<ApplyReport, String> {
             missing.push(fname.to_string_lossy().into_owned());
             continue;
         }
-        let target = dest.join(fname);
-        let same = fs::metadata(&target).ok().zip(fs::metadata(&src).ok()).is_some_and(|(a, b)| a.len() == b.len());
-        if same {
+        // Jamais d'écrasement : un fichier du même nom mais différent (autre boîtier, autre
+        // séance) est gardé, et l'original choisi arrive à côté sous un nom libre (« -1 »).
+        let (stem, ext) = (src.file_stem().unwrap_or_default().to_string_lossy().into_owned(), src.extension().map(|e| e.to_string_lossy().into_owned()));
+        let mut target = dest.join(fname);
+        let mut i = 0;
+        let mut found = false;
+        while target.exists() {
+            if same_content(&target, &src) {
+                found = true;
+                break;
+            }
+            i += 1;
+            target = dest.join(match &ext { Some(e) => format!("{stem}-{i}.{e}"), None => format!("{stem}-{i}") });
+        }
+        if found {
             already += 1;
         } else {
             let tmp = dest.join(format!(".{}.part", fname.to_string_lossy()));
@@ -343,11 +420,11 @@ pub fn apply(project: &str, picked: &[String]) -> Result<ApplyReport, String> {
             fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
             copied += 1;
         }
+        // Le .xmp suit l'original, sans écraser celui (peut-être retouché) déjà dans Sélection.
         let sc = crate::xmp::sidecar(&src);
-        if sc.exists() {
-            if let Some(sn) = sc.file_name() {
-                let _ = fs::copy(&sc, dest.join(sn));
-            }
+        let st = crate::xmp::sidecar(&target);
+        if sc.exists() && !st.exists() {
+            let _ = fs::copy(&sc, &st);
         }
     }
     // Relu juste avant l'écriture, pour ne rien écraser.
@@ -406,41 +483,170 @@ mod tests {
 }
 
 #[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let t = std::env::temp_dir().join(format!("planche-{tag}-{}", new_id().unwrap()));
+        fs::create_dir_all(&t).unwrap();
+        t
+    }
+
+    #[test]
+    fn raw_and_jpeg_of_one_shot_are_one_photo() {
+        let f = |s: &str| s.to_string();
+        let r = pairs(&[f("/a/DSC_1.JPG"), f("/a/DSC_1.NEF"), f("/a/DSC_2.jpg"), f("/b/DSC_1.jpg"), f("/a/DSC_3.CR3")]);
+        let r: Vec<(String, String)> = r.iter().map(|(a, b)| (a.to_string_lossy().into(), b.to_string_lossy().into())).collect();
+        assert_eq!(r, vec![
+            (f("/a/DSC_1.NEF"), f("/a/DSC_1.JPG")),
+            (f("/a/DSC_2.jpg"), f("/a/DSC_2.jpg")),
+            (f("/b/DSC_1.jpg"), f("/b/DSC_1.jpg")),
+            (f("/a/DSC_3.CR3"), f("/a/DSC_3.CR3")),
+        ]);
+    }
+
+    #[test]
+    fn apply_never_overwrites_and_stays_idempotent() {
+        let t = tmp("ow");
+        let (raw, sel) = (t.join("01_RAW"), t.join("02_SELECTION"));
+        fs::create_dir_all(&raw).unwrap();
+        fs::create_dir_all(&sel).unwrap();
+        fs::write(raw.join("IMG_1.CR3"), b"client-choice").unwrap();
+        fs::write(raw.join("IMG_1.xmp"), b"<new/>").unwrap();
+        // Même nom, autre photo (même taille !) et .xmp retouché déjà dans Sélection.
+        fs::write(sel.join("IMG_1.CR3"), b"other-photo!!").unwrap();
+        fs::write(sel.join("IMG_1.xmp"), b"<edited/>").unwrap();
+        let mut g = Gallery { id: "abcdefghijkl".into(), ..Default::default() };
+        g.files.insert("IMG_1.jpg".into(), "01_RAW/IMG_1.CR3".into());
+        projects::save(&t, &projects::Project { id: "p".into(), name: "T".into(), gallery: Some(g), ..Default::default() }).unwrap();
+        let r = apply(t.to_str().unwrap(), &["IMG_1.jpg".into()]).unwrap();
+        assert_eq!((r.copied, r.already), (1, 0));
+        assert_eq!(fs::read(sel.join("IMG_1.CR3")).unwrap(), b"other-photo!!");
+        assert_eq!(fs::read(sel.join("IMG_1.xmp")).unwrap(), b"<edited/>");
+        assert_eq!(fs::read(sel.join("IMG_1-1.CR3")).unwrap(), b"client-choice");
+        assert_eq!(fs::read(sel.join("IMG_1-1.xmp")).unwrap(), b"<new/>");
+        let again = apply(t.to_str().unwrap(), &["IMG_1.jpg".into()]).unwrap();
+        assert_eq!((again.copied, again.already), (0, 1));
+        assert!(!sel.join("IMG_1-2.CR3").exists());
+        let _ = fs::remove_dir_all(&t);
+    }
+}
+
+#[cfg(test)]
 mod live {
     use super::*;
 
-    /// Contre un serveur lancé avec « wrangler dev » : PLANCHE_TEST_URL=http://localhost:8787 PLANCHE_TEST_TOKEN=…
+    fn cfg() -> Cfg {
+        Cfg { url: std::env::var("PLANCHE_TEST_URL").unwrap(), token: std::env::var("PLANCHE_TEST_TOKEN").unwrap() }
+    }
+
+    fn shoot(dir: &Path, n: usize) -> Vec<String> {
+        fs::create_dir_all(dir).unwrap();
+        (0..n)
+            .map(|i| {
+                let p = dir.join(format!("IMG_{i}.jpg"));
+                let c = [(40 * i % 255) as u8, (90 + 17 * i % 160) as u8, 160];
+                image::RgbImage::from_fn(3000, 2000, |x, y| image::Rgb([c[0].wrapping_add((x / 12) as u8), c[1], c[2].wrapping_add((y / 9) as u8)])).save(&p).unwrap();
+                p.to_string_lossy().into_owned()
+            })
+            .collect()
+    }
+
+    fn req(t: &Path, files: Vec<String>, pin: Option<&str>) -> PublishReq {
+        let wm = Watermark { text: "© Studio 8".into(), logo: None, position: "center".into(), opacity: 0.4, scale: 0.45 };
+        PublishReq { project: t.to_string_lossy().into_owned(), files, title: "Mariage Awa & Koffi".into(), studio: "Studio 8".into(), message: "Bonjour Awa, voici vos photos.".into(), target: 3, pin: pin.map(String::from), max_edge: 1200, quality: 55, watermark: Some(wm), expires_days: 30 }
+    }
+
+    /// Contre un serveur lancé avec « wrangler dev » : PLANCHE_TEST_URL=http://127.0.0.1:8787 PLANCHE_TEST_TOKEN=…
     #[test]
     #[ignore]
     fn publish_select_apply_remove() {
-        let cfg = Cfg { url: std::env::var("PLANCHE_TEST_URL").unwrap(), token: std::env::var("PLANCHE_TEST_TOKEN").unwrap() };
+        let cfg = cfg();
         ping(&cfg).unwrap();
+        assert!(ping(&Cfg { token: "faux".into(), ..cfg.clone() }).unwrap_err().contains("refusée"));
         let t = std::env::temp_dir().join(format!("planche-live-{}", new_id().unwrap()));
         let raw = t.join("01_RAW");
-        fs::create_dir_all(&raw).unwrap();
-        for i in 0..3 {
-            image::RgbImage::from_pixel(3000, 2000, image::Rgb([40 * i as u8, 90, 160])).save(raw.join(format!("IMG_{i}.jpg"))).unwrap();
-        }
+        let mut files = shoot(&raw, 3);
+        // Prise RAW + JPEG : IMG_2.NEF va avec IMG_2.jpg (une seule photo en ligne, original = RAW).
+        fs::write(raw.join("IMG_2.NEF"), b"raw-bytes").unwrap();
+        fs::write(raw.join("IMG_2.xmp"), b"<x/>").unwrap();
+        files.push(raw.join("IMG_2.NEF").to_string_lossy().into_owned());
         projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
-        let files: Vec<String> = (0..3).map(|i| raw.join(format!("IMG_{i}.jpg")).to_string_lossy().into_owned()).collect();
-        let wm = Watermark { text: "© Studio".into(), logo: None, position: "center".into(), opacity: 0.4, scale: 0.4 };
-        let req = PublishReq { project: t.to_string_lossy().into_owned(), files, title: "Live".into(), studio: "Studio".into(), message: String::new(), target: 2, pin: Some(String::new()), max_edge: 1200, quality: 55, watermark: Some(wm), expires_days: 30 };
-        let r = publish(None, &cfg, req.clone()).unwrap();
+        let r = publish(None, &cfg, req(&t, files.clone(), Some("2468"))).unwrap();
         assert_eq!((r.uploaded, r.failed.len(), r.gallery.count), (3, 0, 3));
-        // Republier ne renvoie pas les photos déjà en ligne.
-        let r2 = publish(None, &cfg, req).unwrap();
-        assert_eq!((r2.uploaded, r2.gallery.id.clone()), (0, r.gallery.id.clone()));
+        assert_eq!(r.gallery.files["IMG_2.jpg"], "01_RAW/IMG_2.NEF");
+        let id = r.gallery.id.clone();
+        // Republier ne renvoie pas les photos déjà en ligne, et garde le code.
+        let r2 = publish(None, &cfg, req(&t, files.clone(), None)).unwrap();
+        assert_eq!((r2.uploaded, r2.gallery.id.clone(), r2.gallery.pin.clone()), (0, id.clone(), "2468".to_string()));
+
+        // Le client : sans code, refusé ; avec le code, il voit la galerie et l'image avec filigrane.
         let c = http().unwrap();
-        c.post(format!("{}/api/g/{}/selection", cfg.url, r.gallery.id)).json(&serde_json::json!({"picked": ["IMG_1.jpg", "IMG_2.jpg"], "validate": true})).send().unwrap();
+        let api = format!("{}/api/g/{id}", cfg.url);
+        assert_eq!(c.get(&api).send().unwrap().status(), 401);
+        assert_eq!(c.get(format!("{}/img/{id}/IMG_0.jpg", cfg.url)).send().unwrap().status(), 404);
+        // « Voir comme le client » ne compte pas comme une ouverture.
+        assert_eq!(c.get(format!("{api}?apercu")).header("x-pin", "2468").send().unwrap().status(), 200);
+        assert_eq!(selection(&cfg, t.to_str().unwrap()).unwrap().opened, 0);
+        let g: serde_json::Value = c.get(&api).header("x-pin", "2468").send().unwrap().json().unwrap();
+        assert_eq!(g["photos"].as_array().unwrap().len(), 3);
+        assert_eq!((g["target"].as_u64(), g["title"].as_str()), (Some(3), Some("Mariage Awa & Koffi")));
+        let img = c.get(format!("{}/img/{id}/IMG_0.jpg?p=2468", cfg.url)).send().unwrap();
+        assert_eq!(img.status(), 200);
+        let im = image::load_from_memory(&img.bytes().unwrap()).unwrap();
+        assert_eq!((im.width(), im.height()), (1200, 800));
+        assert!(selection(&cfg, t.to_str().unwrap()).unwrap().opened > 0);
+        // Le client ne peut pas lire les routes d'administration.
+        assert_eq!(c.get(format!("{}/api/admin/g/{id}/selection", cfg.url)).header("x-pin", "2468").send().unwrap().status(), 401);
+        // Choix en cours (avec un nom inconnu, ignoré), puis validation.
+        let post = |b: serde_json::Value| c.post(format!("{api}/selection")).header("x-pin", "2468").json(&b).send().unwrap();
+        assert!(post(serde_json::json!({"picked": ["IMG_0.jpg", "../x.jpg"]})).status().is_success());
         let s = selection(&cfg, t.to_str().unwrap()).unwrap();
-        assert!(s.validated);
+        assert_eq!((s.picked.clone(), s.validated), (vec!["IMG_0.jpg".to_string()], false));
+        assert!(post(serde_json::json!({"picked": ["IMG_1.jpg", "IMG_2.jpg"], "validate": true, "comment": "Merci !"})).status().is_success());
+        assert_eq!(post(serde_json::json!({"picked": []})).status(), 409);
+        let s = selection(&cfg, t.to_str().unwrap()).unwrap();
+        assert!(s.validated && s.validated_at.is_some());
+        assert_eq!(s.comment, "Merci !");
+
+        let sel = t.join("02_SELECTION");
         let a = apply(t.to_str().unwrap(), &s.picked).unwrap();
-        assert_eq!(a.copied, 2);
-        assert!(t.join("02_SELECTION/IMG_2.jpg").exists());
+        assert_eq!((a.copied, a.already, a.missing.len()), (2, 0, 0));
+        assert!(sel.join("IMG_1.jpg").exists() && sel.join("IMG_2.NEF").exists() && sel.join("IMG_2.xmp").exists());
+        assert!(!sel.join("IMG_2.jpg").exists());
+        let a = apply(t.to_str().unwrap(), &s.picked).unwrap();
+        assert_eq!((a.copied, a.already), (0, 2));
+
         reopen(&cfg, t.to_str().unwrap()).unwrap();
         assert!(!selection(&cfg, t.to_str().unwrap()).unwrap().validated);
+        assert!(post(serde_json::json!({"picked": ["IMG_1.jpg"]})).status().is_success());
+
+        // Galerie effacée en ligne (ménage des galeries expirées) : republier renvoie tout.
+        check(c.delete(format!("{}/api/admin/g/{id}", cfg.url)).bearer_auth(&cfg.token).send()).unwrap();
+        assert!(selection(&cfg, t.to_str().unwrap()).unwrap_err().contains("n'existe plus"));
+        let r3 = publish(None, &cfg, req(&t, files, Some(""))).unwrap();
+        assert_eq!((r3.uploaded, r3.gallery.id.clone()), (3, id.clone()));
+        assert_eq!(c.get(format!("{}/img/{id}/IMG_0.jpg", cfg.url)).send().unwrap().status(), 200);
+
         remove(&cfg, t.to_str().unwrap()).unwrap();
         assert!(projects::load(&t).unwrap().gallery.is_none());
+        assert_eq!(c.get(&api).send().unwrap().status(), 404);
         let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Prépare une galerie pour essayer la page du client dans un navigateur :
+    /// PLANCHE_TEST_OUT=fichier reçoit l'adresse de la galerie (code d'accès 2468).
+    #[test]
+    #[ignore]
+    fn publish_for_browser() {
+        let Ok(out) = std::env::var("PLANCHE_TEST_OUT") else { return };
+        let cfg = cfg();
+        let t = std::env::temp_dir().join(format!("planche-browser-{}", new_id().unwrap()));
+        let files = shoot(&t.join("01_RAW"), 14);
+        projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
+        let mut r = req(&t, files, Some("2468"));
+        r.target = 5;
+        let g = publish(None, &cfg, r).unwrap().gallery;
+        fs::write(out, format!("{}\n{}\n", g.url, t.display())).unwrap();
     }
 }

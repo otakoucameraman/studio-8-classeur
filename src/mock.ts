@@ -40,7 +40,9 @@ function shotOf(path: string) {
   const n = parseInt(/(\d+)\.[^.]+$/.exec(path)?.[1] ?? "0", 10);
   const lens = h % 3;
   const focal = [[24, 50], [50, 50], [85, 200]][lens][h % 2];
-  const t = new Date(now - (300 - (n % 300)) * 47_000);
+  // Une série sur trois est une rafale (6 vues à 0,6 s d'écart) : pratique pour voir les piles.
+  const m = n % 300, g = Math.floor(m / 6), burst = g % 3 === 0;
+  const t = new Date(now - (300 - (burst ? g * 6 : m)) * 47_000 + (burst ? (m % 6) * 600 : 0));
   const pad = (x: number) => String(x).padStart(2, "0");
   return {
     camera: CAMERAS[lens === 2 ? 1 : (h >> 3) % 2], lens: LENSES[lens], iso: [100, 200, 400, 800, 1600, 3200, 6400][(h >> 5) % 7],
@@ -202,6 +204,17 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       { member: "Studio", updated: Date.now() - 120000, rows: projects.filter((p: { media: string }) => p.media !== "video").map((p: Record<string, unknown>, i: number) => ({ ...p, photos: p.fileCount, edited: [120, 0, 380, 50, 0, 10][i % 6], exported: [80, 0, 200, 0, 0, 0][i % 6], member: "Studio", seen: Date.now() })) },
       { member: "Awa (retouche)", updated: Date.now() - 3600000, rows: [{ id: "x1", name: "Mariage Koffi & Aïcha", client: "Koffi", category: "mariage", shootDate: "2026-12-12", created: Date.now() - 8 * 86400000, deadlineDays: 14, status: "retouche", driveName: "Baladeur 2", photos: 812, edited: 430, exported: 0, lastActivity: Date.now(), member: "Awa (retouche)", seen: Date.now() }] },
     ];
+    case "rotate_files": return [];
+    case "contact_sheet": {
+      const n = (args.paths as string[]).length;
+      await fakeProgress(args.job as string, n, 1500);
+      const o = args.opts as { title: string };
+      const d = String(args.dest);
+      return d.toLowerCase().endsWith(".pdf") ? d : `${d}/${o.title || "Planche contact"}.pdf`;
+    }
+    // La démo de « Ranger avec Claude » passe par organizeMockPlan (organize.ts) ; ceci n'est qu'un filet.
+    case "organize_propose": return { summary: "Dossier déjà bien rangé (démo).", observations: [], tree: [], legend: [], steps: [] };
+    case "organize_apply": return (args.steps as { id: number; to: string | null }[]).map((s) => ({ id: s.id, ok: true, message: "Fait (démo)", newPath: s.to ?? undefined, moves: [] }));
     case "load_settings": return settings;
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;

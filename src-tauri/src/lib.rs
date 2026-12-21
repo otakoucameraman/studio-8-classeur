@@ -1,5 +1,6 @@
 mod ai;
 mod captureone;
+mod contact;
 mod drives;
 mod exifinfo;
 mod export;
@@ -8,10 +9,12 @@ mod fsops;
 mod agent;
 mod dictation;
 mod online;
+mod organize;
 mod pool;
 mod preview;
 mod projects;
 mod render;
+mod rotate;
 mod scan;
 mod tether;
 mod xmp;
@@ -510,6 +513,27 @@ async fn gallery_remove(cfg: online::Cfg, project: String) -> R<()> {
     blocking(move || online::remove(&cfg, &project)).await
 }
 
+// ---------- rotation, planche contact ----------
+
+/// Pivote des photos sans perte (1 = 90° à droite, -1 = 90° à gauche, 2 = 180°).
+/// Renvoie les fichiers en échec : [chemin, message].
+#[tauri::command]
+async fn rotate_files(paths: Vec<String>, turns: i32) -> R<Vec<(String, String)>> {
+    blocking(move || Ok(rotate::rotate(&paths, turns))).await
+}
+
+/// Planche contact PDF : renvoie le chemin du PDF écrit (jamais par-dessus un fichier existant).
+#[tauri::command]
+async fn contact_sheet(app: AppHandle, paths: Vec<String>, dest: String, opts: contact::ContactOpts, job: Option<String>) -> R<String> {
+    blocking(move || {
+        files::set_job(job.as_deref().unwrap_or(""));
+        contact::contact_sheet(&paths, &dest, &opts, |i, n| {
+            let _ = app.emit("copy-progress", files::Progress::new(i, n, ""));
+        })
+    })
+    .await
+}
+
 // ---------- Claude ----------
 
 #[tauri::command]
@@ -659,6 +683,10 @@ pub fn run() {
             gallery_remove,
             ai_suggest_import,
             ai_review,
+            rotate_files,
+            contact_sheet,
+            organize::organize_propose,
+            organize::organize_apply,
             load_settings,
             save_settings
         ])

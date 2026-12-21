@@ -836,3 +836,40 @@ button.linkish:hover { background: none; color: var(--accent); }
 .iptc-actions button { flex: 1; font-size: 12px; }
 .iptc-body p { margin: 0; }
 .pi-multi .pi-sec { margin-top: 6px; }
+
+/* ---------- Piles (rafales) ---------- */
+.badges .stackb { background: var(--accent); color: #fff; border-radius: 4px; padding: 0 5px; font-weight: 700; font-size: 10.5px; cursor: pointer; }
+.badges .stackb:hover { filter: brightness(1.15); }
+.badges .stackb.open { background: var(--bg4); color: var(--fg); }
+/* Pile fermée : effet « paquet de tirages » derrière la vignette. */
+.lib-cell.stk-top .thumb { overflow: visible; }
+.lib-cell.stk-top .thumb img.img { box-shadow: 4px -4px 0 -1px var(--bg3), 4px -4px 0 0 var(--line2), 8px -8px 0 -1px var(--bg3), 8px -8px 0 0 var(--line2), 0 2px 8px #0006; }
+/* Pile ouverte : fond et contour communs aux vues de la pile. */
+.lib-cell.stk-open, .film-cell.stk-open { background: color-mix(in srgb, var(--accent) 9%, transparent); border-top: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent); border-bottom: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 0; }
+.lib-cell.stk-open.stk-start, .film-cell.stk-open.stk-start { border-left: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 10px 0 0 10px; }
+.lib-cell.stk-open.stk-end, .film-cell.stk-open.stk-end { border-right: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 0 10px 10px 0; }
+.lib-cell.stk-open.stk-start.stk-end { border-radius: 10px; }
+.lrow.stk-open, .crow.stk-open { background: color-mix(in srgb, var(--accent) 8%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+.lib-cell.stk-open.sel, .lrow.stk-open.sel, .crow.stk-open.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.lib-gap { padding: 2px 4px; }
+
+/* ---------- Visionneuse : loupe, écrêtage, netteté (voir viewtools.ts) ---------- */
+.q-stage { position: relative; }
+.q-cmp { position: relative; }
+.q-overlay { position: absolute; pointer-events: none; image-rendering: auto; }
+.q-overlay.clip { opacity: .85; }
+.q-overlay.focus { opacity: .9; mix-blend-mode: screen; }
+.q-loupe { border-radius: 50%; overflow: hidden; border: 2px solid rgba(255,255,255,.9); box-shadow: 0 6px 24px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.5); background: #111; will-change: transform; }
+.q-loupe canvas { display: block; }
+.q-loupe-tag { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); font: 600 11px/1 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.6); padding: 3px 7px; border-radius: 8px; white-space: nowrap; }
+.q-loupe-on img { cursor: none !important; }
+
+/* ---------- Rotation, toasts avec bouton ---------- */
+.pi-rot { display: inline-flex; gap: 4px; }
+.pi-rot button { min-width: 34px; font-size: 15px; }
+.toast { display: flex; align-items: center; gap: 10px; }
+.toast .toast-act { pointer-events: auto; }
+
+/* ---------- Ranger avec Claude ---------- */
+/* Les teintes (.tone-dot.t-*) sont plus haut, communes avec les couleurs de dossiers. */
+.tone-dot.t-plain { background: var(--bg4); }

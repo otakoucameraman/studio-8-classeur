@@ -10,6 +10,7 @@ import PAGE from "./gallery.html";
 
 const ID = /^[A-Za-z0-9]{10,40}$/;
 const NAME = /^[^/\\]{1,180}\.jpg$/;
+const MAX_IMG = 25 * 1024 * 1024; // une photo en ligne fait quelques centaines de Ko
 
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
@@ -63,11 +64,17 @@ async function admin(req, env, parts) {
   const base = `g/${id}/`;
   if (what === "img" && req.method === "PUT") {
     if (!NAME.test(name || "")) return json({ error: "nom de fichier invalide" }, 400);
-    await env.BUCKET.put(base + "img/" + name, req.body, { httpMetadata: { contentType: "image/jpeg" } });
+    if (+(req.headers.get("content-length") || 0) > MAX_IMG) return json({ error: "photo trop lourde" }, 413);
+    const buf = await req.arrayBuffer();
+    if (buf.byteLength > MAX_IMG) return json({ error: "photo trop lourde" }, 413);
+    const b = new Uint8Array(buf, 0, Math.min(3, buf.byteLength));
+    if (b.length < 3 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return json({ error: "ce n'est pas une photo JPEG" }, 400);
+    await env.BUCKET.put(base + "img/" + name, buf, { httpMetadata: { contentType: "image/jpeg" } });
     return json({ ok: true });
   }
   if (what === "manifest" && req.method === "PUT") {
-    const m = await req.json();
+    const m = await req.json().catch(() => null);
+    if (!m || typeof m !== "object") return json({ error: "contenu invalide" }, 400);
     const old = await readJson(env, base + "manifest.json");
     const out = {
       title: String(m.title || "").slice(0, 200),
@@ -93,6 +100,7 @@ async function admin(req, env, parts) {
     return json({ ...s, opened: s.opened || 0 });
   }
   if (what === "reopen" && req.method === "POST") {
+    if (!(await env.BUCKET.head(base + "manifest.json"))) return json({ error: "galerie introuvable" }, 404);
     const s = (await readJson(env, base + "selection.json")) || { picked: [] };
     s.validated = false;
     s.updated = Date.now();
@@ -118,7 +126,8 @@ async function client(req, env, parts, url) {
   const key = `g/${id}/selection.json`;
   const s = (await readJson(env, key)) || { picked: [], validated: false, updated: 0, comment: "" };
   if (!what && req.method === "GET") {
-    if (!s.opened) { s.opened = Date.now(); await env.BUCKET.put(key, JSON.stringify(s)); }
+    // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
+    if (!s.opened && !url.searchParams.has("apercu")) { s.opened = Date.now(); await env.BUCKET.put(key, JSON.stringify(s)); }
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   if (what === "selection" && req.method === "POST") {
@@ -148,7 +157,12 @@ async function image(req, env, id, name, url) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    let parts;
+    try {
+      parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    } catch {
+      return json({ error: "adresse invalide" }, 400);
+    }
     try {
       if (parts[0] === "api" && parts[1] === "admin") return await admin(req, env, parts.slice(2));
       if (parts[0] === "api") return await client(req, env, parts.slice(1), url);
@@ -171,11 +185,15 @@ export default {
   },
   // Ménage : supprime les galeries expirées.
   async scheduled(_ev, env) {
-    const l = await env.BUCKET.list({ prefix: "g/", delimiter: "/" });
-    for (const p of l.delimitedPrefixes || []) {
-      const id = p.slice(2, -1);
-      const m = await readJson(env, `g/${id}/manifest.json`);
-      if (m && m.expires && Date.now() > m.expires + 86_400_000) await removeGallery(env, id);
-    }
+    let cursor;
+    do {
+      const l = await env.BUCKET.list({ prefix: "g/", delimiter: "/", cursor });
+      for (const p of l.delimitedPrefixes || []) {
+        const id = p.slice(2, -1);
+        const m = await readJson(env, `g/${id}/manifest.json`);
+        if (m && m.expires && Date.now() > m.expires + 86_400_000) await removeGallery(env, id);
+      }
+      cursor = l.truncated ? l.cursor : undefined;
+    } while (cursor);
   },
 };
