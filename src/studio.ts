@@ -3,7 +3,7 @@
 // ouvert en même temps dans Capture One : les photos y apparaissent au fil du shooting.
 import { api, basename, CameraInfo, Category, fileUrl, isTauri, listen, pickFolder, reveal, TetherShot } from "./api";
 import { rolePicker, roleLabel } from "./settings-view";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtSize, h, plural, saveSettings, settings, toast, weekPath, ymd } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, defaultProjectName, fmtSize, personLabel, personPlaceholder, h, plural, saveSettings, settings, toast, weekPath, ymd } from "./ui";
 
 type Mode = "camera" | "folder";
 type Target = "new" | "existing";
@@ -95,14 +95,14 @@ export class Studio {
     if (this.target === "new") {
       destBox = h("div",
         h("div.types.small-types", ...(["client", "evenement", "mariage", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { disabled: dis, onclick: () => { this.category = c; this.renderSetup(); } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c])))),
-        field("Nom du projet", h("input", { type: "text", value: this.name, disabled: dis, placeholder: "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
-        this.category !== "perso" ? field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } })) : null,
-        this.category !== "perso" ? field("Client", h("input", { type: "text", value: this.client, disabled: dis, placeholder: "Nom du client", oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; } })) : null,
+        field("Nom du projet", h("input", { type: "text", value: this.name, disabled: dis, placeholder: this.category === "perso" ? defaultProjectName("perso", this.client || "Awa") : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
+        field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } })),
+        field(personLabel(this.category), h("input", { type: "text", value: this.client, disabled: dis, placeholder: personPlaceholder(this.category), oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
         balad.length
           ? field("Disque", h("select", { disabled: dis, onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.renderSetup(); } }, ...balad.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`))))
           : h("div.card.err.small", "Branchez un disque, ou choisissez « Dossier existant »."),
         driveV ? rolePicker(driveV, () => this.renderSetup()) : null,
-        driveV?.config ? h("div.small.muted", "→ ", [driveV.config!.name, driveV.config!.layout.photos, driveV.config!.layout.categories.find((c) => c.key === this.category)?.folder ?? "", ...weekPath(ymd(new Date())), this.name || "…", driveV.config!.layout.photoSubdirs[0] ?? ""].filter(Boolean).join(" › ")) : null);
+        driveV?.config ? h("div.small.muted", "→ ", [driveV.config!.name, driveV.config!.layout.photos, driveV.config!.layout.categories.find((c) => c.key === this.category)?.folder ?? "", ...weekPath(ymd(new Date())), this.projName() || "…", driveV.config!.layout.photoSubdirs[0] ?? ""].filter(Boolean).join(" › ")) : null);
     } else {
       destBox = h("div",
         h("div.row", h("div.path.grow", this.existing || "Aucun dossier choisi"),
@@ -132,12 +132,17 @@ export class Studio {
     this.refreshGo();
   }
 
+  /** Nom tapé, sinon (shooting perso) « Shooting perso - <modèle> ». */
+  projName(): string {
+    return this.name.trim() || (this.category === "perso" && this.client.trim() ? defaultProjectName("perso", this.client) : "");
+  }
+
   canStart(): boolean {
     if (this.running) return true;
     const t = settings.tether;
     if (this.mode === "folder" && !t.watch) return false;
     if (this.mode === "camera" && !this.info?.gphoto && isTauri) return false;
-    return this.target === "new" ? !!(this.name.trim() && this.drive) : !!this.existing;
+    return this.target === "new" ? !!(this.projName() && this.drive) : !!this.existing;
   }
 
   refreshGo() {
@@ -150,9 +155,9 @@ export class Studio {
     try {
       if (this.target === "new") {
         const [pdir, dest] = await api.prepareProject({
-          files: [], drive: this.drive, category: this.category, name: this.name.trim(), client: this.client,
-          date: ymd(new Date()), deadlineDays: settings.deadlines[this.category], rename: null, notes: "Shooting en connecté",
-          deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: "",
+          files: [], drive: this.drive, category: this.category, name: this.projName(), client: this.client,
+          date: ymd(new Date()), deadlineDays: defaultDeadline(this.category), rename: null, notes: "Shooting en connecté",
+          deliverCount: this.deliverCount, assignee: "",
         });
         this.projectDir = pdir; this.dest = dest;
       } else {
@@ -160,7 +165,7 @@ export class Studio {
       }
       await api.tetherStart({
         mode: this.mode, watch: this.mode === "folder" ? t.watch : null, dest: this.dest, backup: t.backup || null,
-        pattern: t.pattern.trim() || null, project: this.target === "new" ? this.name.trim() : basename(this.existing), keepOnCard: t.keepOnCard,
+        pattern: t.pattern.trim() || null, project: this.target === "new" ? this.projName() : basename(this.existing), keepOnCard: t.keepOnCard,
       });
       this.running = true; this.shots = []; this.current = null; this.startedAt = Date.now();
       toast(this.mode === "camera" ? "C'est parti : déclenchez, les photos arrivent." : "Dossier surveillé : les photos arrivent dès qu'elles sont enregistrées.", "ok");

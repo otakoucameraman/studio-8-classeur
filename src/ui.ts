@@ -85,6 +85,16 @@ export function ago(ms: number): string {
 export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export const CATEGORY_LABEL: Record<Category, string> = { perso: "Perso", client: "Client", mariage: "Mariage", evenement: "Événement" };
+/** Le champ « client » d'un projet : le modèle pour un shooting perso. */
+export function personLabel(c: Category | null | undefined): string { return c === "perso" ? "Modèle" : "Client"; }
+export function personPlaceholder(c: Category | null | undefined): string { return c === "perso" ? "Nom du modèle" : "Nom du client"; }
+/** Nom de dossier proposé d'après le client ou le modèle (même règle que projects.rs). */
+export function defaultProjectName(c: Category | null | undefined, who: string): string {
+  const base = c === "perso" ? "Shooting perso" : c === "mariage" ? "Mariage" : c === "evenement" ? "Événement" : "Shooting";
+  return who.trim() ? `${base} - ${who.trim()}` : base;
+}
+/** Délai proposé pour un type (0 dans les réglages = sans délai). */
+export function defaultDeadline(c: Category): number | null { return settings.deadlines[c] || null; }
 export const CATEGORY_ICON: Record<Category, string> = { perso: "✦", client: "◆", mariage: "♥", evenement: "★" };
 export const STATUS_LABEL = { tri: "À trier", retouche: "En retouche", a_livrer: "À livrer", livre: "Livré" } as const;
 
@@ -169,7 +179,7 @@ export const DEFAULTS: Settings = {
   favorites: [],
   recent: [],
   renamePattern: "",
-  deadlines: { perso: null, client: 7, mariage: 30, evenement: 14 },
+  deadlines: { perso: 14, client: 7, mariage: 30, evenement: 14 },
   notify: true,
   autostart: false,
   notified: {},
@@ -215,6 +225,8 @@ export async function loadSettings() {
     Object.assign(settings, s);
     settings.labels = { ...DEFAULTS.labels, ...(s.labels ?? {}) };
     settings.deadlines = { ...DEFAULTS.deadlines, ...(s.deadlines ?? {}) };
+    // Anciens réglages : perso était « sans délai » (null). 0 = sans délai choisi exprès.
+    if (settings.deadlines.perso === null) settings.deadlines.perso = DEFAULTS.deadlines.perso;
     settings.watermark = { ...DEFAULTS.watermark, ...(s.watermark ?? {}) };
     settings.tether = { ...DEFAULTS.tether, ...(s.tether ?? {}) };
     settings.team = { ...DEFAULTS.team, ...(s.team ?? {}) };

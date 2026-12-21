@@ -4,7 +4,7 @@
 //! attend l'accord du photographe (fenêtre de confirmation dans l'application).
 //! Copier ne demande rien : la copie n'écrase jamais (« nom (2) »).
 
-use crate::{files, fsops, projects, render, scan, xmp};
+use crate::{agent_memory, files, fsops, projects, render, scan, xmp};
 use anthropic::types::beta::messages::{
     BetaBase64ImageSourceMediaType, BetaContentBlock, BetaEffortLevel, BetaFallbacksParam, BetaImageBlockParam,
     BetaMessageParam, BetaOutputConfig, BetaStopReason, BetaTool, BetaToolResultBlockParam,
@@ -21,6 +21,8 @@ use tauri::{AppHandle, Emitter};
 
 const MODEL: &str = "claude-opus-5-5";
 const MAX_TURNS: usize = 40;
+/// Outils qui changent les disques : notés dans le journal des tâches.
+const MUTATING: [&str; 6] = ["copy_files", "move_files", "rename", "set_rating", "trash", "create_folder"];
 
 const SYSTEM: &str = "Tu es l'assistant intégré à « Studio 8 Sélection », le logiciel de tri et de rangement \
 d'Elvis, photographe et vidéaste à Abidjan (Sixtine Studio 8). Tu agis directement sur ses disques avec les outils fournis.
@@ -33,7 +35,8 @@ Tes rôles :
 - Vérifier : comparer la livraison et la sélection du client (outil check_delivery) et signaler manquantes, en trop, doublons.
 - Ranger : créer des dossiers, copier, déplacer. Pour réorganiser tout un dossier (arborescence, noms, codes couleur), \
 conseille aussi le bouton « ✨ Ranger avec Claude » de la Bibliothèque (ou clic droit sur un dossier) : il montre un plan complet à cocher avant d'agir.
-- Faire le point : livré / reste à faire par shooting (outil list_projects).
+- Faire le point : livré / reste à faire par shooting (outil list_projects). Les shootings perso avec des modèles \
+sont des projets comme les autres : ils ont un délai (14 jours par défaut) et le champ client y contient le nom du modèle.
 
 Règles :
 - Quand on te demande de COPIER, copie seulement : ne déplace et ne supprime jamais rien dans ce cas.
@@ -48,9 +51,27 @@ Réponds en français, simplement, sans jargon technique.";
 
 fn history() -> &'static Mutex<Vec<BetaMessageParam>> {
     static H: OnceLock<Mutex<Vec<BetaMessageParam>>> = OnceLock::new();
-    H.get_or_init(|| Mutex::new(Vec::new()))
+    // Reprend la conversation d'avant la fermeture de l'application.
+    H.get_or_init(|| Mutex::new(agent_memory::take_loaded()))
+}
+
+/// Garde la conversation, l'affichage et le journal des tâches sur le disque.
+fn persist() {
+    agent_memory::save(history());
 }
 static STOP: AtomicBool = AtomicBool::new(false);
+/// Change à chaque « Nouvelle conversation » : un travail lancé avant ne touche plus à rien.
+static GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Ajoute un message, sauf si la conversation a été effacée depuis le début du travail.
+fn push_if_current(gen: u64, msg: BetaMessageParam) -> Result<(), String> {
+    let mut h = history().lock().unwrap();
+    if GEN.load(Ordering::SeqCst) != gen {
+        return Err("Arrêté.".into());
+    }
+    h.push(msg);
+    Ok(())
+}
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 fn pending() -> &'static Mutex<HashMap<u64, mpsc::Sender<bool>>> {
@@ -76,7 +97,11 @@ struct ConfirmReq {
 }
 
 fn emit(app: &AppHandle, kind: &'static str, text: impl Into<String>, ok: Option<bool>) {
-    let _ = app.emit("agent-event", AgentEvent { kind, text: text.into(), ok });
+    let text = text.into();
+    if kind != "done" {
+        agent_memory::record(kind, &text, ok);
+    }
+    let _ = app.emit("agent-event", AgentEvent { kind, text, ok });
 }
 
 /// Demande l'accord du photographe et attend sa réponse (10 minutes au plus).
@@ -84,6 +109,9 @@ fn confirm(app: &AppHandle, title: String, detail: String, items: &[String]) -> 
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     pending().lock().unwrap().insert(id, tx);
+    // Si l'application se ferme pendant l'attente, la demande sera notée « annulée ».
+    agent_memory::set_waiting(true);
+    persist();
     let shown: Vec<String> = items.iter().take(40).cloned().collect();
     let _ = app.emit("agent-confirm", ConfirmReq { id, title, detail, items: shown });
     let mut ok = false;
@@ -96,6 +124,12 @@ fn confirm(app: &AppHandle, title: String, detail: String, items: &[String]) -> 
         }
     }
     pending().lock().unwrap().remove(&id);
+    agent_memory::set_waiting(false);
+    if ok {
+        // Accord donné : le fichier dit « en cours » avant de toucher aux disques, pour qu'une
+        // fermeture pendant l'opération la montre comme interrompue, pas comme jamais faite.
+        persist();
+    }
     ok
 }
 
@@ -113,9 +147,22 @@ pub fn stop() {
     }
 }
 
+/// Tâche interrompue reprise ou ignorée : elle ne sera plus proposée.
+pub fn task_status(id: u64, status: &str) {
+    if matches!(status, "resumed" | "ignored") {
+        agent_memory::task_set(id, status, None);
+        persist();
+    }
+}
+
 pub fn reset() {
     stop();
-    history().lock().unwrap().clear();
+    {
+        let mut h = history().lock().unwrap();
+        GEN.fetch_add(1, Ordering::SeqCst);
+        h.clear();
+    }
+    agent_memory::clear();
 }
 
 // ---------- outils ----------
@@ -224,7 +271,7 @@ fn tools() -> Vec<BetaTool> {
         BetaTool::for_type::<Rename>("rename").description("Renomme un fichier (et son XMP) ou un dossier. Demande l'accord du photographe."),
         BetaTool::for_type::<SetRating>("set_rating").description("Donne des étoiles et/ou une couleur à des photos (fichier XMP, lu par Capture One et Lightroom). Demande l'accord du photographe."),
         BetaTool::for_type::<CheckDelivery>("check_delivery").description("Compare le dossier de livraison d'un projet avec la sélection du client : photos choisies non livrées, livrées hors sélection, doublons. Comparaison par nom de fichier sans extension."),
-        BetaTool::for_type::<NoInput>("list_projects").description("Tous les shootings suivis : client, type, statut, date, délai, photos à livrer, personne qui retouche, chemin."),
+        BetaTool::for_type::<NoInput>("list_projects").description("Tous les shootings suivis (clients, mariages, événements et shootings perso avec un modèle) : client ou modèle, type, statut, date, délai, photos à livrer, personne qui retouche, chemin."),
         BetaTool::for_type::<Paths>("find_duplicates").description("Cherche les fichiers identiques (même contenu) parmi des fichiers ou dossiers (sous-dossiers compris)."),
         BetaTool::for_type::<Paths>("look_at_photos").description("Montre jusqu'à 12 photos en petit pour juger netteté, yeux fermés, cadrage, doublons visuels."),
         BetaTool::for_type::<Paths>("trash").description("Met des fichiers ou dossiers à la corbeille (récupérables). Demande toujours l'accord du photographe."),
@@ -403,8 +450,8 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
             let list = projects::list_all();
             let lines: Vec<String> = list.iter().map(|e| {
                 let p = &e.project;
-                format!("{} | client {} | {} | {} | statut {} | shooting {} | délai {} j | à livrer {} | retouche {} | {} fichiers | {}",
-                    p.name, p.client, p.category, p.media, p.status, p.shoot_date,
+                format!("{} | {} {} | {} | {} | statut {} | shooting {} | délai {} j | à livrer {} | retouche {} | {} fichiers | {}",
+                    p.name, if p.category == "perso" { "modèle" } else { "client" }, p.client, p.category, p.media, p.status, p.shoot_date,
                     p.deadline_days.map(|d| d.to_string()).unwrap_or("-".into()),
                     p.deliver_count.map(|d| d.to_string()).unwrap_or("-".into()),
                     if p.assignee.is_empty() { "-" } else { &p.assignee }, e.file_count, e.path)
@@ -486,7 +533,12 @@ pub async fn send(app: AppHandle, key: String, message: String, context: String)
     }
     STOP.store(false, Ordering::Relaxed);
     fsops::CANCEL.store(false, Ordering::Relaxed);
-    let result = run(&app, key.trim(), message, context).await;
+    let gen = GEN.load(Ordering::SeqCst);
+    let result = run(&app, gen, key.trim(), message, context).await;
+    // Conversation effacée pendant le travail : on ne recrée pas le fichier.
+    if GEN.load(Ordering::SeqCst) == gen {
+        persist();
+    }
     RUNNING.store(false, Ordering::SeqCst);
     fsops::CANCEL.store(false, Ordering::Relaxed);
     match &result {
@@ -496,10 +548,13 @@ pub async fn send(app: AppHandle, key: String, message: String, context: String)
     result
 }
 
-async fn run(app: &AppHandle, key: &str, message: String, context: String) -> Result<(), String> {
+async fn run(app: &AppHandle, gen: u64, key: &str, message: String, context: String) -> Result<(), String> {
     let client = anthropic::Client::new(key).map_err(|e| e.to_string())?;
+    let message_shown = message.clone();
     let text = if context.trim().is_empty() { message } else { format!("{message}\n\n<contexte_application>\n{context}\n</contexte_application>") };
-    history().lock().unwrap().push(BetaMessageParam::user(text));
+    agent_memory::record("me", &message_shown, None);
+    push_if_current(gen, BetaMessageParam::user(text))?;
+    persist();
     for _ in 0..MAX_TURNS {
         if STOP.load(Ordering::Relaxed) {
             return Err("Arrêté.".into());
@@ -541,22 +596,39 @@ async fn run(app: &AppHandle, key: &str, message: String, context: String) -> Re
         }
         let calls: Vec<BetaToolUseBlock> = reply.tool_uses().cloned().collect();
         let stop_reason = reply.stop_reason.clone();
-        history().lock().unwrap().push(reply.into());
+        push_if_current(gen, reply.into())?;
+        persist();
         match stop_reason {
             Some(BetaStopReason::ToolUse) => {
                 let mut results = Vec::new();
                 for call in calls {
-                    emit(app, "tool", describe(&call), None);
+                    let summary = describe(&call);
+                    emit(app, "tool", summary.clone(), None);
+                    // Journal des opérations qui changent les disques : retrouvées après une fermeture.
+                    let task = MUTATING.contains(&call.name.as_str()).then(|| {
+                        let id = agent_memory::task_start(&call.name, &summary, &call.id);
+                        persist();
+                        id
+                    });
                     let app2 = app.clone();
                     let r = tauri::async_runtime::spawn_blocking(move || {
                         let r = run_tool(&app2, &call);
                         (r, call)
                     }).await.map_err(|e| e.to_string())?;
+                    // « Nouvelle conversation » pendant l'outil : ne rien réécrire.
+                    if GEN.load(Ordering::SeqCst) != gen {
+                        return Err("Arrêté.".into());
+                    }
                     let ok = !r.0.is_error.unwrap_or(false);
-                    emit(app, "result", tool_summary(&r.0), Some(ok));
+                    let sum = tool_summary(&r.0);
+                    if let Some(id) = task {
+                        agent_memory::task_set(id, if ok { "done" } else { "failed" }, Some(&sum));
+                    }
+                    emit(app, "result", sum, Some(ok));
                     results.push(r.0);
                 }
-                history().lock().unwrap().push(BetaMessageParam::user(results));
+                push_if_current(gen, BetaMessageParam::user(results))?;
+                persist();
             }
             Some(BetaStopReason::PauseTurn) => {}
             Some(BetaStopReason::EndTurn) | Some(BetaStopReason::StopSequence) | None => return Ok(()),
@@ -582,9 +654,16 @@ trait PopUser {
     fn pop_if_user_tail(&mut self);
 }
 impl PopUser for Vec<BetaMessageParam> {
-    /// Arrêt pendant une requête : on retire le message resté sans réponse.
+    /// Arrêt pendant une requête : on retire le message d'Elvis resté sans réponse, jamais des
+    /// résultats d'outils (l'appel juste avant resterait sans réponse et l'API refuserait tout).
     fn pop_if_user_tail(&mut self) {
-        if matches!(self.last(), Some(BetaMessageParam::User(_))) {
+        let Some(last @ BetaMessageParam::User(_)) = self.last() else { return };
+        let has_result = serde_json::to_value(last)
+            .ok()
+            .and_then(|v| v.get("content").and_then(|c| c.as_array()).cloned())
+            .map(|b| b.iter().any(|x| x.get("type").and_then(|t| t.as_str()) == Some("tool_result")))
+            .unwrap_or(false);
+        if !has_result {
             self.pop();
         }
     }

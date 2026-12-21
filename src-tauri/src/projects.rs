@@ -3,7 +3,7 @@
 
 use crate::drives::{self, Category, DriveConfig};
 use crate::files::{self, CopyJob, Report};
-use crate::{preview, scan};
+use crate::{preview, scan, shoots};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,14 +21,15 @@ pub fn now() -> u64 {
 pub struct Project {
     pub id: String,
     pub name: String,
+    /// Client, ou modèle pour un shooting perso.
     pub client: String,
-    /// perso | client | mariage
+    /// perso | client | mariage | evenement
     pub category: String,
     /// photo | video
     pub media: String,
     pub created: u64,
     pub shoot_date: String,
-    /// Délai de livraison en jours (aucun pour les projets perso).
+    /// Délai en jours après le shooting (perso compris : photos à rendre au modèle).
     pub deadline_days: Option<u32>,
     /// tri | retouche | a_livrer | livre
     pub status: String,
@@ -55,6 +56,18 @@ pub struct ProjectEntry {
     pub drive_name: String,
     pub last_file_change: u64,
     pub file_count: usize,
+    /// Fiche posée sur un dossier de rangement (mois, catégorie…) gardée parce qu'elle porte
+    /// des données à ne pas perdre (galerie en ligne, notes…) : à corriger.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub misplaced: Option<Misplaced>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Misplaced {
+    pub reason: String,
+    /// Séances rangées dessous (chemins), vers lesquelles déplacer les données.
+    pub shoots: Vec<String>,
 }
 
 pub fn load(dir: &Path) -> Option<Project> {
@@ -70,8 +83,10 @@ pub fn save(dir: &Path, p: &Project) -> Result<(), String> {
     fs::rename(&tmp, dir.join(FILE)).map_err(|e| e.to_string())
 }
 
+/// Projet qui contient `path`. Une fiche posée par erreur sur un dossier de rangement
+/// (CLIENT, un mois…) ou de travail (CaptureOne…) n'est pas un projet.
 pub fn find_root(path: &Path) -> Option<PathBuf> {
-    path.ancestors().take(8).find(|a| a.join(FILE).exists()).map(Path::to_path_buf)
+    path.ancestors().take(8).find(|a| a.join(FILE).exists() && !shoots::misplaced_quick(a)).map(Path::to_path_buf)
 }
 
 /// Enregistre une activité (étoiles, couleurs, copie) sur le projet qui contient `path`.
@@ -107,7 +122,8 @@ fn stats(dir: &Path, depth: u32, last: &mut u64, count: &mut usize) {
 }
 
 fn find_projects(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
-    if dir.join(FILE).exists() {
+    // Une fiche sur un dossier de rangement ne cache pas les vrais projets rangés dessous.
+    if dir.join(FILE).exists() && !shoots::misplaced_quick(dir) {
         out.push(dir.to_path_buf());
         return;
     }
@@ -212,12 +228,16 @@ fn day_ms(d: &str) -> Option<u64> {
     u64::try_from(days * 86_400_000).ok()
 }
 
-/// Un dossier rangé dans CLIENT, WEDDING ou PROJET PERSO devient un projet tout seul.
+/// Une séance rangée sous CLIENT, WEDDING ou PROJET PERSO devient un projet toute seule.
 /// Date du shooting = date de ses plus anciens fichiers. Un dossier sans nouveau
 /// fichier depuis plus de 45 jours est considéré comme déjà livré (modifiable ensuite).
 fn auto_track(dir: &Path, category: &str) -> Option<()> {
     if dir.join(FILE).exists() {
         return Some(());
+    }
+    // Le photographe a choisi « Ne plus suivre » : on ne le recrée pas tout seul.
+    if ignored().contains(&dir.to_path_buf()) {
+        return None;
     }
     let mut acc = (0usize, 0u64, 0u64);
     span(dir, 0, &mut acc);
@@ -233,12 +253,13 @@ fn auto_track(dir: &Path, category: &str) -> Option<()> {
     let old = n.saturating_sub(shot_at) > 45 * 86_400_000 && n.saturating_sub(last) > 45 * 86_400_000;
     let p = Project {
         id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{n}", dir.display()).as_bytes())),
-        name: dir.file_name()?.to_string_lossy().into_owned(),
+        name: dir.file_name()?.to_string_lossy().trim().to_string(),
         category: category.into(),
         media: if videos_only { "video".into() } else { "photo".into() },
         created: shot_at,
         shoot_date: shoot,
-        deadline_days: default_deadline(category),
+        // Ancien shooting : déjà livré, sans délai (pas de pluie de rappels).
+        deadline_days: if old { None } else { default_deadline(category) },
         status: if old { "livre".into() } else { "tri".into() },
         delivered_at: if old { Some(last) } else { None },
         last_activity: last,
@@ -247,34 +268,205 @@ fn auto_track(dir: &Path, category: &str) -> Option<()> {
     save(dir, &p).ok()
 }
 
-/// Dossiers principaux d'un disque (à la racine ou un niveau en dessous) et leurs sous-dossiers = projets.
-fn auto_projects(root: &Path, out: &mut Vec<PathBuf>) {
-    let subdirs = |d: &Path| -> Vec<PathBuf> {
-        fs::read_dir(d).into_iter().flatten().flatten()
-            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !scan::is_hidden(&e.file_name().to_string_lossy()))
-            .map(|e| e.path()).collect()
-    };
+/// Dossiers principaux d'un disque (CLIENT, WEDDING, PROJET PERSO…, à la racine ou un niveau
+/// en dessous). Sous eux, seules les SÉANCES deviennent des projets : les mois, années, semaines
+/// et dates sont traversés, les dossiers de travail (CaptureOne, Sélection…) ignorés
+/// (voir `shoots`). Les fiches posées par erreur sur ces dossiers sont réparées au passage.
+fn auto_projects(root: &Path, out: &mut Vec<PathBuf>, flagged: &mut Vec<(PathBuf, Misplaced)>) {
     let mut mains: Vec<(PathBuf, &'static str)> = Vec::new();
-    for a in subdirs(root) {
-        let name = a.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-        if let Some(c) = main_category(&name) {
+    for a in shoots::subdirs(root) {
+        if let shoots::Kind::Category(c) = shoots::classify(&shoots::label(&a)) {
             mains.push((a, c));
             continue;
         }
-        for b in subdirs(&a) {
-            let name = b.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-            if let Some(c) = main_category(&name) {
+        for b in shoots::subdirs(&a) {
+            if let shoots::Kind::Category(c) = shoots::classify(&shoots::label(&b)) {
                 mains.push((b, c));
             }
         }
     }
     for (m, cat) in mains {
-        for d in subdirs(&m) {
-            if auto_track(&d, cat).is_some() {
+        let mut f = shoots::Found::default();
+        shoots::walk(&m, cat, false, false, 6, &mut f);
+        // Rangements marqués « livré » (un mois entier livré) : leurs séances, créées
+        // ci-dessous, restent livrées (pas de fausse alerte « à livrer »).
+        let delivered: Vec<(PathBuf, Option<u64>)> = f.misplaced.iter()
+            .filter_map(|d| load(d).filter(|p| p.status == "livre").map(|p| (d.clone(), p.delivered_at)))
+            .collect();
+        for d in &f.misplaced {
+            if let Some(mp) = repair(d) {
+                flagged.push((d.clone(), mp));
+            }
+        }
+        for (d, cat) in f.shoots {
+            if d.join(FILE).exists() {
+                out.push(d);
+                continue;
+            }
+            // Un projet déjà suivi plus bas (sous-dossier choisi à la main) : on le garde.
+            let mut below = Vec::new();
+            find_projects(&d, 4, &mut below);
+            if !below.is_empty() {
+                out.extend(below);
+            } else if auto_track(&d, cat).is_some() {
+                if let Some((_, at)) = delivered.iter().find(|(c, _)| d.starts_with(c)) {
+                    if let Some(mut p) = load(&d).filter(|p| p.status != "livre") {
+                        p.status = "livre".into();
+                        p.deadline_days = None;
+                        p.delivered_at = Some(at.unwrap_or(p.last_activity));
+                        let _ = save(&d, &p);
+                    }
+                }
                 out.push(d);
             }
         }
     }
+}
+
+// ---------- réparation des fiches mal placées ----------
+
+#[derive(Serialize, Default, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairSummary {
+    /// Dossiers dont la fiche a été retirée (renommée « .planche.json.ancien »).
+    pub retired: Vec<String>,
+    /// Dossiers gardés (galerie en ligne, notes…) à corriger dans Projets.
+    pub flagged: Vec<String>,
+}
+
+static REPAIRS: std::sync::Mutex<Option<RepairSummary>> = std::sync::Mutex::new(None);
+
+/// Ce qui a été corrigé depuis la dernière lecture (affiché une fois dans Projets).
+pub fn take_repairs() -> RepairSummary {
+    let mut g = REPAIRS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = g.take().unwrap_or_default();
+    s.flagged.sort();
+    s.flagged.dedup();
+    s
+}
+
+fn note_repair(dir: &Path, retired: bool) {
+    let d = dir.to_string_lossy().into_owned();
+    {
+        let mut g = REPAIRS.lock().unwrap_or_else(|e| e.into_inner());
+        let s = g.get_or_insert_with(Default::default);
+        if retired { s.retired.push(d.clone()) } else { s.flagged.push(d.clone()) }
+    }
+    // Journal à côté de la liste des projets suivis.
+    if let Some(f) = REGISTRY.get().map(|f| f.with_file_name("projets-corriges.log")) {
+        use std::io::Write;
+        if let Ok(mut fh) = fs::OpenOptions::new().create(true).append(true).open(f) {
+            let _ = writeln!(fh, "{} {} {d}", files::ymd(now()), if retired { "retiré" } else { "à corriger" });
+        }
+    }
+}
+
+/// Données qu'on ne peut pas recréer : galerie en ligne, notes, client, retoucheur…
+fn precious(p: &Project) -> bool {
+    p.gallery.as_ref().is_some_and(|g| !g.id.is_empty())
+        || !p.notes.trim().is_empty()
+        || !p.assignee.trim().is_empty()
+        || !p.client.trim().is_empty()
+        || p.deliver_count.is_some()
+}
+
+/// Met la fiche de côté (« .planche.json.ancien », jamais supprimée).
+fn retire(dir: &Path) -> Result<(), String> {
+    let mut dst = dir.join(".planche.json.ancien");
+    let mut i = 2;
+    while dst.exists() {
+        dst = dir.join(format!(".planche.json.ancien{i}"));
+        i += 1;
+    }
+    fs::rename(dir.join(FILE), &dst).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(dir.join(".planche.json.tmp"));
+    if let Some(reg) = REGISTRY.get() {
+        let d = dir.to_string_lossy().into_owned();
+        let list: Vec<String> = registered().into_iter().map(|x| x.to_string_lossy().into_owned()).filter(|x| *x != d).collect();
+        write_list(reg, &list);
+    }
+    Ok(())
+}
+
+/// Fiche sur un dossier de rangement ou de travail : retirée, ou gardée et signalée si elle
+/// porte des données à ne pas perdre. Renvoie le signalement dans ce dernier cas.
+fn repair(dir: &Path) -> Option<Misplaced> {
+    let p = load(dir)?;
+    let name = shoots::label(dir);
+    if !precious(&p) {
+        if retire(dir).is_ok() {
+            note_repair(dir, true);
+        }
+        return None;
+    }
+    // Annoncé une seule fois par lancement (il reste visible dans la liste ensuite).
+    static ANNOUNCED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let first = {
+        let mut g = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner());
+        let new = !g.iter().any(|x| x == dir);
+        if new {
+            g.push(dir.to_path_buf());
+        }
+        new
+    };
+    if first {
+        note_repair(dir, false);
+    }
+    let what = if matches!(shoots::classify(&name), shoots::Kind::Work) { "un dossier de travail" } else { "un dossier qui range plusieurs séances" };
+    Some(Misplaced {
+        reason: format!("« {name} » est {what}, pas une séance."),
+        shoots: shoots::shoots_below(dir).iter().map(|x| x.to_string_lossy().into_owned()).collect(),
+    })
+}
+
+/// « Corriger » : rattache les données (galerie, notes…) à la séance choisie, puis met la
+/// fiche du dossier de rangement de côté. Sans séance choisie : la met seulement de côté.
+pub fn fix_misplaced(dir: &Path, target: Option<&Path>) -> Result<(), String> {
+    let p = load(dir).ok_or("ce dossier n'a pas de fiche de projet")?;
+    let live = p.gallery.as_ref().is_some_and(|g| !g.id.is_empty());
+    let Some(t) = target else {
+        if live {
+            return Err("Une galerie de ce dossier est en ligne : choisissez la séance à laquelle la rattacher.".into());
+        }
+        retire(dir)?;
+        note_repair(dir, true);
+        return Ok(());
+    };
+    if !t.starts_with(dir) || t == dir || !t.is_dir() {
+        return Err("choisissez une séance rangée dans ce dossier".into());
+    }
+    if load(t).is_none() {
+        auto_track(t, if p.category.is_empty() { "client" } else { &p.category }).ok_or("impossible de créer le projet de la séance")?;
+    }
+    let mut q = load(t).ok_or("projet de la séance introuvable")?;
+    if live && q.gallery.as_ref().is_some_and(|g| !g.id.is_empty()) {
+        return Err(format!("« {} » a déjà sa propre galerie en ligne", shoots::label(t)));
+    }
+    if let Some(mut g) = p.gallery.clone().filter(|_| live) {
+        // Chemins des originaux : relatifs à la séance désormais.
+        g.files = g.files.into_iter().map(|(k, v)| {
+            let a = if Path::new(&v).is_absolute() { PathBuf::from(&v) } else { dir.join(&v) };
+            let r = a.strip_prefix(t).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| a.to_string_lossy().into_owned());
+            (k, r)
+        }).collect();
+        q.gallery = Some(g);
+        if q.status == "livre" && p.status != "livre" {
+            q.status = p.status.clone();
+            q.delivered_at = None;
+        }
+    }
+    if q.client.trim().is_empty() { q.client = p.client.clone(); }
+    if q.assignee.trim().is_empty() { q.assignee = p.assignee.clone(); }
+    if q.deliver_count.is_none() { q.deliver_count = p.deliver_count; }
+    if !p.notes.trim().is_empty() && !q.notes.contains(p.notes.trim()) {
+        q.notes = if q.notes.trim().is_empty() { p.notes.clone() } else { format!("{}\n{}", q.notes, p.notes) };
+    }
+    q.last_activity = now();
+    save(t, &q)?;
+    remember(t);
+    retire(dir)?;
+    note_repair(dir, true);
+    Ok(())
 }
 
 /// Une image disque d'installation (.dmg ouvert) n'est pas un disque de travail.
@@ -301,7 +493,8 @@ pub fn list_all() -> Vec<ProjectEntry> {
                 find_projects(&root.join(top), 6, &mut dirs);
             }
         }
-        auto_projects(&root, &mut dirs);
+        let mut flagged = Vec::new();
+        auto_projects(&root, &mut dirs, &mut flagged);
         let drive_name = v.config.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| v.name.clone());
         for d in dirs {
             if !seen.insert(d.clone()) {
@@ -319,8 +512,54 @@ pub fn list_all() -> Vec<ProjectEntry> {
                 drive_name: drive_name.clone(),
                 last_file_change: last,
                 file_count: count,
+                misplaced: None,
             });
         }
+        for (d, mp) in flagged {
+            if !seen.insert(d.clone()) {
+                continue;
+            }
+            let Some(p) = load(&d) else { continue };
+            out.push(ProjectEntry {
+                project: p,
+                path: d.to_string_lossy().into_owned(),
+                drive_path: v.path.clone(),
+                drive_name: drive_name.clone(),
+                last_file_change: 0,
+                file_count: 0,
+                misplaced: Some(mp),
+            });
+        }
+    }
+    // Projets suivis à la main ailleurs (disque interne, dossier sans CLIENT…).
+    let vols = drives::mounted();
+    for d in registered() {
+        if seen.contains(&d) {
+            continue;
+        }
+        let Some(p) = load(&d) else { continue };
+        seen.insert(d.clone());
+        // Suivi à la main sur un dossier de rangement ou de travail : réparé aussi.
+        let misplaced = if matches!(shoots::role(&d), shoots::Role::Shoot) { None } else {
+            match repair(&d) {
+                None => continue,
+                some => some,
+            }
+        };
+        let (mut last, mut count) = (0, 0);
+        if p.status != "livre" {
+            stats(&d, 0, &mut last, &mut count);
+        }
+        let vol = vols.iter().find(|(_, r)| d.starts_with(r));
+        out.push(ProjectEntry {
+            project: p,
+            path: d.to_string_lossy().into_owned(),
+            drive_path: vol.map(|(_, r)| r.to_string_lossy().into_owned()).unwrap_or_default(),
+            drive_name: vol.map(|(n, _)| n.clone()).unwrap_or_else(|| "Cet ordinateur".into()),
+            last_file_change: last,
+            file_count: count,
+            misplaced,
+        });
     }
     out
 }
@@ -330,19 +569,182 @@ pub fn default_deadline(cat: &str) -> Option<u32> {
         "client" => Some(7),
         "mariage" => Some(30),
         "evenement" => Some(14),
+        // Perso : pas de délai imposé (série, paysages…). L'appli en propose un
+        // (Réglages → Délais) seulement là où on le voit et le change.
         _ => None,
     }
+}
+
+/// Nom de dossier proposé quand seul le client (ou le modèle) est donné :
+/// « Shooting perso - Awa », « Shooting - Awa », « Mariage - Kouamé & Ama ».
+pub fn default_name(category: &str, who: &str) -> String {
+    let who = who.trim();
+    let base = match category {
+        "perso" => "Shooting perso",
+        "mariage" => "Mariage",
+        "evenement" => "Événement",
+        _ => "Shooting",
+    };
+    if who.is_empty() { base.into() } else { format!("{base} - {who}") }
+}
+
+/// Nom du projet : celui tapé, sinon d'après le client ou le modèle.
+fn project_name(req: &ImportReq) -> String {
+    let n = req.name.trim();
+    if !n.is_empty() {
+        return n.into();
+    }
+    // Sans client : « Mariage du 12-12-2026 », jamais « Mariage » seul (nom de catégorie).
+    match parse_date(&req.date) {
+        Some((y, m, d)) if req.client.trim().is_empty() => format!("{} du {d:02}-{m:02}-{y}", default_name(&req.category, "")),
+        _ => default_name(&req.category, &req.client),
+    }
+}
+
+/// Liste des projets suivis à la main ou importés (dans les réglages de l'app), pour les
+/// retrouver dans l'onglet Projets même hors des dossiers CLIENT / WEDDING / PERSO.
+pub static REGISTRY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn registered() -> Vec<PathBuf> {
+    REGISTRY.get()
+        .and_then(|f| fs::read_to_string(f).ok())
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+}
+
+pub fn remember(dir: &Path) {
+    let Some(f) = REGISTRY.get() else { return };
+    let mut list: Vec<String> = registered().into_iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let d = dir.to_string_lossy().into_owned();
+    if list.contains(&d) {
+        return;
+    }
+    list.push(d);
+    if let Ok(s) = serde_json::to_string_pretty(&list) {
+        let tmp = f.with_extension("tmp");
+        if fs::write(&tmp, s).is_ok() {
+            let _ = fs::rename(&tmp, f);
+        }
+    }
+}
+
+/// Dossiers que le photographe ne veut plus suivre (à côté de la liste des projets suivis).
+fn ignored_file() -> Option<PathBuf> {
+    REGISTRY.get().map(|f| f.with_file_name("projets-ignores.json"))
+}
+
+fn ignored() -> Vec<PathBuf> {
+    ignored_file()
+        .and_then(|f| fs::read_to_string(f).ok())
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn write_list(f: &Path, list: &[String]) {
+    if let Ok(s) = serde_json::to_string_pretty(list) {
+        let tmp = f.with_extension("tmp");
+        if fs::write(&tmp, s).is_ok() {
+            let _ = fs::rename(&tmp, f);
+        }
+    }
+}
+
+/// Ajoute (true) ou retire (false) un dossier de la liste « ne plus suivre ».
+fn set_ignored(dir: &Path, on: bool) {
+    let Some(f) = ignored_file() else { return };
+    let d = dir.to_string_lossy().into_owned();
+    let mut list: Vec<String> = ignored().into_iter().map(|p| p.to_string_lossy().into_owned()).filter(|x| *x != d).collect();
+    if on {
+        list.push(d);
+    }
+    write_list(&f, &list);
+}
+
+/// « Ne plus suivre » : enlève seulement la fiche `.planche.json` (à la corbeille),
+/// les photos et vidéos ne bougent pas. Refusé tant qu'une galerie est en ligne.
+pub fn untrack(dir: &Path) -> Result<(), String> {
+    let p = load(dir).ok_or("ce dossier n'est pas un projet suivi")?;
+    if p.gallery.is_some() {
+        return Err("Une galerie de ce projet est en ligne : supprimez d'abord la galerie, puis réessayez.".into());
+    }
+    let f = dir.join(FILE);
+    if trash::delete(&f).is_err() {
+        fs::remove_file(&f).map_err(|e| e.to_string())?;
+    }
+    let _ = fs::remove_file(dir.join(".planche.json.tmp"));
+    // On l'enlève de la liste des projets suivis, et on évite qu'il revienne tout seul.
+    if let Some(reg) = REGISTRY.get() {
+        let d = dir.to_string_lossy().into_owned();
+        let list: Vec<String> = registered().into_iter().map(|x| x.to_string_lossy().into_owned()).filter(|x| *x != d).collect();
+        write_list(reg, &list);
+    }
+    set_ignored(dir, true);
+    Ok(())
+}
+
+/// Refuse de faire un projet d'un disque entier, du dossier personnel, d'un dossier de
+/// rangement (CLIENT, WEDDING, un mois, une année…), d'un dossier de travail (CaptureOne,
+/// Sélection…) ou d'un dossier qui contient déjà des projets.
+pub fn check_trackable(dir: &Path) -> Result<(), String> {
+    let name = shoots::label(dir);
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+    let is_volume = dir.parent().is_none()
+        || dir.parent().is_some_and(|p| p == Path::new("/Volumes"))
+        || drives::mounted().iter().any(|(_, p)| p == dir);
+    if is_volume || home.as_deref() == Some(dir) {
+        return Err("c'est un disque ou un dossier principal. Ouvrez le dossier de la séance".into());
+    }
+    match shoots::role(dir) {
+        shoots::Role::Shoot => {}
+        shoots::Role::Work => {
+            let parent = dir.parent().map(shoots::label).unwrap_or_default();
+            let parent_is_shoot = dir.parent().is_some_and(|p| matches!(shoots::role(p), shoots::Role::Shoot));
+            return Err(if parent_is_shoot {
+                format!("« {name} » est un dossier de travail de la séance « {parent} » : choisissez plutôt « {parent} »")
+            } else {
+                format!("« {name} » est un dossier de travail rangé directement dans « {parent} ». Mettez-le dans un dossier au nom de la séance, puis suivez ce dossier")
+            });
+        }
+        _ => {
+            let below: Vec<String> = shoots::shoots_below(dir).iter().map(|p| shoots::label(p)).collect();
+            return Err(if below.is_empty() {
+                format!("« {name} » range plusieurs séances. Ouvrez le dossier de la séance, pas {name}")
+            } else {
+                let more = if below.len() > 4 { "…" } else { "" };
+                format!("« {name} » range plusieurs séances : choisissez-en une : {}{more}", below.iter().take(4).cloned().collect::<Vec<_>>().join(", "))
+            });
+        }
+    }
+    if let Some(root) = dir.parent().and_then(find_root) {
+        let n = shoots::label(&root);
+        return Err(format!("ce dossier fait déjà partie du projet « {n} ». Ouvrez le dossier de la séance"));
+    }
+    let mut below = Vec::new();
+    find_projects(dir, 6, &mut below);
+    if !below.is_empty() {
+        return Err("ce dossier contient déjà des projets. Ouvrez le dossier de la séance".into());
+    }
+    Ok(())
 }
 
 /// Suit un dossier existant comme projet.
 pub fn track(dir: &Path, category: &str, media: &str, name: Option<String>) -> Result<Project, String> {
     if let Some(p) = load(dir) {
+        remember(dir);
         return Ok(p);
     }
+    check_trackable(dir)?;
+    set_ignored(dir, false);
     let n = now();
     let p = Project {
         id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{n}", dir.display()).as_bytes())),
-        name: name.unwrap_or_else(|| dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()),
+        name: name.unwrap_or_else(|| shoots::label(dir)),
         category: category.into(),
         media: media.into(),
         created: n,
@@ -353,6 +755,7 @@ pub fn track(dir: &Path, category: &str, media: &str, name: Option<String>) -> R
         ..Default::default()
     };
     save(dir, &p)?;
+    remember(dir);
     Ok(p)
 }
 
@@ -480,7 +883,8 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         scan::kind_of(&ext) != Some("video")
     });
     let total = req.files.len();
-    let id = format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{}{}", req.name, req.date, now()).as_bytes()));
+    let base_name = project_name(&req);
+    let id = format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{}{}", base_name, req.date, now()).as_bytes()));
     let mut res = ImportResult::default();
     let mut done = 0;
     for (video, list) in [(false, &photos), (true, &videos)] {
@@ -488,8 +892,8 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
             continue;
         }
         let l = &cfg.layout;
-        let separate = req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != req.name.trim());
-        let name = separate.unwrap_or(&req.name).to_string();
+        let separate = req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
+        let name = separate.unwrap_or(&base_name).to_string();
         let pid = if separate.is_some() { format!("{id}v") } else { id.clone() };
         let subdirs = if video { &l.video_subdirs } else { &l.photo_subdirs };
         let custom = if video { &req.video_dest } else { &req.photo_dest };
@@ -531,6 +935,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         });
         p.last_activity = p.last_activity.max(p.created);
         save(&pdir, &p)?;
+        remember(&pdir);
         let s = Some(pdir.to_string_lossy().into_owned());
         if video {
             res.video_dir = s;
@@ -551,14 +956,15 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
     let l = &cfg.layout;
     let week = drives::week_dir(&root, l, false, &cat, y, m, d);
-    let pdir = drives::project_dir(&week, &cat, &req.name, &l.photo_subdirs)?;
+    let name = project_name(req);
+    let pdir = drives::project_dir(&week, &cat, &name, &l.photo_subdirs)?;
     let dest = l.photo_subdirs.first().map(|s| pdir.join(s)).unwrap_or_else(|| pdir.clone());
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     if load(&pdir).is_none() {
         let n = now();
         let p = Project {
-            id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{}{n}", req.name, req.date).as_bytes())),
-            name: req.name.clone(),
+            id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{}{n}", name, req.date).as_bytes())),
+            name: name.clone(),
             client: req.client.clone(),
             category: req.category.clone(),
             media: "photo".into(),
@@ -659,6 +1065,100 @@ mod auto_tests {
     use super::*;
 
     #[test]
+    fn perso_shoots_are_full_projects() {
+        assert_eq!(default_deadline("perso"), None);
+        assert_eq!(default_deadline("client"), Some(7));
+        assert_eq!(default_deadline("autre"), None);
+        assert_eq!(default_name("perso", " Awa "), "Shooting perso - Awa");
+        assert_eq!(default_name("perso", ""), "Shooting perso");
+        assert_eq!(default_name("client", "Orange CI"), "Shooting - Orange CI");
+        // Import perso sans nom tapé : dossier au nom du modèle, délai et modèle gardés.
+        let base = std::env::temp_dir().join(format!("s8-perso-{}", now()));
+        let card = base.join("card");
+        fs::create_dir_all(&card).unwrap();
+        fs::write(card.join("DSC_0001.NEF"), vec![1u8; 500]).unwrap();
+        let drive = base.join("baladeur");
+        fs::create_dir_all(&drive).unwrap();
+        drives::register(&drive, "Baladeur P", "baladeur").unwrap();
+        let req = ImportReq {
+            files: vec![card.join("DSC_0001.NEF").to_string_lossy().into_owned()],
+            drive: drive.to_string_lossy().into_owned(),
+            category: "perso".into(),
+            name: "  ".into(),
+            client: "Awa".into(),
+            date: "2026-12-21".into(),
+            deadline_days: Some(14),
+            rename: None,
+            notes: String::new(),
+            deliver_count: Some(5),
+            assignee: String::new(),
+            video_name: None,
+            photo_dest: None,
+            video_dest: None,
+        };
+        let res = import(None, req).unwrap();
+        let pd = PathBuf::from(res.photo_dir.unwrap());
+        assert!(pd.ends_with("PHOTOS/PERSO/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Shooting perso - Awa"), "{}", pd.display());
+        let p = load(&pd).unwrap();
+        assert_eq!((p.name.as_str(), p.client.as_str(), p.deadline_days, p.deliver_count), ("Shooting perso - Awa", "Awa", Some(14), Some(5)));
+        // Un dossier perso suivi sans réglage n'a pas de délai (l'appli le propose à part).
+        let own = base.join("Série Awa");
+        fs::create_dir_all(&own).unwrap();
+        assert_eq!(track(&own, "perso", "photo", None).unwrap().deadline_days, None);
+        // Un sous-dossier d'un projet ne devient pas un second projet.
+        let sub = own.join("Sélection");
+        fs::create_dir_all(&sub).unwrap();
+        assert!(track(&sub, "perso", "photo", None).is_err());
+        assert!(!sub.join(FILE).exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn main_folders_cannot_become_projects() {
+        let t = std::env::temp_dir().join(format!("s8-refuse-{}", now()));
+        let client = t.join("CLIENT");
+        let shoot = client.join("2026").join("Awa");
+        fs::create_dir_all(&shoot).unwrap();
+        assert!(track(&client, "client", "photo", None).is_err());
+        assert!(track(&client.join("2026"), "client", "photo", None).is_err());
+        assert!(track(&shoot, "client", "photo", None).is_ok());
+        // Au-dessus d'un projet : refusé aussi.
+        assert!(track(&t, "perso", "photo", None).is_err());
+        assert!(!client.join(FILE).exists() && !t.join(FILE).exists());
+        assert!(track(Path::new("/"), "perso", "photo", None).is_err());
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn untrack_keeps_files_and_stays_untracked() {
+        let t = std::env::temp_dir().join(format!("s8-untrack-{}", now()));
+        let _ = REGISTRY.set(std::env::temp_dir().join(format!("s8-reg-{}.json", now())));
+        let shoot = t.join("CLIENT").join("Awa");
+        fs::create_dir_all(&shoot).unwrap();
+        fs::write(shoot.join("DSC_0001.NEF"), b"x").unwrap();
+        let mut out = Vec::new();
+        auto_projects(&t, &mut out, &mut Vec::new());
+        // Galerie en ligne : refusé, la fiche reste.
+        let mut p = load(&shoot).unwrap();
+        p.gallery = Some(Default::default());
+        save(&shoot, &p).unwrap();
+        assert!(untrack(&shoot).unwrap_err().contains("galerie"));
+        p.gallery = None;
+        save(&shoot, &p).unwrap();
+        untrack(&shoot).unwrap();
+        assert!(!shoot.join(FILE).exists());
+        assert!(shoot.join("DSC_0001.NEF").exists());
+        // Il ne redevient pas un projet tout seul…
+        let mut out = Vec::new();
+        auto_projects(&t, &mut out, &mut Vec::new());
+        assert!(out.is_empty() && !shoot.join(FILE).exists());
+        // … mais « Suivre comme projet » marche de nouveau.
+        assert!(track(&shoot, "client", "photo", None).is_ok());
+        assert!(!ignored().contains(&shoot));
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
     fn shoot_day_dates() {
         assert_eq!(day_ms("1970-01-02"), Some(86_400_000));
         assert_eq!(files::ymd(day_ms("2026-12-20").unwrap()), "2026-12-20");
@@ -680,7 +1180,7 @@ mod auto_tests {
         fs::create_dir_all(t.join("WEDDING").join("Kouame & Ama")).unwrap();
         fs::create_dir_all(t.join("LIVRAISON CLIENTS").join("Awa")).unwrap();
         let mut out = Vec::new();
-        auto_projects(&t, &mut out);
+        auto_projects(&t, &mut out, &mut Vec::new());
         out.sort();
         assert_eq!(out.len(), 2);
         let p = load(&t.join("CLIENT").join("Awa")).unwrap();
@@ -688,5 +1188,253 @@ mod auto_tests {
         assert_eq!(p.status, "tri");
         assert_eq!(load(&t.join("WEDDING").join("Kouame & Ama")).unwrap().category, "mariage");
         let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Arborescence réelle du disque d'archive du photographe (noms exacts, fautes comprises).
+    fn kobayashi_tree(base: &Path) -> PathBuf {
+        let k = base.join("MR KOBAYASHY 2026");
+        let old = SystemTime::now() - std::time::Duration::from_secs(120 * 86_400);
+        let file = |rel: &str, old_file: bool| {
+            let f = k.join(rel);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(&f, b"x").unwrap();
+            if old_file {
+                fs::File::options().write(true).open(&f).unwrap().set_modified(old).unwrap();
+            }
+        };
+        for (rel, o) in [
+            ("CLIENT/aout/dalia/DSC_0001.NEF", true),
+            ("CLIENT/aout/dalia/DSC_0002.ARW", true),
+            ("CLIENT/aout/anta/DSC_0003.NEF", true),
+            ("CLIENT/aout/SELECTIONS MARIAGE/AXELLE SANOGO/x.jpg", true),
+            ("CLIENT/JUIELLET/kofi/DSC_0004.NEF", true),
+            ("CLIENT/anv juillet/ama/DSC_0005.NEF", true),
+            ("CLIENT/anv juillet/bintou/DSC_0006.NEF", true),
+            ("CLIENT/SEPTEMBRE/ext/x.jpg", true),
+            ("CLIENT/OCTOBRE/awa/DSC_0007.NEF", true),
+            ("CLIENT/Novembre/Darling/DSC_0008.NEF", false),
+            ("CLIENT/Novembre/Darling - Sélection 1 RAW/DSC_0008.NEF", false),
+            ("CLIENT/Novembre/KENNEDY`S  EXPORT/x.jpg", false),
+            ("CLIENT/Novembre/darling1/x.jpg", false),
+            ("CLIENT/decembre/anya/DSC_0009.ARW", false),
+            ("CLIENT/decembre/anya/CaptureOne/Cache/Proxies/DSC_0009.ARW.cop", false),
+            ("CLIENT/decembre/anya/CaptureOne/Settings153/DSC_0009.ARW.cos", false),
+            ("CLIENT/decembre/anya/Sélection/x.jpg", false),
+            ("CLIENT/decembre/anya/ARETOUCHER3444/x.jpg", false),
+            ("CLIENT/decembre/anya/Ori_Evoto/x.jpg", false),
+            ("CLIENT/decembre/anya/photos sélectionnées numéro 2/x.jpg", false),
+            ("CLIENT/decembre/JAMANAH/DSC_0010.NEF", false),
+            ("CLIENT/decembre/SELECTIONS DUCHESSE/x.jpg", false),
+            ("CLIENT/decembre/SELECTION/x.jpg", false),
+            ("WEDDING/DECEMBRE/LAPKA /CIVIL/photo/DSC_0011.NEF", false),
+            ("WEDDING/DECEMBRE/LAPKA /CIVIL/video/C0001.MOV", false),
+            ("WEDDING/DECEMBRE/LAPKA /DOT/100SIXTN/DSCF0001.RAF", false),
+            ("WEDDING/DECEMBRE/LAPKA /DOT/101SIXTN/DSCF0002.RAF", false),
+            ("WEDDING/DECEMBRE/LAPKA /DOT/RAF/DSCF0003.RAF", false),
+            ("WEDDING/DECEMBRE/ASSANDI MARIAGE SHOOT/CaptureOne/Capture/DSC_0012.NEF", false),
+            ("PROJÀET PERSO/2025/FEFRIER/Ivorianne/DSC_0013.NEF", true),
+            ("PROJÀET PERSO/2026/NOVEMBRE/Ivorianne/DSC_0014.NEF", false),
+            ("PROJÀET PERSO/2026/NOVEMBRE/Ivorianne/Ori_Evoto3/x.jpg", false),
+            ("PROJÀET PERSO/2026/AVRIL/VIVIANNE/DSC_0015.NEF", true),
+            ("PROJÀET PERSO/2026/JUILLET/ELVIS MODEL /DSC_0016.NEF", true),
+            ("PROJÀET PERSO/2026/JUILLET/16:07:2026/Awa/DSC_0017.NEF", true),
+            ("PROJÀET PERSO/2026/JUILLET/16:07:2026/Binta/DSC_0018.NEF", true),
+            ("PROJÀET PERSO/2026/SEMPTEMBRE/Mars/DSC_0019.NEF", true),
+            ("PROJÀET PERSO/2026/Mars/zoe/DSC_0020.NEF", true),
+            ("PROJÀET PERSO/2026/MAI/CaptureOne/Capture/DSC_0021.NEF", true),
+            ("PROJÀET PERSO/2026/MAI/CaptureOne/CaptureOne.cosessiondb", true),
+            ("PROJÀET PERSO/CaptureOne/CaptureOne.cosessiondb", true),
+            ("PROJÀET PERSO/CaptureOne/DSC_0022.NEF", true),
+            ("SEDJRAU/MACRO/16:07:2026/02054345/CaptureOne/DSC_0023.NEF", true),
+            ("SEDJRAU/pitchou/CaptureOne/DSC_0024.NEF", true),
+            ("VIDEO/MODELS/CaptureOne/C0002.MOV", true),
+            ("VIDEO/NIFFA/C0003.MOV", true),
+            ("PHOTO RETOUCHE /aout/dalia/x.jpg", true),
+            ("LIVRAISON CLIENTS/KENNEDYS/PHOTOS /BRUT/x.jpg", true),
+        ] {
+            file(rel, o);
+        }
+        fs::write(k.join("NOTES.md"), b"#").unwrap();
+        // Fiches posées par l'ancienne version sur des dossiers de rangement.
+        let wrong = |rel: &str, p: Project| save(&k.join(rel), &p).unwrap();
+        let base_p = |name: &str, cat: &str| Project { id: format!("w-{name}"), name: name.into(), category: cat.into(), status: "tri".into(), ..Default::default() };
+        wrong("WEDDING", Project { shoot_date: "2026-12-12".into(), deadline_days: Some(14), ..base_p("WEDDING", "mariage") });
+        wrong("WEDDING/DECEMBRE", base_p("DECEMBRE", "mariage"));
+        wrong("PROJÀET PERSO/2025", base_p("2025", "perso"));
+        wrong("PROJÀET PERSO/2026", base_p("2026", "perso"));
+        wrong("PROJÀET PERSO/CaptureOne", base_p("CaptureOne", "perso"));
+        wrong("CLIENT/aout", Project { deadline_days: Some(7), status: "livre".into(), delivered_at: Some(1), ..base_p("aout", "client") });
+        for m in ["JUIELLET", "anv juillet", "SEPTEMBRE", "OCTOBRE", "Novembre"] {
+            wrong(&format!("CLIENT/{m}"), base_p(m, "client"));
+        }
+        // Celle-ci a une galerie en ligne : gardée, signalée.
+        let mut g = crate::online::Gallery { id: "g1".into(), ..Default::default() };
+        g.files.insert("x.jpg".into(), "anya/Sélection/x.jpg".into());
+        wrong("CLIENT/decembre", Project { gallery: Some(g), ..base_p("decembre", "client") });
+        // Les bonnes.
+        wrong("WEDDING/DECEMBRE/LAPKA ", base_p("LAPKA", "mariage"));
+        wrong("WEDDING/DECEMBRE/ASSANDI MARIAGE SHOOT", base_p("ASSANDI MARIAGE SHOOT", "mariage"));
+        k
+    }
+
+    fn rels(k: &Path, v: &[PathBuf]) -> Vec<String> {
+        let mut r: Vec<String> = v.iter().map(|p| p.strip_prefix(k).unwrap().to_string_lossy().into_owned()).collect();
+        r.sort();
+        r
+    }
+
+    #[test]
+    fn archive_drive_only_shoots_become_projects() {
+        let _ = REGISTRY.set(std::env::temp_dir().join(format!("s8-reg-{}.json", now())));
+        let base = std::env::temp_dir().join(format!("s8-koba-{}", now()));
+        let k = kobayashi_tree(&base);
+        let mut out = Vec::new();
+        let mut flagged = Vec::new();
+        auto_projects(&base, &mut out, &mut flagged);
+        let mut want: Vec<String> = [
+            "CLIENT/JUIELLET/kofi", "CLIENT/Novembre/Darling", "CLIENT/Novembre/Darling - Sélection 1 RAW",
+            "CLIENT/Novembre/KENNEDY`S  EXPORT", "CLIENT/Novembre/darling1", "CLIENT/OCTOBRE/awa",
+            "CLIENT/anv juillet/ama", "CLIENT/anv juillet/bintou", "CLIENT/aout/SELECTIONS MARIAGE", "CLIENT/aout/anta",
+            "CLIENT/aout/dalia", "CLIENT/decembre/JAMANAH", "CLIENT/decembre/SELECTIONS DUCHESSE", "CLIENT/decembre/anya",
+            "PROJÀET PERSO/2025/FEFRIER/Ivorianne", "PROJÀET PERSO/2026/AVRIL/VIVIANNE", "PROJÀET PERSO/2026/JUILLET/16:07:2026/Awa",
+            "PROJÀET PERSO/2026/JUILLET/16:07:2026/Binta", "PROJÀET PERSO/2026/JUILLET/ELVIS MODEL ", "PROJÀET PERSO/2026/Mars/zoe",
+            "PROJÀET PERSO/2026/NOVEMBRE/Ivorianne", "PROJÀET PERSO/2026/SEMPTEMBRE/Mars", "WEDDING/DECEMBRE/ASSANDI MARIAGE SHOOT",
+            "WEDDING/DECEMBRE/LAPKA ",
+        ].iter().map(|s| s.to_string()).collect();
+        want.sort();
+        assert_eq!(rels(&k, &out), want);
+        // Les fiches des dossiers de rangement sont mises de côté, jamais supprimées.
+        for rel in ["WEDDING", "WEDDING/DECEMBRE", "PROJÀET PERSO/2025", "PROJÀET PERSO/2026", "PROJÀET PERSO/CaptureOne", "CLIENT/aout", "CLIENT/JUIELLET", "CLIENT/anv juillet", "CLIENT/SEPTEMBRE", "CLIENT/OCTOBRE", "CLIENT/Novembre"] {
+            assert!(!k.join(rel).join(FILE).exists(), "{rel}");
+            assert!(k.join(rel).join(".planche.json.ancien").exists(), "{rel}");
+        }
+        // Jamais de fiche sur un dossier de travail ni ailleurs.
+        for rel in ["CLIENT/SEPTEMBRE/ext", "CLIENT/decembre/SELECTION", "PROJÀET PERSO/2026/MAI", "PROJÀET PERSO/2026/MAI/CaptureOne", "CLIENT/decembre/anya/CaptureOne", "SEDJRAU/pitchou", "VIDEO/NIFFA", "PHOTO RETOUCHE /aout/dalia", "LIVRAISON CLIENTS/KENNEDYS", "PROJÀET PERSO/2026/JUILLET/16:07:2026", "WEDDING/DECEMBRE/LAPKA /DOT"] {
+            assert!(!k.join(rel).join(FILE).exists(), "{rel}");
+        }
+        // Galerie en ligne : gardée et signalée, avec les séances proposées.
+        assert_eq!(flagged.len(), 1);
+        assert_eq!(flagged[0].0, k.join("CLIENT/decembre"));
+        assert!(flagged[0].1.shoots.iter().any(|s| s.ends_with("anya")));
+        assert!(k.join("CLIENT/decembre").join(FILE).exists());
+        // Le résumé pour l'interface.
+        let sum = take_repairs();
+        let mine: Vec<&String> = sum.retired.iter().filter(|x| x.starts_with(&*k.to_string_lossy())).collect();
+        assert_eq!(mine.len(), 11, "{mine:?}");
+        assert!(sum.flagged.iter().any(|x| x.ends_with("CLIENT/decembre")));
+        // Ancien shooting : livré, sans délai. Récent : délai client. Perso : sans délai.
+        let dalia = load(&k.join("CLIENT/aout/dalia")).unwrap();
+        assert_eq!((dalia.name.as_str(), dalia.category.as_str(), dalia.status.as_str(), dalia.deadline_days), ("dalia", "client", "livre", None));
+        let anya = load(&k.join("CLIENT/decembre/anya")).unwrap();
+        assert_eq!((anya.status.as_str(), anya.deadline_days), ("tri", Some(7)));
+        let ivo = load(&k.join("PROJÀET PERSO/2026/NOVEMBRE/Ivorianne")).unwrap();
+        assert_eq!((ivo.category.as_str(), ivo.deadline_days), ("perso", None));
+        assert_eq!(load(&k.join("PROJÀET PERSO/2026/JUILLET/ELVIS MODEL ")).unwrap().name, "ELVIS MODEL");
+        assert_eq!(load(&k.join("WEDDING/DECEMBRE/LAPKA ")).unwrap().id, "w-LAPKA");
+        // Une photo de anya appartient à anya, pas au mois signalé.
+        assert_eq!(find_root(&k.join("CLIENT/decembre/anya/Sélection")), Some(k.join("CLIENT/decembre/anya")));
+
+        // Deuxième passage : rien de plus.
+        let mut out2 = Vec::new();
+        let mut flagged2 = Vec::new();
+        auto_projects(&base, &mut out2, &mut flagged2);
+        assert_eq!(rels(&k, &out2), want);
+        assert_eq!(flagged2.len(), 1);
+        assert!(!k.join("CLIENT/aout/.planche.json.ancien2").exists());
+        assert!(take_repairs().retired.iter().all(|x| !x.starts_with(&*k.to_string_lossy())));
+
+        // Suivre à la main un dossier de rangement ou de travail : refusé, avec les séances.
+        let e = track(&k.join("CLIENT/aout"), "client", "photo", None).unwrap_err();
+        assert!(e.contains("choisissez-en une") && e.contains("dalia"), "{e}");
+        let e = track(&k.join("PROJÀET PERSO/2026"), "perso", "photo", None).unwrap_err();
+        assert!(e.contains("range plusieurs séances"), "{e}");
+        let e = track(&k.join("CLIENT/decembre/anya/CaptureOne"), "client", "photo", None).unwrap_err();
+        assert!(e.contains("dossier de travail") && e.contains("anya"), "{e}");
+        let e = track(&k.join("PROJÀET PERSO/2026/MAI/CaptureOne"), "perso", "photo", None).unwrap_err();
+        assert!(e.contains("dossier de travail"), "{e}");
+        assert!(track(&k.join("WEDDING"), "mariage", "photo", None).is_err());
+        assert!(!k.join("WEDDING").join(FILE).exists());
+
+        // « Corriger » : la galerie passe à la séance anya, la fiche du mois est mise de côté.
+        assert!(fix_misplaced(&k.join("CLIENT/decembre"), None).unwrap_err().contains("galerie"));
+        fix_misplaced(&k.join("CLIENT/decembre"), Some(&k.join("CLIENT/decembre/anya"))).unwrap();
+        let anya = load(&k.join("CLIENT/decembre/anya")).unwrap();
+        let g = anya.gallery.unwrap();
+        assert_eq!((g.id.as_str(), g.files["x.jpg"].as_str()), ("g1", "Sélection/x.jpg"));
+        assert!(!k.join("CLIENT/decembre").join(FILE).exists() && k.join("CLIENT/decembre/.planche.json.ancien").exists());
+        let mut flagged3 = Vec::new();
+        auto_projects(&base, &mut Vec::new(), &mut flagged3);
+        assert!(flagged3.is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn app_layout_weeks_are_not_projects() {
+        // PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3…/projet : seul le projet compte.
+        let base = std::env::temp_dir().join(format!("s8-layout-{}", now()));
+        let shoot = base.join("PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Shooting - Awa");
+        fs::create_dir_all(shoot.join("01_RAW")).unwrap();
+        fs::write(shoot.join("01_RAW/DSC_0001.NEF"), b"x").unwrap();
+        let mut out = Vec::new();
+        auto_projects(&base, &mut out, &mut Vec::new());
+        assert_eq!(out, vec![shoot.clone()]);
+        assert!(!base.join("PHOTOS/CLIENTS/2026").join(FILE).exists());
+        assert!(!shoot.join("01_RAW").join(FILE).exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn app_named_shoots_and_month_names_stay_projects() {
+        let base = std::env::temp_dir().join(format!("s8-names-{}", now()));
+        let week = base.join("PHOTOS/MARIAGES/2026/12 - Décembre/Semaine 3 - 15 au 21 déc");
+        let names = ["Mariage", "Shooting perso", "Shooting", "Événement", "Client 2", "Mariage 1", "Mariage du 12-12-2026"];
+        for n in names {
+            fs::create_dir_all(week.join(n).join("01_RAW")).unwrap();
+            fs::write(week.join(n).join("01_RAW/DSC_0001.NEF"), b"x").unwrap();
+            save(&week.join(n), &Project { name: n.into(), category: "mariage".into(), status: "tri".into(), ..Default::default() }).unwrap();
+        }
+        // « Juin » rangé dans AVRIL, photos seulement dans CaptureOne / Sélection.
+        let juin = base.join("PROJET PERSO/2026/AVRIL/Juin");
+        fs::create_dir_all(juin.join("CaptureOne/Capture")).unwrap();
+        fs::write(juin.join("CaptureOne/Capture/a.NEF"), b"x").unwrap();
+        fs::create_dir_all(juin.join("Sélection")).unwrap();
+        fs::write(juin.join("Sélection/a.jpg"), b"x").unwrap();
+        // « Avril » rangé directement dans la catégorie, photos dedans.
+        let avril = base.join("PROJET PERSO/Avril");
+        fs::create_dir_all(avril.join("Sélection")).unwrap();
+        fs::write(avril.join("a.NEF"), b"x").unwrap();
+        // Mois marqué livré : ses séances restent livrées.
+        let nov = base.join("CLIENT/Novembre");
+        for c in ["Darling", "Kofi"] {
+            fs::create_dir_all(nov.join(c)).unwrap();
+            fs::write(nov.join(c).join("a.ARW"), b"x").unwrap();
+        }
+        save(&nov, &Project { name: "Novembre".into(), category: "client".into(), status: "livre".into(), delivered_at: Some(1234), ..Default::default() }).unwrap();
+        // Mois avec seulement des « ._ » orphelins : un rangement.
+        let dec = base.join("CLIENT/decembre");
+        fs::create_dir_all(dec.join("SELECTION")).unwrap();
+        fs::write(dec.join("._DSC_1.NEF"), b"x").unwrap();
+        fs::write(dec.join("SELECTION/a.jpg"), b"x").unwrap();
+
+        let mut out = Vec::new();
+        auto_projects(&base, &mut out, &mut Vec::new());
+        for n in names {
+            assert!(out.contains(&week.join(n)), "{n}");
+            assert!(week.join(n).join(FILE).exists(), "{n}");
+            assert_eq!(find_root(&week.join(n).join("01_RAW")), Some(week.join(n)), "{n}");
+            assert!(matches!(shoots::role(&week.join(n)), shoots::Role::Shoot), "{n}");
+        }
+        assert!(out.contains(&juin), "Juin");
+        assert!(matches!(shoots::role(&juin), shoots::Role::Shoot));
+        assert!(out.contains(&avril));
+        assert_eq!(find_root(&avril.join("Sélection")), Some(avril.clone()));
+        for c in ["Darling", "Kofi"] {
+            let p = load(&nov.join(c)).unwrap();
+            assert_eq!((p.status.as_str(), p.deadline_days, p.delivered_at), ("livre", None, Some(1234)), "{c}");
+        }
+        assert!(!nov.join(FILE).exists());
+        assert!(!out.contains(&dec) && !dec.join(FILE).exists());
+        assert_eq!(shoots::direct_media(&dec), 0);
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -249,9 +249,48 @@ fn command(path: &Path) -> Command {
 /// est branché : il faut le libérer pour que gphoto2 puisse lui parler.
 fn free_camera() {
     #[cfg(target_os = "macos")]
-    for p in ["ptpcamerad", "PTPCamera"] {
-        let _ = Command::new("killall").arg(p).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    {
+        for p in ["ptpcamerad", "PTPCamera", "mscamerad-xpc"] {
+            let _ = Command::new("killall").arg(p).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
+        // Le système relance son service aussitôt : on laisse gphoto2 passer avant lui.
+        std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// Capture One ouvert garde l'appareil branché pour son propre mode connecté.
+fn capture_one_running() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        return Command::new("pgrep").arg("-x").arg("Capture One").stdout(Stdio::null()).stderr(Stdio::null())
+            .status().map(|s| s.success()).unwrap_or(false);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        return Command::new("tasklist").args(["/FI", "IMAGENAME eq CaptureOne.exe", "/NH"]).creation_flags(0x0800_0000)
+            .output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("captureone.exe")).unwrap_or(false);
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+const BUSY: &str = "Capture One est ouvert : il garde l'appareil photo pour lui. Deux solutions : fermez Capture One puis relancez, ou choisissez la source « Dossier surveillé » (Capture One déclenche, Studio 8 Sélection range chaque photo).";
+
+/// Traduit les erreurs de gphoto2 en phrases claires.
+pub fn explain(msg: &str) -> String {
+    let m = msg.to_lowercase();
+    if m.contains("-53") || m.contains("could not claim") {
+        if capture_one_running() { return BUSY.into(); }
+        return "L'appareil est pris par un autre programme (Capture One, Transfert d'images, Photos, Lightroom…). Fermez-le, débranchez et rebranchez le câble, puis relancez le shooting.".into();
+    }
+    if m.contains("-52") || m.contains("could not find the requested device") || m.contains("no camera found") {
+        return "Appareil introuvable : vérifiez qu'il est allumé, bien branché, et réglé en mode USB « PTP » ou « MTP » (pas « stockage de masse »).".into();
+    }
+    if m.contains("-7") && m.contains("i/o") || m.contains("i/o problem") {
+        return "La liaison avec l'appareil a coupé (câble ou port USB). Rebranchez le câble, de préférence directement sur l'ordinateur, puis relancez.".into();
+    }
+    msg.to_string()
 }
 
 pub fn camera_info() -> CameraInfo {
@@ -275,7 +314,7 @@ pub fn camera_info() -> CameraInfo {
                 })
                 .collect();
             if !o.status.success() {
-                info.error = Some(String::from_utf8_lossy(&o.stderr).trim().to_string());
+                info.error = Some(explain(String::from_utf8_lossy(&o.stderr).trim()));
             }
         }
         Err(e) => info.error = Some(e.to_string()),
@@ -371,6 +410,9 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
         }
         "camera" => {
             let g = gphoto_path().ok_or("gphoto2 n'est pas installé sur cet ordinateur")?;
+            if capture_one_running() {
+                return Err(BUSY.into());
+            }
             let staging = dest.join(STAGING);
             fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
             #[cfg(target_os = "windows")]
@@ -452,7 +494,7 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                     if run.as_ref().is_some_and(|r| Arc::ptr_eq(&r.stop, &stop2)) {
                         *run = None;
                     }
-                    let _ = app2.emit("tether-stopped", if msg.is_empty() { "L'appareil s'est déconnecté.".to_string() } else { msg });
+                    let _ = app2.emit("tether-stopped", if msg.is_empty() { "L'appareil s'est déconnecté.".to_string() } else { explain(&msg) });
                     return;
                 }
             });

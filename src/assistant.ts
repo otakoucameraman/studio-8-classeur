@@ -1,5 +1,5 @@
 // Onglet « Assistant » : Claude range, copie, vérifie et fait le point avec ses outils.
-import { api, isTauri, listen } from "./api";
+import { api, isTauri, listen, type AgentItem, type AgentTask } from "./api";
 import { h, settings, toast } from "./ui";
 
 interface AgentEvent { kind: "text" | "tool" | "result" | "done" | "error"; text: string; ok?: boolean }
@@ -47,6 +47,7 @@ export class Assistant {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.send(); }
     });
     this.welcome();
+    this.restore();
     listen<AgentEvent>("agent-event", (e) => this.onEvent(e));
     listen<ConfirmReq>("agent-confirm", (r) => this.onConfirm(r));
   }
@@ -81,6 +82,52 @@ export class Assistant {
       ...EXAMPLES.map((t) => h("button.as-ex", { onclick: () => { this.input.value = t; this.input.focus(); } }, t)),
       h("p.small", "🎤 Vous pouvez aussi parler : bouton ", h("b", "Parler"), this.isMac ? ", ou appuyez deux fois sur la touche Fn." : ", ou touches Windows + H."),
       !settings.claudeKey && isTauri ? h("p.warn-text", "Ajoutez d'abord votre clé API Anthropic dans Réglages → Claude.") : null));
+  }
+
+  /** Réaffiche la conversation d'avant la fermeture de l'application et les tâches interrompues. */
+  async restore() {
+    let mem;
+    try { mem = await api.agentMemory(); } catch { return; }
+    if (!mem || (!mem.items.length && !mem.interrupted.length) || this.running) return;
+    this.log.querySelector(".as-welcome")?.remove();
+    for (const it of mem.items) this.add(this.itemEl(it));
+    for (const t of mem.interrupted) this.add(this.interruptedEl(t));
+  }
+
+  itemEl(it: AgentItem): HTMLElement {
+    switch (it.kind) {
+      case "me": return h("div.as-msg.me", it.text);
+      case "text": return h("div.as-msg.claude", it.text);
+      case "error": return h("div.as-msg.err", it.text);
+      case "sep": return h("div.as-sep", it.text.replace(/^—\s*|\s*—$/g, ""));
+      case "note": return h("div.as-note.small.muted", it.text);
+      default: {
+        const el = h("div.as-step" + (it.ok === true ? ".ok" : it.ok === false ? ".fail" : ""), h("span.dot"), it.text);
+        if (it.detail) el.append(h("span.small.muted", " — " + it.detail));
+        return el;
+      }
+    }
+  }
+
+  interruptedEl(t: AgentTask): HTMLElement {
+    const safe = ["copy_files", "move_files"].includes(t.tool)
+      ? h("div.small.muted", "Sans risque : rien n'est jamais écrasé, et un fichier coupé en cours de copie n'est jamais pris pour un fichier complet.")
+      : null;
+    const btns = h("div.row");
+    const card = h("div.as-confirm", h("div.strong", "Tâche interrompue : " + t.summary), safe, btns);
+    const close = (label: string) => btns.replaceChildren(h("span.small.muted", label));
+    btns.append(
+      h("button.primary", { onclick: () => {
+        if (this.running) return toast("Claude travaille déjà : attendez la fin.", "err");
+        if (!settings.claudeKey && isTauri) return toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000);
+        api.agentTaskStatus(t.id, "resumed").catch(() => {});
+        close("↻ Reprise demandée");
+        const copy = t.tool === "copy_files" ? " Ne recopie que ce qui manque à la destination, pour ne pas créer de doublons « (2) »." : "";
+        this.input.value = `La tâche « ${t.summary} » a été interrompue par la fermeture de l'application. Vérifie ce qui a déjà été fait (sans rien écraser) et termine-la.${copy}`;
+        this.send();
+      } }, "Reprendre"),
+      h("button", { onclick: () => { api.agentTaskStatus(t.id, "ignored").catch(() => {}); close("Ignorée"); } }, "Ignorer"));
+    return card;
   }
 
   stop() {

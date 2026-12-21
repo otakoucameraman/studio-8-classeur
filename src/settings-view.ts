@@ -1,6 +1,6 @@
 // Réglages et enregistrement des disques.
 import { appVersion, checkForUpdate } from "./updates";
-import { api, COLORS, DriveConfig, setAutostart, Volume } from "./api";
+import { api, Category, COLORS, DriveConfig, setAutostart, Volume } from "./api";
 import { app, CATEGORY_LABEL, fmtSize, h, modal, saveSettings, settings, toast, accessHelp } from "./ui";
 
 export async function refreshVolumes() {
@@ -134,10 +134,11 @@ function paniers(): HTMLElement {
 }
 
 function delais(): HTMLElement {
-  const row = (k: "client" | "mariage" | "evenement") => h("label.field.inline", h("span", CATEGORY_LABEL[k]),
-    h("input.num", { type: "number", min: 1, max: 365, value: settings.deadlines[k] ?? "", oninput: (e: Event) => { settings.deadlines[k] = +(e.target as HTMLInputElement).value || null; saveSettings(); } }), h("span", "jours"));
-  return h("div", h("p.muted.small", "Délai proposé à l'import. Vous pouvez le changer pour chaque projet (bouton « Délai » dans Projets)."), row("client"), row("evenement"), row("mariage"),
-    h("p.muted.small", "Les projets perso n'ont pas de délai ni de rappel."));
+  // Vide = sans délai (enregistré 0 pour ne pas revenir au délai par défaut).
+  const row = (k: Category) => h("label.field.inline", h("span", k === "perso" ? "Perso (modèles)" : CATEGORY_LABEL[k]),
+    h("input.num", { type: "number", min: 1, max: 365, placeholder: "aucun", value: settings.deadlines[k] || "", oninput: (e: Event) => { settings.deadlines[k] = +(e.target as HTMLInputElement).value || (k === "perso" ? 0 : null); saveSettings(); } }), h("span", "jours"));
+  return h("div", h("p.muted.small", "Délai proposé à l'import. Vous pouvez le changer pour chaque projet (bouton « Délai » dans Projets)."), row("client"), row("evenement"), row("mariage"), row("perso"),
+    h("p.muted.small", "Shootings perso avec un modèle : même compte à rebours et mêmes rappels. Laissez vide pour « sans délai »."));
 }
 
 function disques(): HTMLElement {

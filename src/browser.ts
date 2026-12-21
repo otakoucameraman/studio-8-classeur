@@ -9,8 +9,11 @@ import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
 import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
 import { openExport } from "./export-dialog";
 import { openOrganizer } from "./organize";
+import { openReview } from "./review";
+import { sendToClient } from "./online";
+import { changeTypeDialog, untrackProject } from "./projects";
 import {
-  $, app, ago, CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
+  $, app, ago, CATEGORY_LABEL, confirmBox, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
   settings, stars, STATUS_LABEL, toast, accessHelp,
 } from "./ui";
 
@@ -528,9 +531,10 @@ export class Browser {
 
   // ---------- étoiles et couleurs ----------
 
-  async applyMeta(list: Entry[], change: { rating?: number; label?: Color | null }, advance = true) {
+  /** record = false : pas d'entrée Ctrl+Z (l'appelant en fait une seule) et l'erreur d'écriture remonte. */
+  async applyMeta(list: Entry[], change: { rating?: number; label?: Color | null }, advance = true, record = true) {
     if (!list.length) return;
-    this.undo.push({ t: "meta", items: list.map((e) => ({ path: e.path, rating: e.rating, label: e.label })) });
+    if (record) this.undo.push({ t: "meta", items: list.map((e) => ({ path: e.path, rating: e.rating, label: e.label })) });
     if (this.undo.length > 100) this.undo.shift();
     // Un RAW et son JPEG partagent le même XMP : on met les deux à jour.
     const twinKey = (e: Entry) => e.dir + "/" + e.name.replace(/\.[^.]*$/, "").toLowerCase();
@@ -549,6 +553,7 @@ export class Browser {
     try {
       await api.setMeta(list.map((e) => e.path), change.rating ?? null, change.label === undefined ? null : change.label ?? "");
     } catch (err) {
+      if (!record) throw err;
       toast("Échec de l'écriture XMP : " + err, "err");
     }
   }
@@ -737,6 +742,7 @@ export class Browser {
         saveSettings(); this.buildSide();
       } },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
+      { label: "Envoyer au client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
       { label: "✦ Ranger avec Claude…", action: () => openOrganizer(path, { refresh: () => { this.refreshTreeIcons(); void this.reload([path, dirname(path)]); } }) },
       "-",
       { label: "Supprimer le dossier…", key: "Suppr", danger: true, action: () => this.deleteFolder(path) },
@@ -984,9 +990,11 @@ export class Browser {
     const projBox = proj ? this.projectCard(proj[0], proj[1]) : this.folder ? h("div.card.soft",
       h("div.muted.small", "Ce dossier n'est pas suivi comme projet."),
       h("div.row", ...(["client", "evenement", "mariage", "perso"] as const).map((c) => h("button.small", { onclick: async () => {
-        const p = await api.trackProject(this.folder!, c, this.all.some((x) => x.kind === "video") && !this.all.some((x) => x.kind !== "video") ? "video" : "photo");
+        const p = await api.trackProject(this.folder!, c, this.all.some((x) => x.kind === "video") && !this.all.some((x) => x.kind !== "video") ? "video" : "photo").catch((e) => { toast("Impossible de suivre ce dossier : " + e, "err", 8000); return null; });
+        if (!p) return;
         this.project = [this.folder!, p]; this.renderInfo(); toast("Projet suivi : délai et rappels activés", "ok");
-      } }, "Suivre (" + CATEGORY_LABEL[c] + ")")))) : null;
+      } }, "Suivre (" + CATEGORY_LABEL[c] + ")"))),
+      h("div.row", this.sendButton())) : null;
     if (!e) { this.info.replaceChildren(projBox ?? h("div")); return; }
     const sel = this.sel.size;
     const exif = h("dl.exif");
@@ -1037,6 +1045,20 @@ export class Browser {
     return box;
   }
 
+  /** Sélection en ligne du dossier ouvert (le suit comme projet si besoin). */
+  sendButton(folder = this.folder): HTMLElement {
+    const who = personLabel(this.project?.[1].category).toLowerCase();
+    return h("button.small", { title: `Mettre les photos en ligne : le ${who} reçoit un lien et choisit ses préférées`, onclick: () => folder && sendToClient(folder, { onChange: () => this.afterSend() }) }, `Envoyer au ${who}`);
+  }
+
+  async afterSend() {
+    if (!this.folder) return;
+    const f = this.folder;
+    const proj = await api.projectOf(f).catch(() => null);
+    if (this.folder !== f) return;
+    this.project = proj; this.renderInfo();
+  }
+
   projectCard(path: string, p: Project): HTMLElement {
     const left = leftDays(p);
     const status = h("select.small", { onchange: async (ev: Event) => {
@@ -1050,9 +1072,9 @@ export class Browser {
       p.status === "livre" ? h("div.pill.ok", "Livré") : left === null ? null : h("div.pill" + (left < 0 ? ".late" : left <= 2 ? ".warn" : ""), left < 0 ? `En retard de ${plural(-left, "jour")}` : left === 0 ? "À livrer aujourd'hui" : `Livraison dans ${plural(left, "jour")}`),
       left !== null && p.status !== "livre" ? h("div.small.muted", "Livraison le " + fmtDate(dueDate(p)!) + " · " + p.deadlineDays + " j après le shooting") : null,
       this.hasC1 ? this.c1Line() : null,
-      p.category !== "perso" ? this.followBox(path, p) : null,
+      this.followBox(path, p),
       h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
-      h("div.row", h("button.small", { title: "Comparer le dossier Livraison avec la sélection du client", onclick: () => deliveryDialog(path, p.name, async () => {
+      h("div.row", p.media !== "video" ? this.sendButton() : null, h("button.small", { title: `Comparer le dossier Livraison avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
         p.status = "livre"; p.deliveredAt = Date.now();
         await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt }); toast("Projet marqué livré", "ok"); this.renderInfo();
       }) }, "Vérifier la livraison")),
@@ -1060,7 +1082,18 @@ export class Browser {
         Object.assign(p, patch);
         await api.updateProject(path, patch).then(() => toast("Délai enregistré", "ok"), (e) => toast("Échec : " + e, "err"));
         this.renderInfo();
-      }) }, "Délai…")));
+      }) }, "Délai…")),
+      h("div.row",
+        h("button.small", { title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, async (patch) => {
+          Object.assign(p, patch);
+          await api.updateProject(path, patch).catch((e) => toast("Échec : " + e, "err"));
+          this.renderInfo();
+        }) }, "Type…"),
+        h("button.small", { title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => {
+          if (!(await untrackProject([path], p))) return;
+          if (this.project?.[0] === path) this.project = null;
+          this.renderInfo();
+        } }, "Ne plus suivre")));
   }
 
   // ---------- visionneuse ----------
@@ -1130,43 +1163,31 @@ export class Browser {
 
   // ---------- Claude ----------
 
-  async claudeReview() {
+  /** Tri avec l'IA (src/review.ts) : analyse gratuite de toute la série, puis Claude par lots, sans limite. */
+  claudeReview() {
     const list = this.targets().filter((e) => e.kind !== "video");
-    const pick = list.length > 1 ? list : this.view.filter((e) => e.kind !== "video");
-    const photos = pick.slice(0, 60);
+    // Un RAW et son JPEG = une seule photo (on garde le RAW) : sinon l'analyse les prend pour des doublons.
+    const twinKey = (e: Entry) => e.dir + "/" + e.name.replace(/\.[^.]*$/, "").toLowerCase();
+    const one = new Map<string, Entry>();
+    for (const e of list.length > 1 ? list : this.view.filter((e) => e.kind !== "video")) {
+      const k = twinKey(e), had = one.get(k);
+      if (!had || (e.kind === "raw" && had.kind !== "raw")) one.set(k, e);
+    }
+    const photos = [...one.values()];
     if (!photos.length) return toast("Aucune photo à analyser");
-    if (!settings.claudeKey && isTauri) return toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000);
-    const m = modal("✦ Claude · aide au tri", { wide: true });
-    const brief = <HTMLInputElement>h("input", { type: "text", placeholder: "Consigne facultative : « garder les plus naturelles », « mariée en priorité »…" });
-    const out = h("div");
-    const run = h("button.primary", { onclick: async () => {
-      (run as HTMLButtonElement).disabled = true;
-      out.replaceChildren(h("div.loading", h("div.spinner"), `Claude regarde ${plural(photos.length, "photo")}…`));
-      try {
-        const r = await api.aiReview(settings.claudeKey, photos.map((e) => e.path), brief.value);
-        const rows = r.photos.filter((p) => photos[p.index - 1]);
-        const checks = new Map<number, HTMLInputElement>();
-        out.replaceChildren(
-          h("div.card.soft", r.summary),
-          h("div.review", ...rows.map((p) => {
-            const e = photos[p.index - 1];
-            const cb = h("input", { type: "checkbox", checked: p.rating !== e.rating }) as HTMLInputElement;
-            checks.set(p.index, cb);
-            return h("label.rev" + (p.rating < 0 ? ".bad" : ""), h("img", { src: fileUrl("thumb", e.path, e.mtime) }),
-              h("div.rev-meta", cb, h("span.stars", stars(p.rating)), h("span.muted.small", e.name)),
-              p.issues.length ? h("div.issues", p.issues.join(" · ")) : null, p.note ? h("div.small.muted", p.note) : null);
-          })),
-        );
-        m.foot.replaceChildren(h("button", { onclick: () => m.close() }, "Fermer"), h("button.primary", { onclick: async () => {
-          const byRating = new Map<number, Entry[]>();
-          for (const p of rows) if (checks.get(p.index)?.checked) { const l = byRating.get(p.rating) ?? []; l.push(photos[p.index - 1]); byRating.set(p.rating, l); }
-          for (const [r2, l] of byRating) await this.applyMeta(l, { rating: r2 }, false);
-          m.close(); toast("Notes de Claude appliquées (Ctrl+Z pour annuler)", "ok");
-        } }, "Appliquer les notes cochées"));
-      } catch (e) { out.replaceChildren(h("div.card.err", String(e))); (run as HTMLButtonElement).disabled = false; }
-    } }, "Analyser");
-    m.body.append(h("p.muted.small", `${plural(photos.length, "photo")} ${list.length > 1 ? "sélectionnées" : "du dossier (60 au maximum)"}. Claude propose des notes, vous choisissez ce qui est appliqué.`), brief, out);
-    m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), run);
+    const byPath = new Map(photos.map((e) => [e.path, e]));
+    openReview(photos.map((e) => ({ path: e.path, name: e.name, mtime: e.mtime, rating: e.rating, kind: e.kind })), {
+      onApplied: () => {}, // review.ts affiche déjà « N notes appliquées »
+      // applyMeta par note (met aussi à jour le jumeau RAW/JPEG), avec UNE seule entrée Ctrl+Z pour tout.
+      applyRatings: async (changes) => {
+        const byRating = new Map<number, Entry[]>();
+        for (const c of changes) { const e = byPath.get(c.path); if (e) byRating.set(c.rating, [...(byRating.get(c.rating) ?? []), e]); }
+        const keys = new Set([...byRating.values()].flat().map(twinKey));
+        this.undo.push({ t: "meta", items: this.all.filter((e) => keys.has(twinKey(e))).map((e) => ({ path: e.path, rating: e.rating, label: e.label })) });
+        if (this.undo.length > 100) this.undo.shift();
+        for (const [r, l] of byRating) await this.applyMeta(l, { rating: r }, false, false);
+      },
+    });
   }
 }
 

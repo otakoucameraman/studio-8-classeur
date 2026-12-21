@@ -35,6 +35,8 @@ tauri-plugin-process = "2"
 reqwest = { version = "0.13", features = ["blocking", "json"] }
 getrandom = "0.3"
 fast_image_resize = { version = "5", features = ["image"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+unicode-normalization = "0.1.26"
 
 [profile.dev.package."*"]
 opt-level = 2

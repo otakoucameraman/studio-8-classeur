@@ -126,7 +126,27 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "volumes": return volumes;
     case "list_projects": return projects;
     case "scan_source": return source();
-    case "project_of": return [projects[0].path, projects[0]];
+    case "project_of": {
+      // Le projet qui contient ce dossier (comme find_root : on remonte les dossiers parents).
+      const p = String(args.path);
+      const hit = projects.filter((x) => p === x.path || p.startsWith(x.path + "/")).sort((a, b) => b.path.length - a.path.length)[0];
+      return hit ? [hit.path, hit] : null;
+    }
+    case "track_project": {
+      const path = String(args.path);
+      const have = projects.find((x) => x.path === path);
+      if (have) return have;
+      // Comme check_trackable côté Rust : pas un disque, un dossier principal ni un dossier au-dessus de projets.
+      const name = path.split("/").pop() || "";
+      if (/^\/Volumes\/[^/]+$/.test(path) || /^(client|clients|wedding|weddings|mariages?|projet perso|\d{4}|semaine .*|\d{2} - .*|janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre|captureone|s[ée]lections?)$/i.test(name.trim()) || projects.some((x) => x.path.startsWith(path + "/")))
+        throw `« ${name} » range plusieurs séances. Ouvrez le dossier de la séance`;
+      const p = { ...project(projects.length + 1, path.split("/").pop() || "Projet", String(args.category), 0, null, "tri", false, String(args.media)), path, client: "", deliverCount: null, assignee: "" };
+      p.deadlineDays = ({ client: 7, mariage: 30, evenement: 14 } as Record<string, number>)[p.category] ?? null;
+      projects.push(p);
+      return p;
+    }
+    case "untrack_project": { const i = projects.findIndex((x) => x.path === args.path); if (i >= 0) projects.splice(i, 1); return null; }
+    case "update_project": { const p = projects.find((x) => x.path === args.path); if (p) Object.assign(p, args.patch); return null; }
     case "exif_info": return [["Appareil", "NIKON Z 6_2"], ["Objectif", "NIKKOR Z 50mm f/1.8 S"], ["Prise de vue", "2026-12-20 15:42:10"], ["Vitesse", "1/250 s"], ["Ouverture", "f/2.8"], ["ISO", "400"], ["Focale", "50 mm"]];
     case "shot_infos": return Object.fromEntries((args.paths as string[]).map((p) => [p, shotOf(p)]));
     case "read_iptc": return { title: "Cérémonie à la mairie", description: "Sortie des mariés, lumière de fin d'après-midi.", creator: "Sixtine Studio 8", rights: "© Sixtine Studio 8", city: "Abidjan", country: "Côte d'Ivoire", keywords: ["Mariage", "Détails"] };
@@ -181,7 +201,17 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return null;
     }
     case "agent_confirm": mockConfirm?.(); return null;
-    case "agent_stop": case "agent_reset": return null;
+    case "agent_stop": case "agent_reset": case "agent_task_status": return null;
+    case "agent_memory": return {
+      items: [
+        { kind: "me", text: "Copie toutes les vidéos du shooting Awa dans « Vidéos regroupées »." },
+        { kind: "text", text: "Je cherche les vidéos, puis je les copie." },
+        { kind: "tool", text: "Cherche les fichiers (video) dans 1 dossier(s)", ok: true, detail: "14 fichier(s) trouvé(s), 38,2 Go au total." },
+        { kind: "tool", text: "Copie 14 élément(s) vers « Vidéos regroupées »", ok: false, detail: "interrompu par la fermeture" },
+        { kind: "sep", text: "— Reprise après redémarrage —" },
+      ],
+      interrupted: [{ id: 1, tool: "copy_files", summary: "Copie 14 élément(s) vers « Vidéos regroupées »", started: Date.now() / 1000 - 3600, status: "interrupted", result: "" }],
+    };
     case "start_dictation": return true;
     case "delivered_in": return entries(String(args.dir)).slice(0, 5).map((e) => e.name);
     case "check_delivery": return {
@@ -190,13 +220,18 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       missing: ["DSC_1108", "DSC_1112", "DSC_1140"], extra: ["DSC_1205", "DSC_1206"], duplicates: [["DSC_1031", ["DSC_1031", "DSC_1031-2"]]],
     };
     case "online_ping": return null;
-    case "gallery_selection": return { picked: Array.from({ length: 8 }, (_, i) => `DSC_${3010 + i * 3}.jpg`), validated: true, updated: now - 3600_000, comment: "Merci beaucoup ! Pouvez-vous enlever le bouton sur la photo 12 ?", opened: now - DAY, validatedAt: now - 3600_000 };
+    // Galerie toute neuve de la démo : le client n'a encore rien ouvert.
+    case "gallery_selection": if ((projects.find((x) => x.path === args.project) as { gallery?: { id: string } } | undefined)?.gallery?.id === "N3wGa11eryX9pQ2m") return { picked: [], validated: false, updated: now, comment: "", opened: 0, validatedAt: null };
+      return { picked: Array.from({ length: 8 }, (_, i) => `DSC_${3010 + i * 3}.jpg`), validated: true, updated: now - 3600_000, comment: "Merci beaucoup ! Pouvez-vous enlever le bouton sur la photo 12 ?", opened: now - DAY, validatedAt: now - 3600_000 };
     case "gallery_apply": return { copied: 8, already: 0, missing: [], dest: "/Volumes/Baladeur 1/…/02_SELECTION" };
     case "gallery_publish": {
       const total = (args.req as { files: string[] }).files.length;
       for (let i = 1; i <= total; i += 7) setTimeout(() => emit("copy-progress", { done: Math.min(i, total), total, name: "DSC_" + (3000 + i) + ".jpg", job: args.job }), i * 8);
       await new Promise((r) => setTimeout(r, total * 8 + 50));
-      return { gallery: { id: "N3wGa11eryX9pQ2m", url: "https://planche-selection.studio8.workers.dev/g/N3wGa11eryX9pQ2m", published: now, count: total, pin: (args.req as { pin: string }).pin, expires: now + 60 * DAY, files: {}, appliedAt: null, appliedCount: 0 }, uploaded: total, failed: [] };
+      const gallery = { id: "N3wGa11eryX9pQ2m", url: "https://planche-selection.studio8.workers.dev/g/N3wGa11eryX9pQ2m", published: now, count: total, pin: (args.req as { pin: string }).pin, expires: now + 60 * DAY, files: {}, appliedAt: null, appliedCount: 0 };
+      const p = projects.find((x) => x.path === (args.req as { project: string }).project) as Record<string, unknown> | undefined;
+      if (p) p.gallery = gallery;
+      return { gallery, uploaded: total, failed: [] };
     }
     case "gallery_reopen": case "gallery_remove": return null;
     case "team_publish": return null;
@@ -215,7 +250,8 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     // La démo de « Ranger avec Claude » passe par organizeMockPlan (organize.ts) ; ceci n'est qu'un filet.
     case "organize_propose": return { summary: "Dossier déjà bien rangé (démo).", observations: [], tree: [], legend: [], steps: [] };
     case "organize_apply": return (args.steps as { id: number; to: string | null }[]).map((s) => ({ id: s.id, ok: true, message: "Fait (démo)", newPath: s.to ?? undefined, moves: [] }));
-    case "load_settings": return settings;
+    // Démo : un serveur de sélection en ligne fictif est déjà réglé.
+    case "load_settings": return settings ?? { online: { url: "https://planche-selection.studio8.workers.dev", token: "demo", studio: "Studio 8", maxEdge: 1600, days: 60, watermark: true } };
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;
     case "ensure_tree": return 0;
@@ -223,6 +259,10 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "remove_unused_dirs": return (args.dirs as string[]).length;
     case "import_shoot": await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/x", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
     case "ai_suggest_import": return { category: "client", projectName: "Shooting studio Awa", reason: "Fond uni et éclairage de studio, une seule personne : séance client en studio." };
+    // Tri avec l'IA : review.ts a sa propre démo ; ces réponses servent seulement si on appelle les commandes directement.
+    case "quality_analyze": return (args.paths as string[]).map((path, i) => ({ path, sharpness: (i * 37) % 100, brightness: 128, highlights: 0, shadows: 0, flags: (i * 37) % 100 < 15 ? ["flou"] : [], groupId: null, groupSize: 0, duplicateOf: null, error: null }));
+    case "quality_cancel": return null;
+    case "ai_review_batch": return { refused: false, message: "", photos: (args.paths as string[]).map((_, i) => ({ index: i + 1, rating: i % 5 === 0 ? -1 : (i % 4) + 2, issues: i % 5 === 0 ? ["flou"] : [], note: "" })) };
     case "ai_review": return { summary: "Série homogène. 4 photos floues, 2 avec les yeux fermés.", photos: (args.paths as string[]).map((_, i) => ({ index: i + 1, rating: i % 5 === 0 ? -1 : (i % 4) + 2, issues: i % 5 === 0 ? ["flou"] : [], note: "" })) };
     default: return null;
   }

@@ -53,7 +53,11 @@ export interface ApplyReport { copied: number; already: number; missing: string[
 export type Status = "tri" | "retouche" | "a_livrer" | "livre";
 export interface ProjectEntry extends Project {
   path: string; drivePath: string; driveName: string; lastFileChange: number; fileCount: number;
+  /** Fiche posée sur un dossier de rangement (mois, catégorie…), gardée car elle porte une galerie ou des notes : à corriger. */
+  misplaced?: { reason: string; shoots: string[] };
 }
+/** Fiches mal placées corrigées pendant la recherche des projets. */
+export interface RepairSummary { retired: string[]; flagged: string[] }
 export interface SourceFile { path: string; name: string; kind: Kind; size: number; mtime: number; taken: string | null }
 export interface Report { copied: number; skipped: number; failed: [string, string][]; dest: string; bytes: number }
 export interface ImportResult { photoDir: string | null; videoDir: string | null; report: Report }
@@ -114,6 +118,8 @@ export const api = {
   startDictation: () => call<boolean>("start_dictation"),
   agentStop: () => call<void>("agent_stop"),
   agentReset: () => call<void>("agent_reset"),
+  agentMemory: () => call<AgentMemory>("agent_memory"),
+  agentTaskStatus: (id: number, status: "resumed" | "ignored") => call<void>("agent_task_status", { id, status }),
   deliveredIn: (dir: string) => call<string[]>("delivered_in", { dir }),
   c1Status: (dir: string) => call<Record<string, "edited" | "exported">>("c1_status", { dir }),
   c1Summary: (path: string) => call<C1Summary>("c1_summary", { path }),
@@ -131,7 +137,13 @@ export const api = {
   listProjects: () => call<ProjectEntry[]>("list_projects"),
   updateProject: (path: string, patch: Partial<Project>) => call<void>("update_project", { path, patch }),
   trackProject: (path: string, category: Category, media: string) => call<Project>("track_project", { path, category, media }),
+  /** « Ne plus suivre » : retire la fiche .planche.json (les fichiers restent). */
+  untrackProject: (path: string) => call<void>("untrack_project", { path }),
   projectOf: (path: string) => call<[string, Project] | null>("project_of", { path }),
+  /** « Corriger » : rattache galerie/notes à la séance choisie, ou met seulement la fiche de côté. */
+  fixMisplacedProject: (path: string, target: string | null) => call<void>("fix_misplaced_project", { path, target }),
+  /** Ce qui a été corrigé depuis la dernière lecture (null dans la démo). */
+  projectRepairs: () => call<RepairSummary | null>("project_repairs"),
   scanSource: (path: string) => call<SourceFile[]>("scan_source", { path }),
   sourceUnsupported: (path: string) => call<[string, number][]>("source_unsupported", { path }),
   importShoot: (req: Record<string, unknown>, job?: string) => call<ImportResult>("import_shoot", { req, job }),
@@ -262,3 +274,8 @@ export function dirname(p: string): string {
   if (/^[A-Za-z]:$/.test(p.slice(0, i))) return p.slice(0, i + 1);
   return p.slice(0, i);
 }
+
+/** Mémoire de l'assistant relue au démarrage (conversation d'avant la fermeture). */
+export interface AgentItem { kind: "me" | "text" | "tool" | "error" | "sep" | "note"; text: string; ok?: boolean; detail?: string }
+export interface AgentTask { id: number; tool: string; summary: string; started: number; status: string; result: string }
+export interface AgentMemory { items: AgentItem[]; interrupted: AgentTask[] }

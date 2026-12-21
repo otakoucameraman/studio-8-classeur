@@ -7,15 +7,19 @@ mod export;
 mod files;
 mod fsops;
 mod agent;
+mod agent_memory;
 mod dictation;
+mod diskorg;
 mod online;
 mod organize;
 mod pool;
 mod preview;
 mod projects;
+mod quality;
 mod render;
 mod rotate;
 mod scan;
+mod shoots;
 mod tether;
 mod xmp;
 
@@ -177,6 +181,7 @@ async fn write_iptc(paths: Vec<String>, patch: xmp::IptcPatch) -> R<Vec<(String,
 
 #[tauri::command]
 async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: Option<String>, start: Option<u32>, project: Option<String>, job: Option<String>) -> R<files::Report> {
+    diskorg::ensure_free(&[&dest])?;
     blocking(move || {
         files::set_job(job.as_deref().unwrap_or(""));
         let mut rep = files::Report::default();
@@ -329,6 +334,25 @@ fn update_project(path: String, patch: serde_json::Map<String, serde_json::Value
     projects::save(dir, &p)
 }
 
+/// « Ne plus suivre » : enlève la fiche du projet, sans toucher aux fichiers.
+#[tauri::command]
+fn untrack_project(path: String) -> R<()> {
+    projects::untrack(Path::new(&path))
+}
+
+/// « Corriger » une fiche posée sur un dossier de rangement : données rattachées à la séance
+/// choisie (`target`), ou fiche simplement mise de côté.
+#[tauri::command]
+fn fix_misplaced_project(path: String, target: Option<String>) -> R<()> {
+    projects::fix_misplaced(Path::new(&path), target.as_deref().map(Path::new))
+}
+
+/// Ce que la recherche des projets a corrigé depuis la dernière fois (affiché une fois).
+#[tauri::command]
+fn project_repairs() -> projects::RepairSummary {
+    projects::take_repairs()
+}
+
 #[tauri::command]
 fn track_project(path: String, category: String, media: String) -> R<projects::Project> {
     projects::track(Path::new(&path), &category, &media, None)
@@ -396,11 +420,13 @@ async fn source_unsupported(path: String) -> R<Vec<(String, usize)>> {
 
 #[tauri::command]
 async fn import_shoot(app: AppHandle, req: projects::ImportReq, job: Option<String>) -> R<projects::ImportResult> {
+    diskorg::ensure_free(&[&req.drive])?;
     blocking(move || { files::set_job(job.as_deref().unwrap_or("")); projects::import(Some(&app), req) }).await
 }
 
 #[tauri::command]
 async fn archive_project(app: AppHandle, path: String, archive: String, job: Option<String>) -> R<files::Report> {
+    diskorg::ensure_free(&[&path, &archive])?;
     blocking(move || { files::set_job(job.as_deref().unwrap_or("")); projects::archive(Some(&app), Path::new(&path), Path::new(&archive)) }).await
 }
 
@@ -413,6 +439,8 @@ async fn export_jpeg(app: AppHandle, req: export::ExportReq, job: Option<String>
 
 #[tauri::command]
 async fn move_paths(app: AppHandle, items: Vec<String>, dest: String, job: Option<String>) -> R<fsops::OpReport> {
+    diskorg::ensure_free(&[&dest])?;
+    diskorg::ensure_free(items.as_slice())?;
     blocking(move || { files::set_job(job.as_deref().unwrap_or("")); fsops::move_paths(Some(&app), &items, &dest) }).await
 }
 
@@ -474,6 +502,18 @@ fn agent_stop() {
 #[tauri::command]
 fn agent_reset() {
     agent::reset()
+}
+
+/// Conversation d'avant la fermeture et tâches interrompues, pour l'onglet Assistant.
+#[tauri::command]
+fn agent_memory() -> agent_memory::View {
+    agent_memory::view()
+}
+
+/// Tâche interrompue : « resumed » (Reprendre) ou « ignored » (Ignorer).
+#[tauri::command]
+fn agent_task_status(id: u64, status: String) {
+    agent::task_status(id, &status)
 }
 
 #[tauri::command]
@@ -546,6 +586,18 @@ async fn ai_review(key: String, paths: Vec<String>, brief: String) -> R<ai::Revi
     ai::review(&key, &paths, &brief).await
 }
 
+/// Un lot de 40 photos au plus ; `model` = "claude-haiku-5-5" ou "claude-opus-5-5".
+#[tauri::command]
+async fn ai_review_batch(
+    key: String,
+    model: String,
+    paths: Vec<String>,
+    brief: String,
+    local_flags: Vec<String>,
+) -> R<ai::BatchReview> {
+    ai::review_batch(&key, &model, &paths, &brief, &local_flags).await
+}
+
 // ---------- réglages ----------
 
 fn settings_path(app: &AppHandle) -> R<PathBuf> {
@@ -605,6 +657,11 @@ pub fn run() {
             std::fs::create_dir_all(cache.join("thumbs"))?;
             std::fs::create_dir_all(cache.join("previews"))?;
             let _ = render::CACHE_DIR.set(cache);
+            if let Ok(d) = app.path().app_config_dir() {
+                let _ = std::fs::create_dir_all(&d);
+                let _ = projects::REGISTRY.set(d.join("projets-suivis.json"));
+                agent_memory::init(d.join("assistant-memoire.json"));
+            }
             if let Ok(r) = app.path().resource_dir() {
                 let _ = render::RESOURCES.set(r.clone());
                 let _ = tether::RESOURCES.set(r);
@@ -627,6 +684,8 @@ pub fn run() {
             set_meta,
             exif_info,
             shot_infos,
+            quality::quality_analyze,
+            quality::quality_cancel,
             read_iptc,
             write_iptc,
             copy_files,
@@ -648,6 +707,9 @@ pub fn run() {
             list_projects,
             update_project,
             track_project,
+            untrack_project,
+            fix_misplaced_project,
+            project_repairs,
             project_of,
             scan_source,
             source_unsupported,
@@ -676,6 +738,8 @@ pub fn run() {
             agent_stop,
             start_dictation,
             agent_reset,
+            agent_memory,
+            agent_task_status,
             gallery_publish,
             gallery_selection,
             gallery_apply,
@@ -683,10 +747,27 @@ pub fn run() {
             gallery_remove,
             ai_suggest_import,
             ai_review,
+            ai_review_batch,
             rotate_files,
             contact_sheet,
             organize::organize_propose,
             organize::organize_apply,
+            diskorg::diskorg_scan,
+            diskorg::diskorg_new_units,
+            diskorg::diskorg_cancel,
+            diskorg::diskorg_estimate,
+            diskorg::diskorg_classify,
+            diskorg::diskorg_plan,
+            diskorg::diskorg_summary,
+            diskorg::diskorg_update,
+            diskorg::diskorg_apply,
+            diskorg::diskorg_undo,
+            diskorg::diskorg_pending,
+            diskorg::diskorg_info,
+            diskorg::diskorg_forget,
+            diskorg::diskorg_empty_dirs,
+            diskorg::diskorg_remove_empty,
+            diskorg::diskorg_duplicates,
             load_settings,
             save_settings
         ])

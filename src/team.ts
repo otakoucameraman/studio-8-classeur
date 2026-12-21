@@ -96,7 +96,7 @@ export class Team {
     const nameIn = h("input", { type: "text", placeholder: "Ex. Awa, Studio, iMac retouche…", value: t.name }) as HTMLInputElement;
     this.root.replaceChildren(h("div.team-setup",
       h("div.team-hero", h("span.team-ico", "👥"), h("h2", "Travailler en équipe"),
-        h("p.muted", "Tout le monde voit les projets de tout le monde : client, délai, avancement de la retouche, qui s'en occupe.")),
+        h("p.muted", "Tout le monde voit les projets de tout le monde : client ou modèle, délai, avancement de la retouche, qui s'en occupe.")),
       h("div.card",
         h("h3", "1. Un dossier partagé"),
         h("p.small.muted", "Créez un dossier dans Google Drive, Dropbox ou OneDrive, partagez-le avec vos collaborateurs, puis choisissez-le ici sur chaque ordinateur."),
@@ -122,7 +122,7 @@ export class Team {
       .filter((r) => !q || `${r.name} ${r.client} ${r.member} ${r.assignee ?? ""}`.toLowerCase().includes(q.toLowerCase()))
       .filter((r) => !this.who || this.whoOf(r) === this.who)
       .sort((a, b) => (leftDays(a) ?? 9999) - (leftDays(b) ?? 9999) || b.created - a.created);
-    const search = h("input.search", { type: "search", placeholder: "Chercher un client, un projet, une personne", value: q, oninput: () => this.render() });
+    const search = h("input.search", { type: "search", placeholder: "Chercher un client, un modèle, un projet, une personne", value: q, oninput: () => this.render() });
     this.root.replaceChildren(h("div.team",
       h("div.proj-head",
         h("h2", this.local ? "Suivi des livraisons" : "Équipe"),
@@ -194,7 +194,7 @@ export class Team {
     const n = r.deliverCount ?? 0;
     return h("tr." + r.category,
       h("td", h("span.pcat-mini." + r.category, { title: CATEGORY_LABEL[r.category] }, CATEGORY_ICON[r.category])),
-      h("td", h("div.strong", r.name), r.client && !r.name.includes(r.client) ? h("div.small.muted", r.client) : null),
+      h("td", h("div.strong", r.name), r.client && (r.category === "perso" || !r.name.includes(r.client)) ? h("div.small.muted", r.category === "perso" ? "Modèle : " + r.client : r.client) : null),
       h("td.small", r.shootDate ? fmtDate(new Date(r.shootDate + "T12:00").getTime()) : "?"),
       h("td", r.status === "livre" ? h("span.pill.ok", "Livré") : left === null ? h("span.small.muted", "Sans délai") :
         h("span.pill" + (left < 0 ? ".late" : left <= 2 ? ".warn" : ""), { title: due ? "Livraison le " + fmtDate(due) : "" }, left < 0 ? `Retard ${plural(-left, "jour")}` : left === 0 ? "Aujourd'hui" : `J-${left}`)),

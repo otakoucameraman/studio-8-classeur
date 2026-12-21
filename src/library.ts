@@ -6,6 +6,9 @@ import { makeVideoThumb } from "./browser";
 import { folderIcon } from "./icons";
 import { runJob } from "./jobs";
 import { openOrganizer } from "./organize";
+import { diskNews, diskOrganizerMenuItems, isDriveRoot } from "./diskorg";
+import { openReview } from "./review";
+import { sendToClient } from "./online";
 import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./stacks";
 import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools";
 import { askName, contextMenu, MenuItem } from "./menu";
@@ -170,7 +173,7 @@ export class Library {
     this.buildSide();
     app.onChange(() => this.buildSide());
     document.addEventListener("keydown", (e) => this.onKey(e));
-    this.main.addEventListener("contextmenu", (ev) => { if (ev.target === this.main || (ev.target as HTMLElement).classList.contains("lib-grid")) this.bgMenu(ev); });
+    this.main.addEventListener("contextmenu", (ev) => { if (ev.target === this.main || (ev.target as HTMLElement).classList.contains("lib-grid")) void this.bgMenu(ev); });
     this.main.addEventListener("click", (ev) => { if (ev.target === this.main || (ev.target as HTMLElement).matches(".lib-grid, .lib-list")) { this.sel.clear(); this.cur = -1; this.paint(); } });
     // Ce qui est déplacé, renommé ou supprimé ailleurs (Trier, Claude) se voit ici aussi.
     window.addEventListener("planche:fs-changed", () => { if (this.visible) this.refresh(); else this.cache.clear(); });
@@ -219,7 +222,9 @@ export class Library {
       h("button", { title: "Nouveau dossier (Cmd/Ctrl + Maj + N)", onclick: () => this.newFolder() }, "＋ Dossier"),
       h("button", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
       h("button", { title: "Planche contact PDF des photos (sélection, ou tout le dossier)", onclick: () => this.contactSheet() }, "▦ Planche"),
-      h("button.claude", { title: "Claude regarde ce dossier et propose un rangement : arborescence, noms et couleurs. Rien n'est fait sans votre accord.", onclick: () => this.organize() }, "✨ Ranger avec Claude"),
+      h("button", { title: "Mettre en ligne les photos sélectionnées (ou tout le dossier) : le client reçoit un lien et choisit ses préférées", onclick: () => this.sendToClient() }, "📤 Envoyer au client"),
+      h("button.claude", { title: "Claude regarde ce dossier et propose un rangement : arborescence, noms et couleurs. Rien n'est fait sans votre accord. À la racine d'un disque : ranger tout le disque.", onclick: (e: MouseEvent) => this.organizeMenu(e) }, "✨ Ranger avec Claude"),
+      h("button.claude", { title: "Trier les photos sélectionnées (ou tout le dossier) : netteté, doublons, exposition, puis Claude en option. Rien n'est appliqué sans votre clic.", onclick: () => this.aiSort() }, "✦ Trier avec l'IA"),
       h("button.claude", { title: "Demander à Claude de chercher, trier ou ranger ici", onclick: () => this.askClaude() }, "✦ Claude"),
       h("button.icon", { title: "Afficher / masquer l'aperçu (Cmd/Ctrl + I)", onclick: () => this.togglePanel() }, "ⓘ"),
     );
@@ -251,8 +256,13 @@ export class Library {
     const homes = await api.homeDirs().catch(() => []);
     const vols = app.volumes;
     this.side.replaceChildren(
-      h("div.side-sec", h("h3", "Disques"), vols.length ? vols.map((v) => node(v.isCard ? "▣" : v.config?.role === "archive" ? "⛁" : "⛀", v.config?.name ?? v.name, v.path,
-        v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : null)) : h("div.muted.small", "Aucun disque externe")),
+      h("div.side-sec", h("h3", "Disques"), vols.length ? vols.map((v) => {
+        const el = node(v.isCard ? "▣" : v.config?.role === "archive" ? "⛁" : "⛀", v.config?.name ?? v.name, v.path,
+          v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : null);
+        // Clic droit sur un disque : le ranger en entier avec Claude.
+        if (!v.isCard) el.addEventListener("contextmenu", (ev) => void this.driveMenu(ev, v.path));
+        return el;
+      }) : h("div.muted.small", "Aucun disque externe")),
       h("div.side-sec", h("h3", "Cet ordinateur"), homes.map((d) => node("⌂", d.name, d.path))),
       h("div.side-sec", h("h3", "Favoris", this.cwd ? h("button.mini", { title: "Ajouter / retirer le dossier ouvert", onclick: () => this.toggleFav() }, settings.favorites.includes(this.cwd) ? "★" : "☆") : null),
         settings.favorites.length ? settings.favorites.map((f) => node("★", basename(f), f)) : h("div.muted.small", "☆ pour garder le dossier ouvert ici")),
@@ -1216,6 +1226,52 @@ export class Library {
 
   // ---------- ranger avec Claude ----------
 
+  /** Sélection en ligne : les photos choisies (paires et piles comprises), sinon le dossier choisi ou ouvert. */
+  async sendToClient(only?: Item[]) {
+    const list = only ?? this.targets().filter((x) => this.sel.has(x.path));
+    const photos = this.withAll(list).filter(isPhoto);
+    const dirs = list.filter((x) => x.isDir);
+    const onChange = () => window.dispatchEvent(new Event("planche:fs-changed"));
+    if (photos.length) {
+      // Photos de plusieurs sous-dossiers (Sous-dossiers, piles) : elles doivent venir d'une seule séance.
+      const folders = [...new Set(photos.map((x) => dirname(x.path)))];
+      let folder = folders[0];
+      if (folders.length > 1) {
+        const roots = new Set(await Promise.all(folders.map((f) => api.projectOf(f).then((r) => r?.[0] ?? "", () => ""))));
+        if (roots.size > 1) return toast("Choisissez des photos d'une seule séance.", "err", 6000);
+        const [root] = roots;
+        folder = root || this.cwd || folder;
+      }
+      return void sendToClient(folder, { files: photos.map((x) => x.path), onChange });
+    }
+    const folder = dirs.length === 1 ? dirs[0].path : this.cwd;
+    if (!folder) return toast("Ouvrez d'abord un dossier.");
+    void sendToClient(folder, { onChange });
+  }
+
+  /** Menu d'un disque (barre latérale) : ouvrir, ranger tout le disque, ranger les nouveautés. */
+  async driveMenu(ev: MouseEvent, root: string) {
+    ev.preventDefault(); ev.stopPropagation();
+    const news = await diskNews(root).catch(() => null);
+    contextMenu(ev, [
+      { label: "Ouvrir", action: () => { this.colRoot = root; this.go(root); } },
+      "-",
+      ...diskOrganizerMenuItems(root, news),
+    ]);
+  }
+
+  /** Bouton « Ranger avec Claude » : à la racine d'un disque, on propose aussi de ranger tout le disque. */
+  async organizeMenu(ev: MouseEvent) {
+    const root = this.cwd;
+    if (!root || !isDriveRoot(root)) return this.organize();
+    const news = await diskNews(root).catch(() => null);
+    contextMenu(ev, [
+      { label: "Ranger ce dossier seulement…", action: () => this.organize() },
+      "-",
+      ...diskOrganizerMenuItems(root, news),
+    ]);
+  }
+
   organize(root = this.cwd) {
     if (!root) return toast("Ouvrez d'abord un dossier.");
     if (!isTauri && !settings.claudeKey) toast("Démo : Claude n'est pas appelé, le plan affiché est un exemple.", "info", 4000);
@@ -1239,6 +1295,7 @@ export class Library {
       one && !one.isDir ? { label: "Ouvrir avec l'application", key: "Cmd/Ctrl+O", action: () => this.openDefault(one) } : null,
       one ? { label: navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder", action: () => reveal(one.path) } : null,
       one?.isDir ? { label: "Trier ce dossier", action: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: one.path })) } : null,
+      one?.isDir ? { label: "Envoyer au client…", action: () => this.sendToClient([one]) } : photos.length ? { label: "Envoyer au client…", action: () => this.sendToClient(photos) } : null,
       "-",
       media.length ? { row: h("div.ctx-meta", ...[1, 2, 3, 4, 5].map((n) => h("button.star", { title: `${n} étoile(s)`, onclick: () => { this.rate(n); } }, "★")), h("span.grow"), ...COLORS.map((c) => h("button.dotbtn", { title: settings.labels[c].name, onclick: () => this.labelSel(c) }, h("span.dot." + c)))) } : null,
       media.length ? "-" : null,
@@ -1260,6 +1317,7 @@ export class Library {
       { label: "Nouveau dossier…", key: "Cmd/Ctrl+Maj+N", action: () => this.newFolder() },
       "-",
       one?.isDir ? { label: "✨ Ranger avec Claude…", action: () => this.organize(one.path) } : null,
+      cmp.length ? { label: "✦ Trier avec l'IA…", action: () => this.aiSort() } : null,
       { label: "Demander à Claude…", action: () => this.askClaude() },
       "-",
       { label: "Mettre à la corbeille", key: "Suppr", danger: true, action: () => this.trash() },
@@ -1267,7 +1325,10 @@ export class Library {
     contextMenu(ev, items);
   }
 
-  bgMenu(ev: MouseEvent) {
+  async bgMenu(ev: MouseEvent) {
+    ev.preventDefault(); ev.stopPropagation();
+    // À la racine d'un disque : état du rangement (« Ranger les nouveautés » seulement si déjà rangé).
+    const news = this.cwd && isDriveRoot(this.cwd) ? await diskNews(this.cwd).catch(() => null) : null;
     contextMenu(ev, [
       { label: "Nouveau dossier…", key: "Cmd/Ctrl+Maj+N", action: () => this.newFolder() },
       { label: "Coller ici", key: "Cmd/Ctrl+V", disabled: !this.clip, action: () => this.paste() },
@@ -1278,13 +1339,40 @@ export class Library {
       "-",
       { label: "Trier ce dossier", action: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) },
       { label: "Planche contact PDF…", action: () => this.contactSheet() },
+      { label: "Envoyer au client…", action: () => this.sendToClient([]) },
       { label: "✨ Ranger avec Claude…", action: () => this.organize() },
+      ...(this.cwd && isDriveRoot(this.cwd) ? diskOrganizerMenuItems(this.cwd, news) : []),
+      { label: "✦ Trier avec l'IA…", action: () => this.aiSort() },
       this.stacks.length ? { label: this.expanded.size ? "Réduire toutes les piles" : "Développer toutes les piles", action: () => this.toggleAllStacks(!this.expanded.size) } : null,
       { label: "Actualiser", key: "Cmd/Ctrl+R", action: () => this.refresh() },
     ].filter(Boolean) as MenuItem[]);
   }
 
   // ---------- Claude ----------
+
+  /** Tri avec l'IA (src/review.ts) sur la sélection, ou sur tout le dossier affiché. */
+  aiSort() {
+    const sel = this.withStacks(this.targets()).filter((x) => x.kind && x.kind !== "video");
+    const photos = sel.length > 1 ? sel : this.withStacks(this.shown).filter((x) => x.kind && x.kind !== "video");
+    if (!photos.length) return toast("Aucune photo à trier ici.");
+    const byPath = new Map(photos.map((x) => [x.path, x]));
+    openReview(photos.map((x) => ({ path: x.path, name: x.name, mtime: x.mtime, rating: x.rating, kind: x.kind ?? "" })), {
+      onApplied: () => this.render(),
+      undoable: false, // la Bibliothèque n'a pas d'historique Ctrl+Z pour les notes
+      // Écriture directe (sans les toasts de rate()) : une erreur remonte jusqu'à la fenêtre de tri.
+      applyRatings: async (changes) => {
+        const byRating = new Map<number, Item[]>();
+        for (const c of changes) { const x = byPath.get(c.path); if (x) byRating.set(c.rating, [...(byRating.get(c.rating) ?? []), x]); }
+        try {
+          for (const [r, l] of byRating) {
+            const list = this.withPairs(l);
+            await api.setMeta(list.map((x) => x.path), r, null);
+            list.forEach((x) => (x.rating = r));
+          }
+        } finally { this.render(); } // même en cas d'échec partiel
+      },
+    });
+  }
 
   context(): { text: string; label: string } {
     if (!this.cwd) return { text: "", label: "" };

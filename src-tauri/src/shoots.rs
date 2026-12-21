@@ -1,0 +1,446 @@
+//! « Ce dossier est-il une séance ? » Règle unique pour tous les chemins qui créent ou
+//! reconnaissent des projets (recherche automatique, « Suivre », « Envoyer au client »).
+//!
+//! Sur un disque, on trouve trois sortes de dossiers :
+//! - les dossiers de RANGEMENT, qui regroupent plusieurs séances : catégories (CLIENT,
+//!   WEDDING, PROJET PERSO…), années, mois (même mal écrits : JUIELLET, FEFRIER, aout…),
+//!   « 12 - Décembre », « Semaine 3 - … », dossiers de dates qui contiennent plusieurs séances ;
+//! - les dossiers de TRAVAIL d'une séance : CaptureOne, Ori_Evoto, ARETOUCHER, Sélection,
+//!   jpg, RAW, ext, 100XXXXX, CIVIL / DOT d'un mariage, 01_RAW… de l'appli ;
+//! - la SÉANCE elle-même : le premier dossier sous le dernier dossier de rangement
+//!   (CLIENT/aout/dalia, PROJET PERSO/2026/NOVEMBRE/Ivorianne, WEDDING/DECEMBRE/LAPKA).
+
+use crate::scan;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Ce que dit le nom seul d'un dossier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// CLIENT, WEDDING, PROJET PERSO, ÉVÉNEMENTS…
+    Category(&'static str),
+    /// PHOTOS, VIDEOS, LIVRAISON CLIENTS, PHOTO RETOUCHE…
+    Generic,
+    /// 2025, 2026.
+    Year,
+    /// aout, JUIELLET, « 12 - Décembre », « Décembre 2026 ».
+    Month,
+    /// « Semaine 3 - 15 au 21 déc ».
+    Week,
+    /// 16:07:2026, 2026-07-16.
+    Date,
+    /// Un mois avec d'autres mots (« anv juillet »).
+    Mixed,
+    /// Sous-dossier de travail d'une séance.
+    Work,
+    /// Un nom (client, modèle, mariés…).
+    Name,
+}
+
+/// Rôle d'un dossier, d'après son nom, sa place et ce qu'il contient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Category(&'static str),
+    Container,
+    Work,
+    Shoot,
+}
+
+/// Minuscules, sans accents (« PROJÀET » -> « projaet »).
+pub fn fold(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars().flat_map(char::to_lowercase) {
+        match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => out.push('a'),
+            'ç' => out.push('c'),
+            'è' | 'é' | 'ê' | 'ë' => out.push('e'),
+            'ì' | 'í' | 'î' | 'ï' => out.push('i'),
+            'ñ' => out.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => out.push('o'),
+            'ù' | 'ú' | 'û' | 'ü' => out.push('u'),
+            'ý' | 'ÿ' => out.push('y'),
+            'œ' => out.push_str("oe"),
+            'æ' => out.push_str("ae"),
+            // Diacritiques combinants (noms en NFD sur macOS).
+            '\u{300}'..='\u{36f}' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn words(name: &str) -> Vec<String> {
+    fold(name).split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+pub fn lev(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Même mot à une ou deux fautes près (mots d'au moins 5 lettres, même première lettre).
+fn near(w: &str, target: &str) -> bool {
+    if w == target {
+        return true;
+    }
+    let n = w.chars().count().min(target.chars().count());
+    if n < 5 || w.chars().next() != target.chars().next() {
+        return false;
+    }
+    lev(w, target) <= if n >= 7 { 2 } else { 1 }
+}
+
+const MONTHS_LONG: &[&str] = &[
+    "janvier", "fevrier", "avril", "juillet", "septembre", "octobre", "novembre", "decembre", "january", "february",
+    "april", "august", "september", "october", "november", "december",
+];
+const MONTHS_EXACT: &[&str] = &[
+    "aout", "mars", "mai", "juin", "march", "may", "june", "july", "janv", "fevr", "juil", "sept", "oct", "nov", "dec",
+];
+
+pub fn is_month(w: &str) -> bool {
+    MONTHS_EXACT.contains(&w) || MONTHS_LONG.iter().any(|m| near(w, m))
+}
+
+fn is_year(w: &str) -> bool {
+    w.len() == 4 && (w.starts_with("19") || w.starts_with("20")) && w.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Mot de catégorie -> type de projet.
+fn category_word(w: &str) -> Option<&'static str> {
+    const C: &[(&str, &str)] = &[
+        ("client", "client"), ("clients", "client"), ("wedding", "mariage"), ("weddings", "mariage"),
+        ("mariage", "mariage"), ("mariages", "mariage"), ("perso", "perso"), ("personnel", "perso"),
+        ("personnels", "perso"), ("evenement", "evenement"), ("evenements", "evenement"), ("event", "evenement"),
+        ("events", "evenement"), ("anniversaire", "evenement"), ("anniversaires", "evenement"), ("anniv", "evenement"),
+    ];
+    C.iter().find(|(k, _)| near(w, k)).map(|(_, c)| *c)
+}
+
+/// Mots des dossiers de rangement sans type (« PHOTOS », « LIVRAISON CLIENTS »…).
+fn generic_word(w: &str) -> bool {
+    const G: &[&str] = &[
+        "photo", "photos", "video", "videos", "images", "livraison", "livraisons", "retouche", "retouches", "archive",
+        "archives", "backup", "sauvegarde", "sauvegardes", "divers", "shootings", "projet", "projets", "seances",
+    ];
+    G.iter().any(|g| near(w, g))
+}
+
+/// Sous-dossier de travail d'une séance (le nom compacté : « Ori_Evoto3 » -> « orievoto3 »).
+fn work_name(name: &str) -> bool {
+    let ws = words(name);
+    // « 01_RAW », « 02 - SELECTION » : numéro de rangement devant.
+    let core: String = ws.iter().skip_while(|w| w.chars().all(|c| c.is_ascii_digit()) && ws.len() > 1).cloned().collect();
+    if core.is_empty() {
+        return false;
+    }
+    const EXACT: &[&str] = &[
+        "captureone", "capture", "selects", "output", "trash", "cache", "proxies", "thumbnails", "raw", "raws", "raf",
+        "brut", "bruts", "jpg", "jpeg", "jpegs", "jpgs", "tif", "tiff", "png", "ext", "export", "exports", "exportes",
+        "dcim", "civil", "dot", "rushes", "selection", "selections", "select", "retouche", "retouches", "retouchees",
+        "retouchee", "aretoucher", "livraison", "originaux", "originals", "original", "sources", "rejets", "hd", "web",
+        "edit", "edits", "final", "finals", "finales", "audio", "lowres", "highres",
+    ];
+    if EXACT.contains(&core.as_str()) {
+        return true;
+    }
+    let digits_after = |p: &str| core.strip_prefix(p).is_some_and(|r| r.chars().all(|c| c.is_ascii_digit()));
+    // Caméra : 100NIKON, 101SIXTN, 100CANON.
+    let b = core.as_bytes();
+    let camera = core.len() == 8 && b[..3].iter().all(u8::is_ascii_digit) && b[3..].iter().any(u8::is_ascii_alphabetic);
+    camera
+        || ["settings", "orievoto", "aretoucher", "selection", "selections", "export", "jpg", "raw"].iter().any(|p| digits_after(p))
+        || core.starts_with("photosselection")
+        || core.starts_with("selectionphoto")
+}
+
+/// Ce que dit le nom seul.
+pub fn classify(name: &str) -> Kind {
+    let t = name.trim();
+    let ws = words(t);
+    if ws.is_empty() {
+        return Kind::Name;
+    }
+    if ws[0] == "semaine" || ws[0] == "week" {
+        return Kind::Week;
+    }
+    // Date : trois nombres dont une année (16:07:2026, 2026-07-16, 16-07-2026).
+    if ws.len() == 3 && ws.iter().all(|w| w.chars().all(|c| c.is_ascii_digit())) && ws.iter().any(|w| is_year(w)) {
+        return Kind::Date;
+    }
+    if ws.iter().all(|w| is_year(w)) {
+        return Kind::Year;
+    }
+    if work_name(t) {
+        return Kind::Work;
+    }
+    let num = |w: &String| w.chars().all(|c| c.is_ascii_digit());
+    let month = ws.iter().any(|w| is_month(w));
+    // Catégories et rangements : tous les mots en font partie (chiffres et années permis).
+    let all_known = ws.iter().all(|w| num(w) || category_word(w).is_some() || generic_word(w));
+    if all_known && ws.iter().any(|w| !num(w)) {
+        // « LIVRAISON CLIENTS », « PHOTO RETOUCHE » : pas une catégorie de séances.
+        let not_shoots = ws.iter().any(|w| ["livraison", "livraisons", "retouche", "retouches"].iter().any(|g| near(w, g)));
+        if !not_shoots {
+            if let Some(c) = ws.iter().find_map(|w| category_word(w)) {
+                return Kind::Category(c);
+            }
+        }
+        return Kind::Generic;
+    }
+    if month && ws.iter().all(|w| num(w) || is_month(w)) {
+        return Kind::Month;
+    }
+    // « anv juillet » : un mois avec d'autres mots. Une année seule avec un nom
+    // (« Mariage Kouamé 2026 ») reste un nom de séance.
+    if month {
+        return Kind::Mixed;
+    }
+    Kind::Name
+}
+
+fn ext_media(name: &str) -> bool {
+    Path::new(name).extension().map(|x| x.to_string_lossy().to_lowercase()).is_some_and(|x| scan::kind_of(&x).is_some())
+}
+
+pub fn subdirs(d: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(d)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !scan::is_hidden(&e.file_name().to_string_lossy()))
+        .map(|e| e.path())
+        .collect();
+    v.sort();
+    v
+}
+
+fn name_of(d: &Path) -> String {
+    d.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Photos ou vidéos directement dans le dossier.
+pub fn direct_media(d: &Path) -> usize {
+    fs::read_dir(d)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            // « ._DSC_1.NEF » (AppleDouble de macOS sur exFAT) n'est pas une photo.
+            let n = e.file_name().to_string_lossy().into_owned();
+            e.file_type().map(|t| t.is_file()).unwrap_or(false) && !scan::is_hidden(&n) && ext_media(&n)
+        })
+        .count()
+}
+
+/// Une photo ou vidéo quelque part dessous (sous-dossiers compris).
+pub fn has_media(d: &Path, depth: u32) -> bool {
+    let Ok(rd) = fs::read_dir(d) else { return false };
+    let mut dirs = Vec::new();
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if scan::is_hidden(&n) {
+            continue;
+        }
+        match e.file_type() {
+            Ok(t) if t.is_dir() => dirs.push(e.path()),
+            Ok(_) if ext_media(&n) => return true,
+            _ => {}
+        }
+    }
+    depth > 0 && dirs.iter().any(|x| has_media(x, depth - 1))
+}
+
+/// Sous-dossiers « nommés » (pas de travail) qui contiennent des photos ou vidéos.
+fn named_subs(d: &Path) -> usize {
+    subdirs(d).iter().filter(|s| classify(&name_of(s)) != Kind::Work && has_media(s, 4)).count()
+}
+
+fn is_time(k: &Kind) -> bool {
+    matches!(k, Kind::Year | Kind::Month | Kind::Week | Kind::Date)
+}
+
+/// Une année, un mois, une semaine ou une date est rangé au-dessus, sous une catégorie
+/// (PHOTOS/MARIAGES/2026/12 - Décembre/Semaine 3/…).
+fn dated_above(dir: &Path) -> bool {
+    let mut time = false;
+    for a in dir.ancestors().skip(1).take(6) {
+        match classify(&name_of(a)) {
+            Kind::Category(_) => return time,
+            k if is_time(&k) => time = true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Rôle d'un dossier rangé dans un dossier de rangement. `month_seen` : un mois a déjà été
+/// traversé au-dessus (un « Mars » rangé dans AVRIL est alors un modèle, pas un mois).
+/// `dated` : une année, un mois, une semaine ou une date a été traversé. Une catégorie
+/// n'est jamais rangée sous une date : « Mariage », « Shooting perso », « Client 2 » y sont
+/// des séances (noms proposés par l'appli quand le client est vide).
+pub fn role_in(dir: &Path, month_seen: bool, dated: bool) -> Role {
+    match classify(&name_of(dir)) {
+        Kind::Category(_) | Kind::Generic if dated => {
+            if direct_media(dir) == 0 && named_subs(dir) >= 2 { Role::Container } else { Role::Shoot }
+        }
+        Kind::Category(c) => Role::Category(c),
+        Kind::Generic | Kind::Year | Kind::Week => Role::Container,
+        // Une session Capture One posée dans un mois ou une catégorie n'est pas une séance
+        // nommée : on ne crée rien, elle reste « à ranger ».
+        Kind::Work => Role::Work,
+        Kind::Month => match named_subs(dir) {
+            0 if direct_media(dir) > 0 => Role::Shoot,
+            // « Juin » rangé dans AVRIL : un modèle, même si ses photos sont dans CaptureOne.
+            0 if month_seen && has_media(dir, 4) => Role::Shoot,
+            0 => Role::Container,
+            1 if month_seen => Role::Shoot,
+            _ => Role::Container,
+        },
+        Kind::Date | Kind::Mixed => {
+            if direct_media(dir) == 0 && named_subs(dir) >= 2 { Role::Container } else { Role::Shoot }
+        }
+        Kind::Name => Role::Shoot,
+    }
+}
+
+/// Rôle d'un dossier quelconque (pour « Suivre », « Envoyer au client », les fiches
+/// enregistrées) : on regarde les dossiers au-dessus pour savoir si un mois a été passé.
+pub fn role(dir: &Path) -> Role {
+    let month_seen = dir.ancestors().skip(1).take(4).any(|a| classify(&name_of(a)) == Kind::Month);
+    role_in(dir, month_seen, dated_above(dir))
+}
+
+/// Fiche de projet mal placée, d'après le nom seul (rapide : sert à chaque note posée).
+/// Un mois n'est compté que s'il est rangé dans une catégorie ou une année.
+pub fn misplaced_quick(dir: &Path) -> bool {
+    match classify(&name_of(dir)) {
+        // « Mariage » sous une semaine : une séance (voir `role_in`).
+        Kind::Category(_) | Kind::Generic => !dated_above(dir),
+        Kind::Year | Kind::Week | Kind::Work => true,
+        // « Avril » avec ses photos dedans est une séance (comme dans `role_in`).
+        Kind::Month => {
+            dir.parent().is_some_and(|p| matches!(classify(&name_of(p)), Kind::Category(_) | Kind::Year)) && direct_media(dir) == 0
+        }
+        _ => false,
+    }
+}
+
+/// Résultat d'un parcours : séances, fiches à retirer, dossiers de travail sans séance.
+#[derive(Default, Debug)]
+pub struct Found {
+    /// (dossier de la séance, type de projet).
+    pub shoots: Vec<(PathBuf, &'static str)>,
+    /// Fiches `.planche.json` posées sur un rangement ou un dossier de travail.
+    pub misplaced: Vec<PathBuf>,
+    /// Session ou dossier de travail rangé directement dans un mois / une catégorie : « à ranger ».
+    pub loose: Vec<PathBuf>,
+}
+
+/// Parcourt un dossier de rangement (une catégorie au départ).
+pub fn walk(dir: &Path, cat: &'static str, month_seen: bool, dated: bool, depth: u32, out: &mut Found) {
+    let has_file = |d: &Path| d.join(crate::projects::FILE).exists();
+    if has_file(dir) {
+        out.misplaced.push(dir.to_path_buf());
+    }
+    if depth == 0 {
+        return;
+    }
+    for d in subdirs(dir) {
+        let kind = classify(&name_of(&d));
+        match role_in(&d, month_seen, dated) {
+            Role::Category(c) => walk(&d, c, month_seen, dated, depth - 1, out),
+            Role::Container => walk(&d, cat, month_seen || kind == Kind::Month, dated || is_time(&kind), depth - 1, out),
+            Role::Work => {
+                if has_file(&d) {
+                    out.misplaced.push(d.clone());
+                }
+                out.loose.push(d);
+            }
+            Role::Shoot => {
+                // Fiches posées sur les dossiers de travail de la séance (CaptureOne, DOT…).
+                for w in work_below(&d, 2) {
+                    if has_file(&w) {
+                        out.misplaced.push(w);
+                    }
+                }
+                out.shoots.push((d, cat));
+            }
+        }
+    }
+}
+
+fn work_below(d: &Path, depth: u32) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    for s in subdirs(d) {
+        if classify(&name_of(&s)) == Kind::Work {
+            v.push(s.clone());
+        }
+        if depth > 1 {
+            v.extend(work_below(&s, depth - 1));
+        }
+    }
+    v
+}
+
+/// Quelques séances rangées sous un dossier, pour le message de refus.
+pub fn shoots_below(dir: &Path) -> Vec<PathBuf> {
+    let mut f = Found::default();
+    let k = classify(&name_of(dir));
+    walk(dir, "client", k == Kind::Month, is_time(&k) || dated_above(dir), 5, &mut f);
+    f.shoots.into_iter().map(|(p, _)| p).collect()
+}
+
+pub fn label(d: &Path) -> String {
+    name_of(d).trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        for m in ["aout", "Août", "JUIELLET", "FEFRIER", "SEMPTEMBRE", "Mars", "Octobre", "janvier", "Novembre", "decembre", "OCTOBRE", "12 - Décembre", "Décembre 2026", "MAI", "AVRIL"] {
+            assert_eq!(classify(m), Kind::Month, "{m}");
+        }
+        for y in ["2025", "2026", " 2026 "] {
+            assert_eq!(classify(y), Kind::Year, "{y}");
+        }
+        assert_eq!(classify("16:07:2026"), Kind::Date);
+        assert_eq!(classify("2026-07-16"), Kind::Date);
+        assert_eq!(classify("16-07-2026"), Kind::Date);
+        assert_eq!(classify("Semaine 3 - 15 au 21 déc"), Kind::Week);
+        assert_eq!(classify("PROJÀET PERSO"), Kind::Category("perso"));
+        assert_eq!(classify("PROJET PERSO"), Kind::Category("perso"));
+        assert_eq!(classify("CLIENT"), Kind::Category("client"));
+        assert_eq!(classify("CLIENTS"), Kind::Category("client"));
+        assert_eq!(classify("WEDDING"), Kind::Category("mariage"));
+        assert_eq!(classify("MARIAGES"), Kind::Category("mariage"));
+        assert_eq!(classify("ÉVÉNEMENTS"), Kind::Category("evenement"));
+        assert_eq!(classify("Anniversaires"), Kind::Category("evenement"));
+        assert_eq!(classify("LIVRAISON CLIENTS"), Kind::Generic);
+        assert_eq!(classify("PHOTO RETOUCHE "), Kind::Generic);
+        assert_eq!(classify("PHOTOS"), Kind::Generic);
+        assert_eq!(classify("VIDEO"), Kind::Generic);
+        for w in ["CaptureOne", "Cache", "Settings153", "Proxies", "Ori_Evoto", "Ori_Evoto3", "ARETOUCHER3444", "À RETOUCHER", "Sélection", "SELECTION", "jpg", "RAW", "RAF", "BRUT", "ext", "photos sélectionnées", "photos sélectionnées numéro 2", "100SIXTN", "101SIXTN", "DCIM", "CIVIL", "DOT", "01_RAW", "02_SELECTION", "03_RETOUCHE", "04_LIVRAISON"] {
+            assert_eq!(classify(w), Kind::Work, "{w}");
+        }
+        for n in ["dalia", "anta", "anya", "JAMANAH", "SELECTIONS DUCHESSE", "Darling", "Darling - Sélection 1 RAW", "KENNEDY`S  EXPORT", "darling1", "Ivorianne", "VIVIANNE", "ELVIS MODEL ", "LAPKA ", "ASSANDI MARIAGE SHOOT", "Shooting perso - Awa", "Mariage Kouamé & Awa", "AXELLE SANOGO", "SELECTIONS MARIAGE", "Juliette", "Aurel"] {
+            assert_eq!(classify(n), Kind::Name, "{n}");
+        }
+        assert_eq!(classify("anv juillet"), Kind::Mixed);
+        assert_eq!(classify("Mariage Kouamé 2026"), Kind::Name);
+        assert_eq!(classify("MR KOBAYASHY 2026"), Kind::Name);
+    }
+}

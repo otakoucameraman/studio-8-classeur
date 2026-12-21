@@ -12,6 +12,8 @@ import { appVersion, checkForUpdate, setBusyCheck, startUpdateChecks } from "./u
 import { askDrive, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
 import { runningJobs } from "./jobs";
+import { checkPendingDiskPlans, diskNews, diskOrganizerMenuItems } from "./diskorg";
+import { contextMenu } from "./menu";
 import { app, h, loadSettings, settings, toast } from "./ui";
 
 type Tab = "projets" | "bibliotheque" | "trier" | "importer" | "studio" | "equipe" | "assistant";
@@ -74,7 +76,9 @@ async function main() {
 
   app.onChange(() => {
     drivesBox.replaceChildren(...app.volumes.map((v) =>
-      h("span.drive-chip." + (v.config?.role ?? "carte"), { title: v.path, onclick: () => { if (v.isCard && !v.config) { show("importer"); importer.start(v.path); } else { show("trier"); browser.openTree(v.path); } } },
+      h("span.drive-chip." + (v.config?.role ?? "carte"), { title: v.path, onclick: () => { if (v.isCard && !v.config) { show("importer"); importer.start(v.path); } else { show("trier"); browser.openTree(v.path); } },
+        // Clic droit sur un disque : le ranger en entier avec Claude.
+        oncontextmenu: async (ev: MouseEvent) => { if (v.isCard) return; ev.preventDefault(); const news = await diskNews(v.path).catch(() => null); contextMenu(ev, diskOrganizerMenuItems(v.path, news)); } },
         v.isCard && !v.config ? "▣ " : v.config?.role === "archive" ? "⛁ " : "⛀ ", v.config?.name ?? v.name)));
   });
 
@@ -98,11 +102,14 @@ async function main() {
       } else if (!initial && !settings.ignoredDrives.includes(v.name + "|" + v.path)) { await focusWindow(); askDrive(v, () => projects.refresh()); }
     }
     if (!initial) projects.refresh();
+    // Un disque rebranché avec un rangement pas terminé : on propose de le reprendre.
+    if (!initial && added.length) void checkPendingDiskPlans();
   };
   await listen<{ added: string[]; initial: boolean }>("volumes-changed", (p) => onVolumes(p.added, p.initial));
 
   await refreshVolumes();
   projects.refresh();
+  void checkPendingDiskPlans();
   // Rappels : toutes les heures. Aucun dossier n'est créé d'avance : seulement à l'import.
   setInterval(() => projects.refresh(), 3600_000);
   setBusyCheck(() => importer.busy || studio.running || runningJobs > 0);

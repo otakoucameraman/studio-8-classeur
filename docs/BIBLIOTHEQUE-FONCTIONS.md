@@ -114,3 +114,32 @@ Le bouton **✨ Ranger avec Claude** (barre de la Bibliothèque, ou clic droit s
 5. Juste après, « Annuler les déplacements » remet tout en place (les dossiers créés restent, vides).
 
 Il faut la clé API Anthropic (Réglages → Claude). Sans application (démo dans le navigateur), un plan d'exemple est affiché.
+
+## Ranger tout un disque avec Claude
+
+Pour remettre de l'ordre dans un disque entier (baladeur ou archive Kobayashi), avec des années de photos et de vidéos rangées un peu partout.
+
+**Où le trouver**
+- Bibliothèque : clic droit sur un disque dans la colonne de gauche → **✨ Ranger tout le disque avec Claude…**
+- Bibliothèque, à la racine d'un disque : bouton **✨ Ranger avec Claude** → « Ranger tout le disque », ou clic droit dans le vide.
+- En haut de la fenêtre : clic droit sur la pastille d'un disque.
+
+Il faut la clé API Anthropic (Réglages → Claude) et que le disque soit enregistré (baladeur ou archive). Pas sur une carte mémoire.
+
+**Les 4 étapes**
+1. **Analyse du disque** : Studio 8 lit tout le disque et fait des « groupes » qui bougent toujours d'un bloc : une session Capture One, un catalogue, un projet déjà suivi, un dossier de séance, ou des fichiers en vrac du même jour. Les dossiers déjà à leur place ne bougent pas. Vous pouvez arrêter à tout moment.
+2. **Classement avec Claude** : les groupes évidents sont reconnus gratuitement (noms clairs, déjà rangés, Capture One). Pour les autres, Studio 8 affiche d'abord le nombre de demandes et le coût estimé (en $ et en FCFA), et demande votre accord. Claude donne un type (Client, Mariage, Événement, Perso, À trier), un nom propre et une date. Il ne voit que des noms de dossiers, des dates et quelques vignettes.
+3. **Vérifier le plan** : résumé par type et par année, aperçu de l'arborescence finale, liste de tous les groupes avec « dossier actuel → nouvelle place ». Vous pouvez corriger un nom, un type ou une date, décocher un groupe, ou « Décocher la confiance faible ». Les doublons sont listés, jamais supprimés. Rien n'a encore bougé.
+4. **Ranger** : après confirmation, les dossiers changent de place sur le même disque (c'est instantané, rien n'est copié). Bouton « Mettre en pause ». Chaque séance devient un projet suivi, sans délai pour ce qui a plus de 45 jours (pas de rappels en masse).
+
+**Où vont les fichiers** : `PHOTOS` ou `VIDEOS` › `CLIENTS` / `MARIAGES` / `PERSO` / `EVENEMENTS` › année › mois › semaine › nom du projet, comme à l'import. Un groupe photo + vidéo est coupé en deux : les photos dans PHOTOS, les vidéos dans VIDEOS, même nom. Ce que Claude ne sait pas classer va dans `À TRIER`, avec son ancien chemin, pour que vous le retrouviez facilement.
+
+**Sécurité**
+- Rien n'est supprimé ni écrasé : un nom déjà pris devient « nom (2) ».
+- Les sessions Capture One et catalogues Lightroom bougent en entier ; les XMP et réglages Capture One restent avec leurs RAW. Les catalogues sont décochés par défaut (ils peuvent pointer vers des photos ailleurs).
+- Pas de rangement pendant un import ou une copie, et pas d'import vers un disque en cours de rangement.
+- Si l'application se ferme, le rangement reprend là où il s'est arrêté : au prochain démarrage (ou quand le disque est rebranché), Studio 8 propose « Reprendre ».
+- **Annuler le dernier rangement** : dans la fenêtre à la fin, ou clic droit sur le disque. Tout revient à sa place d'origine.
+- À la fin, les dossiers devenus vides sont proposés à la corbeille (récupérables), seulement après votre accord.
+
+**Ensuite, avec les nouveaux fichiers** : les imports vers ce disque vont déjà au bon endroit. Pour ce que vous ajoutez à la main, clic droit sur le disque → **Ranger les nouveautés…** : seuls les dossiers hors de l'arborescence sont regardés, et les décisions déjà prises sont gardées (pas de nouveau coût pour ce qui n'a pas changé).

@@ -1,7 +1,10 @@
 // Sélection client en ligne : Studio 8 Sélection met des JPEG légers sur le serveur du studio,
 // le client choisit depuis un lien, et Studio 8 Sélection récupère les originaux choisis.
-import { api, basename, copyText, Entry, join, listen, OnlineCfg, openUrl, pickFolder, ProjectEntry, reveal, Selection } from "./api";
-import { confirmBox, fmtDate, fmtDateTime, h, modal, plural, progressBar, saveSettings, settings, toast } from "./ui";
+import { api, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFolder, Project, ProjectEntry, reveal, Selection } from "./api";
+import { CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, h, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
+
+/** « client » ou « modèle » (shooting perso), en minuscules pour les phrases. */
+const qui = (c: Category | null | undefined) => personLabel(c).toLowerCase();
 
 export const cfg = (): OnlineCfg => ({ url: settings.online.url, token: settings.online.token });
 export const onlineReady = () => !!(settings.online.url && settings.online.token);
@@ -27,11 +30,12 @@ export function galleryChip(p: ProjectEntry, s: Selection | null | undefined): H
 function chip(p: ProjectEntry, s: Selection | null | undefined): HTMLElement | null {
   const g = p.gallery;
   if (!g?.id) return null;
-  if (g.appliedAt) return h("span.fchip.ok", `🌐 Sélection client récupérée (${g.appliedCount})`);
+  const P = personLabel(p.category);
+  if (g.appliedAt) return h("span.fchip.ok", `🌐 Sélection ${qui(p.category)} récupérée (${g.appliedCount})`);
   if (!s) return h("span.fchip", "🌐 En ligne · " + plural(g.count, "photo"));
-  if (s.validated) return h("span.fchip.ok", `🌐 Client : ${s.picked.length} choisies ✓ à récupérer`);
-  if (s.picked.length) return h("span.fchip.warn", `🌐 Client en train de choisir · ${s.picked.length}${p.deliverCount ? "/" + p.deliverCount : ""}`);
-  if (s.opened) return h("span.fchip.warn", "🌐 Lien ouvert par le client");
+  if (s.validated) return h("span.fchip.ok", `🌐 ${P} : ${s.picked.length} choisies ✓ à récupérer`);
+  if (s.picked.length) return h("span.fchip.warn", `🌐 ${P} en train de choisir · ${s.picked.length}${p.deliverCount ? "/" + p.deliverCount : ""}`);
+  if (s.opened) return h("span.fchip.warn", `🌐 Lien ouvert par le ${qui(p.category)}`);
   return h("span.fchip", "🌐 Lien envoyé · pas encore ouvert");
 }
 
@@ -57,6 +61,88 @@ export function openGallery(p: ProjectEntry, onChange: () => void) {
   publishForm(p, onChange);
 }
 
+/** Photos à proposer d'emblée : un dossier précis, ou une sélection de fichiers. */
+type Start = { dir?: string; files?: string[] };
+
+/** Type de séance d'après le nom d'un dossier (même règle que main_category côté Rust). */
+function categoryOfName(name: string): Category | null {
+  const n = name.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").replace(/^[\d ]+/, "");
+  if (n.includes("livr") || n.includes("retouch")) return null;
+  if (n.includes("wedding") || n.includes("mariage")) return "mariage";
+  if (n.includes("evenement") || n.includes("événement") || n.includes("event") || n.includes("anniv")) return "evenement";
+  if (n.includes("perso")) return "perso";
+  if (n === "client" || n === "clients" || n.startsWith("client ") || n.startsWith("clients ")) return "client";
+  return null;
+}
+function guessCategory(path: string): Category | null {
+  for (const part of path.split(/[\\/]/).filter(Boolean).reverse()) { const c = categoryOfName(part); if (c) return c; }
+  return null;
+}
+// Dossier de travail d'une séance (RAW, CaptureOne, Sélection, jpg, Ori_Evoto…) : la séance est au-dessus.
+const isRawDir = (p: string) => /^\d*[ _-]*(raw|brut|bruts|originals?|originaux|captureone|s[ée]lections?|jpe?g|ext|exports?|ori_evoto\d*|aretoucher\d*|à retoucher)$/i.test(basename(p).trim());
+
+/** Petite fenêtre : suivre le dossier comme projet avant d'envoyer. */
+function askTrack(folder: string): Promise<[string, Project] | null> {
+  // Depuis « 01_RAW », c'est le dossier au-dessus qui est le projet.
+  const root = isRawDir(folder) ? dirname(folder) : folder;
+  return new Promise((res) => {
+    let done = false;
+    // Le type se devine d'après les dossiers au-dessus (CLIENT/…), jamais d'après le dossier lui-même.
+    let cat = guessCategory(dirname(root));
+    const m = modal(`Envoyer au ${qui(cat)}`, { onClose: () => !done && res(null) });
+    const client = h("input", { type: "text", placeholder: "Ex. Awa Koné" }) as HTMLInputElement;
+    const cats = h("div.seg");
+    const who = h("span");
+    const paint = () => {
+      // Shooting perso : on parle du modèle, sinon du client.
+      who.textContent = `Nom du ${qui(cat)} (facultatif)`;
+      client.placeholder = cat === "perso" ? "Ex. Awa (modèle)" : "Ex. Awa Koné";
+      m.el.querySelector(".modal-head h2")!.textContent = `Envoyer au ${qui(cat)}`;
+      cats.replaceChildren(...(["client", "mariage", "evenement", "perso"] as const).map((c) => h("button" + (cat === c ? ".on" : ""), { onclick: () => { cat = c; paint(); } }, CATEGORY_LABEL[c])));
+      (ok as HTMLButtonElement).disabled = !cat;
+    };
+    const ok = h("button.primary", { onclick: async () => {
+      if (!cat) return;
+      (ok as HTMLButtonElement).disabled = true;
+      try {
+        const list = await api.listFolder(root, true).catch(() => [] as Entry[]);
+        const media = list.some((e) => e.kind === "video") && !list.some((e) => e.kind !== "video") ? "video" : "photo";
+        const p = await api.trackProject(root, cat, media);
+        const name = client.value.trim();
+        if (name) { p.client = name; await api.updateProject(root, { client: name }).catch(() => {}); }
+        done = true; m.close(); res([root, p]);
+      } catch (e) { toast("Impossible de créer le projet : " + e, "err", 8000); (ok as HTMLButtonElement).disabled = false; }
+    } }, "Continuer");
+    m.body.append(
+      h("p", h("strong", "Ce dossier n'est pas encore un projet."), " C'est quel type de séance ?"),
+      h("div.path", root),
+      cats,
+      h("label.field", who, client),
+    );
+    m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), ok);
+    paint();
+  });
+}
+
+/** « Envoyer au client » depuis n'importe où (Bibliothèque, Trier) : un dossier, ou des photos choisies.
+ *  Si le dossier n'est pas encore un projet, on demande le type de séance et on le suit. */
+export async function sendToClient(folder: string, opts: { files?: string[]; onChange?: () => void } = {}) {
+  if (!onlineReady()) return setupHelp();
+  const onChange = opts.onChange ?? (() => {});
+  let found = await api.projectOf(folder).catch(() => null);
+  if (!found) {
+    found = await askTrack(folder);
+    if (!found) return;
+    toast("Projet créé : il apparaît dans l'onglet Projets", "ok");
+    onChange();
+  }
+  const [root, proj] = found;
+  const p: ProjectEntry = { drivePath: "", driveName: "", lastFileChange: 0, fileCount: 0, ...proj, path: root };
+  const start: Start | undefined = opts.files?.length ? { files: opts.files } : folder !== root ? { dir: folder } : undefined;
+  if (p.gallery?.id) return statusView(p, onChange, false, start);
+  publishForm(p, onChange, false, start);
+}
+
 function setupHelp() {
   const m = modal("Sélection en ligne");
   m.body.append(
@@ -66,9 +152,10 @@ function setupHelp() {
   m.foot.append(h("button.primary", { onclick: () => { m.close(); window.dispatchEvent(new CustomEvent("planche:settings", { detail: "online" })); } }, "Ouvrir les réglages"));
 }
 
-function publishForm(p: ProjectEntry, onChange: () => void, adding = false) {
+function publishForm(p: ProjectEntry, onChange: () => void, adding = false, start?: Start) {
   const o = settings.online;
-  const m = modal((adding ? "Ajouter des photos · " : "Envoyer au client pour sélection · ") + p.name, { wide: true });
+  const w = qui(p.category);
+  const m = modal((adding ? "Ajouter des photos · " : `Envoyer au ${w} pour sélection · `) + p.name, { wide: true });
   const st = { source: "", files: [] as Entry[], onlyRated: false, maxEdge: o.maxEdge || 1600, wm: o.watermark, days: o.days || 60 };
   const count = h("div.strong", "Recherche des photos…");
   const srcLabel = h("div.path", "…");
@@ -78,18 +165,32 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false) {
   const pin = h("input", { type: "text", value: p.gallery?.pin ?? "", placeholder: "Aucun", maxlength: 12, style: "max-width:140px" }) as HTMLInputElement;
   const studio = h("input", { type: "text", value: o.studio || settings.watermark.text.replace(/^©\s*/, ""), placeholder: "Nom du studio" }) as HTMLInputElement;
 
-  const visible = () => st.files.filter((e) => isPhoto(e) && e.rating >= 0 && (!st.onlyRated || e.rating > 0));
+  // Photos choisies une à une : on les envoie toutes, même rejetées ; un dossier entier laisse les rejetées de côté.
+  let picked = false;
+  const visible = () => st.files.filter((e) => isPhoto(e) && (picked || e.rating >= 0) && (!st.onlyRated || e.rating > 0));
+  // Un RAW et son JPEG font une seule photo en ligne.
+  const shots = (list: Entry[]) => new Set(list.map((e) => e.dir + "/" + e.name.replace(/\.[^.]+$/, "").toLowerCase())).size;
   const recount = () => {
-    const n = visible().length;
-    const rejected = st.files.filter((e) => isPhoto(e) && e.rating < 0).length;
-    count.textContent = n ? `${plural(n, "photo")} seront mises en ligne` : "Aucune photo dans ce dossier";
+    const n = shots(visible());
+    const rejected = picked ? 0 : st.files.filter((e) => isPhoto(e) && e.rating < 0).length;
+    count.textContent = n ? `${plural(n, "photo")} ${n > 1 ? "seront mises" : "sera mise"} en ligne` : "Aucune photo dans ce dossier";
     if (rejected) count.append(h("span.muted.small", ` · ${plural(rejected, "photo rejetée")} laissée${rejected > 1 ? "s" : ""} de côté`));
     (go as HTMLButtonElement).disabled = !n;
   };
   const load = async (dir: string) => {
-    st.source = dir; srcLabel.textContent = dir;
+    st.source = dir; srcLabel.textContent = dir; picked = false;
     count.textContent = "Recherche des photos…";
     st.files = await api.listFolder(dir, false).catch(() => []);
+    recount();
+  };
+  /** Seulement les photos choisies (dans la Bibliothèque, par exemple). */
+  const loadFiles = async (paths: string[]) => {
+    const want = new Set(paths);
+    const dirs = [...new Set(paths.map(dirname))];
+    st.source = dirs[0]; picked = true;
+    srcLabel.textContent = `${plural(paths.length, "fichier choisi", "fichiers choisis")} dans « ${dirs.map((d) => basename(d)).join(", ")} »`;
+    count.textContent = "Recherche des photos…";
+    st.files = (await Promise.all(dirs.map((d) => api.listFolder(d, false).catch(() => [] as Entry[])))).flat().filter((e) => want.has(e.path));
     recount();
   };
 
@@ -102,17 +203,17 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false) {
 
   const prog = progressBar(); prog.el.style.display = "none";
   m.body.append(
-    h("p.muted", "Studio 8 Sélection prépare des copies légères avec filigrane et les met en ligne. Le client reçoit un lien, voit ", h("strong", "seulement ses photos"), " et choisit ses préférées depuis son téléphone. Vos originaux ne quittent pas le disque."),
+    h("p.muted", `Studio 8 Sélection prépare des copies légères avec filigrane et les met en ligne. Le ${w} reçoit un lien, voit `, h("strong", "seulement ses photos"), " et choisit ses préférées depuis son téléphone. Vos originaux ne quittent pas le disque."),
     h("div.grid2",
       h("div",
         h("div.field", h("span", "Photos proposées"), srcLabel, h("div.row", count), h("div.row",
           h("button.small", { onclick: async () => { const d = await pickFolder("Dossier des photos à proposer", st.source); if (d) load(d); } }, "Changer de dossier…"),
           h("label.check", h("input", { type: "checkbox", onchange: (e: Event) => { st.onlyRated = (e.target as HTMLInputElement).checked; recount(); } }), "Seulement les photos avec ★"))),
         h("label.field", h("span", "Titre de la galerie"), title),
-        h("label.field", h("span", "Message pour le client"), message),
+        h("label.field", h("span", `Message pour le ${w}`), message),
         h("label.field", h("span", "Nom du studio"), studio)),
       h("div",
-        h("label.field.inline", h("span", "Photos à choisir"), target, h("span.hint", "le client voit un compteur « 8 / 15 »")),
+        h("label.field.inline", h("span", "Photos à choisir"), target, h("span.hint", `le ${w} voit un compteur « 8 / 15 »`)),
         h("div.field", h("span", "Code d'accès (facultatif)"), h("div.row", pin, h("button.small", { onclick: () => { pin.value = String(Math.floor(1000 + Math.random() * 9000)); } }, "Générer"), h("button.small", { onclick: () => { pin.value = ""; } }, "Sans code")),
           h("span.hint", "Le lien est déjà secret ; le code ajoute une protection si le lien circule.")),
         h("div.field", h("span", "Qualité en ligne"), seg<number>([[1200, "Légère · 1200 px"], [1600, "Normale · 1600 px"], [2048, "Grande · 2048 px"]], () => st.maxEdge, (v) => (st.maxEdge = v))),
@@ -148,27 +249,32 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false) {
     finally { off(); }
   } }, adding ? "Mettre à jour la galerie" : "Mettre en ligne");
   m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
-  defaultSource(p).then(load);
+  if (start?.files?.length) void loadFiles(start.files);
+  else if (start?.dir) void load(start.dir);
+  else defaultSource(p).then(load);
 }
 
-async function statusView(p: ProjectEntry, onChange: () => void, fresh = false) {
+async function statusView(p: ProjectEntry, onChange: () => void, fresh = false, start?: Start) {
   const g = p.gallery!;
   const m = modal("Sélection en ligne · " + p.name, { wide: true });
   const text = shareText(p, g.url, g.pin);
-  const state = h("div.card.soft", h("div.loading", h("div.spinner"), "Lecture de la sélection du client…"));
+  const w = qui(p.category);
+  const state = h("div.card.soft", h("div.loading", h("div.spinner"), `Lecture de la sélection du ${w}…`));
   const actions = h("div.row.wrap");
   const phone = h("input", { type: "tel", placeholder: "Ex. 07 08 09 10 11", value: settings.clientPhones[p.path] ?? "",
     onchange: () => { const v = phone.value.trim(); if (v) settings.clientPhones[p.path] = v; else delete settings.clientPhones[p.path]; saveSettings(); } }) as HTMLInputElement;
   m.body.append(
-    fresh ? h("div.card.ok-box", h("strong", "C'est en ligne ! "), `${plural(g.count, "photo")} prêtes. Envoyez maintenant le lien au client.`) : null,
+    fresh ? h("div.card.ok-box", h("strong", "C'est en ligne ! "), `${plural(g.count, "photo")} prêtes. Envoyez maintenant le lien au ${w}.`) : null,
+    start ? h("div.card.soft", h("strong", "Ce projet a déjà une galerie en ligne. "), "Pour y mettre ",
+      start.files?.length ? (start.files.length === 1 ? "le fichier choisi" : `les ${start.files.length} fichiers choisis`) : `les photos de « ${basename(start.dir!)} »`, ", touchez « Ajouter des photos… ». Le lien ne change pas.") : null,
     h("div.share",
       h("div.share-url", g.url),
       g.pin ? h("div.small", "Code d'accès : ", h("strong", g.pin)) : null,
-      h("label.wa-phone", "Numéro WhatsApp du client (facultatif) ", phone),
+      h("label.wa-phone", `Numéro WhatsApp du ${w} (facultatif) `, phone),
       h("div.row.wrap",
         h("button.primary", { onclick: async () => toast((await copyText(text)) ? "Message et lien copiés : collez-les dans WhatsApp ou un SMS" : "Copie impossible", "ok") }, "Copier le message"),
-        h("button.wa", { onclick: () => sendWhatsApp(phone.value, text) }, "Envoyer par WhatsApp"),
-        h("button", { onclick: () => openUrl(g.url + "?apercu") }, "Voir comme le client")),
+        h("button.wa", { onclick: () => sendWhatsApp(phone.value, text, w) }, "Envoyer par WhatsApp"),
+        h("button", { onclick: () => openUrl(g.url + "?apercu") }, `Voir comme le ${w}`)),
       h("div.small.muted", `${plural(g.count, "photo")} en ligne depuis le ${fmtDate(g.published)}`, g.expires ? ` · effacée automatiquement le ${fmtDate(g.expires)}` : "")),
     state, actions,
   );
@@ -182,18 +288,18 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false) 
     !s ? (/n'existe plus/.test(selErr.get(p.path) ?? "")
       ? h("div", h("div.strong.warn-text", "La galerie n'existe plus en ligne"), h("div.muted", "Elle a expiré ou a été effacée. « Ajouter des photos… » la remet en ligne avec le même lien."))
       : h("p.muted", "Sélection illisible pour le moment (connexion internet ?)."))
-      : s.validated ? h("div", h("div.strong.ok-text", `✓ Sélection validée par le client${s.validatedAt ? " le " + fmtDateTime(s.validatedAt) : ""}`),
+      : s.validated ? h("div", h("div.strong.ok-text", `✓ Sélection validée par le ${w}${s.validatedAt ? " le " + fmtDateTime(s.validatedAt) : ""}`),
         h("div", `${plural(picked.length, "photo choisie", "photos choisies")}${n ? ` sur ${n} prévues` : ""}${n && picked.length > n ? ` · ${picked.length - n} en plus` : ""}`),
         s.comment ? h("blockquote.small", "« " + s.comment + " »") : null)
-        : picked.length ? h("div", h("div.strong.warn-text", "Le client est en train de choisir"), h("div", `${picked.length}${n ? " / " + n : ""} photos choisies pour l'instant · ${fmtDateTime(s.updated)}`))
-          : s.opened ? h("div", h("div.strong", "Le client a ouvert le lien"), h("div.muted", "le " + fmtDateTime(s.opened) + " · aucune photo choisie pour l'instant"))
-            : h("div", h("div.strong", "Pas encore ouvert par le client"), h("div.muted", "Envoyez-lui le lien ci-dessus.")),
+        : picked.length ? h("div", h("div.strong.warn-text", `Le ${w} est en train de choisir`), h("div", `${picked.length}${n ? " / " + n : ""} photos choisies pour l'instant · ${fmtDateTime(s.updated)}`))
+          : s.opened ? h("div", h("div.strong", `Le ${w} a ouvert le lien`), h("div.muted", "le " + fmtDateTime(s.opened) + " · aucune photo choisie pour l'instant"))
+            : h("div", h("div.strong", `Pas encore ouvert par le ${w}`), h("div.muted", "Envoyez-lui le lien ci-dessus.")),
     g.appliedAt ? h("div.small.muted", `Dernière récupération : ${plural(g.appliedCount, "photo")} le ${fmtDateTime(g.appliedAt)}`) : null,
   );
 
   actions.replaceChildren(
     picked.length ? h("button" + (s?.validated ? ".primary" : ""), { onclick: async () => {
-      if (!s!.validated && !(await confirmBox("Récupérer maintenant ?", "Le client n'a pas encore validé : sa sélection peut encore changer. Copier quand même les photos choisies pour l'instant ?", "Copier"))) return;
+      if (!s!.validated && !(await confirmBox("Récupérer maintenant ?", `Le ${w} n'a pas encore validé : sa sélection peut encore changer. Copier quand même les photos choisies pour l'instant ?`, "Copier"))) return;
       try {
         const r = await api.galleryApply(p.path, picked);
         p.gallery = { ...g, appliedAt: Date.now(), appliedCount: r.copied + r.already };
@@ -202,10 +308,10 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false) 
         m.close(); onChange();
       } catch (e) { toast("Copie impossible : " + e, "err", 8000); }
     } }, `Récupérer la sélection (${picked.length}) dans le dossier Sélection`) : null,
-    h("button", { onclick: () => { m.close(); publishForm(p, onChange, true); } }, "Ajouter des photos…"),
+    h("button" + (start ? ".primary" : ""), { onclick: () => { m.close(); publishForm(p, onChange, true, start); } }, "Ajouter des photos…"),
     s?.validated ? h("button", { onclick: async () => {
-      try { await api.galleryReopen(cfg(), p.path); toast("Le client peut à nouveau modifier sa sélection", "ok"); m.close(); statusView(p, onChange); } catch (e) { toast(String(e), "err"); }
-    } }, "Rouvrir pour le client") : null,
+      try { await api.galleryReopen(cfg(), p.path); toast(`Le ${w} peut à nouveau modifier sa sélection`, "ok"); m.close(); statusView(p, onChange); } catch (e) { toast(String(e), "err"); }
+    } }, `Rouvrir pour le ${w}`) : null,
     h("button.danger", { onclick: async () => {
       if (!(await confirmBox("Supprimer la galerie en ligne ?", "Le lien ne fonctionnera plus et les copies en ligne seront effacées. Vos originaux et le dossier Sélection ne sont pas touchés.", "Supprimer en ligne", true))) return;
       try { await api.galleryRemove(cfg(), p.path); p.gallery = null; selCache.delete(p.path); toast("Galerie effacée en ligne", "ok"); m.close(); onChange(); } catch (e) { toast(String(e), "err"); }
@@ -226,12 +332,12 @@ export function waNumber(raw: string): string {
 
 /** Ouvre WhatsApp (l'application de l'ordinateur si elle est installée, sinon WhatsApp Web)
  *  avec le message prêt, directement dans la conversation du client si son numéro est connu. */
-export async function sendWhatsApp(rawPhone: string, text: string) {
+export async function sendWhatsApp(rawPhone: string, text: string, who = "client") {
   const n = waNumber(rawPhone);
   const msg = encodeURIComponent(text);
   try {
     await openUrl(`whatsapp://send?${n ? `phone=${n}&` : ""}text=${msg}`);
-    toast(n ? "WhatsApp s'ouvre sur la conversation du client : il reste à appuyer sur Envoyer" : "WhatsApp s'ouvre : choisissez le client, puis appuyez sur Envoyer", "ok", 6000);
+    toast(n ? `WhatsApp s'ouvre sur la conversation du ${who} : il reste à appuyer sur Envoyer` : `WhatsApp s'ouvre : choisissez le ${who}, puis appuyez sur Envoyer`, "ok", 6000);
   } catch {
     await openUrl(`https://wa.me/${n}?text=${msg}`);
   }

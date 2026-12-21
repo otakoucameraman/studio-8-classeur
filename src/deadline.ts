@@ -41,7 +41,7 @@ export function editDeadlineDialog(
 ) {
   const m = modal("Délai de livraison · " + p.name);
   let shoot = /^\d{4}-\d{2}-\d{2}$/.test(p.shootDate) ? p.shootDate : ymd(new Date(p.created));
-  let days: number | null = p.deadlineDays ?? settings.deadlines[p.category] ?? 14;
+  let days: number | null = p.deadlineDays ?? (settings.deadlines[p.category] || 14);
   const shootIn = h("input", { type: "date", value: shoot }) as HTMLInputElement;
   const daysIn = h("input.num", { type: "number", min: 1, max: 730 }) as HTMLInputElement;
   const dateIn = h("input", { type: "date" }) as HTMLInputElement;

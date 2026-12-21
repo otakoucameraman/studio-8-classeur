@@ -5,7 +5,7 @@ import { api, basename, Category, fileUrl, isTauri, join, notify, pickFolder, So
 import { runJob } from "./jobs";
 import { openExport } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, fmtDate, fmtSize, h, plural, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, defaultProjectName, fmtDate, personLabel, personPlaceholder, fmtSize, h, plural, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
 
 interface Item extends SourceFile { day: string; minutes: number; time: string }
 
@@ -57,6 +57,8 @@ export class Importer {
   skipTypes = new Set<string>();
   category: Category | null = null;
   name = "";
+  /** Le nom suit le modèle tant qu'il n'a pas été tapé à la main (shooting perso). */
+  nameAuto = true;
   client = "";
   date = ymd(new Date());
   deadline: number | null = null;
@@ -90,7 +92,7 @@ export class Importer {
     this.items = [];
     this.unsupported = [];
     this.loading = true;
-    this.category = null; this.name = ""; this.client = ""; this.aiReason = ""; this.deliverCount = null; this.assignee = "";
+    this.category = null; this.name = ""; this.nameAuto = true; this.client = ""; this.aiReason = ""; this.deliverCount = null; this.assignee = "";
     this.sameShoot = true; this.videoName = ""; this.photoDest = ""; this.videoDest = "";
     this.render();
     try {
@@ -175,9 +177,13 @@ export class Importer {
     const destOk = (!selPhotos || this.photoDest || drive?.config) && (!nVideos || this.videoDest || drive?.config);
 
     const typeBtns = (["mariage", "evenement", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
-      this.category = c; this.deadline = settings.deadlines[c]; this.render();
+      this.category = c; this.deadline = defaultDeadline(c); this.autoName(); this.render();
       setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
-    } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", c === "perso" ? "sans délai" : `livraison ${settings.deadlines[c]} j`)));
+    } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", !defaultDeadline(c) ? "sans délai" : c === "perso" ? `modèles · ${defaultDeadline(c)} j` : `livraison ${defaultDeadline(c)} j`)));
+    const personField = this.category ? h("label.field", h("span", personLabel(this.category)), h("input#imp-client", { id: "imp-client", type: "text", value: this.client, placeholder: personPlaceholder(this.category), oninput: (e: Event) => {
+      this.client = (e.target as HTMLInputElement).value;
+      if (this.autoName()) { const n = this.root.querySelector("#imp-name") as HTMLInputElement | null; if (n) n.value = this.name; this.refreshGo(); }
+    } }), this.category === "perso" ? h("span.hint", "Le nom du dossier se remplit avec le nom du modèle ; vous pouvez le changer.") : null) : null;
 
     const canGo = sel.length && this.category && this.name.trim() && destOk && (!both || this.sameShoot || this.videoName.trim());
     this.root.replaceChildren(h("div.imp",
@@ -200,8 +206,9 @@ export class Importer {
         h("section.imp-col",
           h("h3", "2. C'est quoi ?"),
           h("div.types", ...typeBtns),
+          this.category === "perso" ? personField : null,
           h("label.field", h("span", "Nom du projet"), h("div.row",
-            h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Série Abidjan la nuit" : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } }),
+            h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Shooting perso - Awa" : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.nameAuto = !this.name.trim(); this.refreshGo(); } }),
             h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer"))),
           this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null,
           both ? h("div.card.soft.same-shoot",
@@ -212,12 +219,12 @@ export class Importer {
             this.sameShoot
               ? h("div.small.muted", "Même nom pour les deux : les photos vont dans le dossier PHOTOS, les vidéos dans le dossier VIDEOS.")
               : h("label.field", h("span", "Nom du projet vidéo"), h("input#imp-vname", { id: "imp-vname", type: "text", value: this.videoName, placeholder: "Clip, making-of…", oninput: (e: Event) => { this.videoName = (e.target as HTMLInputElement).value; this.refreshGo(); } }))) : null,
-          this.category && this.category !== "perso" ? h("label.field", h("span", "Client"), h("input", { type: "text", value: this.client, placeholder: "Nom du client", oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; } })) : null,
+          this.category !== "perso" ? personField : null,
           h("div.row.wrap",
             h("label.field.inline", h("span", "Date du shooting"), h("input", { type: "date", value: this.date, onchange: (e: Event) => { this.date = (e.target as HTMLInputElement).value || this.date; this.render(); } })),
-            this.category && this.category !== "perso" ? h("label.field.inline", h("span", "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours après le shooting"),
+            this.category ? h("label.field.inline", h("span", this.category === "perso" ? "Délai" : "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours après le shooting"),
               h("button.small", { title: "Livraison express : 2 semaines après le shooting", onclick: () => { this.deadline = 14; this.render(); } }, "Express 2 sem.")) : null),
-          this.category && this.category !== "perso" ? h("div.row.wrap",
+          this.category ? h("div.row.wrap",
             h("label.field.inline", h("span", "Photos à livrer"), h("input.num", { type: "number", min: 1, max: 2000, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } }), h("span.muted.small", "facultatif, à remplir plus tard si besoin")),
             h("label.field.inline", h("span", "Qui retouche"), h("input", { type: "text", list: "imp-people", placeholder: "Nom", value: this.assignee, onchange: (e: Event) => { this.assignee = (e.target as HTMLInputElement).value.trim(); } }),
               h("datalist#imp-people", ...people().map((n) => h("option", { value: n }))))) : null,
@@ -230,6 +237,15 @@ export class Importer {
           sel.length ? h("div.dest", h("span.muted.small", "Rangé dans (vous pouvez modifier)"), selPhotos ? destLine(false) : null, nVideos ? destLine(true) : null) : null,
           h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `Copier ${plural(sel.length, "fichier")}` : "Copier")),
       )));
+  }
+
+  /** Nom du dossier d'après le client ou le modèle (et le type), tant qu'il n'a pas été tapé. Vrai si le nom a changé. */
+  autoName(): boolean {
+    if (!this.category || !this.nameAuto) return false;
+    const n = this.client.trim() ? defaultProjectName(this.category, this.client) : "";
+    if (n === this.name) return false;
+    this.name = n;
+    return true;
   }
 
   refreshGo() {
@@ -288,7 +304,7 @@ export class Importer {
     btn.disabled = true; btn.textContent = "✦ Claude regarde…";
     try {
       const s = await api.aiSuggestImport(settings.claudeKey, sel.map((i) => i.path), this.name);
-      this.category = s.category; this.name = s.projectName; this.aiReason = s.reason; this.deadline = settings.deadlines[s.category];
+      this.category = s.category; this.name = s.projectName; this.nameAuto = false; this.aiReason = s.reason; this.deadline = defaultDeadline(s.category);
     } catch (e) { toast(String(e), "err", 8000); }
     this.render();
   }
@@ -303,8 +319,8 @@ export class Importer {
     };
     const req = {
       files: sel.map((i) => i.path), drive: this.drive, category: this.category, name: c.name, client: this.client,
-      date: this.date, deadlineDays: this.category === "perso" ? null : this.deadline, rename: this.rename || null, notes: "",
-      deliverCount: this.category === "perso" ? null : this.deliverCount, assignee: this.category === "perso" ? "" : this.assignee,
+      date: this.date, deadlineDays: this.deadline, rename: this.rename || null, notes: "",
+      deliverCount: this.deliverCount, assignee: this.assignee,
       videoName: !this.sameShoot && sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video") ? this.videoName.trim() || null : null,
       photoDest: this.photoDest || null, videoDest: this.videoDest || null,
     };
@@ -339,10 +355,10 @@ export class Importer {
         h("h3", rep.failed.length ? "Copie terminée avec des erreurs" : "Copie terminée et vérifiée"),
         h("p", plural(rep.copied, "fichier copié", "fichiers copiés"), rep.skipped ? ` · ${rep.skipped} déjà présents` : "", " · ", fmtSize(rep.bytes)),
         rep.failed.length ? h("div.card.err.small", ...rep.failed.slice(0, 6).map(([n, e]) => h("div", n, " : ", e))) : null,
-        c.category !== "perso" && c.deadline ? h("p.muted", `Compte à rebours lancé : livraison le ${fmtDate(dueDate({ shootDate: c.date, created: Date.now(), deadlineDays: c.deadline })!)} (${plural(c.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,
+        c.deadline ? h("p.muted", `Compte à rebours lancé : ${c.category === "perso" ? "photos au modèle" : "livraison"} le ${fmtDate(dueDate({ shootDate: c.date, created: Date.now(), deadlineDays: c.deadline })!)} (${plural(c.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,
         h("div.row.center",
           photoDir ? h("button.primary", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: rawDir })) }, "Trier maintenant") : null,
-          photoDir && photos.length ? h("button", { onclick: exportNow }, "Exporter des JPEG pour le client…") : null,
+          photoDir && photos.length ? h("button", { onclick: exportNow }, `Exporter des JPEG pour le ${personLabel(c.category).toLowerCase()}…`) : null,
           h("button", { onclick: () => { this.source = null; this.render(); } }, "Terminer")),
       );
       if (photoDir && photos.length && c.category !== "perso") {

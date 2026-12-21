@@ -1,6 +1,6 @@
-// Suivi d'un projet client : photos à livrer, sélection, retouche, responsable.
-import { C1Summary, Project } from "./api";
-import { h, modal, plural, saveSettings, settings } from "./ui";
+// Suivi d'un projet (client ou shooting perso avec un modèle) : photos à livrer, sélection, retouche, responsable.
+import { C1Summary, Category, Project } from "./api";
+import { h, modal, personLabel, personPlaceholder, plural, saveSettings, settings } from "./ui";
 
 export type Step = "selection" | "selection_part" | "retouche" | "pret" | null;
 
@@ -38,14 +38,17 @@ export function people(): string[] {
 }
 
 /** Fenêtre « Suivi » : photos à livrer et responsable de la retouche. */
-export function editFollowDialog(p: { name: string; deliverCount: number | null; assignee: string }, c: C1Summary | null | undefined, onSave: (patch: Partial<Project>) => void) {
+export function editFollowDialog(p: { name: string; deliverCount: number | null; assignee: string; client?: string; category?: Category }, c: C1Summary | null | undefined, onSave: (patch: Partial<Project>) => void) {
   const m = modal("Suivi · " + p.name);
+  const who2 = personLabel(p.category).toLowerCase();
+  const person = h("input", { type: "text", value: p.client ?? "", placeholder: personPlaceholder(p.category) }) as HTMLInputElement;
   const count = h("input.num", { type: "number", min: 1, max: 2000, value: p.deliverCount ?? "", placeholder: "8" }) as HTMLInputElement;
   const listId = "people-" + Math.random().toString(36).slice(2);
   const who = h("input", { type: "text", value: p.assignee, placeholder: "Nom de la personne", list: listId }) as HTMLInputElement;
   const quick = people().map((n) => h("button.small" + (n === p.assignee ? ".on" : ""), { onclick: () => { who.value = n; } }, n));
   m.body.append(
-    h("label.field.inline", h("span", "Photos à livrer (choisies par le client)"), count),
+    h("label.field", h("span", personLabel(p.category)), person),
+    h("label.field.inline", h("span", `Photos à livrer (choisies par le ${who2})`), count),
     h("div.row.wrap", ...[5, 8, 10, 15, 20, 30, 50].map((n) => h("button.small", { onclick: () => { count.value = String(n); } }, String(n)))),
     h("p.small.muted", c?.selected ? `Le dossier de sélection contient ${plural(c.selected, "photo")}.` : "Studio 8 Sélection compte les photos du dossier « Sélection » du projet dès qu'il existe."),
     h("label.field", h("span", "Qui s'occupe de la retouche ?"), who, h("datalist", { id: listId }, ...people().map((n) => h("option", { value: n })))),
@@ -55,7 +58,9 @@ export function editFollowDialog(p: { name: string; deliverCount: number | null;
     const v = Math.round(+count.value);
     const a = who.value.trim();
     if (a && !settings.team.people.includes(a)) { settings.team.people.push(a); saveSettings(); }
-    onSave({ deliverCount: v > 0 ? v : null, assignee: a });
+    const patch: Partial<Project> = { deliverCount: v > 0 ? v : null, assignee: a };
+    if (person.value.trim() !== (p.client ?? "")) patch.client = person.value.trim();
+    onSave(patch);
     m.close();
   } }, "Enregistrer"));
   setTimeout(() => count.focus(), 0);
