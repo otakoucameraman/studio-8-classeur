@@ -127,6 +127,8 @@ export interface Settings {
   online: { url: string; token: string; studio: string; maxEdge: number; days: number; watermark: boolean };
   /** Couleur choisie pour un dossier (chemin → teinte) ; les sous-dossiers en héritent. */
   folderColors: Record<string, string>;
+  /** Numéro WhatsApp du client, par dossier de projet. */
+  clientPhones: Record<string, string>;
   /** Symbole choisi pour un dossier (chemin → type, ou "none"). */
   folderIcons: Record<string, string>;
   /** Bibliothèque : vue (icônes, liste, colonnes), aperçu, taille, dernier dossier. */
@@ -179,6 +181,7 @@ export const DEFAULTS: Settings = {
   team: { dir: "", name: "", people: [] },
   online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true },
   folderColors: {},
+  clientPhones: {},
   folderIcons: {},
   libMode: "icons",
   libInfo: true,
@@ -217,6 +220,7 @@ export async function loadSettings() {
     settings.team = { ...DEFAULTS.team, ...(s.team ?? {}) };
     settings.online = { ...DEFAULTS.online, ...(s.online ?? {}) };
     if (!s.folderColors || typeof s.folderColors !== "object") settings.folderColors = {};
+    if (!s.clientPhones || typeof s.clientPhones !== "object") settings.clientPhones = {};
     if (!s.folderIcons || typeof s.folderIcons !== "object") settings.folderIcons = {};
     if (!Array.isArray(s.presets) || !s.presets.length) settings.presets = structuredClone(DEFAULTS.presets);
     if (!Array.isArray(s.libKeywordSets)) settings.libKeywordSets = [...DEFAULTS.libKeywordSets];

@@ -157,14 +157,17 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false) 
   const text = shareText(p, g.url, g.pin);
   const state = h("div.card.soft", h("div.loading", h("div.spinner"), "Lecture de la sélection du client…"));
   const actions = h("div.row.wrap");
+  const phone = h("input", { type: "tel", placeholder: "Ex. 07 08 09 10 11", value: settings.clientPhones[p.path] ?? "",
+    onchange: () => { const v = phone.value.trim(); if (v) settings.clientPhones[p.path] = v; else delete settings.clientPhones[p.path]; saveSettings(); } }) as HTMLInputElement;
   m.body.append(
     fresh ? h("div.card.ok-box", h("strong", "C'est en ligne ! "), `${plural(g.count, "photo")} prêtes. Envoyez maintenant le lien au client.`) : null,
     h("div.share",
       h("div.share-url", g.url),
       g.pin ? h("div.small", "Code d'accès : ", h("strong", g.pin)) : null,
+      h("label.wa-phone", "Numéro WhatsApp du client (facultatif) ", phone),
       h("div.row.wrap",
         h("button.primary", { onclick: async () => toast((await copyText(text)) ? "Message et lien copiés : collez-les dans WhatsApp ou un SMS" : "Copie impossible", "ok") }, "Copier le message"),
-        h("button", { onclick: () => openUrl("https://wa.me/?text=" + encodeURIComponent(text)) }, "Envoyer par WhatsApp"),
+        h("button.wa", { onclick: () => sendWhatsApp(phone.value, text) }, "Envoyer par WhatsApp"),
         h("button", { onclick: () => openUrl(g.url + "?apercu") }, "Voir comme le client")),
       h("div.small.muted", `${plural(g.count, "photo")} en ligne depuis le ${fmtDate(g.published)}`, g.expires ? ` · effacée automatiquement le ${fmtDate(g.expires)}` : "")),
     state, actions,
@@ -208,4 +211,28 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false) 
       try { await api.galleryRemove(cfg(), p.path); p.gallery = null; selCache.delete(p.path); toast("Galerie effacée en ligne", "ok"); m.close(); onChange(); } catch (e) { toast(String(e), "err"); }
     } }, "Supprimer en ligne"),
   );
+}
+
+/** Numéro au format international sans « + » (Côte d'Ivoire par défaut : 225). Vide si absent. */
+export function waNumber(raw: string): string {
+  const t = raw.trim();
+  let d = t.replace(/\D/g, "");
+  if (!d) return "";
+  if (t.startsWith("+")) return d;
+  if (d.startsWith("00")) return d.slice(2);
+  if (d.length === 10 || d.length === 8) return "225" + d; // numéro ivoirien écrit localement
+  return d;
+}
+
+/** Ouvre WhatsApp (l'application de l'ordinateur si elle est installée, sinon WhatsApp Web)
+ *  avec le message prêt, directement dans la conversation du client si son numéro est connu. */
+export async function sendWhatsApp(rawPhone: string, text: string) {
+  const n = waNumber(rawPhone);
+  const msg = encodeURIComponent(text);
+  try {
+    await openUrl(`whatsapp://send?${n ? `phone=${n}&` : ""}text=${msg}`);
+    toast(n ? "WhatsApp s'ouvre sur la conversation du client : il reste à appuyer sur Envoyer" : "WhatsApp s'ouvre : choisissez le client, puis appuyez sur Envoyer", "ok", 6000);
+  } catch {
+    await openUrl(`https://wa.me/${n}?text=${msg}`);
+  }
 }

@@ -873,3 +873,6 @@ button.linkish:hover { background: none; color: var(--accent); }
 /* ---------- Ranger avec Claude ---------- */
 /* Les teintes (.tone-dot.t-*) sont plus haut, communes avec les couleurs de dossiers. */
 .tone-dot.t-plain { background: var(--bg4); }
+.wa-phone { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.wa-phone input { width: 190px; }
+button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-weight: 600; }
