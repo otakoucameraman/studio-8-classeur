@@ -7,8 +7,7 @@
 use crate::render::{self, Kind};
 use crate::{drives, exifinfo, fsops, scan, xmp};
 use anthropic::types::beta::messages::{
-    BetaBase64ImageSourceMediaType, BetaContentBlockParam, BetaEffortLevel, BetaFallbacksParam, BetaImageBlockParam,
-    BetaJsonOutputFormat, BetaMessageParam, BetaOutputConfig, BetaStopReason, MessageCreateParams,
+    BetaBase64ImageSourceMediaType, BetaContentBlockParam, BetaImageBlockParam, BetaStopReason,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -18,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use tauri::AppHandle;
 
-const MODEL: &str = "claude-opus-5-5";
+// Modèle : Fable 5.2 par défaut, Opus 5.5 au choix (réglage « Claude ») — voir models.rs.
 const MAX_DEPTH: usize = 6;
 const MAX_NODES: usize = 400;
 const MAX_FILES: usize = 300_000;
@@ -33,7 +32,7 @@ vidéaste professionnel à Abidjan. Tu reçois l'inventaire d'un dossier de ses 
 Ton travail : comprendre ce qui a été fait (types de shootings, dates, clients, doublons, fichiers en vrac, \
 dossiers vides, noms désordonnés) et PROPOSER un plan de rangement. Rien n'est appliqué sans son accord.
 
-La convention du studio (dossiers, noms des mois et des semaines) est donnée dans le message : respecte-la \
+La convention du studio (dossiers, noms des mois et des shootings) est donnée dans le message : respecte-la \
 exactement. Si le dossier suit déjà une organisation cohérente, garde-la et corrige seulement ce qui cloche. \
 Ne crée jamais de dossiers vides « au cas où ».
 
@@ -464,22 +463,39 @@ fn convention(root: &Path, months: &[(i32, u32)]) -> String {
         format!("Convention du studio{} (à respecter exactement) :", if fiche.is_some() { " pour ce disque" } else { "" }),
         format!("- À la racine du disque : {} et {} ; dans chacun : {} ({events} = tout événement qui n'est pas un mariage : anniversaires, baptêmes, fêtes).",
             l.photos, l.videos, cats.join(", ")),
-        if l.weekly {
-            format!("- Puis année (ex. 2026) / mois (ex. « {} ») / semaine (ex. « {} »). Les semaines sont FIXES : 1-7, 8-14, 15-21, 22-28, 29-fin du mois, mois abrégé en minuscules.",
-                drives::month_folder(3), drives::week_folder(3, 3, 15, 21))
-        } else {
-            format!("- Puis année (ex. 2026) / mois (ex. « {} »). Pas de dossier de semaine sur ce disque.", drives::month_folder(3))
+        match l.tree() {
+            drives::Tree::Jour => format!("- Puis année (ex. 2026) / mois, nom seul avec majuscule (ex. « {} ») / un dossier par shooting : le nom du client puis la date, \
+jour sur 2 chiffres et mois en minuscules (ex. « {} », « {} »). PAS de dossier de jour, PAS de semaine, PAS de dossiers préparés (« Client 1 »…).",
+                drives::layout_month_folder(&l, 12), drives::project_folder_name("Awa", 2026, 12, 12), drives::project_folder_name("Mariage Kouamé & Ama", 2026, 5, 16)),
+            drives::Tree::Semaine => format!("- Puis année (ex. 2026) / mois (ex. « {} ») / semaine (ex. « {} »). Les semaines sont FIXES : 1-7, 8-14, 15-21, 22-28, 29-fin du mois, mois abrégé en minuscules.",
+                drives::month_folder(3), drives::week_folder(3, 3, 15, 21)),
+            drives::Tree::Mois => format!("- Puis année (ex. 2026) / mois (ex. « {} »). Pas de dossier de semaine ni de jour sur ce disque.", drives::month_folder(3)),
         },
-        format!("- Puis le dossier du shooting (ex. « Mariage Kouamé & Ama », « Client Awa portrait »). Dans un shooting photo : {} ; vidéo : {}.",
-            l.photo_subdirs.join(", "), l.video_subdirs.join(", ")),
+        if l.raw_in_root {
+            let tail = format!("{}/2026/{}/{}", l.category("client").map(|c| c.folder).unwrap_or_default(), drives::layout_month_folder(&l, 12), l.project_folder("Awa", 2026, 12, 12));
+            let (ex, vex) = (format!("{}/{tail}", l.photos), format!("{}/{tail}", l.videos));
+            format!("- Les photos (RAW et JPEG) vont DIRECTEMENT dans le dossier du shooting, sans 01_RAW (ex. « {ex}/DSC_0001.NEF »). L'appli y crée {} vides : \
+la sélection du client y est copiée plus tard, les retouches livrées vont dans le dossier de livraison. Pas de « 03_A_RETOUCHER ». \
+Les vidéos vont à part, dans {} avec le même chemin et le même nom de shooting (ex. « {vex} »), rushes directement dedans, {} créés vides. \
+Ne crée pas d'autres sous-dossiers ; ceux que ses logiciels créent déjà (CaptureOne…) restent tels quels.",
+                l.photo_subdirs.join(", "), l.videos, l.video_subdirs.join(", "))
+        } else {
+            format!("- Puis le dossier du shooting (ex. « Mariage Kouamé & Ama », « Client Awa portrait »). Dans un shooting photo : {} (photos dans {}) ; vidéo : {}.",
+                l.photo_subdirs.join(", "), l.photo_subdirs.first().cloned().unwrap_or_default(), l.video_subdirs.join(", "))
+        },
+        "- Un shooting déjà rangé dans une ancienne organisation (« 12 - Décembre / Semaine 3 - … / shooting », « Décembre / 12 décembre / shooting ») est à sa place : ne le déplace pas.".to_string(),
     ];
     if !months.is_empty() {
         out.push("- Noms exacts pour les dates trouvées :".into());
         for &(y, m) in months {
-            let mut line = format!("  {y} / {}", drives::month_folder(m));
-            if l.weekly {
-                let w: Vec<String> = drives::weeks(y, m).into_iter().map(|(n, a, b)| format!("« {} »", drives::week_folder(m, n, a, b))).collect();
-                line += &format!(" : {}", w.join(", "));
+            let mut line = format!("  {y} / {}", drives::layout_month_folder(&l, m));
+            match l.tree() {
+                drives::Tree::Jour => line += &format!(" / « <nom> - {} » … « <nom> - {} »", drives::day_folder(m, 1), drives::day_folder(m, drives::days_in_month(y, m))),
+                drives::Tree::Semaine => {
+                    let w: Vec<String> = drives::weeks(y, m).into_iter().map(|(n, a, b)| format!("« {} »", drives::week_folder(m, n, a, b))).collect();
+                    line += &format!(" : {}", w.join(", "));
+                }
+                drives::Tree::Mois => {}
             }
             out.push(line);
         }
@@ -552,20 +568,22 @@ pub async fn propose(key: &str, root: &str, brief: &str) -> Result<Plan, String>
         content.push(BetaImageBlockParam::from_bytes(bytes, BetaBase64ImageSourceMediaType::Jpeg).into());
     }
     let client = anthropic::Client::new(key.trim()).map_err(|e| e.to_string())?;
-    let params = MessageCreateParams::new(MODEL, [BetaMessageParam::user(content)], 32000)
-        .system(SYSTEM)
-        .output_config(BetaOutputConfig::new().format(BetaJsonOutputFormat::for_type::<Plan>()).effort(BetaEffortLevel::High))
-        .add_beta("server-side-fallback-2026-07-01")
-        .fallbacks(BetaFallbacksParam::Default);
     // Un gros dossier peut demander longtemps : 25 min par essai plutôt que 10.
-    let message = client.beta().messages().create(params).timeout(Duration::from_secs(1500)).await.map_err(|e| match e {
+    // Fable 5.2 (ou Opus 5.5 selon le réglage) ; repli automatique sur Opus si Fable n'est pas accessible.
+    let message = crate::models::send_organize::<Plan>(&client, SYSTEM, content, 32000, Duration::from_secs(1500)).await.map_err(|e| match e {
         anthropic::CallError::Timeout(_) => "Claude met trop de temps à répondre : lancez le rangement sur un sous-dossier ou précisez la consigne.".to_string(),
         e => e.to_string(),
     })?;
+    if crate::models::refused(&message) {
+        return Err("Claude a refusé de proposer un plan pour ce dossier. Précisez la consigne ou lancez le rangement sur un sous-dossier.".into());
+    }
     if message.stop_reason == Some(BetaStopReason::MaxTokens) {
         return Err("Plan trop long : lancez le rangement sur un sous-dossier ou précisez la consigne.".into());
     }
     let mut plan: Plan = message.parse_output::<Plan>().map_err(|e| format!("Réponse de Claude inutilisable : {e}"))?;
+    if crate::models::fable_fell_back() {
+        plan.observations.insert(0, crate::models::FABLE_DOWN_NOTE.into());
+    }
     let root3 = root.to_string();
     tauri::async_runtime::spawn_blocking(move || { check(&root3, &mut plan); plan }).await.map_err(|e| e.to_string())
 }
@@ -923,7 +941,7 @@ mod tests {
 
     #[test]
     fn schema_hides_check_fields() {
-        let v = serde_json::to_value(BetaJsonOutputFormat::for_type::<Plan>()).unwrap().to_string();
+        let v = serde_json::to_value(anthropic::types::beta::messages::BetaJsonOutputFormat::for_type::<Plan>()).unwrap().to_string();
         assert!(v.contains("createFolder") && v.contains("labelFiles"));
         assert!(!v.contains("fileCount") && !v.contains("problem"), "{v}");
     }
@@ -1133,10 +1151,26 @@ mod tests {
     #[test]
     fn convention_uses_week_names_of_the_app() {
         let d = tmp("conv");
+        crate::drives::tests::register_weekly(&d, "B");
         let c = convention(&d, &[(2026, 12)]);
         assert!(c.contains("Semaine 3 - 15 au 21 déc"), "{c}");
         assert!(c.contains("Semaine 5 - 29 au 31 déc"), "{c}");
         assert!(c.contains("12 - Décembre"));
+        assert!(c.contains("01_RAW"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn convention_follows_day_tree_by_default() {
+        let d = tmp("conv-day");
+        let c = convention(&d, &[(2026, 12)]);
+        assert!(c.contains("2026 / Décembre / « <nom> - 01 décembre » … « <nom> - 31 décembre »"), "{c}");
+        assert!(c.contains("« Awa - 12 décembre »") && c.contains("« Mariage Kouamé & Ama - 16 mai »"), "{c}");
+        assert!(c.contains("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/DSC_0001.NEF"), "{c}");
+        assert!(c.contains("VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre"), "{c}");
+        assert!(c.contains("02_SELECTION, 04_LIVRAISON") && c.contains("02_MONTAGE, 03_EXPORT"), "{c}");
+        assert!(c.contains("PAS de dossier de jour"), "{c}");
+        assert!(!c.contains("Semaine 3 - 15 au 21"), "{c}");
         let _ = fs::remove_dir_all(&d);
     }
 }

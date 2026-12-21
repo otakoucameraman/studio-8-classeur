@@ -1,6 +1,6 @@
 import "./dom-patch";
 import "./style.css";
-import { dirname, focusWindow, isTauri, listen, notify } from "./api";
+import { api, dirname, focusWindow, isTauri, listen, notify } from "./api";
 import { Browser } from "./browser";
 import { Library } from "./library";
 import { Importer } from "./importer";
@@ -9,12 +9,12 @@ import { Studio } from "./studio";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
 import { appVersion, checkForUpdate, setBusyCheck, startUpdateChecks } from "./updates";
-import { askDrive, openSettings, refreshVolumes } from "./settings-view";
+import { askDrive, cleanUnused, legacyEmptyDirs, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
 import { runningJobs } from "./jobs";
-import { checkPendingDiskPlans, diskNews, diskOrganizerMenuItems } from "./diskorg";
+import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, diskWindowOpen, isSystemDisk, queueDiskExam } from "./diskorg";
 import { contextMenu } from "./menu";
-import { app, h, loadSettings, settings, toast } from "./ui";
+import { app, h, loadSettings, saveSettings, settings, toast } from "./ui";
 
 type Tab = "projets" | "bibliotheque" | "trier" | "importer" | "studio" | "equipe" | "assistant";
 
@@ -28,7 +28,7 @@ async function main() {
     if (t !== "assistant") lastTab = t;
     if (t === "projets") projects.refresh();
     if (t === "bibliotheque") library.show();
-    if (t === "studio") studio.show();
+    if (t === "studio") studio.show(); else studio.hide();
     if (t === "equipe") team.show();
     if (t === "assistant") assistant.show();
     if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.grid.focus(); }, 0);
@@ -84,9 +84,74 @@ async function main() {
 
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 
-  // Disques : branchement, débranchement, préparation des semaines.
+  // Après la mise à jour (rangement Année › Mois › Jour › Client) : on propose UNE fois par disque
+  // de supprimer les dossiers vides créés par l'ancienne version. Rien n'est supprimé sans clic.
+  // Seuls les dossiers de l'ancienne disposition sont proposés (jamais les dossiers vides d'une session
+  // Capture One ou d'un client créé à la main). « Plus tard » : reproposé au prochain démarrage.
+  let offering = false;
+  const later = new Set<string>();
+  const offerCleanup = async () => {
+    if (offering || !isTauri) return;
+    offering = true;
+    try {
+      for (const v of app.volumes) {
+        if (!v.config || settings.cleanupOffered.includes(v.config.id) || later.has(v.config.id)) continue;
+        const found = await api.unusedDirs(v.path).catch(() => null);
+        if (!found) continue; // disque illisible : on réessaiera au prochain branchement
+        const id = v.config.id;
+        const decided = () => { if (!settings.cleanupOffered.includes(id)) { settings.cleanupOffered.push(id); saveSettings(); } };
+        const dirs = legacyEmptyDirs(v, found);
+        if (!dirs.length) { decided(); continue; }
+        later.add(id); // pas deux fois pendant cette session
+        // Une seule fenêtre à la fois : les autres disques seront proposés au prochain branchement ou démarrage.
+        await cleanUnused(v, { dirs, decided });
+        break;
+      }
+    } finally { offering = false; }
+  };
+
+  // Examen au branchement : c'est la PREMIÈRE chose proposée pour un disque (pas une carte, pas le disque
+  // système), avant le nettoyage des dossiers vides. Une fois par branchement : un disque débranché puis
+  // rebranché est réexaminé (« Plus tard » redemande au prochain branchement).
+  const examined = new Set<string>();
+  // Attend la fermeture de la fenêtre ouverte en dernier (askDrive ne rend pas la main).
+  const waitClosed = () => new Promise<void>((r) => {
+    const el = [...document.querySelectorAll(".backdrop")].pop();
+    if (!el) return r();
+    const t = setInterval(() => { if (!el.isConnected) { clearInterval(t); r(); } }, 250);
+  });
+  const examine = (paths: string[], askNew: boolean): Promise<void> | null => {
+    let last: Promise<void> | null = null;
+    for (const path of paths) {
+      const v = app.volumes.find((x) => x.path === path);
+      if (!v || v.isCard || isSystemDisk(path) || examined.has(path)) continue;
+      examined.add(path);
+      last = queueDiskExam(path, {
+        onRegistered: () => projects.refresh(),
+        // Rien à ranger (ou « Ne plus demander ») sur un disque inconnu : on demande seulement son rôle.
+        otherwise: async () => {
+          const cur = app.volumes.find((x) => x.path === path);
+          if (!askNew || !cur || cur.config || settings.ignoredDrives.includes(cur.name + "|" + cur.path)) return;
+          await focusWindow(); askDrive(cur, () => projects.refresh()); await waitClosed();
+        },
+      });
+    }
+    return last;
+  };
+  const examineThenCleanup = async (paths: string[], askNew: boolean) => {
+    const q = examine(paths, askNew);
+    if (q) { await focusWindow(); await q; }
+    // Le nettoyage vient après tout examen en cours ou en file (un autre disque peut être en train
+    // d'être examiné : la carte qu'on vient d'insérer n'en lance pas, mais ne passe pas devant) ;
+    // jamais par-dessus une fenêtre d'examen ou de rangement ouverte.
+    await diskExamIdle();
+    if (!diskWindowOpen()) void offerCleanup();
+  };
+
+  // Disques : branchement, débranchement.
   const onVolumes = async (added: string[], initial: boolean) => {
     await refreshVolumes();
+    for (const p of [...examined]) if (!app.volumes.some((v) => v.path === p)) examined.delete(p);
     for (const path of added) {
       const v = app.volumes.find((x) => x.path === path);
       if (!v) continue;
@@ -99,17 +164,21 @@ async function main() {
           else toast(`Carte ${v.name} détectée : elle apparaîtra dans « Changer de source » une fois l'import en cours terminé.`, "info", 8000);
           notify("Studio 8 Sélection", `Carte ${v.name} détectée : prête à importer`);
         }
-      } else if (!initial && !settings.ignoredDrives.includes(v.name + "|" + v.path)) { await focusWindow(); askDrive(v, () => projects.refresh()); }
+      }
+      // Disque inconnu : l'examen d'abord (avec l'enregistrement dans sa fenêtre), sinon la question du rôle.
     }
     if (!initial) projects.refresh();
     // Un disque rebranché avec un rangement pas terminé : on propose de le reprendre.
     if (!initial && added.length) void checkPendingDiskPlans();
+    if (added.length) void examineThenCleanup(added, !initial);
   };
   await listen<{ added: string[]; initial: boolean }>("volumes-changed", (p) => onVolumes(p.added, p.initial));
 
   await refreshVolumes();
   projects.refresh();
   void checkPendingDiskPlans();
+  // Disques déjà branchés au démarrage : examinés une fois, puis le nettoyage des dossiers vides.
+  void examineThenCleanup(app.volumes.map((v) => v.path), false);
   // Rappels : toutes les heures. Aucun dossier n'est créé d'avance : seulement à l'import.
   setInterval(() => projects.refresh(), 3600_000);
   setBusyCheck(() => importer.busy || studio.running || runningJobs > 0);

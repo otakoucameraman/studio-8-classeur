@@ -17,8 +17,7 @@
 
 use crate::{drives, exifinfo, files, preview, projects, render, scan};
 use anthropic::types::beta::messages::{
-    BetaBase64ImageSourceMediaType, BetaContentBlockParam, BetaEffortLevel, BetaFallbacksParam, BetaImageBlockParam,
-    BetaJsonOutputFormat, BetaMessageParam, BetaOutputConfig, BetaStopReason, MessageCreateParams,
+    BetaBase64ImageSourceMediaType, BetaContentBlockParam, BetaImageBlockParam, BetaStopReason,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -31,7 +30,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-const MODEL: &str = "claude-opus-5-5";
+// Modèle : Fable 5.2 par défaut, Opus 5.5 au choix (réglage « Claude ») — voir models.rs.
 /// Blocs envoyés à Claude par appel.
 const BATCH: usize = 100;
 /// Vignettes au plus par appel (seulement pour les blocs sans indice dans les noms).
@@ -49,9 +48,6 @@ const OLD_DAYS: u64 = 45;
 pub const LOW_CONFIDENCE: u32 = 60;
 /// Dossier où vont les éléments qu'on ne sait pas classer (à la racine du disque).
 pub const TRIAGE: &str = "À TRIER";
-/// Prix Opus 5.5 en dollars par million de jetons.
-const PRICE_IN: f64 = 4.0;
-const PRICE_OUT: f64 = 20.0;
 /// Longueur de chemin prudente pour Windows.
 const MAX_PATH: usize = 240;
 const STATE_FILE: &str = "etat.json";
@@ -220,6 +216,8 @@ pub struct Estimate {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub approx_usd: f64,
+    /// Modèle compté dans l'estimation (« Fable 5.2 » ou « Opus 5.5 »).
+    pub model: String,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -901,7 +899,7 @@ struct DRec {
 enum Pos {
     /// Dossier de l'arborescence (PHOTOS, CLIENTS, année, mois, semaine).
     Tree,
-    /// Dossier de projet à sa place : (type, année, mois, 1er jour de la semaine).
+    /// Dossier de projet à sa place : (type, année, mois, jour du shooting ou 1er jour de la semaine).
     Project(String, i32, u32, u32),
     Outside,
 }
@@ -935,18 +933,54 @@ fn tree_pos(l: &drives::Layout, rel: &str) -> Pos {
     if c.len() == 3 {
         return Pos::Tree;
     }
-    let Some(m) = (1..=12).find(|&m| same(&drives::month_folder(m), c[3])) else { return Pos::Outside };
+    // Mois : « Décembre » (par client et date) ou « 12 - Décembre » (semaine, mois). Les
+    // deux sont reconnus, quel que soit le réglage : un projet rangé avant le changement
+    // d'arborescence reste à sa place.
+    let by_day = (1..=12).find(|&m| same(drives::MONTHS[(m - 1) as usize], c[3]));
+    let Some(m) = by_day.or_else(|| (1..=12).find(|&m| same(&drives::month_folder(m), c[3]))) else { return Pos::Outside };
+    if c.len() == 4 {
+        return Pos::Tree;
+    }
     let mut level = 4;
     let mut a = 1;
-    if l.weekly {
-        if c.len() == 4 {
-            return Pos::Tree;
+    let dim = drives::days_in_month(y, m);
+    if by_day.is_some() {
+        if let Some((_, d, dm)) = crate::shoots::project_date(c[4]) {
+            // …/Décembre/Awa - 12 décembre : le projet, nommé d'après le client et la date.
+            if dm != m || d > dim {
+                return Pos::Outside;
+            }
+            a = d;
+        } else {
+            // …/Décembre/12 décembre/<projet> (version intermédiaire ; « 5 décembre », « 5 déc »
+            // ou « 1er décembre » écrits à la main sont aussi des jours, comme dans shoots.rs).
+            match crate::shoots::day_of(c[4]) {
+                Some((d, dm)) if dm == m && d <= dim => a = d,
+                _ => return Pos::Outside,
+            }
+            level = 5;
         }
-        match drives::weeks(y, m).into_iter().find(|&(n, a, b)| same(&drives::week_folder(m, n, a, b), c[4])) {
-            Some((_, wa, _)) => a = wa,
-            None => return Pos::Outside,
-        }
+    } else if let Some((_, wa, _)) = drives::weeks(y, m).into_iter().find(|&(n, a, b)| same(&drives::week_folder(m, n, a, b), c[4])) {
+        // …/12 - Décembre/Semaine 3 - 15 au 21 déc/<projet>
+        a = wa;
         level = 5;
+    } else if crate::shoots::day_of(c[4]).is_some()
+        || matches!(crate::shoots::classify(c[4]), crate::shoots::Kind::Day | crate::shoots::Kind::Date)
+    {
+        // Un jour (« 12 décembre ») ou une date sous « 12 - Décembre » n'est pas un projet :
+        // c'est un rangement dont les séances doivent être rangées une à une.
+        return Pos::Outside;
+    } else if crate::shoots::classify(c[4]) == crate::shoots::Kind::Week || l.tree() == drives::Tree::Semaine {
+        // Semaine mal nommée, ou projet posé hors des semaines d'un disque rangé par semaine.
+        return Pos::Outside;
+    }
+    // Sinon : …/12 - Décembre/<projet> (arborescence par mois).
+    if level == 4 && by_day.is_none() {
+        if let Some((_, d, dm)) = crate::shoots::project_date(c[4]) {
+            if dm == m && d <= dim {
+                a = d;
+            }
+        }
     }
     match c.len().cmp(&(level + 1)) {
         std::cmp::Ordering::Less => Pos::Tree,
@@ -1869,10 +1903,13 @@ pub fn estimate(store: &Path, root: &Path) -> Result<Estimate, String> {
     for ids in &b {
         let ambiguous = ids.iter().filter(|&&i| st.units.get(i as usize).is_some_and(|u| chain_clue(u).is_none())).count().min(THUMBS_PER_CALL);
         inp += 1_800 + 120 * ids.len() as u64 + 450 * ambiguous as u64;
-        // Réponse + réflexion (effort moyen).
-        out += 1_500 + 80 * ids.len() as u64;
+        // Réponse (≈ 80 jetons par bloc) + réflexion, toujours active chez Fable (effort moyen).
+        out += 3_000 + 160 * ids.len() as u64;
     }
-    let usd = inp as f64 * PRICE_IN / 1e6 + out as f64 * PRICE_OUT / 1e6;
+    // Prix du modèle choisi dans les réglages (Fable 5.2 : 8 $/40 $, Opus 5.5 : 4 $/20 $ par million de jetons).
+    let m = crate::models::organize_model_in_use();
+    let (price_in, price_out) = crate::models::price_per_mtok(m.id());
+    let usd = inp as f64 * price_in / 1e6 + out as f64 * price_out / 1e6;
     Ok(Estimate {
         units: st.units.len(),
         by_rules: st.units.iter().filter(|u| !u.source.is_empty()).count(),
@@ -1881,6 +1918,7 @@ pub fn estimate(store: &Path, root: &Path) -> Result<Estimate, String> {
         input_tokens: inp,
         output_tokens: out,
         approx_usd: (usd * 1.2 * 100.0).ceil() / 100.0,
+        model: m.label().into(),
     })
 }
 
@@ -2029,18 +2067,29 @@ async fn ask_claude(key: String, text: String, thumbs: Vec<(String, PathBuf)>) -
         content.push(BetaImageBlockParam::from_bytes(bytes, BetaBase64ImageSourceMediaType::Jpeg).into());
     }
     let client = anthropic::Client::new(key.trim()).map_err(|e| e.to_string())?;
-    let params = MessageCreateParams::new(MODEL, [BetaMessageParam::user(content)], 32000)
-        .system(SYSTEM)
-        .output_config(BetaOutputConfig::new().format(BetaJsonOutputFormat::for_type::<Verdicts>()).effort(BetaEffortLevel::Medium))
-        .add_beta("server-side-fallback-2026-07-01")
-        .fallbacks(BetaFallbacksParam::Default);
+    // Fable 5.2 (ou Opus 5.5 selon le réglage), effort élevé ; repli automatique sur Opus si Fable n'est pas accessible.
     // « réseau » / « surcharge » : passager, on peut réessayer ; le reste ne changerait pas.
-    let message = client.beta().messages().create(params).timeout(Duration::from_secs(600)).await.map_err(|e| match e {
+    // Classement par paquets : effort moyen (avant : Opus effort moyen). Fable réfléchit toujours et sa
+    // réflexion compte dans max_tokens : un effort élevé allongeait les réponses jusqu'au délai ou à la
+    // limite de longueur, et chaque paquet était alors payé deux fois.
+    let message = crate::models::send_organize_effort::<Verdicts>(
+        &client,
+        SYSTEM,
+        content,
+        32000,
+        Duration::from_secs(900),
+        anthropic::types::beta::messages::BetaEffortLevel::Medium,
+    )
+    .await
+    .map_err(|e| match e {
         anthropic::CallError::Timeout(_) => "réseau : Claude met trop de temps à répondre".to_string(),
         anthropic::CallError::Connection(e) => format!("réseau : {e}"),
         anthropic::CallError::Api(e) if e.is_retryable() => format!("surcharge : {e}"),
         e => e.to_string(),
     })?;
+    if crate::models::refused(&message) {
+        return Err("Claude a refusé de classer ce paquet".into());
+    }
     if message.stop_reason == Some(BetaStopReason::MaxTokens) {
         return Err("réponse trop longue".into());
     }
@@ -2070,7 +2119,9 @@ fn base_dests(l: &drives::Layout, u: &Unit) -> (String, String) {
     let Some(cat) = l.category(&u.category) else { return (join_rel(TRIAGE, &u.rel), String::new()) };
     let Some((y, m, d)) = parse_date(&u.date).or_else(|| parse_date(&u.day)) else { return (join_rel(TRIAGE, &u.rel), String::new()) };
     let name = if u.name.trim().is_empty() { fallback_name(u) } else { u.name.clone() };
-    let side = |video: bool| join_rel(&path_rel(&drives::week_dir(Path::new(""), l, video, &cat, y, m, d)), &name);
+    // Par client et date : PHOTOS/…/2026/Décembre/Awa - 12 décembre (vidéos : même nom dans VIDEOS).
+    let folder = l.project_folder(&name, y, m, d);
+    let side = |video: bool| join_rel(&path_rel(&drives::shoot_parent(Path::new(""), l, video, &cat, y, m, d)), &folder);
     let whole = ["session", "catalogue", "projet"].contains(&u.kind.as_str());
     match (whole, u.media.as_str()) {
         (true, "video") if u.kind == "projet" => (side(true), String::new()),
@@ -2650,14 +2701,15 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
         let pdest = cx.resolve(u.id, "photo", &u.dest, prev_dest)?;
         let vdest = if split { cx.resolve(u.id, "video", &u.dest_video, prev_dest)? } else { pdest.clone() };
         let video_only = u.media == "video";
-        let sub = |v: bool| if v { l.video_subdirs.first().cloned() } else { l.photo_subdirs.first().cloned() }.unwrap_or_default();
-        // Même rangement que l'import : dossiers du projet, fichiers dans le premier (01_RAW / 01_RUSHES).
+        let sub = |v: bool| l.media_subdir(v).unwrap_or_default().to_string();
+        // Même rangement que l'import : fichiers directement dans le projet, 02_SELECTION et
+        // 04_LIVRAISON (02_MONTAGE, 03_EXPORT) à côté ; anciens disques : dans 01_RAW / 01_RUSHES.
         let mut moved = Ok(());
         for (dest, video, list) in [(&pdest, video_only, photos), (&vdest, true, videos)] {
             if list.is_empty() {
                 continue;
             }
-            let subdirs = if video { &l.video_subdirs } else { &l.photo_subdirs };
+            let subdirs = l.subdirs(video);
             moved = cx.mkdirs(u.id, dest).and_then(|_| subdirs.iter().try_for_each(|s| cx.mkdirs(u.id, &join_rel(dest, s)))).and_then(|_| cx.move_group(u.id, &u.rel, &list, &join_rel(dest, &sub(video))));
             if moved.is_err() {
                 break;
@@ -2697,6 +2749,7 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
                     cx.mv(u.id, &from, &to)?;
                 }
             }
+            add_work_dirs(cx, u.id, l, &vdest, true)?;
             if register_project(cx, u, &vdest, "video", "v")? {
                 nproj += 1;
             }
@@ -2704,6 +2757,9 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
         cx.mv(u.id, &u.rel, &pdest)?;
         cx.files += u.raw + u.image + u.video + u.other;
         dir_moves.push((u.rel.clone(), pdest.clone()));
+        if u.kind == "dossier" && !divers {
+            add_work_dirs(cx, u.id, l, &pdest, u.media == "video")?;
+        }
     }
     if !divers && u.kind != "catalogue" {
         let media = if u.kind == "projet" { u.media.as_str() } else if u.media == "video" { "video" } else { "photo" };
@@ -2712,6 +2768,15 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
         }
     }
     Ok((dir_moves, nproj))
+}
+
+/// Un shooting rangé en entier reçoit les dossiers de travail de la fiche qui lui manquent
+/// (02_SELECTION, 04_LIVRAISON ; vidéo : 02_MONTAGE, 03_EXPORT), vides.
+fn add_work_dirs(cx: &mut Ctx, unit: u32, l: &drives::Layout, dest: &str, video: bool) -> Result<(), String> {
+    for s in drives::work_dirs_to_create(l, &abs(cx.root, dest), video) {
+        cx.mkdirs(unit, &join_rel(dest, &s))?;
+    }
+    Ok(())
 }
 
 /// Range les blocs cochés. Reprend là où un rangement interrompu s'était arrêté.
@@ -2898,11 +2963,32 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
                 }
             }
             "mkdir" => {
-                let d = abs(root, &e.to);
-                for junk in [".DS_Store", "Thumbs.db", "desktop.ini"] {
-                    let _ = fs::remove_file(d.join(junk));
+                // Un dossier créé DANS un dossier déplacé entier (02_SELECTION, 04_LIVRAISON ajoutés
+                // après « Mariage Kouamé/ » -> « …/Mariage Kouamé - 06 mai ») est revenu avec lui :
+                // on suit les déplacements à rebours, comme pour les fiches. Le chemin noté est aussi
+                // essayé (dossier resté sur place si son parent n'a pas pu revenir).
+                let mut back = e.to.clone();
+                for m in entries.iter().rev().filter(|m| m.op == "move") {
+                    if back == m.to {
+                        back = m.from.clone();
+                    } else if let Some(rest) = back.strip_prefix(&format!("{}/", m.to)) {
+                        back = join_rel(&m.from, rest);
+                    }
                 }
-                let _ = fs::remove_dir(d);
+                let mut paths = vec![back];
+                if paths[0] != e.to {
+                    paths.push(e.to.clone());
+                }
+                for r in paths {
+                    let d = abs(root, &r);
+                    if !d.is_dir() {
+                        continue;
+                    }
+                    for junk in [".DS_Store", "Thumbs.db", "desktop.ini"] {
+                        let _ = fs::remove_file(d.join(junk));
+                    }
+                    let _ = fs::remove_dir(d);
+                }
             }
             _ => {}
         }
@@ -3118,8 +3204,13 @@ pub async fn diskorg_classify(app: AppHandle, key: String, root: String, job: St
     // Le classement ne touche pas au disque (seulement Claude) : les imports restent possibles.
     let _w = work_guard(&r)?;
     clear_cancel(&job);
-    let res = classify_with(Some(&app), &s, &r, &job, |text, thumbs| ask_claude(key.clone(), text, thumbs)).await;
+    let mut res = classify_with(Some(&app), &s, &r, &job, |text, thumbs| ask_claude(key.clone(), text, thumbs)).await;
     clear_cancel(&job);
+    if let Ok(sum) = res.as_mut() {
+        if crate::models::fable_fell_back() {
+            sum.warnings.insert(0, crate::models::FABLE_DOWN_NOTE.into());
+        }
+    }
     res
 }
 
@@ -3256,7 +3347,8 @@ mod tests {
     }
 
     fn sample_drive(root: &Path) {
-        drives::register(root, "Baladeur test", "baladeur").unwrap();
+        // Ancienne disposition par semaine (01_RAW…), choisie explicitement.
+        drives::tests::register_weekly(root, "Baladeur test");
         // Séance Capture One étalée sur plusieurs mois : jamais coupée.
         put(root, "Sessions/Awa C1/Awa C1.cosessiondb", "2023-01-10");
         put(root, "Sessions/Awa C1/Capture/DSC_1.NEF", "2023-01-10");
@@ -3350,7 +3442,7 @@ mod tests {
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
         let st = load_state(&store, &root).unwrap();
-        let l = drives::Layout::default();
+        let l = drives::tests::weekly_layout();
         let m = unit(&st, "dossier", "Mariage Kouamé");
         let cat = l.category("mariage").unwrap();
         let week = rel_of(&root, &drives::week_dir(&root, &l, false, &cat, 2023, 5, 6));
@@ -3441,7 +3533,7 @@ mod tests {
     #[test]
     fn loose_collisions_keep_photo_groups_together() {
         let (root, store) = tmp("loose");
-        drives::register(&root, "B", "baladeur").unwrap();
+        drives::tests::register_weekly(&root, "B");
         put(&root, "Vrac/DSC_1.NEF", "2023-02-02");
         put(&root, "Vrac/DSC_1.xmp", "2023-02-02");
         put(&root, "Vrac/CaptureOne/Settings153/DSC_1.NEF.cos", "2023-02-02");
@@ -3711,7 +3803,7 @@ mod tests {
     #[test]
     fn failed_loose_unit_retries_into_the_same_folder() {
         let (root, store) = tmp("retry");
-        drives::register(&root, "B", "baladeur").unwrap();
+        drives::tests::register_weekly(&root, "B");
         put(&root, "IMG_1.JPG", "2023-02-02");
         put(&root, "IMG_2.JPG", "2023-02-02");
         scan(None, &store, &root, "", false).unwrap();
@@ -3744,7 +3836,7 @@ mod tests {
     #[test]
     fn bad_batches_are_split_then_left_to_check() {
         let (root, store) = tmp("split");
-        drives::register(&root, "B", "baladeur").unwrap();
+        drives::tests::register_weekly(&root, "B");
         for k in 0..30 {
             put(&root, &format!("D{k:02}/IMG_1.JPG"), &format!("2023-02-{:02}", k % 28 + 1));
         }
@@ -3772,7 +3864,7 @@ mod tests {
     #[test]
     fn lightroom_previews_are_not_read_and_linked_folders_stay() {
         let (root, store) = tmp("lr");
-        drives::register(&root, "B", "baladeur").unwrap();
+        drives::tests::register_weekly(&root, "B");
         put(&root, "Lightroom/Catalog Previews.lrdata/0/01/a.lrprev", "2023-02-02");
         put(&root, "Mariage X/DSC_1.NEF", "2023-05-06");
         put(&root, "Mariage Y/DSC_2.NEF", "2023-05-07");
@@ -3813,11 +3905,112 @@ mod tests {
 
     #[test]
     fn tree_positions() {
-        let l = drives::Layout::default();
+        let l = drives::tests::weekly_layout();
         assert_eq!(tree_pos(&l, "PHOTOS/CLIENTS/2023"), Pos::Tree);
         assert_eq!(tree_pos(&l, "PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/X"), Pos::Project("client".into(), 2023, 4, 1));
         assert_eq!(tree_pos(&l, "PHOTOS/CLIENTS/2023/04 - Avril/X"), Pos::Outside);
         assert_eq!(tree_pos(&l, "Autre/CLIENTS"), Pos::Outside);
+        // Par client et date (défaut) : Décembre/Awa - 12 décembre.
+        let j = drives::Layout::default();
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre"), Pos::Tree);
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre"), Pos::Project("client".into(), 2026, 12, 12));
+        assert_eq!(tree_pos(&j, "VIDEOS/MARIAGES/2026/Mai/Mariage Kouamé & Ama - 16 mai"), Pos::Project("mariage".into(), 2026, 5, 16));
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/02_SELECTION"), Pos::Outside);
+        // Cliente dont le prénom est un mois : le dossier que l'appli crée est à sa place.
+        let avril = drives::project_folder_name("Avril", 2026, 12, 12);
+        assert_eq!(tree_pos(&j, &format!("PHOTOS/CLIENTS/2026/Décembre/{avril}")), Pos::Project("client".into(), 2026, 12, 12));
+        // Une date tapée d'un autre mois est remplacée par celle du shooting : jamais « hors convention ».
+        let typed = drives::project_folder_name("Awa - 03 janvier", 2026, 12, 12);
+        assert_eq!(tree_pos(&j, &format!("PHOTOS/CLIENTS/2026/Décembre/{typed}")), Pos::Project("client".into(), 2026, 12, 12));
+        // Date d'un autre mois, ou impossible : pas à sa place.
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 novembre"), Pos::Outside);
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Février/Awa - 30 février"), Pos::Outside);
+        // « 12 - Décembre/Awa - 12 décembre » (arborescence par mois) : le jour est repris.
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/12 - Décembre/Awa - 12 décembre"), Pos::Project("client".into(), 2026, 12, 12));
+        // Version intermédiaire : Décembre/12 décembre/<projet>, toujours à sa place.
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/12 décembre"), Pos::Tree);
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/12 décembre/Jj"), Pos::Project("client".into(), 2026, 12, 12));
+        assert_eq!(tree_pos(&j, "VIDEOS/CLIENTS/2026/Août/01 août/Jj"), Pos::Project("client".into(), 2026, 8, 1));
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/Jj"), Pos::Outside);
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/32 décembre/Jj"), Pos::Outside);
+        // Rangé avant le passage à l'arborescence par jour : toujours à sa place.
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/X"), Pos::Project("client".into(), 2023, 4, 1));
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2023/04 - Avril/X"), Pos::Project("client".into(), 2023, 4, 1));
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2023/04 - Avril/Semaine 9 - faux/X"), Pos::Outside);
+        // Jour sans zéro (« 5 décembre ») : même jour que « 05 décembre », pas de dossier jumeau.
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/5 décembre/Awa"), Pos::Project("client".into(), 2026, 12, 5));
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/5 novembre/Awa"), Pos::Outside);
+        // Un jour sous « 12 - Décembre » (ancien format) n'est jamais un projet.
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/12 - Décembre/12 décembre"), Pos::Outside);
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/12 - Décembre/12 décembre/Awa"), Pos::Outside);
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/12 - Décembre/16-07-2026"), Pos::Outside);
         let _ = SystemTime::now();
+    }
+
+    #[test]
+    fn day_tree_plan_and_apply() {
+        let (root, store) = tmp("daytree");
+        drives::register(&root, "B", "baladeur").unwrap();
+        // Rangé dans les anciennes arborescences (semaine, jour) ou la nouvelle : reste à sa place.
+        put(&root, "PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi/01_RAW/k.NEF", "2023-04-03");
+        put(&root, "PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou/b.NEF", "2023-04-12");
+        put(&root, "PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril/y.NEF", "2023-04-20");
+        put(&root, "Bureau/IMG_1.JPG", "2023-02-02");
+        put(&root, "Bureau/IMG_2.JPG", "2023-02-02");
+        // Shooting photos + vidéos : rangé des deux côtés sous le même nom.
+        put(&root, "Mariage Kouamé/DSC_20.NEF", "2023-05-06");
+        put(&root, "Mariage Kouamé/DSC_21.NEF", "2023-05-06");
+        put(&root, "Mariage Kouamé/Sélection/DSC_20.NEF", "2023-05-06");
+        put(&root, "Mariage Kouamé/clips/C0001.MP4", "2023-05-06");
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        for r in ["PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi", "PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou", "PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril"] {
+            let u = unit(&st, "range", r);
+            assert!(u.fixed && !u.checked, "{r}");
+        }
+        assert_eq!(unit(&st, "range", "PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril").date, "2023-04-20");
+        let v = st.units.iter().find(|u| u.kind == "vrac" && u.day == "2023-02-02").unwrap().clone();
+        assert!(v.dest.starts_with("PHOTOS/CLIENTS/2023/Février/") && v.dest.ends_with(" - 02 février"), "{}", v.dest);
+        assert_eq!(v.dest.matches('/').count(), 4, "pas de dossier de jour : {}", v.dest);
+        let m = unit(&st, "dossier", "Mariage Kouamé").clone();
+        let name = m.dest.rsplit('/').next().unwrap().to_string();
+        assert!(name.ends_with(" - 06 mai") && m.dest.contains("/2023/Mai/"), "{}", m.dest);
+        assert_eq!(m.dest_video, format!("VIDEOS/{}", m.dest.strip_prefix("PHOTOS/").unwrap()));
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!(rep.failed, 0, "{:?}", rep.errors);
+        // Vrac : photos directement dans le projet, 02_SELECTION et 04_LIVRAISON créés vides.
+        let d = abs(&root, &v.dest);
+        assert!(d.join("IMG_1.JPG").is_file() && d.join("IMG_2.JPG").is_file());
+        let mut subs = subdirs_of(&d);
+        subs.sort();
+        assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
+        // Shooting entier : photos dans PHOTOS, vidéos dans VIDEOS ; « Sélection » vaut 02_SELECTION.
+        let (pd, vd) = (abs(&root, &m.dest), abs(&root, &m.dest_video));
+        assert!(pd.join("DSC_20.NEF").is_file() && vd.join("clips/C0001.MP4").is_file());
+        let subs = subdirs_of(&pd);
+        assert!(subs.contains(&"04_LIVRAISON".to_string()) && subs.contains(&"Sélection".to_string()), "{subs:?}");
+        assert!(!subs.contains(&"02_SELECTION".to_string()), "{subs:?}");
+        assert!(vd.join("02_MONTAGE").is_dir() && vd.join("03_EXPORT").is_dir());
+        assert!(!pd.join("03_A_RETOUCHER").exists() && !pd.join("01_RAW").exists());
+        assert!(root.join("PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi/01_RAW/k.NEF").is_file());
+        assert!(root.join("PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou/b.NEF").is_file());
+        assert!(root.join("PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril/y.NEF").is_file());
+        // Annuler : tout revient, y compris sans les dossiers de travail ajoutés dans le dossier
+        // déplacé entier (ils sont revenus avec lui et sont retirés là où ils sont).
+        let u = undo(None, &store, &root, "").unwrap();
+        assert!(u.failed.is_empty(), "{:?}", u.failed);
+        let back = root.join("Mariage Kouamé");
+        let mut subs = subdirs_of(&back);
+        subs.sort();
+        assert_eq!(subs, ["Sélection", "clips"], "rien de plus qu'avant le rangement");
+        assert!(back.join("DSC_20.NEF").is_file() && back.join("clips/C0001.MP4").is_file());
+        assert!(root.join("Bureau/IMG_1.JPG").is_file());
+        assert!(!pd.exists() && !vd.exists() && !d.exists());
+        assert!(!root.join("PHOTOS/CLIENTS/2023/Mai").exists() && !root.join("VIDEOS").exists());
+    }
+
+    fn subdirs_of(d: &Path) -> Vec<String> {
+        fs::read_dir(d).unwrap().flatten().filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.file_name().to_string_lossy().into_owned()).collect()
     }
 }

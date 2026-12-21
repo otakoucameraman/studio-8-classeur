@@ -8,9 +8,11 @@ const layout = {
     { key: "client", folder: "CLIENTS", prefix: "Client" },
     { key: "mariage", folder: "MARIAGES", prefix: "Mariage" },
   ],
-  weekly: true, placeholders: 4,
-  photoSubdirs: ["01_RAW", "02_SELECTION", "03_A_RETOUCHER", "04_LIVRAISON"],
-  videoSubdirs: ["01_RUSHES", "02_MONTAGE", "03_EXPORT"],
+  // Rangement par client et date : PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre, photos directement
+  // dedans, plus 02_SELECTION et 04_LIVRAISON créés vides.
+  tree: "jour", version: 3, weekly: false, placeholders: 0, rawInRoot: true,
+  photoSubdirs: ["02_SELECTION", "04_LIVRAISON"],
+  videoSubdirs: ["02_MONTAGE", "03_EXPORT"],
 };
 const volumes = [
   { name: "Baladeur 1", path: "/Volumes/Baladeur 1", isCard: false, config: { id: "b1", name: "Baladeur 1", role: "baladeur", layout, created: now } },
@@ -50,12 +52,13 @@ function shotOf(path: string) {
     taken: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`,
   };
 }
+const CAT_DIR: Record<string, string> = { perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" };
 function project(i: number, name: string, category: string, ageDays: number, deadline: number | null, status: string, touched: boolean, media = "photo") {
   const created = now - ageDays * DAY;
   return {
     id: "p" + i, name, client: name.split(" ").pop(), category, media, created, shootDate: new Date(created).toISOString().slice(0, 10),
     deadlineDays: deadline, status, deliveredAt: status === "livre" ? now - DAY : null, lastActivity: touched ? now - DAY / 3 : created,
-    archivedAt: null, archivePath: "", notes: "", deliverCount: category === "perso" ? null : [8, 60, 10, 60, 15, null][i - 1] ?? null, assignee: ["Awa", "Kader", "", "Kader", "Awa", ""][i - 1] ?? "", path: `/Volumes/Baladeur 1/PHOTOS/${category.toUpperCase()}/2026/12 - Décembre/Semaine 3/${name}`,
+    archivedAt: null, archivePath: "", notes: "", deliverCount: category === "perso" ? null : [8, 60, 10, 60, 15, null][i - 1] ?? null, assignee: ["Awa", "Kader", "", "Kader", "Awa", ""][i - 1] ?? "", path: `/Volumes/Baladeur 1/${media === "video" ? "VIDEOS" : "PHOTOS"}/${CAT_DIR[category] ?? "CLIENTS"}/2026/Décembre/${name} - ${String(Math.min(21, 10 + i)).padStart(2, "0")} décembre`,
     drivePath: "/Volumes/Baladeur 1", driveName: "Baladeur 1", lastFileChange: created, fileCount: 300 + i * 41,
   };
 }
@@ -100,6 +103,39 @@ export function mockListen(event: string, cb: (p: unknown) => void): () => void 
 }
 function emit(event: string, p: unknown) { bus.get(event)?.forEach((cb) => cb(p)); }
 let tetherTimer: number | null = null;
+let tetherN = 0;
+let tetherShot: ((n: number) => void) | null = null;
+let liveTimer: number | null = null;
+function stopMockTether() {
+  if (tetherTimer !== null) clearInterval(tetherTimer);
+  if (liveTimer !== null) clearInterval(liveTimer);
+  tetherTimer = liveTimer = null; tetherN = 0; tetherShot = null;
+}
+// Réglages d'un Sony A1 II fictif.
+const camSettings = [
+  { key: "iso", label: "ISO", value: "200", choices: ["Auto", "100", "200", "400", "800", "1600", "3200", "6400"], readonly: false },
+  { key: "shutter", label: "Vitesse", value: "1/250", choices: ["1/60", "1/125", "1/160", "1/200", "1/250", "1/500", "1/1000"], readonly: false },
+  { key: "aperture", label: "Ouverture", value: "f/5.6", choices: ["f/1.4", "f/2", "f/2.8", "f/4", "f/5.6", "f/8", "f/11"], readonly: false },
+  { key: "wb", label: "Balance des blancs", value: "Flash", choices: ["Auto", "Lumière du jour", "Ombre", "Nuageux", "Tungstène", "Flash", "Kelvin"], readonly: false },
+  { key: "exposure", label: "Correction d'exposition", value: "0", choices: ["-2", "-1.7", "-1.3", "-1", "-0.7", "-0.3", "0", "+0.3", "+0.7", "+1", "+1.3", "+1.7", "+2"], readonly: false },
+  { key: "quality", label: "Qualité", value: "RAW + JPEG", choices: ["RAW", "RAW + JPEG", "JPEG Extra fine"], readonly: false },
+  { key: "focus", label: "Mise au point", value: "AF-S", choices: ["AF-S", "AF-C", "MF"], readonly: true },
+  { key: "drive", label: "Mode d'entraînement", value: "Vue par vue", choices: ["Vue par vue", "Rafale lente", "Rafale rapide", "Retardateur 2 s"], readonly: false },
+];
+// Visée en direct fictive : une image JPEG qui bouge un peu.
+let liveCanvas: HTMLCanvasElement | null = null;
+function liveFrame() {
+  const c = liveCanvas ??= Object.assign(document.createElement("canvas"), { width: 960, height: 640 });
+  const g = c.getContext("2d")!;
+  const t = Date.now() / 1000;
+  const grad = g.createLinearGradient(0, 0, 960, 640);
+  grad.addColorStop(0, "#5b6f86"); grad.addColorStop(1, "#1d2430");
+  g.fillStyle = grad; g.fillRect(0, 0, 960, 640);
+  g.fillStyle = "rgba(255,235,210,.75)";
+  g.beginPath(); g.arc(480 + Math.sin(t) * 60, 280 + Math.cos(t * 1.3) * 18, 110, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "rgba(0,0,0,.3)"; g.fillRect(0, 470, 960, 170);
+  return { data: c.toDataURL("image/jpeg", 0.7), w: 960, h: 640 };
+}
 let mockConfirm: (() => void) | null = null;
 async function fakeProgress(job: string, total: number, ms: number) {
   for (let i = 1; i <= total; i += Math.max(1, Math.round(total / 20))) {
@@ -114,16 +150,23 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "list_folder": return entries(String(args.path));
     case "list_all": {
       const p = String(args.path);
-      const dirs = (/^\/Volumes\/[^/]+$/.test(p) ? ["CLIENT", "MARIAGES", "PERSO", "EVENEMENTS"] : ["01_RAW", "02_SELECTION", "04_LIVRAISON"]).map((n) => ({ name: n, path: `${p}/${n}`, isDir: true, ext: "", kind: null, size: 0, mtime: Date.now() - 864e5, rating: 0, label: null, keywords: [] }));
+      // Dossier d'une séance (« Awa - 12 décembre ») : photos directement dedans + dossiers de travail.
+      const shoot = / - \d{2} [a-zéû]+$/.test(p) ? (p.includes("/VIDEOS/") ? ["02_MONTAGE", "03_EXPORT"] : ["02_SELECTION", "04_LIVRAISON"]) : null;
+      const dirs = (/^\/Volumes\/[^/]+$/.test(p) ? ["CLIENT", "MARIAGES", "PERSO", "EVENEMENTS"] : shoot ?? ["Capture", "Selects", "Output"]).map((n) => ({ name: n, path: `${p}/${n}`, isDir: true, ext: "", kind: null, size: 0, mtime: Date.now() - 864e5, rating: 0, label: null, keywords: [] }));
       const files = (entries(p) as Array<Record<string, unknown>>).map((e) => ({ ...e, isDir: false }));
       const other = [["Contrat client.pdf", "pdf", 240e3], ["Musique intro.mp3", "mp3", 6e6], ["Notes tournage.txt", "txt", 2e3]].map(([n, x, s]) => ({ name: n, path: `${p}/${n}`, isDir: false, ext: x, kind: null, size: s, mtime: Date.now() - 3600e3, rating: 0, label: null, keywords: [] }));
       return [...dirs, ...files, ...other];
     }
     case "open_default": return null;
     case "list_dirs": if (/^\/Volumes\/[^/]+$/.test(String(args.path))) return ["CLIENT", "LIVRAISON CLIENTS", "PHOTO RETOUCHE", "PROJÀET PERSO", "SEDJRAU", "VIDEO", "WEDDING", "7 jours"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
-      return ["01_RAW", "02_SELECTION", "03_A_RETOUCHER", "04_LIVRAISON"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
+      if (/ - \d{2} [a-zéû]+$/.test(String(args.path))) return ["02_SELECTION", "04_LIVRAISON"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
+      return ["Capture", "Selects", "Output"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
     case "home_dirs": return [{ name: "Accueil", path: "/Users/moi" }, { name: "Images", path: "/Users/moi/Pictures" }];
     case "volumes": return volumes;
+    // Examen rapide au branchement : l'archive « Kobayashi » n'est pas rangée (?rangé : tout est en ordre).
+    case "disk_quick_check": return String(args.path).endsWith("Kobayashi") && !location.search.includes("range")
+      ? { photos: 15_872, videos: 412, misplacedPhotos: 1240, misplacedVideos: 86, videosInPhotos: 31, photosInVideos: 0, loose: 57, mixedProjects: 12, oldFormat: 9, partial: false, registered: true, role: "archive", name: "Kobayashi" }
+      : { photos: 3210, videos: 40, misplacedPhotos: 0, misplacedVideos: 0, videosInPhotos: 0, photosInVideos: 0, loose: 0, mixedProjects: 0, oldFormat: 0, partial: false, registered: true, role: "baladeur", name: "Baladeur 1" };
     case "list_projects": return projects;
     case "scan_source": return source();
     case "project_of": {
@@ -138,7 +181,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       if (have) return have;
       // Comme check_trackable côté Rust : pas un disque, un dossier principal ni un dossier au-dessus de projets.
       const name = path.split("/").pop() || "";
-      if (/^\/Volumes\/[^/]+$/.test(path) || /^(client|clients|wedding|weddings|mariages?|projet perso|\d{4}|semaine .*|\d{2} - .*|janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre|captureone|s[ée]lections?)$/i.test(name.trim()) || projects.some((x) => x.path.startsWith(path + "/")))
+      if (/^\/Volumes\/[^/]+$/.test(path) || /^(client|clients|wedding|weddings|mariages?|projet perso|\d{4}|semaine .*|\d{2} - .*|\d{1,2} +(janv|f[ée]v|mars|avr|mai|juin|juil|ao[uû]|sept|oct|nov|d[ée]c)[a-zéû]*|janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre|captureone|s[ée]lections?)$/i.test(name.trim()) || projects.some((x) => x.path.startsWith(path + "/")))
         throw `« ${name} » range plusieurs séances. Ouvrez le dossier de la séance`;
       const p = { ...project(projects.length + 1, path.split("/").pop() || "Projet", String(args.category), 0, null, "tri", false, String(args.media)), path, client: "", deliverCount: null, assignee: "" };
       p.deadlineDays = ({ client: 7, mariage: 30, evenement: 14 } as Record<string, number>)[p.category] ?? null;
@@ -151,20 +194,55 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "shot_infos": return Object.fromEntries((args.paths as string[]).map((p) => [p, shotOf(p)]));
     case "read_iptc": return { title: "Cérémonie à la mairie", description: "Sortie des mariés, lumière de fin d'après-midi.", creator: "Sixtine Studio 8", rights: "© Sixtine Studio 8", city: "Abidjan", country: "Côte d'Ivoire", keywords: ["Mariage", "Détails"] };
     case "write_iptc": return [];
-    case "tether_info": return { gphoto: "/opt/homebrew/bin/gphoto2", cameras: ["Nikon Z 6_2"], error: null };
-    case "prepare_project": return ["/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/" + (args.req as { name: string }).name, "/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/" + (args.req as { name: string }).name + "/01_RAW"];
+    case "tether_info": return { gphoto: "/opt/homebrew/bin/gphoto2", cameras: location.search.includes("nocam") ? [] : ["Sony ILCE-1M2"], error: null }; // ?nocam : démo « rien de branché »
+    case "prepare_project": {
+      // Comme drives.rs : PHOTOS/<CATÉGORIE>/2026/Décembre/<nom> - 21 décembre, photos directement dedans.
+      const r = args.req as { name: string; category: string; date: string };
+      const [, m, d] = (r.date || "2026-12-21").split("-").map(Number);
+      const month = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"][m - 1];
+      const tail = `${String(d).padStart(2, "0")} ${month.toLowerCase()}`;
+      const name = r.name.trim().endsWith(tail) ? r.name.trim() : `${r.name.trim()} - ${tail}`;
+      const dir = `/Volumes/Baladeur 1/PHOTOS/${CAT_DIR[r.category] ?? "CLIENTS"}/2026/${month}/${name}`;
+      return [dir, dir];
+    }
     case "tether_running": return tetherTimer !== null;
-    case "tether_stop": if (tetherTimer !== null) clearInterval(tetherTimer); tetherTimer = null; return null;
+    case "tether_stop": stopMockTether(); return null;
     case "tether_start": {
-      if (tetherTimer !== null) clearInterval(tetherTimer);
-      let n = 0;
-      const req = args.req as { dest: string; backup: string | null };
-      tetherTimer = window.setInterval(() => {
-        n++;
-        const name = `Studio_${String(n).padStart(3, "0")}.NEF`;
+      stopMockTether();
+      const req = args.req as { mode: string; dest: string; backup: string | null };
+      tetherShot = (n) => {
+        const name = `Studio_${String(n).padStart(3, "0")}.${req.mode === "camera" ? "ARW" : "NEF"}`;
         emit("tether-shot", { path: `${req.dest}/${name}`, name, kind: "raw", size: 29e6, mtime: Date.now(), count: n, backup: req.backup ? true : null, error: null });
-      }, 1800);
+      };
+      // Démo : une photo de temps en temps, comme si l'on déclenchait sur l'appareil.
+      tetherTimer = window.setInterval(() => tetherShot?.(++tetherN), req.mode === "camera" ? 6000 : 1800);
+      if (req.mode === "camera") setTimeout(() => emit("tether-status", { state: "connecte", camera: "Sony ILCE-1M2", battery: "82 %", message: null }), 400);
       return null;
+    }
+    case "tether_trigger":
+      if (tetherTimer === null) throw "Aucune séance en cours";
+      setTimeout(() => tetherShot?.(++tetherN), 350);
+      return null;
+    case "tether_live": {
+      if (liveTimer !== null) clearInterval(liveTimer);
+      liveTimer = null;
+      if (args.on) liveTimer = window.setInterval(() => emit("tether-preview", liveFrame()), 1000 / 12);
+      return null;
+    }
+    case "tether_settings": return camSettings.map((c) => ({ ...c, choices: [...c.choices] }));
+    case "tether_set": {
+      const c = camSettings.find((x) => x.key === args.key);
+      if (!c || c.readonly || !c.choices.includes(String(args.value))) throw "Réglage impossible sur cet appareil";
+      c.value = String(args.value);
+      return null;
+    }
+    case "tether_download": {
+      const files = entries(String(args.dest)).slice(0, 24);
+      for (let i = 0; i < files.length; i++) {
+        await new Promise((r) => setTimeout(r, 70));
+        emit("tether-download", { done: i + 1, total: files.length, name: files[i].name });
+      }
+      return files.length;
     }
     case "warm_cache": return null;
     case "delete_files": return [];
@@ -255,9 +333,10 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;
     case "ensure_tree": return 0;
-    case "unused_dirs": return [(args.path as string) + "/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 4 - 22 au 28 déc", (args.path as string) + "/PHOTOS/MARIAGES/2027", (args.path as string) + "/VIDEOS"];
+    // Jamais 02_SELECTION / 04_LIVRAISON ni un dossier de client récent : seulement ce que l'ancienne version préparait.
+    case "unused_dirs": return [(args.path as string) + "/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 4 - 22 au 28 déc", (args.path as string) + "/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Client 1/01_RAW", (args.path as string) + "/PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/03_A_RETOUCHER", (args.path as string) + "/PHOTOS/MARIAGES/2027"];
     case "remove_unused_dirs": return (args.dirs as string[]).length;
-    case "import_shoot": await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/x", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
+    case "import_shoot": await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Shooting studio Awa - 21 décembre", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
     case "ai_suggest_import": return { category: "client", projectName: "Shooting studio Awa", reason: "Fond uni et éclairage de studio, une seule personne : séance client en studio." };
     // Tri avec l'IA : review.ts a sa propre démo ; ces réponses servent seulement si on appelle les commandes directement.
     case "quality_analyze": return (args.paths as string[]).map((path, i) => ({ path, sharpness: (i * 37) % 100, brightness: 128, highlights: 0, shadows: 0, flags: (i * 37) % 100 < 15 ? ["flou"] : [], groupId: null, groupSize: 0, duplicateOf: null, error: null }));

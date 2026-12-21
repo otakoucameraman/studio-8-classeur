@@ -601,6 +601,16 @@ fn project_name(req: &ImportReq) -> String {
     }
 }
 
+/// Nom mis devant la date du dossier (« Awa - 12 décembre ») : sans nom ni client, le type seul
+/// (« Mariage - 12 décembre », pas « Mariage du 12-12-2026 - 12 décembre »).
+fn folder_base(req: &ImportReq, name: &str, separate: bool) -> String {
+    if !separate && req.name.trim().is_empty() && req.client.trim().is_empty() {
+        default_name(&req.category, "")
+    } else {
+        name.to_string()
+    }
+}
+
 /// Liste des projets suivis à la main ou importés (dans les réglages de l'app), pour les
 /// retrouver dans l'onglet Projets même hors des dossiers CLIENT / WEDDING / PERSO.
 pub static REGISTRY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -895,7 +905,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         let separate = req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
         let name = separate.unwrap_or(&base_name).to_string();
         let pid = if separate.is_some() { format!("{id}v") } else { id.clone() };
-        let subdirs = if video { &l.video_subdirs } else { &l.photo_subdirs };
+        let subdirs = l.subdirs(video);
         let custom = if video { &req.video_dest } else { &req.photo_dest };
         let (pdir, dest) = match custom.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
             Some(c) => {
@@ -904,9 +914,10 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
                 (p.clone(), p)
             }
             None => {
-                let week = drives::week_dir(&root, l, video, &cat, y, m, d);
-                let pdir = drives::project_dir(&week, &cat, &name, subdirs)?;
-                let dest = subdirs.first().map(|s| pdir.join(s)).unwrap_or_else(|| pdir.clone());
+                let parent = drives::shoot_parent(&root, l, video, &cat, y, m, d);
+                let folder = l.project_folder(&folder_base(&req, &name, separate.is_some()), y, m, d);
+                let pdir = drives::project_dir(&parent, &cat, &folder, subdirs, l.placeholders > 0)?;
+                let dest = l.media_dir(&pdir, video);
                 (pdir, dest)
             }
         };
@@ -955,10 +966,11 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     let cat: Category = cfg.layout.category(&req.category).ok_or("type de projet inconnu")?;
     let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
     let l = &cfg.layout;
-    let week = drives::week_dir(&root, l, false, &cat, y, m, d);
+    let parent = drives::shoot_parent(&root, l, false, &cat, y, m, d);
     let name = project_name(req);
-    let pdir = drives::project_dir(&week, &cat, &name, &l.photo_subdirs)?;
-    let dest = l.photo_subdirs.first().map(|s| pdir.join(s)).unwrap_or_else(|| pdir.clone());
+    let folder = l.project_folder(&folder_base(req, &name, false), y, m, d);
+    let pdir = drives::project_dir(&parent, &cat, &folder, &l.photo_subdirs, l.placeholders > 0)?;
+    let dest = l.media_dir(&pdir, false);
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     if load(&pdir).is_none() {
         let n = now();
@@ -1016,7 +1028,8 @@ mod tests {
         fs::write(card.join("DSC_0003.MOV"), vec![3u8; 4000]).unwrap();
         let drive = base.join("baladeur");
         fs::create_dir_all(&drive).unwrap();
-        drives::register(&drive, "Baladeur 1", "baladeur").unwrap();
+        // Ancienne disposition par semaine, choisie explicitement : toujours suivie.
+        drives::tests::register_weekly(&drive, "Baladeur 1");
         drives::ensure_tree(&drive, 2026, 12, 15).unwrap();
         let src = scan_source(base.join("card").to_str().unwrap()).unwrap();
         assert_eq!(src.len(), 3);
@@ -1096,9 +1109,20 @@ mod auto_tests {
             photo_dest: None,
             video_dest: None,
         };
+        let req_clone = req.clone();
         let res = import(None, req).unwrap();
         let pd = PathBuf::from(res.photo_dir.unwrap());
-        assert!(pd.ends_with("PHOTOS/PERSO/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Shooting perso - Awa"), "{}", pd.display());
+        assert!(pd.ends_with("PHOTOS/PERSO/2026/Décembre/Shooting perso - Awa - 21 décembre"), "{}", pd.display());
+        // Par client et date : les photos directement dans le dossier du projet, Sélection et
+        // Livraison prêtes à côté.
+        assert!(pd.join("DSC_0001.NEF").exists());
+        assert!(pd.join("02_SELECTION").is_dir() && pd.join("04_LIVRAISON").is_dir());
+        assert!(!pd.join("01_RAW").exists() && !pd.join("03_A_RETOUCHER").exists());
+        // Shooting en connecté : même dossier, les photos arrivent dedans.
+        let mut again = ImportReq { files: Vec::new(), ..req_clone };
+        again.name = "Shooting perso - Awa".into();
+        let (pdir, dest) = prepare(&again).unwrap();
+        assert_eq!((PathBuf::from(&pdir), PathBuf::from(&dest)), (pd.clone(), pd.clone()));
         let p = load(&pd).unwrap();
         assert_eq!((p.name.as_str(), p.client.as_str(), p.deadline_days, p.deliver_count), ("Shooting perso - Awa", "Awa", Some(14), Some(5)));
         // Un dossier perso suivi sans réglage n'a pas de délai (l'appli le propose à part).
@@ -1110,6 +1134,52 @@ mod auto_tests {
         fs::create_dir_all(&sub).unwrap();
         assert!(track(&sub, "perso", "photo", None).is_err());
         assert!(!sub.join(FILE).exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn import_by_client_and_date() {
+        let base = std::env::temp_dir().join(format!("s8-jour-{}", now()));
+        let card = base.join("card");
+        fs::create_dir_all(&card).unwrap();
+        fs::write(card.join("DSC_0001.NEF"), vec![1u8; 500]).unwrap();
+        fs::write(card.join("C0001.MP4"), vec![2u8; 500]).unwrap();
+        let drive = base.join("baladeur");
+        fs::create_dir_all(&drive).unwrap();
+        drives::register(&drive, "Baladeur J", "baladeur").unwrap();
+        let req = ImportReq {
+            files: vec![card.join("DSC_0001.NEF").to_string_lossy().into_owned(), card.join("C0001.MP4").to_string_lossy().into_owned()],
+            drive: drive.to_string_lossy().into_owned(),
+            category: "mariage".into(),
+            name: String::new(),
+            client: String::new(),
+            date: "2026-12-12".into(),
+            deadline_days: None,
+            rename: None,
+            notes: String::new(),
+            deliver_count: None,
+            assignee: String::new(),
+            video_name: None,
+            photo_dest: None,
+            video_dest: None,
+        };
+        let res = import(None, req.clone()).unwrap();
+        // Sans nom ni client : « Mariage - 12 décembre », pas « Mariage du 12-12-2026 - 12 décembre ».
+        let pd = PathBuf::from(res.photo_dir.unwrap());
+        assert_eq!(pd, drive.join("PHOTOS/MARIAGES/2026/Décembre/Mariage - 12 décembre"));
+        assert!(pd.join("DSC_0001.NEF").exists());
+        let vd = PathBuf::from(res.video_dir.unwrap());
+        assert_eq!(vd, drive.join("VIDEOS/MARIAGES/2026/Décembre/Mariage - 12 décembre"));
+        assert!(vd.join("C0001.MP4").exists() && vd.join("02_MONTAGE").is_dir() && vd.join("03_EXPORT").is_dir());
+        assert!(!vd.join("01_RUSHES").exists());
+        // Nom tapé avec la date déjà dedans : pas doublée, même dossier repris.
+        let mut again = ImportReq { files: Vec::new(), ..req };
+        again.name = "Awa - 12 décembre".into();
+        let (pdir, dest) = prepare(&again).unwrap();
+        assert_eq!(PathBuf::from(&pdir), drive.join("PHOTOS/MARIAGES/2026/Décembre/Awa - 12 décembre"));
+        assert_eq!(pdir, dest);
+        again.name = "Awa".into();
+        assert_eq!(prepare(&again).unwrap().0, pdir);
         let _ = fs::remove_dir_all(&base);
     }
 

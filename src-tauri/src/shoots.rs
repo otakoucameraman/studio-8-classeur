@@ -4,11 +4,14 @@
 //! Sur un disque, on trouve trois sortes de dossiers :
 //! - les dossiers de RANGEMENT, qui regroupent plusieurs séances : catégories (CLIENT,
 //!   WEDDING, PROJET PERSO…), années, mois (même mal écrits : JUIELLET, FEFRIER, aout…),
-//!   « 12 - Décembre », « Semaine 3 - … », dossiers de dates qui contiennent plusieurs séances ;
+//!   « 12 - Décembre », « Semaine 3 - … », jours (« 12 décembre »), dossiers de dates qui
+//!   contiennent plusieurs séances ;
 //! - les dossiers de TRAVAIL d'une séance : CaptureOne, Ori_Evoto, ARETOUCHER, Sélection,
 //!   jpg, RAW, ext, 100XXXXX, CIVIL / DOT d'un mariage, 01_RAW… de l'appli ;
 //! - la SÉANCE elle-même : le premier dossier sous le dernier dossier de rangement
 //!   (CLIENT/aout/dalia, PROJET PERSO/2026/NOVEMBRE/Ivorianne, WEDDING/DECEMBRE/LAPKA).
+//!   Rangement de l'appli : PHOTOS/CLIENTS/2026/Décembre/« Awa - 12 décembre » (nom - date),
+//!   séance même vide ou avec seulement 02_SELECTION / 04_LIVRAISON.
 
 use crate::scan;
 use std::fs;
@@ -27,6 +30,8 @@ pub enum Kind {
     Month,
     /// « Semaine 3 - 15 au 21 déc ».
     Week,
+    /// « 12 décembre », « 5 déc » : le dossier du jour (PHOTOS/CLIENTS/2026/Décembre/12 décembre).
+    Day,
     /// 16:07:2026, 2026-07-16.
     Date,
     /// Un mois avec d'autres mots (« anv juillet »).
@@ -164,6 +169,175 @@ fn work_name(name: &str) -> bool {
         || core.starts_with("selectionphoto")
 }
 
+/// « 12 décembre », « 05 Décembre », « 5 déc » : un jour (1 ou 2 chiffres, 1 à 31), des
+/// espaces, un mois, rien d'autre. « 12 - Décembre » (avec tiret) reste un mois.
+fn is_day(t: &str) -> bool {
+    let mut it = t.split(' ').filter(|w| !w.is_empty());
+    let (Some(d), Some(m), None) = (it.next(), it.next(), it.next()) else { return false };
+    let m = fold(m);
+    (1..=2).contains(&d.len())
+        && d.chars().all(|c| c.is_ascii_digit())
+        && d.parse::<u32>().is_ok_and(|n| (1..=31).contains(&n))
+        && m.chars().all(|c| c.is_ascii_alphabetic())
+        && is_month(&m)
+}
+
+/// Numéro du mois d'un mot (déjà en minuscules sans accents) : « decembre », « dec », « aout »…
+fn month_num(w: &str) -> Option<u32> {
+    const M: &[(&str, u32)] = &[
+        ("janvier", 1), ("january", 1), ("janv", 1), ("jan", 1), ("fevrier", 2), ("february", 2), ("fevr", 2),
+        ("fev", 2), ("feb", 2), ("mars", 3), ("march", 3), ("mar", 3), ("avril", 4), ("april", 4), ("avr", 4),
+        ("apr", 4), ("mai", 5), ("may", 5), ("juin", 6), ("june", 6), ("juillet", 7), ("july", 7), ("juil", 7),
+        ("aout", 8), ("august", 8), ("aug", 8), ("septembre", 9), ("september", 9), ("sept", 9), ("sep", 9),
+        ("octobre", 10), ("october", 10), ("oct", 10), ("novembre", 11), ("november", 11), ("nov", 11),
+        ("decembre", 12), ("december", 12), ("dec", 12),
+    ];
+    M.iter().find(|(k, _)| *k == w).or_else(|| M.iter().find(|(k, _)| k.len() >= 5 && near(w, k))).map(|(_, m)| *m)
+}
+
+/// Nom d'un dossier du jour, écrit de n'importe quelle façon : « 12 décembre », « 5 déc »,
+/// « 12-décembre », « 12 déc. », « 1er décembre », « 12 décembre 2026 », « 12 - Décembre ».
+/// Rend (jour, mois). Sans contexte, « 12 - Décembre » est un MOIS (ancienne arborescence) :
+/// cette forme large ne sert que sous un mois déjà traversé (voir `kind_in`).
+pub fn day_of(name: &str) -> Option<(u32, u32)> {
+    let ws = words(name.trim());
+    let (d, m) = match ws.as_slice() {
+        [d, m] => (d, m),
+        [d, m, y] if is_year(y) => (d, m),
+        _ => return None,
+    };
+    let d = match d.as_str() {
+        "1er" | "1re" | "1ere" | "01er" => 1,
+        x if (1..=2).contains(&x.len()) && x.chars().all(|c| c.is_ascii_digit()) => x.parse().ok()?,
+        _ => return None,
+    };
+    let m = month_num(m)?;
+    (1..=31).contains(&d).then_some((d, m))
+}
+
+/// « Awa - 12 décembre », « Mariage Kouamé & Ama - 16 mai » : un nom suivi de la date du
+/// shooting (dossier de projet de l'appli). Rend (nom, jour, mois). « 12 - Décembre » (mois),
+/// « Semaine 3 - 15 au 21 déc » ou « 2026 - 12 décembre » n'en sont pas.
+pub fn project_date(name: &str) -> Option<(String, u32, u32)> {
+    let t = name.trim();
+    let (base, date) = [" - ", " – ", " — "].iter().filter_map(|sep| t.rsplit_once(sep)).max_by_key(|(b, _)| b.len())?;
+    let base = base.trim();
+    let date = date.trim();
+    // La date seule : jour (1 ou 2 chiffres, ou « 1er ») puis mois, rien d'autre.
+    let ws = words(date);
+    if ws.len() != 2 || date.contains('-') {
+        return None;
+    }
+    let (d, m) = day_of(date)?;
+    if !project_base(base) {
+        return None;
+    }
+    Some((base.to_string(), d, m))
+}
+
+/// Le nom devant la date peut-il être celui d'un projet ? Pas une année, une semaine, un jour, une
+/// date, un dossier de travail, ni un mois écrit avec un nombre ou plusieurs mots (« Décembre 2026 »,
+/// « 12 - Décembre »). Un mot seul qui est aussi un mois est un prénom : « Avril - 12 décembre ».
+fn project_base(base: &str) -> bool {
+    let base = base.trim();
+    if base.is_empty() {
+        return false;
+    }
+    match classify(base) {
+        Kind::Year | Kind::Week | Kind::Day | Kind::Date | Kind::Work => false,
+        Kind::Month => {
+            let ws = words(base);
+            ws.len() == 1 && ws[0].chars().all(|c| c.is_ascii_alphabetic())
+        }
+        _ => true,
+    }
+}
+
+/// Date écrite à la fin d'un nom saisi, sous toutes ses formes : « Awa - 12 décembre », « Awa - 5 déc »,
+/// « Mariage Kouamé - 12 décembre 2026 », « Awa 12 décembre », « Awa le 12 décembre »,
+/// « Séance du 2023-02-02 ». Rend (nom devant, jour, mois, année si écrite, avec tiret ou date ISO).
+/// Sans tiret (« Awa 12 décembre »), la forme est ambiguë (« Studio 8 mai ») : `exact` est faux et
+/// l'appelant ne la retient que si elle tombe sur le jour même du shooting.
+pub struct TrailingDate {
+    pub base: String,
+    pub day: u32,
+    pub month: u32,
+    pub year: Option<i32>,
+    pub exact: bool,
+}
+
+pub fn trailing_date(name: &str) -> Option<TrailingDate> {
+    let t = name.trim();
+    // Mots de liaison laissés devant la date : « Awa le », « Séance du ».
+    let clean = |b: &str| -> String {
+        let mut b = b.trim().trim_end_matches(['-', '–', '—', ',', ' ']).trim().to_string();
+        for w in [" le", " du", " au", " Le", " Du", " LE", " DU"] {
+            if let Some(x) = b.strip_suffix(w) {
+                b = x.trim_end_matches(['-', '–', '—', ',', ' ']).trim().to_string();
+                break;
+            }
+        }
+        b
+    };
+    // 1. « <nom> - <jour> <mois> [<année>] ».
+    if let Some((base, date)) = [" - ", " – ", " — "].iter().filter_map(|sep| t.rsplit_once(sep)).max_by_key(|(b, _)| b.len()) {
+        let date = date.trim();
+        if !date.contains('-') {
+            if let Some((d, m)) = day_of(date) {
+                let ws = words(date);
+                let year = (ws.len() == 3).then(|| ws[2].parse().ok()).flatten();
+                let base = clean(base);
+                if project_base(&base) {
+                    return Some(TrailingDate { base, day: d, month: m, year, exact: true });
+                }
+            }
+        }
+    }
+    let toks: Vec<&str> = t.split_whitespace().collect();
+    // 2. Date ISO ou numérique au bout : « Séance du 2023-02-02 », « Awa 12/12/2026 ».
+    if let Some(last) = toks.last() {
+        let nums: Vec<&str> = last.split(['-', '/', '.', ':']).collect();
+        if nums.len() == 3 && nums.iter().all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit())) {
+            let v: Vec<i64> = nums.iter().filter_map(|x| x.parse().ok()).collect();
+            let (y, m, d) = if nums[0].len() == 4 { (v[0], v[1], v[2]) } else if nums[2].len() == 4 { (v[2], v[1], v[0]) } else { (0, 0, 0) };
+            if (1..=12).contains(&m) && (1..=31).contains(&d) && y >= 1900 {
+                let base = clean(&toks[..toks.len() - 1].join(" "));
+                if project_base(&base) {
+                    return Some(TrailingDate { base, day: d as u32, month: m as u32, year: Some(y as i32), exact: true });
+                }
+            }
+        }
+    }
+    // 3. Sans tiret : « Awa 12 décembre [2026] ».
+    for n in [3usize, 2] {
+        if toks.len() <= n {
+            continue;
+        }
+        let tail = toks[toks.len() - n..].join(" ");
+        if let Some((d, m)) = day_of(&tail) {
+            let ws = words(&tail);
+            if ws.len() != n {
+                continue;
+            }
+            let year = (n == 3).then(|| ws[2].parse().ok()).flatten();
+            let base = clean(&toks[..toks.len() - n].join(" "));
+            if project_base(&base) {
+                return Some(TrailingDate { base, day: d, month: m, year, exact: false });
+            }
+        }
+    }
+    None
+}
+
+/// Ce que dit le nom, sachant si un mois a déjà été traversé au-dessus : sous un mois,
+/// « 12-décembre », « 1er décembre » ou « 12 décembre 2026 » sont des jours.
+pub fn kind_in(name: &str, month_seen: bool) -> Kind {
+    match classify(name) {
+        Kind::Month | Kind::Mixed if month_seen && day_of(name).is_some() => Kind::Day,
+        k => k,
+    }
+}
+
 /// Ce que dit le nom seul.
 pub fn classify(name: &str) -> Kind {
     let t = name.trim();
@@ -173,6 +347,9 @@ pub fn classify(name: &str) -> Kind {
     }
     if ws[0] == "semaine" || ws[0] == "week" {
         return Kind::Week;
+    }
+    if is_day(t) {
+        return Kind::Day;
     }
     // Date : trois nombres dont une année (16:07:2026, 2026-07-16, 16-07-2026).
     if ws.len() == 3 && ws.iter().all(|w| w.chars().all(|c| c.is_ascii_digit())) && ws.iter().any(|w| is_year(w)) {
@@ -267,7 +444,7 @@ fn named_subs(d: &Path) -> usize {
 }
 
 fn is_time(k: &Kind) -> bool {
-    matches!(k, Kind::Year | Kind::Month | Kind::Week | Kind::Date)
+    matches!(k, Kind::Year | Kind::Month | Kind::Week | Kind::Day | Kind::Date)
 }
 
 /// Une année, un mois, une semaine ou une date est rangé au-dessus, sous une catégorie
@@ -290,7 +467,12 @@ fn dated_above(dir: &Path) -> bool {
 /// n'est jamais rangée sous une date : « Mariage », « Shooting perso », « Client 2 » y sont
 /// des séances (noms proposés par l'appli quand le client est vide).
 pub fn role_in(dir: &Path, month_seen: bool, dated: bool) -> Role {
-    match classify(&name_of(dir)) {
+    // « Awa - 12 décembre » : toujours une séance (photos dedans, seulement 02_SELECTION /
+    // 04_LIVRAISON, ou encore vide), jamais un rangement.
+    if project_date(&name_of(dir)).is_some() {
+        return Role::Shoot;
+    }
+    match kind_in(&name_of(dir), month_seen) {
         Kind::Category(_) | Kind::Generic if dated => {
             if direct_media(dir) == 0 && named_subs(dir) >= 2 { Role::Container } else { Role::Shoot }
         }
@@ -307,6 +489,11 @@ pub fn role_in(dir: &Path, month_seen: bool, dated: bool) -> Role {
             1 if month_seen => Role::Shoot,
             _ => Role::Container,
         },
+        // Le jour range les séances du jour (« 12 décembre/Awa ») ; seules des photos posées
+        // directement dedans, sans dossier de client, en font une séance.
+        Kind::Day => {
+            if named_subs(dir) == 0 && direct_media(dir) > 0 { Role::Shoot } else { Role::Container }
+        }
         Kind::Date | Kind::Mixed => {
             if direct_media(dir) == 0 && named_subs(dir) >= 2 { Role::Container } else { Role::Shoot }
         }
@@ -324,10 +511,16 @@ pub fn role(dir: &Path) -> Role {
 /// Fiche de projet mal placée, d'après le nom seul (rapide : sert à chaque note posée).
 /// Un mois n'est compté que s'il est rangé dans une catégorie ou une année.
 pub fn misplaced_quick(dir: &Path) -> bool {
-    match classify(&name_of(dir)) {
+    // « Awa - 12 décembre », « Avril - 12 décembre » : un projet, jamais un rangement mal placé.
+    if project_date(&name_of(dir)).is_some() {
+        return false;
+    }
+    let under_month = dir.parent().is_some_and(|p| classify(&name_of(p)) == Kind::Month);
+    match kind_in(&name_of(dir), under_month) {
         // « Mariage » sous une semaine : une séance (voir `role_in`).
         Kind::Category(_) | Kind::Generic => !dated_above(dir),
         Kind::Year | Kind::Week | Kind::Work => true,
+        Kind::Day => role_in(dir, false, true) == Role::Container,
         // « Avril » avec ses photos dedans est une séance (comme dans `role_in`).
         Kind::Month => {
             dir.parent().is_some_and(|p| matches!(classify(&name_of(p)), Kind::Category(_) | Kind::Year)) && direct_media(dir) == 0
@@ -357,7 +550,7 @@ pub fn walk(dir: &Path, cat: &'static str, month_seen: bool, dated: bool, depth:
         return;
     }
     for d in subdirs(dir) {
-        let kind = classify(&name_of(&d));
+        let kind = kind_in(&name_of(&d), month_seen);
         match role_in(&d, month_seen, dated) {
             Role::Category(c) => walk(&d, c, month_seen, dated, depth - 1, out),
             Role::Container => walk(&d, cat, month_seen || kind == Kind::Month, dated || is_time(&kind), depth - 1, out),
@@ -442,5 +635,184 @@ mod tests {
         assert_eq!(classify("anv juillet"), Kind::Mixed);
         assert_eq!(classify("Mariage Kouamé 2026"), Kind::Name);
         assert_eq!(classify("MR KOBAYASHY 2026"), Kind::Name);
+    }
+
+    #[test]
+    fn day_names() {
+        for d in ["12 décembre", "05 Décembre", "5 déc", " 1 août ", "31 janvier", "12  decembre"] {
+            assert_eq!(classify(d), Kind::Day, "{d}");
+        }
+        for m in ["12 - Décembre", "Décembre", "Décembre 2026", "12-décembre"] {
+            assert_eq!(classify(m), Kind::Month, "{m}");
+        }
+        assert_ne!(classify("32 décembre"), Kind::Day);
+        assert_ne!(classify("123 décembre"), Kind::Day);
+        assert_ne!(classify("12 décembre Awa"), Kind::Day);
+        // Sous un mois, les autres écritures d'un jour sont des jours.
+        for d in ["12-décembre", "12 déc.", "12 décembre 2026", "1er décembre", "12 - Décembre", "5 decembre"] {
+            assert_eq!(kind_in(d, true), Kind::Day, "{d}");
+            assert!(day_of(d).is_some(), "{d}");
+        }
+        assert_eq!(day_of("1er décembre"), Some((1, 12)));
+        assert_eq!(day_of("05 août"), Some((5, 8)));
+        // Hors d'un mois, « 12 - Décembre » reste le mois de l'ancienne arborescence.
+        assert_eq!(kind_in("12 - Décembre", false), Kind::Month);
+        assert_eq!(kind_in("Décembre 2026", true), Kind::Month);
+        assert_eq!(day_of("12 décembre Awa"), None);
+        assert_eq!(day_of("40 décembre"), None);
+    }
+
+    #[test]
+    fn project_date_names() {
+        assert_eq!(project_date("Awa - 12 décembre"), Some(("Awa".into(), 12, 12)));
+        assert_eq!(project_date("Mariage Kouamé & Ama - 16 mai"), Some(("Mariage Kouamé & Ama".into(), 16, 5)));
+        assert_eq!(project_date("Shooting perso - Awa - 05 décembre"), Some(("Shooting perso - Awa".into(), 5, 12)));
+        assert_eq!(project_date("Awa - 1er août"), Some(("Awa".into(), 1, 8)));
+        for n in ["12 - Décembre", "Semaine 3 - 15 au 21 déc", "2026 - 12 décembre", "Awa", "12 décembre", "Shooting perso - Awa", "Awa - 12 décembre 2026", "Awa - 40 décembre", " - 12 décembre", "02_SELECTION - 12 décembre", "Décembre 2026 - 12 décembre", "12 Décembre - 14 décembre"] {
+            assert_eq!(project_date(n), None, "{n}");
+        }
+        // Prénom qui est aussi un mois : c'est bien un projet.
+        for (n, b) in [("Avril - 12 décembre", "Avril"), ("Maï - 05 mai", "Maï"), ("Juin - 01 juin", "Juin")] {
+            assert_eq!(project_date(n).map(|p| p.0), Some(b.to_string()), "{n}");
+        }
+    }
+
+    #[test]
+    fn trailing_dates() {
+        let td = |n: &str| trailing_date(n).map(|t| (t.base, t.day, t.month, t.year, t.exact));
+        assert_eq!(td("Awa - 12 décembre"), Some(("Awa".into(), 12, 12, None, true)));
+        assert_eq!(td("Mariage Kouamé - 12 décembre 2026"), Some(("Mariage Kouamé".into(), 12, 12, Some(2026), true)));
+        assert_eq!(td("Awa - 5 déc"), Some(("Awa".into(), 5, 12, None, true)));
+        assert_eq!(td("Awa 12 décembre"), Some(("Awa".into(), 12, 12, None, false)));
+        assert_eq!(td("Awa le 12 décembre"), Some(("Awa".into(), 12, 12, None, false)));
+        assert_eq!(td("Séance du 2023-02-02"), Some(("Séance".into(), 2, 2, Some(2023), true)));
+        assert_eq!(td("Awa 12/12/2026"), Some(("Awa".into(), 12, 12, Some(2026), true)));
+        for n in ["Awa", "Shooting perso - Awa", "12 décembre", "2026 - 12 décembre", "Anniversaire 15 ans", "Awa - 40 décembre", "Mariage 2026"] {
+            assert!(trailing_date(n).is_none(), "{n}");
+        }
+    }
+
+    #[test]
+    fn client_date_folders_are_shoots() {
+        let t = std::env::temp_dir().join(format!("s8-client-date-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let cat = t.join("PHOTOS/CLIENTS");
+        let month = cat.join("2026/Décembre");
+        // Photos directement dedans.
+        let awa = month.join("Awa - 12 décembre");
+        fs::create_dir_all(awa.join("02_SELECTION")).unwrap();
+        fs::create_dir_all(awa.join("04_LIVRAISON")).unwrap();
+        fs::write(awa.join("DSC_1.NEF"), b"x").unwrap();
+        // Seulement les dossiers de travail (sélection du client copiée, livraison).
+        let kof = month.join("Koffi - 14 décembre");
+        fs::create_dir_all(kof.join("02_SELECTION")).unwrap();
+        fs::create_dir_all(kof.join("04_LIVRAISON")).unwrap();
+        fs::write(kof.join("02_SELECTION/DSC_2.NEF"), b"x").unwrap();
+        fs::write(kof.join("04_LIVRAISON/DSC_2.jpg"), b"x").unwrap();
+        // Encore vide (créé pour le shooting en connecté).
+        let empty = month.join("Mariage Kouamé & Ama - 20 décembre");
+        fs::create_dir_all(empty.join("02_SELECTION")).unwrap();
+        let bare = month.join("Yao - 21 décembre");
+        fs::create_dir_all(&bare).unwrap();
+        // Deux personnes dans un même projet : toujours une séance, pas un rangement.
+        let two = month.join("Famille Bamba - 22 décembre");
+        for who in ["Papa", "Maman"] {
+            fs::create_dir_all(two.join(who)).unwrap();
+            fs::write(two.join(who).join("IMG.JPG"), b"x").unwrap();
+        }
+        // Cliente dont le prénom est un mois : séance même vide ou avec seulement 02_SELECTION.
+        let avril = month.join("Avril - 12 décembre");
+        fs::create_dir_all(avril.join("02_SELECTION")).unwrap();
+        let juin = month.join("Juin - 13 décembre");
+        fs::create_dir_all(&juin).unwrap();
+        for d in [&avril, &juin] {
+            assert_eq!(role(d), Role::Shoot, "{}", d.display());
+            assert!(!misplaced_quick(d), "{}", d.display());
+        }
+        fs::remove_dir_all(&avril).unwrap();
+        fs::remove_dir_all(&juin).unwrap();
+        for d in [&awa, &kof, &empty, &bare, &two] {
+            assert_eq!(role(d), Role::Shoot, "{}", d.display());
+            assert!(!misplaced_quick(d), "{}", d.display());
+        }
+        // Le mois reste un rangement, et ses dossiers de travail ne sont pas des séances.
+        assert_eq!(role(&month), Role::Container);
+        assert!(misplaced_quick(&month));
+        assert_eq!(role(&awa.join("02_SELECTION")), Role::Work);
+        let found = shoots_of(&cat);
+        assert_eq!(found, ["Awa - 12 décembre", "Famille Bamba - 22 décembre", "Koffi - 14 décembre", "Mariage Kouamé & Ama - 20 décembre", "Yao - 21 décembre"]);
+        // Un seul projet dans le mois : le mois reste un rangement.
+        let solo = cat.join("2025/Mars/Ama - 03 mars");
+        fs::create_dir_all(&solo).unwrap();
+        fs::write(solo.join("DSC_1.NEF"), b"x").unwrap();
+        assert_eq!(role(&cat.join("2025/Mars")), Role::Container);
+        assert!(shoots_of(&cat).contains(&"Ama - 03 mars".to_string()));
+        // Anciens formats à côté : toujours reconnus.
+        let old = cat.join("2024/12 - Décembre/Semaine 3 - 15 au 21 déc/Lapka");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("DSC_1.NEF"), b"x").unwrap();
+        let mid = cat.join("2026/Novembre/12 novembre/Jj");
+        fs::create_dir_all(&mid).unwrap();
+        fs::write(mid.join("DSC_1.NEF"), b"x").unwrap();
+        let found = shoots_of(&cat);
+        assert!(found.contains(&"Lapka".to_string()) && found.contains(&"Jj".to_string()), "{found:?}");
+        assert!(!found.contains(&"12 novembre".to_string()), "{found:?}");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    fn shoots_of(cat: &Path) -> Vec<String> {
+        let mut f = Found::default();
+        walk(cat, "client", false, false, 8, &mut f);
+        let mut v: Vec<String> = f.shoots.iter().map(|(p, _)| label(p)).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn day_tree_shoots() {
+        let t = std::env::temp_dir().join(format!("s8-day-shoots-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let cat = t.join("PHOTOS/CLIENTS");
+        let month = cat.join("2026/Décembre");
+        // Un client dans le jour : la séance est le client.
+        let jj = month.join("12 décembre/Jj");
+        fs::create_dir_all(&jj).unwrap();
+        fs::write(jj.join("DSC_1.NEF"), b"x").unwrap();
+        // Deux clients le même jour.
+        for n in ["Awa", "Kouamé"] {
+            let d = month.join("14 décembre").join(n);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("DSC_1.NEF"), b"x").unwrap();
+        }
+        // Photos posées directement dans le jour : le jour est la séance.
+        let loose = month.join("05 décembre");
+        fs::create_dir_all(&loose).unwrap();
+        fs::write(loose.join("DSC_9.NEF"), b"x").unwrap();
+        assert_eq!(shoots_of(&cat), ["05 décembre", "Awa", "Jj", "Kouamé"]);
+        assert_eq!(role(&month.join("12 décembre")), Role::Container);
+        assert_eq!(role(&jj), Role::Shoot);
+        assert_eq!(role(&loose), Role::Shoot);
+        assert!(misplaced_quick(&month.join("12 décembre")));
+        assert!(!misplaced_quick(&loose));
+        assert!(!misplaced_quick(&jj));
+        // Jour écrit autrement (« 12-décembre », « 1er décembre ») : le client reste la séance.
+        for (day, who) in [("16-décembre", "Bintou"), ("1er décembre", "Sali"), ("18 déc.", "Yao")] {
+            let d = month.join(day).join(who);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("DSC_1.NEF"), b"x").unwrap();
+            assert_eq!(role(&month.join(day)), Role::Container, "{day}");
+            assert_eq!(role(&d), Role::Shoot, "{who}");
+        }
+        let found = shoots_of(&cat);
+        for who in ["Bintou", "Sali", "Yao"] {
+            assert!(found.contains(&who.to_string()), "{found:?}");
+        }
+        assert!(!found.iter().any(|f| f.contains("décembre") && f != "05 décembre"), "{found:?}");
+        // Ancienne arborescence : « 12 - Décembre » reste un mois, la semaine un rangement.
+        let old = cat.join("2025/12 - Décembre/Semaine 3 - 15 au 21 déc/Lapka");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("DSC_1.NEF"), b"x").unwrap();
+        assert!(shoots_of(&cat).contains(&"Lapka".to_string()));
+        let _ = fs::remove_dir_all(&t);
     }
 }

@@ -5,7 +5,7 @@ import { api, basename, Category, fileUrl, isTauri, join, notify, pickFolder, So
 import { runJob } from "./jobs";
 import { openExport } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, defaultProjectName, fmtDate, personLabel, personPlaceholder, fmtSize, h, plural, saveSettings, settings, toast, weekPath, ymd, accessHelp } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, defaultProjectName, fmtDate, personLabel, personPlaceholder, fmtSize, h, plural, saveSettings, settings, toast, shootFolderPath, rawSubdir, ymd, accessHelp } from "./ui";
 
 interface Item extends SourceFile { day: string; minutes: number; time: string }
 
@@ -160,7 +160,7 @@ export class Importer {
     const vName = both && !this.sameShoot ? this.videoName.trim() : this.name.trim();
     const nVideos = sel.length - selPhotos;
     const auto = (video: boolean) => drive?.config && this.category
-      ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...weekPath(this.date), (video ? vName : this.name.trim()) || "…"].join(" › ")
+      ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...shootFolderPath(this.date, video ? vName : this.name, drive.config.layout)].join(" › ")
       : "";
     const destLine = (video: boolean) => {
       const custom = video ? this.videoDest : this.photoDest;
@@ -338,7 +338,8 @@ export class Importer {
       const rep = r.report;
       const photoDir = r.photoDir;
       const photos = sel.filter((i) => i.kind !== "video");
-      const sub = usedCfg?.layout.photoSubdirs[0] ?? "";
+      // Photos directement dans le dossier du client (rawInRoot), sinon dans le 1er sous-dossier (ancien réglage).
+      const sub = rawSubdir(usedCfg?.layout);
       const rawDir = photoDir ? (sub && !c.photoDest ? join(photoDir, sub) : photoDir) : "";
       // Les aperçus se préparent pendant qu'on lit le résultat : le tri sera fluide.
       if (rawDir) api.listFolder(rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});

@@ -76,7 +76,7 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 | Renommer en série ({nom}, {n}, {date}, {dossier}) | Br, LR, FS, C1 | ✅ (Maj + F2) |
 | Copier par couleur vers un dossier | C1 (Selects) | ✅ (paniers) |
 | Importer depuis carte, sauvegarde, nommage | Br, LR, C1 | ✅ (Importer) |
-| Prise de vue en connecté | LR, C1 | ✅ (En connecté) |
+| Prise de vue en connecté | LR, C1 | ✅ (écran Shooting : déclencher, visée, réglages depuis l'ordinateur) |
 | Demander à Claude de ranger (par date, photos/vidéos…) | aucun | ✅ (bouton ✦ Claude dans la Bibliothèque) |
 | Ranger tout un dossier avec Claude (arborescence, noms, codes couleur) | aucun | 🆕 (bouton « ✨ Ranger avec Claude ») |
 | Supprimer les dossiers vides | aucun | ✅ |
@@ -108,7 +108,7 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 Le bouton **✨ Ranger avec Claude** (barre de la Bibliothèque, ou clic droit sur un dossier dans la Bibliothèque ou dans Trier) :
 
 1. Claude reçoit un inventaire du dossier : sous-dossiers, nombre de photos, RAW et vidéos, dates de prise de vue, notes et couleurs déjà posées, dossiers vides, fichiers en vrac, noms douteux, doublons probables, et quelques vignettes.
-2. Il propose un plan selon la convention du studio (PHOTOS / VIDEOS, puis CLIENTS, MARIAGES, PERSO, EVENEMENTS, puis année / mois / semaine / shooting) : arborescence, déplacements, renommages, couleurs des dossiers avec leur légende, couleurs des photos.
+2. Il propose un plan selon la convention du studio (PHOTOS / VIDEOS, puis CLIENTS, MARIAGES, PERSO, EVENEMENTS, puis année / mois / « Client - date ») : arborescence, déplacements, renommages, couleurs des dossiers avec leur légende, couleurs des photos.
 3. Vous relisez et décochez ce qui ne vous plaît pas. Les étapes refusées par la vérification sont grisées, et les déplacements de plus de 200 fichiers sont décochés par prudence.
 4. « Appliquer la sélection » demande confirmation. Rien n'est supprimé ni écrasé : un nom déjà pris devient « nom (2) ».
 5. Juste après, « Annuler les déplacements » remet tout en place (les dossiers créés restent, vides).
@@ -128,11 +128,11 @@ Il faut la clé API Anthropic (Réglages → Claude) et que le disque soit enreg
 
 **Les 4 étapes**
 1. **Analyse du disque** : Studio 8 lit tout le disque et fait des « groupes » qui bougent toujours d'un bloc : une session Capture One, un catalogue, un projet déjà suivi, un dossier de séance, ou des fichiers en vrac du même jour. Les dossiers déjà à leur place ne bougent pas. Vous pouvez arrêter à tout moment.
-2. **Classement avec Claude** : les groupes évidents sont reconnus gratuitement (noms clairs, déjà rangés, Capture One). Pour les autres, Studio 8 affiche d'abord le nombre de demandes et le coût estimé (en $ et en FCFA), et demande votre accord. Claude donne un type (Client, Mariage, Événement, Perso, À trier), un nom propre et une date. Il ne voit que des noms de dossiers, des dates et quelques vignettes.
+2. **Classement avec Claude** (Fable 5.2 ou Opus 5.5, voir « Modèles Claude ») : les groupes évidents sont reconnus gratuitement (noms clairs, déjà rangés, Capture One). Pour les autres, Studio 8 affiche d'abord le nombre de demandes et le coût estimé (en $ et en FCFA), et demande votre accord. Claude donne un type (Client, Mariage, Événement, Perso, À trier), un nom propre et une date. Il ne voit que des noms de dossiers, des dates et quelques vignettes.
 3. **Vérifier le plan** : résumé par type et par année, aperçu de l'arborescence finale, liste de tous les groupes avec « dossier actuel → nouvelle place ». Vous pouvez corriger un nom, un type ou une date, décocher un groupe, ou « Décocher la confiance faible ». Les doublons sont listés, jamais supprimés. Rien n'a encore bougé.
 4. **Ranger** : après confirmation, les dossiers changent de place sur le même disque (c'est instantané, rien n'est copié). Bouton « Mettre en pause ». Chaque séance devient un projet suivi, sans délai pour ce qui a plus de 45 jours (pas de rappels en masse).
 
-**Où vont les fichiers** : `PHOTOS` ou `VIDEOS` › `CLIENTS` / `MARIAGES` / `PERSO` / `EVENEMENTS` › année › mois › semaine › nom du projet, comme à l'import. Un groupe photo + vidéo est coupé en deux : les photos dans PHOTOS, les vidéos dans VIDEOS, même nom. Ce que Claude ne sait pas classer va dans `À TRIER`, avec son ancien chemin, pour que vous le retrouviez facilement.
+**Où vont les fichiers** : `PHOTOS` ou `VIDEOS` › `CLIENTS` / `MARIAGES` / `PERSO` / `EVENEMENTS` › année › mois › « Nom - date » (ex. `PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre`), comme à l'import. Un groupe photo + vidéo est coupé en deux : les photos dans PHOTOS, les vidéos dans VIDEOS, même nom. Ce que Claude ne sait pas classer va dans `À TRIER`, avec son ancien chemin, pour que vous le retrouviez facilement.
 
 **Sécurité**
 - Rien n'est supprimé ni écrasé : un nom déjà pris devient « nom (2) ».
@@ -143,3 +143,74 @@ Il faut la clé API Anthropic (Réglages → Claude) et que le disque soit enreg
 - À la fin, les dossiers devenus vides sont proposés à la corbeille (récupérables), seulement après votre accord.
 
 **Ensuite, avec les nouveaux fichiers** : les imports vers ce disque vont déjà au bon endroit. Pour ce que vous ajoutez à la main, clic droit sur le disque → **Ranger les nouveautés…** : seuls les dossiers hors de l'arborescence sont regardés, et les décisions déjà prises sont gardées (pas de nouveau coût pour ce qui n'a pas changé).
+
+## Nouvelle organisation des dossiers
+
+Règle du studio (décembre 2026) : un dossier par mois, et dans le mois un dossier par shooting, au nom du client suivi de la date.
+
+```
+PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/
+    DSC_0001.NEF, DSC_0001.JPG…   ← les photos directement ici
+    02_SELECTION/                 ← créé vide : la sélection du client y est copiée
+    04_LIVRAISON/                 ← créé vide : les photos retouchées à livrer
+VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre/
+    rushes directement ici, plus 02_MONTAGE/ et 03_EXPORT/ (créés vides)
+```
+
+- **Le mois** s'écrit en toutes lettres, avec une majuscule : « Décembre ». Pas de dossier de semaine ni de jour.
+- **Le nom du shooting** : « nom saisi - jour mois », jour sur 2 chiffres et mois en minuscules : « Awa - 05 décembre », « Mariage Kouamé & Ama - 16 mai ». Si le nom finit déjà par la date, elle n'est pas ajoutée une seconde fois. Si le dossier existe déjà, il est réutilisé.
+- **Plus de 01_RAW ni de 03_A_RETOUCHER** : les photos vont directement dans le dossier, et « à retoucher » faisait double emploi avec la sélection. Plus de dossiers préparés « Client 1, Client 2… ».
+- **Sélection en ligne** : quand la cliente a choisi, ses photos sont copiées dans `02_SELECTION` (les originaux restent à leur place).
+- **Réglages → Disques** : « Par client et date (Année › Mois › Client - date) » est le rangement par défaut. La case « Photos directement dans le dossier du client » est cochée ; décochée, les photos vont dans le premier sous-dossier (ancienne façon). Les rangements par semaine ou par mois restent disponibles.
+- **Anciens disques** : la fiche du disque est mise à jour toute seule à la lecture (version 3). Aucun fichier ni dossier n'est déplacé ou supprimé : les anciens projets (semaines, « 12 - Décembre », 01_RAW…) restent où ils sont et sont toujours reconnus.
+- **Dossiers vides** : au démarrage, Studio 8 peut proposer de jeter les dossiers vides inutiles (03_A_RETOUCHER, 01_RAW, 01_RUSHES, « Client N » préparés, semaines, jours ou mois vides). Il ne propose jamais 02_SELECTION, 04_LIVRAISON, 02_MONTAGE, 03_EXPORT, ni un dossier de shooting vide créé il y a moins de 7 jours. Rien n'est jeté sans votre clic.
+
+## Shooting dans l'application
+
+Écran **Shooting** : chaque photo prise arrive aussitôt dans le dossier du projet (règle ci-dessus) et s'affiche en grand. On capture, on regarde, on note ; pas de retouche ici.
+
+| Fonction | Comment |
+|---|---|
+| **Déclencher** | Bouton « ◉ Déclencher » ou barre d'espace. Sur Mac, l'appareil branché en USB est piloté par gphoto2 (Nikon, Canon, Sony, Fuji…). Sur Windows, on déclenche sur l'appareil ou dans le logiciel de la marque (dossier surveillé). |
+| **Visée en direct** | Bouton « ◎ Visée en direct » ; « ▣ Revoir la dernière photo » pour revenir à l'image prise. La visée s'arrête quand elle ne sert pas, pour reposer le capteur et la batterie. |
+| **Réglages** | ISO, vitesse, ouverture, balance des blancs, correction d'exposition, qualité, mise au point, mode d'entraînement, depuis l'ordinateur (seulement ceux que l'appareil accepte). |
+| **Batterie** | Niveau de la batterie de l'appareil affiché dans la barre pendant le shooting. |
+| **Reconnexion** | Si l'appareil se débranche ou s'éteint, la séance continue : « Reconnexion… rebranchez l'appareil », puis tout reprend seul. Seul « Arrêter » termine le shooting. |
+| **Notation** | Touches 1 à 5 : étoiles ; 0 : effacer ; 6 à 9 et V : couleurs (rouge, jaune, vert, bleu, violet) ; ← → : parcourir. Écrit dans le XMP, comme dans Trier. |
+| **Récupération de la carte** | « ⬇ Récupérer les photos de l'appareil » copie dans le projet ce qui est resté sur la carte (celles déjà copiées sont ignorées), avec ou sans séance en cours. Case « Garder aussi les photos sur la carte de l'appareil ». |
+| **Dossier surveillé** | Pour Capture One ou le logiciel de la marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge) : Studio 8 attend que chaque fichier soit complet, puis le copie avec vérification dans le projet. |
+
+Si l'appareil n'est pas trouvé, un message explique quoi régler (Sony : « Prise de vue à distance (PC Remote) », Nikon Z : USB en « MTP/PTP », Canon : couper le Wi-Fi). Capture One ouvert garde l'appareil pour lui : il faut le fermer ou passer en dossier surveillé.
+
+## Examen du disque au branchement
+
+Quand un disque est branché (ou déjà branché au démarrage), Studio 8 l'examine en quelques secondes, sans Claude et sans rien modifier : il compte les photos et vidéos hors de la règle, les vidéos rangées côté photos (et l'inverse), les fichiers en vrac, les projets mélangés photo + vidéo et les projets à l'ancien format (semaines, « 12 - Décembre », 01_RAW…). L'examen s'arrête au bout de 8 secondes ou 250 000 fichiers ; la fenêtre dit alors « au moins ».
+
+S'il y a quelque chose à ranger, la fenêtre **« Ranger ce disque ? »** s'ouvre, avec trois boutons :
+- **Examiner et ranger** : ouvre « Ranger tout le disque avec Claude » et lance l'analyse tout de suite. Pour un disque pas encore enregistré, choisissez d'abord Baladeur ou Archive.
+- **Plus tard** : la question reviendra au prochain branchement.
+- **Ne plus demander pour ce disque**.
+
+Pas de fenêtre pour une carte mémoire, le disque de l'ordinateur, un disque déjà rangé, un rangement en cours ou un plan déjà prêt. Une seule fenêtre à la fois ; la proposition de jeter les dossiers vides vient après.
+
+## Tri mixte (Haiku puis Opus)
+
+Dans Trier, bouton ✦ Claude, trois choix :
+- **Mixte (recommandé)** : Claude Haiku 5.5 passe d'abord sur toutes les photos et n'écarte que le raté évident (flou, yeux fermés, ratage). Claude Opus 5.5 ne regarde ensuite que les photos gardées et choisit les meilleures (rafales, expressions, détails). La note finale vient d'Opus quand il a vu la photo, sinon de Haiku.
+- **Précis** : Opus 5.5 sur tout.
+- **Économique** : Haiku 5.5 sur tout.
+
+L'estimation montre le coût des deux passes (Opus « au plus »). Chaque photo porte un badge « Opus » ou « Haiku ». On peut arrêter entre deux lots ; « Réessayer » relance les lots en échec. Si un lot Opus échoue, la note de Haiku reste.
+
+## Modèles Claude
+
+| Usage | Modèle | Prix (par million de jetons, entrée / sortie) |
+|---|---|---|
+| Ranger un dossier ou tout un disque | **Fable 5.2** par défaut, ou Opus 5.5 (Réglages → Claude → « Modèle pour ranger les dossiers et les disques ») | Fable 5.2 : 8 $ / 40 $ · Opus 5.5 : 4 $ / 20 $ |
+| Tri des photos | Mixte (Haiku puis Opus), Opus seul ou Haiku seul | Haiku 5.5 : 0,10 $ / 0,50 $ · Opus 5.5 : 4 $ / 20 $ |
+| Assistant | Opus 5.5 | 4 $ / 20 $ |
+
+- Le coût estimé affiché avant « Ranger tout le disque » utilise le prix du modèle choisi et dit lequel (« Payé sur votre compte Anthropic (Claude Fable 5.2) »).
+- Si le compte n'a pas accès à Fable, le rangement est refait automatiquement avec Opus 5.5 et une phrase le signale : « Fable indisponible sur votre compte : rangement fait avec Opus 5.5. » Les rangements suivants passent directement par Opus, jusqu'au prochain changement du réglage.
+- Il faut la clé API Anthropic (Réglages → Claude), payée sur votre compte.
+

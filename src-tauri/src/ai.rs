@@ -148,9 +148,9 @@ pub async fn review(key: &str, paths: &[String], brief: &str) -> Result<Review, 
 // L'interface découpe la série en lots de 40 photos au plus et en lance plusieurs à la fois.
 
 /// Modèle économique et rapide, conseillé pour les grandes séries.
-pub const MODEL_HAIKU: &str = "claude-haiku-5-5";
+pub const MODEL_HAIKU: &str = crate::models::HAIKU;
 /// Modèle précis, plus cher.
-pub const MODEL_OPUS: &str = "claude-opus-5-5";
+pub const MODEL_OPUS: &str = crate::models::OPUS;
 /// Nombre maximal de photos dans un lot.
 pub const BATCH_MAX: usize = 40;
 
@@ -181,17 +181,49 @@ fn check_model(model: &str) -> Result<&'static str, String> {
     }
 }
 
+/// Passe du mode mixte : la consigne change selon le rôle du modèle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pass {
+    /// Tri simple (un seul modèle).
+    Single,
+    /// Mixte, 1re passe (Haiku) : écarter seulement le raté évident.
+    Sort,
+    /// Mixte, 2e passe (Opus) : choisir les meilleures parmi les photos gardées.
+    Pick,
+}
+
+impl Pass {
+    pub fn parse(s: Option<&str>) -> Pass {
+        match s.map(|x| x.trim()) {
+            Some("tri") => Pass::Sort,
+            Some("choix") => Pass::Pick,
+            _ => Pass::Single,
+        }
+    }
+}
+
 /// Texte de consigne + pour chaque photo : son numéro, l'analyse locale, puis la vignette.
 fn batch_content(
     paths: &[String],
     brief: &str,
     local_flags: &[String],
+    pass: Pass,
     image: impl Fn(&str) -> Option<BetaContentBlockParam>,
 ) -> Vec<BetaContentBlockParam> {
+    let role = match pass {
+        Pass::Single => "Pour chaque photo, propose une note : 5 = à livrer absolument, 0 = sans intérêt, -1 = à rejeter. \
+             Repère le flou, les yeux fermés, les expressions ratées, les problèmes de cadrage ou d'exposition.",
+        Pass::Sort => "Ceci est un premier tri rapide : écarte seulement le raté évident (flou franc, yeux fermés, \
+             sujet coupé, exposition ratée, photo vide) avec la note -1. Toute photo exploitable reçoit au moins 0 \
+             (une note de 0 à 5 selon ton impression) : une seconde passe choisira ensuite les meilleures. \
+             En cas de doute, garde la photo (0 ou plus).",
+        Pass::Pick => "Ces photos ont déjà passé un premier tri : le raté évident a été écarté. Choisis maintenant les meilleures. \
+             Compare les photos d'une même rafale et garde la meilleure (expression, regard, geste, netteté sur les yeux), \
+             regarde les détails (mains, cheveux, vêtements, arrière-plan). 5 = à livrer absolument, 4 = très bonne, \
+             3 = correcte, 1-2 = faible, 0 = sans intérêt, -1 = nettement moins bonne qu'une voisine de la même rafale ou ratée.",
+    };
     let mut content = vec![BetaContentBlockParam::text(format!(
-        "Aide-moi à trier ce lot de {} photos (il fait partie d'une série plus grande). \
-         Pour chaque photo, propose une note : 5 = à livrer absolument, 0 = sans intérêt, -1 = à rejeter. \
-         Repère le flou, les yeux fermés, les expressions ratées, les problèmes de cadrage ou d'exposition. \
+        "Aide-moi à trier ce lot de {} photos (il fait partie d'une série plus grande). {role} \
          L'analyse locale indiquée sous chaque numéro est automatique (netteté, exposition, rafales) : \
          sers-t'en comme indice, mais fie-toi à l'image. Réponds pour chaque photo, avec une remarque très courte. \
          Consigne du photographe : {}",
@@ -261,6 +293,7 @@ pub async fn review_batch(
     paths: &[String],
     brief: &str,
     local_flags: &[String],
+    pass: Pass,
 ) -> Result<BatchReview, String> {
     let model = check_model(model)?;
     if paths.is_empty() {
@@ -272,7 +305,7 @@ pub async fn review_batch(
     let client = client(key)?;
     // Vignettes (lecture RAW, décodage JPEG) dans un thread à part : on ne bloque pas les autres commandes.
     let (p, b, f) = (paths.to_vec(), brief.to_string(), local_flags.to_vec());
-    let content = tauri::async_runtime::spawn_blocking(move || batch_content(&p, &b, &f, image_block))
+    let content = tauri::async_runtime::spawn_blocking(move || batch_content(&p, &b, &f, pass, image_block))
         .await
         .map_err(|e| e.to_string())?;
     if content.len() < 3 {
@@ -280,6 +313,154 @@ pub async fn review_batch(
     }
     let message = client.beta().messages().create(batch_params(model, content)).await.map_err(|e| e.to_string())?;
     read_batch(&message, paths.len())
+}
+
+// ---------- mode mixte : fusion des deux passes ----------
+// 1re passe Haiku sur toutes les photos (écarte le raté évident), 2e passe Opus seulement sur
+// les photos gardées par Haiku. La note finale vient d'Opus pour les photos qu'il a vues,
+// de Haiku pour les autres.
+
+/// Avis d'une passe sur une photo, repérée par son chemin.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PathReview {
+    pub path: String,
+    pub rating: i32,
+    #[serde(default)]
+    pub issues: Vec<String>,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Note finale d'une photo en mode mixte.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MixedReview {
+    pub path: String,
+    pub rating: i32,
+    pub issues: Vec<String>,
+    pub note: String,
+    /// « opus » ou « haiku » : le modèle dont vient la note.
+    pub source: String,
+    /// Gardée par Haiku mais pas (encore) vue par Opus (lot en échec ou arrêté).
+    pub opus_missing: bool,
+}
+
+/// Note minimale de Haiku pour qu'une photo passe à Opus (-1 = raté évident, écarté).
+pub const MIXED_KEEP_MIN: i32 = 0;
+
+/// Haiku garde-t-il cette photo pour la 2e passe ?
+pub fn mixed_keep(rating: i32) -> bool {
+    rating >= MIXED_KEEP_MIN
+}
+
+/// Fusion pure des deux passes, dans l'ordre de la 1re passe (photos vues seulement par Opus à la fin).
+pub fn merge_mixed(haiku: &[PathReview], opus: &[PathReview]) -> Vec<MixedReview> {
+    let by_path: std::collections::HashMap<&str, &PathReview> = opus.iter().map(|o| (o.path.as_str(), o)).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(haiku.len());
+    for h in haiku {
+        if !seen.insert(h.path.as_str()) {
+            continue;
+        }
+        out.push(match by_path.get(h.path.as_str()) {
+            Some(o) => MixedReview {
+                path: h.path.clone(),
+                rating: o.rating.clamp(-1, 5),
+                issues: o.issues.clone(),
+                note: o.note.clone(),
+                source: "opus".into(),
+                opus_missing: false,
+            },
+            None => MixedReview {
+                path: h.path.clone(),
+                rating: h.rating.clamp(-1, 5),
+                issues: h.issues.clone(),
+                note: h.note.clone(),
+                source: "haiku".into(),
+                opus_missing: mixed_keep(h.rating),
+            },
+        });
+    }
+    for o in opus {
+        if seen.insert(o.path.as_str()) {
+            out.push(MixedReview {
+                path: o.path.clone(),
+                rating: o.rating.clamp(-1, 5),
+                issues: o.issues.clone(),
+                note: o.note.clone(),
+                source: "opus".into(),
+                opus_missing: false,
+            });
+        }
+    }
+    out
+}
+
+/// Fusion des deux passes du mode mixte (appelée par l'interface à la fin du tri).
+#[tauri::command]
+pub fn ai_merge_mixed(haiku: Vec<PathReview>, opus: Vec<PathReview>) -> Vec<MixedReview> {
+    merge_mixed(&haiku, &opus)
+}
+
+#[cfg(test)]
+mod mixed_tests {
+    use super::*;
+
+    fn r(path: &str, rating: i32, note: &str) -> PathReview {
+        PathReview { path: path.into(), rating, issues: if rating < 0 { vec!["flou".into()] } else { vec![] }, note: note.into() }
+    }
+
+    #[test]
+    fn keep_threshold() {
+        assert!(!mixed_keep(-1));
+        assert!(mixed_keep(0));
+        assert!(mixed_keep(5));
+    }
+
+    #[test]
+    fn opus_wins_for_photos_it_saw() {
+        let haiku = vec![r("a", -1, "ratée"), r("b", 3, "ok"), r("c", 2, "moyenne")];
+        let opus = vec![r("b", 5, "la meilleure de la rafale"), r("c", -1, "moins bonne que b")];
+        let m = merge_mixed(&haiku, &opus);
+        assert_eq!(m.iter().map(|x| (x.path.as_str(), x.rating, x.source.as_str())).collect::<Vec<_>>(),
+            vec![("a", -1, "haiku"), ("b", 5, "opus"), ("c", -1, "opus")]);
+        assert_eq!(m[1].note, "la meilleure de la rafale");
+        assert_eq!(m[0].issues, vec!["flou".to_string()]);
+        assert!(m.iter().all(|x| !x.opus_missing));
+    }
+
+    #[test]
+    fn kept_but_unseen_by_opus_is_flagged() {
+        let haiku = vec![r("a", 4, ""), r("b", -1, "")];
+        let m = merge_mixed(&haiku, &[]);
+        assert_eq!(m[0].source, "haiku");
+        assert!(m[0].opus_missing);
+        assert!(!m[1].opus_missing, "écartée par Haiku : Opus n'avait pas à la voir");
+    }
+
+    #[test]
+    fn ratings_clamped_duplicates_and_extras() {
+        let haiku = vec![r("a", 9, ""), r("a", 1, "doublon")];
+        let opus = vec![r("z", -7, "")];
+        let m = merge_mixed(&haiku, &opus);
+        assert_eq!(m.len(), 2);
+        assert_eq!((m[0].path.as_str(), m[0].rating), ("a", 5));
+        assert_eq!((m[1].path.as_str(), m[1].rating, m[1].source.as_str()), ("z", -1, "opus"));
+    }
+
+    #[test]
+    fn pass_prompts_differ() {
+        let p = vec!["/x/1.jpg".to_string()];
+        let img = |_: &str| None;
+        let text = |pass| serde_json::to_value(batch_content(&p, "", &[], pass, img)).unwrap()[0]["text"].as_str().unwrap().to_string();
+        assert!(text(Pass::Sort).contains("raté évident"));
+        assert!(text(Pass::Pick).contains("meilleures"));
+        assert!(!text(Pass::Single).contains("premier tri"));
+        assert_eq!(Pass::parse(Some("tri")), Pass::Sort);
+        assert_eq!(Pass::parse(Some("choix")), Pass::Pick);
+        assert_eq!(Pass::parse(None), Pass::Single);
+    }
 }
 
 #[cfg(test)]
@@ -316,7 +497,7 @@ mod batch_tests {
     #[test]
     fn content_numbers_photos_with_flags() {
         let flags = vec!["flou".to_string(), String::new()];
-        let c = batch_content(&paths(3), "mariage", &flags, fake_image);
+        let c = batch_content(&paths(3), "mariage", &flags, Pass::Single, fake_image);
         let json = serde_json::to_value(&c).unwrap();
         // 1 consigne + 3 × (numéro + image)
         assert_eq!(json.as_array().unwrap().len(), 7);
@@ -329,7 +510,7 @@ mod batch_tests {
 
     #[test]
     fn unreadable_photo_keeps_numbering() {
-        let c = batch_content(&paths(3), "", &[], |p: &str| if p.ends_with("1.CR3") { None } else { fake_image(p) });
+        let c = batch_content(&paths(3), "", &[], Pass::Single, |p: &str| if p.ends_with("1.CR3") { None } else { fake_image(p) });
         let json = serde_json::to_value(&c).unwrap();
         assert_eq!(json[1]["text"], "Photo 1");
         assert_eq!(json[3]["text"], "Photo 3");
@@ -337,7 +518,7 @@ mod batch_tests {
 
     #[test]
     fn haiku_low_effort_no_fallback() {
-        let p = serde_json::to_value(batch_params(MODEL_HAIKU, batch_content(&paths(1), "", &[], fake_image))).unwrap();
+        let p = serde_json::to_value(batch_params(MODEL_HAIKU, batch_content(&paths(1), "", &[], Pass::Single, fake_image))).unwrap();
         assert_eq!(p["model"], "claude-haiku-5-5");
         assert_eq!(p["output_config"]["effort"], "low");
         assert_eq!(p["output_config"]["format"]["type"], "json_schema");
@@ -346,7 +527,7 @@ mod batch_tests {
 
     #[test]
     fn opus_medium_effort_with_fallback() {
-        let p = serde_json::to_value(batch_params(MODEL_OPUS, batch_content(&paths(1), "", &[], fake_image))).unwrap();
+        let p = serde_json::to_value(batch_params(MODEL_OPUS, batch_content(&paths(1), "", &[], Pass::Single, fake_image))).unwrap();
         assert_eq!(p["model"], "claude-opus-5-5");
         assert_eq!(p["output_config"]["effort"], "medium");
         assert!(p.get("fallbacks").is_some());

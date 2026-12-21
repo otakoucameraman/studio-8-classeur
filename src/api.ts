@@ -31,6 +31,12 @@ export interface DriveCategory { key: Category; folder: string; prefix: string }
 export interface Layout {
   photos: string; videos: string; categories: DriveCategory[]; weekly: boolean;
   placeholders: number; photoSubdirs: string[]; videoSubdirs: string[];
+  /** Rangement des séances : « jour » = par client et date (Année › Mois › Client - date, défaut),
+   *  par semaine (ancien) ou par mois. */
+  tree?: "jour" | "semaine" | "mois"; version?: number;
+  /** Photos / rushes directement dans le dossier du projet (défaut) ; photoSubdirs / videoSubdirs ne
+   *  listent alors que les dossiers créés en plus (02_SELECTION…). false : dans le 1er sous-dossier. */
+  rawInRoot?: boolean;
 }
 export interface DriveConfig { id: string; name: string; role: "baladeur" | "archive"; layout: Layout; created: number }
 export interface Volume { name: string; path: string; config: DriveConfig | null; isCard: boolean }
@@ -71,6 +77,14 @@ export interface Iptc { title: string; description: string; creator: string; rig
 export type IptcPatch = Partial<Omit<Iptc, "keywords">> & { keywordsAdd?: string[]; keywordsRemove?: string[] }
 export interface CameraInfo { gphoto: string | null; cameras: string[]; error: string | null }
 export interface TetherReq { mode: "camera" | "folder"; watch: string | null; dest: string; backup: string | null; pattern: string | null; project: string; keepOnCard: boolean }
+/** Réglage de l'appareil branché (ISO, vitesse…), libellé en français. */
+export interface CamSetting { key: string; label: string; value: string; choices: string[]; readonly: boolean }
+/** État de la connexion avec l'appareil pendant la séance. */
+export interface TetherStatus { state: "connecte" | "reconnexion" | "arrete"; camera: string | null; battery: string | null; message: string | null }
+/** Image de la visée en direct. */
+export interface TetherPreview { data: string; w: number; h: number }
+/** Avancement de la récupération des photos de la carte de l'appareil. */
+export interface TetherDownload { done: number; total: number; name: string }
 export interface Watermark { text: string; logo: string | null; position: string; opacity: number; scale: number }
 export interface ExportReport { exported: number; failed: [string, string][]; dest: string }
 export interface ImportSuggestion { category: Category; projectName: string; reason: string }
@@ -152,6 +166,13 @@ export const api = {
   tetherStart: (req: TetherReq) => call<void>("tether_start", { req }),
   tetherStop: () => call<void>("tether_stop"),
   tetherRunning: () => call<boolean>("tether_running"),
+  /** Déclenche l'appareil ; la photo arrive par l'événement « tether-shot ». */
+  tetherTrigger: () => call<void>("tether_trigger"),
+  tetherLive: (on: boolean) => call<void>("tether_live", { on }),
+  tetherSettings: () => call<CamSetting[]>("tether_settings"),
+  tetherSet: (key: string, value: string) => call<void>("tether_set", { key, value }),
+  /** Récupère les photos de la carte de l'appareil branché ; renvoie le nombre de fichiers copiés. */
+  tetherDownload: (dest: string, onlyNew: boolean) => call<number>("tether_download", { dest, onlyNew }),
   openDiskAccessSettings: () => call<void>("open_disk_access_settings"),
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),
   archiveProject: (path: string, archive: string, job?: string) => call<Report>("archive_project", { path, archive, job }),
@@ -164,6 +185,8 @@ export const api = {
   galleryRemove: (cfg: OnlineCfg, project: string) => call<void>("gallery_remove", { cfg, project }),
   aiSuggestImport: (key: string, files: string[], hint: string) => call<ImportSuggestion>("ai_suggest_import", { key, files, hint }),
   aiReview: (key: string, paths: string[], brief: string) => call<Review>("ai_review", { key, paths, brief }),
+  /** Préférences Claude gardées côté Rust : modèle de rangement (« fable » par défaut, ou « opus »). */
+  setAiPrefs: (prefs: { organizeModel: "fable" | "opus" }) => call<"fable" | "opus" | null>("set_ai_prefs", { prefs }),
   /** Pivote sans perte : 1 = 90° à droite, -1 = 90° à gauche. Renvoie [chemin, erreur] pour ce qui a échoué. */
   rotateFiles: (paths: string[], turns: number) => call<[string, string][]>("rotate_files", { paths, turns }),
   /** Planche contact PDF : renvoie le chemin du PDF créé. */

@@ -154,6 +154,8 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
     let base = cfg.base()?;
     let root = PathBuf::from(&req.project);
     let mut proj = projects::load(&root).ok_or("projet introuvable (.planche.json)")?;
+    // Aucune photo choisie : celles du shooting (01_RAW s'il existe, sinon le dossier du projet).
+    let req = if req.files.is_empty() { PublishReq { files: source_photos(&root), ..req } } else { req };
     if req.files.is_empty() {
         return Err("aucune photo à envoyer".into());
     }
@@ -364,6 +366,38 @@ pub fn remove(cfg: &Cfg, project: &str) -> Result<(), String> {
     projects::save(&root, &p)
 }
 
+/// Dossier des photos du shooting : 01_RAW (ou RAW, Brut, Originaux) sur les anciens projets,
+/// sinon le dossier du projet lui-même (« Awa - 12 décembre », photos directement dedans).
+pub fn source_dir(root: &Path) -> PathBuf {
+    let raw = crate::shoots::subdirs(root).into_iter().find(|d| {
+        let n = crate::shoots::fold(&d.file_name().unwrap_or_default().to_string_lossy());
+        let core: String = n.chars().filter(char::is_ascii_alphabetic).collect();
+        ["raw", "raws", "brut", "bruts", "original", "originals", "originaux"].contains(&core.as_str())
+    });
+    raw.unwrap_or_else(|| root.to_path_buf())
+}
+
+/// Photos à proposer au client : celles de `source_dir`, sans descendre dans les sous-dossiers
+/// (02_SELECTION, 04_LIVRAISON, CaptureOne… restent de côté).
+pub fn source_photos(root: &Path) -> Vec<String> {
+    let dir = source_dir(root);
+    let mut v: Vec<String> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            !crate::scan::is_hidden(&n) && matches!(crate::scan::kind_of(&ext), Some("raw") | Some("image"))
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
 /// Dossier « Sélection » du projet : celui qui existe déjà, sinon 02_SELECTION.
 pub fn selection_dir(root: &Path) -> PathBuf {
     if let Ok(rd) = fs::read_dir(root) {
@@ -529,6 +563,52 @@ mod more_tests {
         assert_eq!((again.copied, again.already), (0, 1));
         assert!(!sel.join("IMG_1-2.CR3").exists());
         let _ = fs::remove_dir_all(&t);
+    }
+    /// Rangement par client et date : photos directement dans « Awa - 12 décembre », la sélection
+    /// du client est copiée dans le 02_SELECTION déjà créé.
+    #[test]
+    fn client_date_folder_offers_root_photos_and_copies_into_selection() {
+        let t = tmp("jour").join("Awa - 12 décembre");
+        let (sel, liv) = (t.join("02_SELECTION"), t.join("04_LIVRAISON"));
+        fs::create_dir_all(&sel).unwrap();
+        fs::create_dir_all(&liv).unwrap();
+        fs::write(t.join("DSC_1.NEF"), b"raw1").unwrap();
+        fs::write(t.join("DSC_1.JPG"), b"jpg1").unwrap();
+        fs::write(t.join("DSC_2.NEF"), b"raw2").unwrap();
+        fs::write(t.join("DSC_2.xmp"), b"<x/>").unwrap();
+        fs::write(t.join("._DSC_2.NEF"), b"mac").unwrap();
+        fs::write(t.join("notes.txt"), b"x").unwrap();
+        fs::write(liv.join("DSC_9.jpg"), b"retouchee").unwrap();
+        fs::write(sel.join("DSC_8.NEF"), b"ancienne").unwrap();
+        assert_eq!(source_dir(&t), t);
+        let names: Vec<String> = source_photos(&t).iter().map(|p| Path::new(p).file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["DSC_1.JPG", "DSC_1.NEF", "DSC_2.NEF"]);
+        // RAW + JPEG : une photo, original = RAW, chemin relatif au projet.
+        let pr = pairs(&source_photos(&t));
+        assert_eq!(pr.len(), 2);
+        let mut g = Gallery { id: "abcdefghijkl".into(), ..Default::default() };
+        for (orig, _) in &pr {
+            let stem = orig.file_stem().unwrap().to_string_lossy().into_owned();
+            g.files.insert(format!("{stem}.jpg"), rel(&t, orig));
+        }
+        assert_eq!(g.files["DSC_1.jpg"], "DSC_1.NEF");
+        projects::save(&t, &projects::Project { id: "p".into(), name: "Awa".into(), gallery: Some(g), ..Default::default() }).unwrap();
+        let r = apply(t.to_str().unwrap(), &["DSC_2.jpg".into()]).unwrap();
+        assert_eq!((r.copied, r.missing.len()), (1, 0));
+        assert_eq!(PathBuf::from(&r.dest), sel);
+        assert_eq!(fs::read(sel.join("DSC_2.NEF")).unwrap(), b"raw2");
+        assert!(sel.join("DSC_2.xmp").exists());
+        // Copie, pas déplacement : l'original reste dans le projet.
+        assert!(t.join("DSC_2.NEF").exists());
+        assert!(!t.join("Sélection").exists() && sel.join("DSC_8.NEF").exists());
+        // Ancien projet : les photos du 01_RAW.
+        let old = tmp("ancien");
+        fs::create_dir_all(old.join("01_RAW")).unwrap();
+        fs::write(old.join("01_RAW/IMG_1.CR3"), b"x").unwrap();
+        assert_eq!(source_dir(&old), old.join("01_RAW"));
+        assert_eq!(source_photos(&old).len(), 1);
+        let _ = fs::remove_dir_all(t.parent().unwrap());
+        let _ = fs::remove_dir_all(&old);
     }
 }
 

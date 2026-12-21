@@ -9,6 +9,7 @@ mod fsops;
 mod agent;
 mod agent_memory;
 mod dictation;
+mod diskcheck;
 mod diskorg;
 mod online;
 mod organize;
@@ -18,6 +19,7 @@ mod projects;
 mod quality;
 mod render;
 mod rotate;
+mod models;
 mod scan;
 mod shoots;
 mod tether;
@@ -301,6 +303,12 @@ async fn unused_dirs(path: String) -> R<Vec<String>> {
     blocking(move || drives::unused_dirs(Path::new(&path))).await
 }
 
+/// Examen rapide d'un disque au branchement (sans Claude, quelques secondes au plus).
+#[tauri::command]
+async fn disk_quick_check(path: String) -> R<diskcheck::QuickCheck> {
+    blocking(move || diskcheck::quick_check(Path::new(&path))).await
+}
+
 #[tauri::command]
 async fn remove_unused_dirs(path: String, dirs: Vec<String>) -> R<usize> {
     blocking(move || drives::remove_unused(Path::new(&path), &dirs)).await
@@ -411,6 +419,31 @@ fn open_disk_access_settings() {
 #[tauri::command]
 fn tether_running() -> bool {
     tether::running()
+}
+
+#[tauri::command]
+async fn tether_trigger() -> R<()> {
+    blocking(tether::trigger).await
+}
+
+#[tauri::command]
+async fn tether_live(on: bool) -> R<()> {
+    blocking(move || tether::live(on)).await
+}
+
+#[tauri::command]
+async fn tether_settings() -> R<Vec<tether::CamSetting>> {
+    blocking(tether::settings).await
+}
+
+#[tauri::command]
+async fn tether_set(key: String, value: String) -> R<()> {
+    blocking(move || tether::set(key, value)).await
+}
+
+#[tauri::command]
+async fn tether_download(app: AppHandle, dest: String, only_new: bool) -> R<u32> {
+    blocking(move || tether::download(app, dest, only_new)).await
 }
 
 #[tauri::command]
@@ -587,6 +620,7 @@ async fn ai_review(key: String, paths: Vec<String>, brief: String) -> R<ai::Revi
 }
 
 /// Un lot de 40 photos au plus ; `model` = "claude-haiku-5-5" ou "claude-opus-5-5".
+/// `pass` (mode mixte) : « tri » = 1re passe Haiku, « choix » = 2e passe Opus ; absent = tri simple.
 #[tauri::command]
 async fn ai_review_batch(
     key: String,
@@ -594,8 +628,9 @@ async fn ai_review_batch(
     paths: Vec<String>,
     brief: String,
     local_flags: Vec<String>,
+    pass: Option<String>,
 ) -> R<ai::BatchReview> {
-    ai::review_batch(&key, &model, &paths, &brief, &local_flags).await
+    ai::review_batch(&key, &model, &paths, &brief, &local_flags, ai::Pass::parse(pass.as_deref())).await
 }
 
 // ---------- réglages ----------
@@ -704,6 +739,7 @@ pub fn run() {
             ensure_tree,
             unused_dirs,
             remove_unused_dirs,
+            disk_quick_check,
             list_projects,
             update_project,
             track_project,
@@ -718,6 +754,11 @@ pub fn run() {
             tether_start,
             tether_stop,
             tether_running,
+            tether_trigger,
+            tether_live,
+            tether_settings,
+            tether_set,
+            tether_download,
             open_disk_access_settings,
             warm_cache,
             import_shoot,
@@ -748,6 +789,8 @@ pub fn run() {
             ai_suggest_import,
             ai_review,
             ai_review_batch,
+            ai::ai_merge_mixed,
+            models::set_ai_prefs,
             rotate_files,
             contact_sheet,
             organize::organize_propose,

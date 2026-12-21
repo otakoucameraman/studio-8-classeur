@@ -98,16 +98,191 @@ export function defaultDeadline(c: Category): number | null { return settings.de
 export const CATEGORY_ICON: Record<Category, string> = { perso: "✦", client: "◆", mariage: "♥", evenement: "★" };
 export const STATUS_LABEL = { tri: "À trier", retouche: "En retouche", a_livrer: "À livrer", livre: "Livré" } as const;
 
-// Arborescence par semaine (même règle que le moteur, pour afficher le chemin à l'avance).
+// Arborescence des séances (même règle que le moteur drives.rs, pour afficher le chemin à l'avance).
+// Par client et date (défaut, valeur « jour ») : 2026 › Décembre › Awa - 12 décembre, photos directement
+// dans le dossier du client (+ 02_SELECTION, 04_LIVRAISON créés vides).
+// Par semaine (ancien) : 2026 › 12 - Décembre › Semaine 3 - 15 au 21 déc. Par mois : 2026 › 12 - Décembre.
 export const MONTHS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 const MONTHS_SHORT = ["janv", "févr", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc"];
-export function weekPath(dateStr: string): string[] {
+/** Rangement choisi pour un disque : « jour » si rien n'est dit. */
+export function layoutTree(layout?: { tree?: string; weekly?: boolean }): "jour" | "semaine" | "mois" {
+  return layout?.tree === "semaine" || layout?.tree === "mois" ? layout.tree : "jour";
+}
+export function shootPath(dateStr: string, layout?: { tree?: string; weekly?: boolean }): string[] {
   const [y, m, d] = dateStr.split("-").map(Number);
+  const p2 = (x: number) => String(x).padStart(2, "0");
+  const tree = layoutTree(layout);
+  if (tree === "jour") return [String(y), MONTHS[m - 1]];
+  const month = `${p2(m)} - ${MONTHS[m - 1]}`;
+  if (tree === "mois") return [String(y), month];
   const dim = new Date(y, m, 0).getDate();
   const n = Math.min(4, Math.floor((d - 1) / 7)) + 1;
   const a = (n - 1) * 7 + 1, b = n === 5 ? dim : Math.min(a + 6, dim);
-  const p2 = (x: number) => String(x).padStart(2, "0");
-  return [String(y), `${p2(m)} - ${MONTHS[m - 1]}`, `Semaine ${n} - ${p2(a)} au ${p2(b)} ${MONTHS_SHORT[m - 1]}`];
+  return [String(y), month, `Semaine ${n} - ${p2(a)} au ${p2(b)} ${MONTHS_SHORT[m - 1]}`];
+}
+/** Ancien nom, gardé pour compatibilité : même chose que shootPath (rangement par client et date). */
+export const weekPath = (d: string) => shootPath(d);
+// ---- Lecture des dates dans les noms : même règle que shoots.rs (fold, day_of, project_date,
+// trailing_date) et drives.rs (project_folder_name), pour que l'aperçu = le dossier réellement créé. ----
+const foldName = (s: string) => s.toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const nameWords = (s: string) => foldName(s).split(/[^a-z0-9]+/).filter(Boolean);
+const isDigits = (w: string) => /^[0-9]+$/.test(w);
+const isYearWord = (w: string) => /^(19|20)\d\d$/.test(w);
+function lev(a: string, b: string): number {
+  const A = [...a], B = [...b];
+  let prev = Array.from({ length: B.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= A.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= B.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[B.length];
+}
+/** Même mot à une ou deux fautes près (mots d'au moins 5 lettres, même première lettre). */
+function nearWord(w: string, t: string): boolean {
+  if (w === t) return true;
+  const n = Math.min([...w].length, [...t].length);
+  if (n < 5 || w[0] !== t[0]) return false;
+  return lev(w, t) <= (n >= 7 ? 2 : 1);
+}
+const MONTHS_LONG = ["janvier", "fevrier", "avril", "juillet", "septembre", "octobre", "novembre", "decembre", "january", "february", "april", "august", "september", "october", "november", "december"];
+const MONTHS_EXACT = ["aout", "mars", "mai", "juin", "march", "may", "june", "july", "janv", "fevr", "juil", "sept", "oct", "nov", "dec"];
+const isMonthWord = (w: string) => MONTHS_EXACT.includes(w) || MONTHS_LONG.some((m) => nearWord(w, m));
+const MONTH_NUM: [string, number][] = [
+  ["janvier", 1], ["january", 1], ["janv", 1], ["jan", 1], ["fevrier", 2], ["february", 2], ["fevr", 2], ["fev", 2], ["feb", 2],
+  ["mars", 3], ["march", 3], ["mar", 3], ["avril", 4], ["april", 4], ["avr", 4], ["apr", 4], ["mai", 5], ["may", 5], ["juin", 6],
+  ["june", 6], ["juillet", 7], ["july", 7], ["juil", 7], ["aout", 8], ["august", 8], ["aug", 8], ["septembre", 9], ["september", 9],
+  ["sept", 9], ["sep", 9], ["octobre", 10], ["october", 10], ["oct", 10], ["novembre", 11], ["november", 11], ["nov", 11],
+  ["decembre", 12], ["december", 12], ["dec", 12],
+];
+const monthNum = (w: string) => (MONTH_NUM.find(([k]) => k === w) ?? MONTH_NUM.find(([k]) => k.length >= 5 && nearWord(w, k)))?.[1] ?? null;
+/** « 12 décembre », « 1er déc », « 12 décembre 2026 » -> [jour, mois]. */
+function dayOf(name: string): [number, number] | null {
+  const ws = nameWords(name.trim());
+  if (!(ws.length === 2 || (ws.length === 3 && isYearWord(ws[2])))) return null;
+  const d = ["1er", "1re", "1ere", "01er"].includes(ws[0]) ? 1 : /^\d{1,2}$/.test(ws[0]) ? +ws[0] : 0;
+  const m = monthNum(ws[1]);
+  return m && d >= 1 && d <= 31 ? [d, m] : null;
+}
+const WORK_EXACT = ["captureone", "capture", "selects", "output", "trash", "cache", "proxies", "thumbnails", "raw", "raws", "raf", "brut", "bruts", "jpg", "jpeg", "jpegs", "jpgs", "tif", "tiff", "png", "ext", "export", "exports", "exportes", "dcim", "civil", "dot", "rushes", "selection", "selections", "select", "retouche", "retouches", "retouchees", "retouchee", "aretoucher", "livraison", "originaux", "originals", "original", "sources", "rejets", "hd", "web", "edit", "edits", "final", "finals", "finales", "audio", "lowres", "highres"];
+function isWorkName(name: string): boolean {
+  const ws = nameWords(name);
+  let i = 0;
+  while (i < ws.length && ws.length > 1 && isDigits(ws[i])) i++;
+  const core = ws.slice(i).join("");
+  if (!core) return false;
+  if (WORK_EXACT.includes(core)) return true;
+  const camera = core.length === 8 && /^\d{3}/.test(core) && /[a-z]/.test(core.slice(3));
+  return camera || ["settings", "orievoto", "aretoucher", "selection", "selections", "export", "jpg", "raw"].some((p) => core.startsWith(p) && isDigits(core.slice(p.length) || "0"))
+    || core.startsWith("photosselection") || core.startsWith("selectionphoto");
+}
+/** Le nom devant la date peut-il être celui d'un projet ? (shoots::project_base) */
+function projectBase(base: string): boolean {
+  const t = base.trim();
+  if (!t) return false;
+  const ws = nameWords(t);
+  if (!ws.length) return true;
+  if (ws[0] === "semaine" || ws[0] === "week") return false;
+  const toks = t.split(" ").filter(Boolean);
+  if (toks.length === 2 && /^\d{1,2}$/.test(toks[0]) && +toks[0] >= 1 && +toks[0] <= 31 && /^[a-z]+$/.test(foldName(toks[1])) && isMonthWord(foldName(toks[1]))) return false;
+  if (ws.length === 3 && ws.every(isDigits) && ws.some(isYearWord)) return false;
+  if (ws.every(isYearWord)) return false;
+  if (isWorkName(t)) return false;
+  if (ws.some(isMonthWord) && ws.every((w) => isDigits(w) || isMonthWord(w))) return ws.length === 1 && /^[a-z]+$/.test(ws[0]);
+  return true;
+}
+/** « Awa - 12 décembre » -> [nom, jour, mois] (shoots::project_date). */
+function projectDate(name: string): [string, number, number] | null {
+  const t = name.trim();
+  let best: [string, string] | null = null;
+  for (const sep of [" - ", " – ", " — "]) {
+    const i = t.lastIndexOf(sep);
+    if (i >= 0 && (!best || i > best[0].length)) best = [t.slice(0, i), t.slice(i + sep.length)];
+  }
+  if (!best) return null;
+  const base = best[0].trim(), date = best[1].trim();
+  if (nameWords(date).length !== 2 || date.includes("-")) return null;
+  const dm = dayOf(date);
+  return dm && projectBase(base) ? [base, dm[0], dm[1]] : null;
+}
+/** Date au bout d'un nom saisi, sous toutes ses formes (shoots::trailing_date). */
+function trailingDate(name: string): { base: string; day: number; month: number; year: number | null; exact: boolean } | null {
+  const t = name.trim();
+  const clean = (b: string) => {
+    let x = b.trim().replace(/[-–—, ]+$/u, "").trim();
+    const m = x.match(/^(.*) (le|du|au|Le|Du|LE|DU)$/u);
+    if (m) x = m[1].replace(/[-–—, ]+$/u, "").trim();
+    return x;
+  };
+  let best: [string, string] | null = null;
+  for (const sep of [" - ", " – ", " — "]) {
+    const i = t.lastIndexOf(sep);
+    if (i >= 0 && (!best || i > best[0].length)) best = [t.slice(0, i), t.slice(i + sep.length)];
+  }
+  if (best) {
+    const date = best[1].trim();
+    const dm = date.includes("-") ? null : dayOf(date);
+    if (dm) {
+      const ws = nameWords(date);
+      const base = clean(best[0]);
+      if (projectBase(base)) return { base, day: dm[0], month: dm[1], year: ws.length === 3 ? +ws[2] : null, exact: true };
+    }
+  }
+  const toks = t.split(/\s+/).filter(Boolean);
+  const last = toks[toks.length - 1];
+  if (last) {
+    const nums = last.split(/[-/.:]/);
+    if (nums.length === 3 && nums.every((x) => /^\d+$/.test(x))) {
+      const v = nums.map(Number);
+      const [y, m, d] = nums[0].length === 4 ? [v[0], v[1], v[2]] : nums[2].length === 4 ? [v[2], v[1], v[0]] : [0, 0, 0];
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900) {
+        const base = clean(toks.slice(0, -1).join(" "));
+        if (projectBase(base)) return { base, day: d, month: m, year: y, exact: true };
+      }
+    }
+  }
+  for (const n of [3, 2]) {
+    if (toks.length <= n) continue;
+    const tail = toks.slice(-n).join(" ");
+    const dm = dayOf(tail);
+    const ws = nameWords(tail);
+    if (!dm || ws.length !== n) continue;
+    const base = clean(toks.slice(0, -n).join(" "));
+    if (projectBase(base)) return { base, day: dm[0], month: dm[1], year: n === 3 ? +ws[2] : null, exact: false };
+  }
+  return null;
+}
+/** Nom du dossier d'une séance : « Awa - 12 décembre » (même règle que project_folder_name dans drives.rs).
+ *  Une date déjà au bout du nom n'est jamais doublée : gardée si elle est du mois du shooting et au bon
+ *  format, remise au format sinon (« Awa le 12 décembre », « … 12 décembre 2026 »), remplacée par celle
+ *  du shooting si elle est d'un autre mois. Sans tiret, seulement si c'est le jour même du shooting. */
+export function projectFolderName(name: string, dateStr: string): string {
+  const n = name.trim();
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return n;
+  const dim = new Date(y, m, 0).getDate();
+  const shootDay = Math.min(Math.max(d, 1), dim);
+  const fmt = (day: number) => `${String(day).padStart(2, "0")} ${MONTHS[m - 1].toLowerCase()}`;
+  const t = trailingDate(n);
+  if (t) {
+    const sameMonth = t.month === m && t.day <= dim && (t.year === null || t.year === y);
+    if (t.exact || (sameMonth && t.day === shootDay)) {
+      if (sameMonth && t.year === null && projectDate(n)) return n;
+      return `${t.base} - ${fmt(sameMonth ? t.day : shootDay)}`;
+    }
+  }
+  return n ? `${n} - ${fmt(shootDay)}` : fmt(shootDay);
+}
+/** Chemin, sous la catégorie, du dossier d'une séance : ["2026", "Décembre", "Awa - 12 décembre"]
+ *  en rangement par client et date ; sinon l'ancien chemin suivi du nom tel quel. */
+export function shootFolderPath(dateStr: string, name: string, layout?: { tree?: string; weekly?: boolean }): string[] {
+  const n = name.trim() || "…";
+  return [...shootPath(dateStr, layout), layoutTree(layout) === "jour" && name.trim() ? projectFolderName(n, dateStr) : n];
+}
+/** Sous-dossier où vont les photos (ou rushes) d'un projet : "" = directement dans le dossier du projet. */
+export function rawSubdir(layout: { rawInRoot?: boolean; photoSubdirs: string[]; videoSubdirs: string[] } | undefined | null, video = false): string {
+  if (!layout || layout.rawInRoot !== false) return "";
+  return (video ? layout.videoSubdirs[0] : layout.photoSubdirs[0]) ?? "";
 }
 
 // ---------- réglages ----------
@@ -127,6 +302,8 @@ export interface Settings {
   ignoredDrives: string[];
   defaultDrive: string;
   claudeKey: string;
+  /** Modèle pour ranger les dossiers et les disques : Fable 5.2 (défaut) ou Opus 5.5. */
+  organizeModel: "fable" | "opus";
   watermark: Watermark;
   presets: ExportPreset[];
   lastFolder: string;
@@ -164,6 +341,11 @@ export interface Settings {
   libFocus: boolean;
   /** Dernière planche contact (titre mis à part). */
   libContact: { columns: number; page: "A4" | "A3"; landscape: boolean; showNames: boolean; showRating: boolean; footer: string };
+  /** Disques (id) à qui le nettoyage des dossiers vides de l'ancienne version a déjà été proposé. */
+  cleanupOffered: string[];
+  /** Disques (id de la fiche, ou nom s'il n'est pas enregistré) pour lesquels l'examen au branchement
+   *  ne doit plus être proposé (« Ne plus demander pour ce disque »). */
+  diskExamSkip: string[];
 }
 
 export const DEFAULTS: Settings = {
@@ -186,6 +368,7 @@ export const DEFAULTS: Settings = {
   ignoredDrives: [],
   defaultDrive: "",
   claudeKey: "",
+  organizeModel: "fable",
   watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
   tether: { mode: "camera", watch: "", backup: "", pattern: "", keepOnCard: true },
   team: { dir: "", name: "", people: [] },
@@ -215,6 +398,8 @@ export const DEFAULTS: Settings = {
     { id: "hd", name: "Haute qualité", desc: "Pleine taille · qualité maximale · sans filigrane", maxEdge: null, quality: 95, watermark: false, position: "bottom-right", opacity: 0.6, scale: 0.15, folder: "04_LIVRAISON" },
   ],
   lastFolder: "",
+  cleanupOffered: [],
+  diskExamSkip: [],
 };
 
 export const settings: Settings = structuredClone(DEFAULTS);
@@ -238,8 +423,17 @@ export async function loadSettings() {
     if (!Array.isArray(s.libKeywordSets)) settings.libKeywordSets = [...DEFAULTS.libKeywordSets];
     settings.libIptcPreset = { ...DEFAULTS.libIptcPreset, ...(s.libIptcPreset ?? {}) };
     settings.libContact = { ...DEFAULTS.libContact, ...(s.libContact ?? {}) };
+    if (!Array.isArray(s.cleanupOffered)) settings.cleanupOffered = [];
+    if (!Array.isArray(s.diskExamSkip)) settings.diskExamSkip = [];
     if (![1, 2, 5, 10, 30].includes(Number(s.libStackGap))) settings.libStackGap = DEFAULTS.libStackGap;
   }
+  if (settings.organizeModel !== "opus") settings.organizeModel = "fable";
+  sendAiPrefs();
+}
+
+/** Transmet au moteur le modèle choisi pour ranger (au chargement des réglages et à chaque changement). */
+export function sendAiPrefs() {
+  api.setAiPrefs({ organizeModel: settings.organizeModel }).catch((e) => console.warn("set_ai_prefs", e));
 }
 
 let saveTimer = 0;

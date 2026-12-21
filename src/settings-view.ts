@@ -1,7 +1,7 @@
 // Réglages et enregistrement des disques.
 import { appVersion, checkForUpdate } from "./updates";
 import { api, Category, COLORS, DriveConfig, setAutostart, Volume } from "./api";
-import { app, CATEGORY_LABEL, fmtSize, h, modal, saveSettings, settings, toast, accessHelp } from "./ui";
+import { app, CATEGORY_LABEL, fmtSize, h, layoutTree, modal, MONTHS, saveSettings, sendAiPrefs, settings, shootFolderPath, toast, accessHelp } from "./ui";
 
 export async function refreshVolumes() {
   app.volumes = await api.volumes().catch(() => []);
@@ -61,31 +61,90 @@ export function rolePicker(v: Volume, onDone?: () => void): HTMLElement {
   return h("div.row.role-pick", h("span.small.muted", "Ce disque est :"), btn("baladeur"), btn("archive"));
 }
 
-/** Liste les dossiers vides créés d'avance sur un disque et les supprime après accord. */
-export async function cleanUnused(v: Volume) {
+/** Parmi les dossiers vides, ceux que l'ancienne version créait d'avance : années, mois, jours, semaines,
+ *  « Client 1 »…, 01_RAW / 01_RUSHES / 03_A_RETOUCHER… Un dossier vide dont un seul niveau a un autre nom
+ *  (client créé à la main, « Awa - 12 décembre », session Capture One avec Output / Trash vides…) n'est
+ *  jamais proposé, ni un dossier de travail (02_SELECTION, 04_LIVRAISON, 02_MONTAGE, 03_EXPORT…).
+ *  Seul le chemin est jugé ici : c'est `unused_dirs` (drives.rs) qui garantit le contenu. Il ne rend jamais
+ *  un dossier qui contient un dossier de travail (hors « Client 1 » préparé) ou un projet récent, ni un
+ *  dossier au chemin « de l'application » (2025, Mars, Semaine 3…) qui contient plus bas un dossier nommé
+ *  autrement (client créé à la main) : il rend alors ce dossier-là, que le filtre ci-dessous écarte. */
+export function legacyEmptyDirs(v: Volume, dirs: string[]): string[] {
+  const l = v.config?.layout;
+  if (!l) return [];
+  const norm = (s: string) => s.normalize("NFC").trim().toLowerCase();
+  const fold = (s: string) => norm(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+  const prefixes = new Set(l.categories.map((c) => norm(c.prefix)).filter(Boolean));
+  // Dossiers de travail : jamais proposés (sauf l'ancien dossier des photos quand rawInRoot est faux).
+  const keep = new Set([...(l.rawInRoot === false ? l.photoSubdirs.slice(1) : l.photoSubdirs), ...(l.rawInRoot === false ? l.videoSubdirs.slice(1) : l.videoSubdirs)].map(norm));
+  const isWork = (seg: string) => keep.has(norm(seg)) || /selection|livraison|montage|export/.test(fold(seg));
+  const obsolete = (seg: string) => {
+    const f = fold(seg);
+    return /^\d*(aretoucher|retoucheafaire)$/.test(f) || (l.rawInRoot !== false && /^\d*(raw|rushes)$/.test(f));
+  };
+  const months = MONTHS.map(norm);
+  const numMonths = MONTHS.map((m, i) => `${String(i + 1).padStart(2, "0")} - ${norm(m)}`);
+  const appLike = (seg: string) => {
+    const n = norm(seg);
+    if (/^(19|20)\d\d$/.test(n) || months.includes(n) || numMonths.includes(n) || /^semaine \d+\b/.test(n) || /^0\d_[a-z_]+$/.test(n)) return true;
+    // Jour de la version intermédiaire : « 12 décembre ».
+    const day = n.match(/^\d{1,2} (.+)$/);
+    if (day && months.includes(day[1])) return true;
+    const ph = n.match(/^(.+) \d+$/);
+    return !!ph && prefixes.has(ph[1]);
+  };
+  const bases = [l.photos, l.videos].map(norm);
+  return dirs.filter((d) => {
+    const segs = d.slice(v.path.length).split(/[\\/]+/).filter(Boolean);
+    // <PHOTOS>/<CATÉGORIE>/… : tout ce qui est sous la catégorie doit venir de l'application,
+    // et le dossier lui-même ne doit pas être un dossier de travail.
+    if (segs.length < 3 || !bases.includes(norm(segs[0]))) return false;
+    const leaf = segs[segs.length - 1];
+    if (isWork(leaf)) return false;
+    // 01_RAW / 01_RUSHES / 03_A_RETOUCHER vides : plus utilisés, proposés même dans un dossier de client.
+    if (obsolete(leaf)) return true;
+    return segs.slice(2).every(appLike);
+  });
+}
+
+/** Liste les dossiers vides créés d'avance sur un disque et les supprime après accord (jamais sans clic).
+ *  Avec `offer` (appel au démarrage, après la mise à jour) : les dossiers sont déjà trouvés et la fenêtre
+ *  présente la nouvelle organisation, avec « Plus tard ». */
+export async function cleanUnused(v: Volume, offer?: { dirs: string[]; decided?: () => void }) {
   if (!v.config) return toast("Dites d'abord si ce disque est un baladeur ou une archive.", "err");
-  const m = modal("Dossiers inutilisés · " + v.config.name);
-  m.body.append(h("div.loading", h("div.spinner"), "Recherche des dossiers vides…"));
+  const m = modal(offer ? "Nouvelle organisation · " + v.config.name : "Dossiers inutilisés · " + v.config.name);
   let dirs: string[];
-  try { dirs = await api.unusedDirs(v.path); } catch (e) { m.close(); if (!accessHelp(e)) toast(String(e), "err", 8000); return; }
+  if (offer) dirs = offer.dirs;
+  else {
+    m.body.append(h("div.loading", h("div.spinner"), "Recherche des dossiers vides…"));
+    try { dirs = await api.unusedDirs(v.path); } catch (e) { m.close(); if (!accessHelp(e)) toast(String(e), "err", 8000); return; }
+  }
   const rel = (d: string) => d.slice(v.path.length).replace(/^[\\/]+/, "").replace(/[\\/]/g, " › ");
+  const list = h("div.unused-list", ...dirs.slice(0, 300).map((d) => h("div.small", "📁 ", rel(d))));
+  const more = dirs.length > 300 ? h("p.muted.small", `… et ${dirs.length - 300} autres`) : null;
+  const count = dirs.length + (dirs.length > 1 ? " dossiers vides" : " dossier vide");
   m.body.replaceChildren(
     !dirs.length ? h("p", "✓ Aucun dossier vide : tout est propre.")
+      : offer ? h("div",
+        h("p", h("strong", "Nouvelle organisation : Année › Mois › Client - date"), " (ex. 2026 › Décembre › Awa - 12 décembre) : les photos vont directement dans le dossier du client, à côté de 02_SELECTION et 04_LIVRAISON."),
+        h("p", "Studio 8 Sélection peut supprimer les ", h("strong", count), " créés par l'ancienne version (Client 1…, 01_RAW, 03_A_RETOUCHER, semaines vides…). Vos photos ne sont pas touchées, ni les dossiers 02_SELECTION et 04_LIVRAISON."),
+        h("details", h("summary.small", "Voir la liste"), list, more))
       : h("div",
-        h("p", h("strong", dirs.length + (dirs.length > 1 ? " dossiers vides" : " dossier vide")), " dans ", v.config.layout.photos, " et ", v.config.layout.videos,
+        h("p", h("strong", count), " dans ", v.config.layout.photos, " et ", v.config.layout.videos,
           ". Ils ne contiennent aucune photo, aucune vidéo, aucun fichier : rien ne sera perdu."),
-        h("div.unused-list", ...dirs.slice(0, 300).map((d) => h("div.small", "📁 ", rel(d)))),
-        dirs.length > 300 ? h("p.muted.small", `… et ${dirs.length - 300} autres`) : null));
-  m.foot.append(h("button", { onclick: () => m.close() }, dirs.length ? "Annuler" : "Fermer"));
+        list, more));
+  m.foot.append(h("button", { onclick: () => m.close() }, offer ? "Plus tard" : dirs.length ? "Annuler" : "Fermer"));
+  if (offer && dirs.length) m.foot.append(h("button", { onclick: () => { offer.decided?.(); m.close(); } }, "Non merci"));
   if (dirs.length) m.foot.append(h("button.primary.danger", { onclick: async (e: Event) => {
     (e.currentTarget as HTMLButtonElement).disabled = true;
+    offer?.decided?.();
     try {
       const n = await api.removeUnusedDirs(v.path, dirs);
       toast(`${n} ${n > 1 ? "dossiers vides supprimés" : "dossier vide supprimé"}`, "ok");
       window.dispatchEvent(new CustomEvent("planche:refresh-tree"));
     } catch (err) { if (!accessHelp(err)) toast(String(err), "err", 8000); }
     m.close();
-  } }, `Supprimer ${dirs.length > 1 ? "les " + dirs.length + " dossiers vides" : "le dossier vide"}`));
+  } }, offer ? "Supprimer les dossiers vides" : `Supprimer ${dirs.length > 1 ? "les " + dirs.length + " dossiers vides" : "le dossier vide"}`));
 }
 
 export function openSettings(tab = "general") {
@@ -151,10 +210,20 @@ function disques(): HTMLElement {
   );
 }
 
-function driveEditor(v: Volume): HTMLElement {
-  const c: DriveConfig = structuredClone(v.config!);
+function driveEditor(v: Volume, draft?: DriveConfig): HTMLElement {
+  const c: DriveConfig = draft ?? structuredClone(v.config!);
   const l = c.layout;
-  const inp = (val: string, set: (s: string) => void, cls = "") => h("input" + cls, { type: "text", value: val, oninput: (e: Event) => set((e.target as HTMLInputElement).value) });
+  const hint = h("div.hint");
+  const rawRoot = () => l.rawInRoot !== false;
+  const example = () => {
+    const cat = l.categories.find((x) => x.key === "client") ?? l.categories[0];
+    const base = [l.photos, cat?.folder, ...shootFolderPath("2026-12-12", "Awa", l)].filter(Boolean).join(" › ");
+    const extra = rawRoot() ? l.photoSubdirs : l.photoSubdirs.slice(1);
+    hint.textContent = "Exemple : " + base + (rawRoot() ? " (photos directement dedans" : ` › ${l.photoSubdirs[0] ?? ""} (photos`) + ")"
+      + (extra.length ? " · dossiers créés vides : " + extra.join(", ") : "");
+  };
+  example();
+  const inp = (val: string, set: (s: string) => void, cls = "", placeholder = "") => h("input" + cls, { type: "text", value: val, placeholder, oninput: (e: Event) => set((e.target as HTMLInputElement).value) });
   return h("div.card.drive",
     h("div.row", h("strong.grow", c.name), h("span.tag." + c.role, c.role === "archive" ? "Archive" : "Baladeur"), h("span.muted.small", v.path)),
     h("div.grid2",
@@ -162,14 +231,30 @@ function driveEditor(v: Volume): HTMLElement {
       h("label.field", h("span", "Rôle"), h("select", { onchange: (e: Event) => (c.role = (e.target as HTMLSelectElement).value as never) }, h("option", { value: "baladeur", selected: c.role === "baladeur" }, "Baladeur"), h("option", { value: "archive", selected: c.role === "archive" }, "Archive"))),
       h("label.field", h("span", "Dossier photos"), inp(l.photos, (s) => (l.photos = s))),
       h("label.field", h("span", "Dossier vidéos"), inp(l.videos, (s) => (l.videos = s)))),
-    h("div.small.muted", "Types de projets : dossier et nom des dossiers préparés"),
-    ...l.categories.map((cat) => h("div.row", h("span.w80", CATEGORY_LABEL[cat.key]), inp(cat.folder, (s) => (cat.folder = s)), inp(cat.prefix, (s) => (cat.prefix = s)))),
-    h("div.row.wrap",
-      h("label.check", h("input", { type: "checkbox", checked: l.weekly, onchange: (e: Event) => (l.weekly = (e.target as HTMLInputElement).checked) }), "Un dossier par semaine"),
-),
-    h("label.field", h("span", "Sous-dossiers d'un projet photo"), inp(l.photoSubdirs.join(", "), (s) => (l.photoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean)))),
-    h("label.field", h("span", "Sous-dossiers d'un projet vidéo"), inp(l.videoSubdirs.join(", "), (s) => (l.videoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean)))),
-    h("div.hint", "Exemple : ", `${l.photos}/${l.categories[1]?.folder}/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/${l.categories[1]?.prefix} 1/${l.photoSubdirs[0] ?? ""}`),
+    h("div.small.muted", "Types de projets : dossier" + (layoutTree(l) === "jour" ? "" : " et nom des dossiers préparés")),
+    ...l.categories.map((cat) => h("div.row", h("span.w80", CATEGORY_LABEL[cat.key]), inp(cat.folder, (s) => { cat.folder = s; example(); }), layoutTree(l) === "jour" ? null : inp(cat.prefix, (s) => (cat.prefix = s)))),
+    h("label.field", h("span", "Rangement des séances"), h("select", { onchange: (e: Event) => {
+      l.tree = (e.target as HTMLSelectElement).value as "jour" | "semaine" | "mois"; l.weekly = l.tree === "semaine";
+      // Pas de dossiers préparés (« Client 1 »…) en rangement par client et date : un dossier vide du
+      // même nom trouvé dans le mois ne doit jamais être renommé à l'import.
+      if (l.tree === "jour") l.placeholders = 0;
+      // Les dossiers préparés n'existent pas en rangement par client et date : on redessine la carte.
+      const card = (e.target as HTMLElement).closest(".card.drive");
+      card?.replaceWith(driveEditor(v, c));
+    } }, ...([["jour", "Par client et date (Année › Mois › Client - date)"], ["semaine", "Par semaine (ancien)"], ["mois", "Par mois"]] as const).map(([k, t]) =>
+      h("option", { value: k, selected: layoutTree(l) === k }, t)))),
+    layoutTree(l) === "jour" ? null : h("label.field.inline", h("span", "Dossiers préparés à l'avance"), h("input.num", { type: "number", min: 0, max: 20, value: l.placeholders, oninput: (e: Event) => (l.placeholders = Math.max(0, +(e.target as HTMLInputElement).value || 0)) })),
+    h("label.check.block", h("input", { type: "checkbox", checked: rawRoot(), onchange: (e: Event) => {
+      l.rawInRoot = (e.target as HTMLInputElement).checked;
+      // On redessine : les explications des sous-dossiers changent.
+      (e.target as HTMLElement).closest(".card.drive")?.replaceWith(driveEditor(v, c));
+    } }), h("span", "Photos directement dans le dossier du client",
+      h("span.hint", rawRoot() ? "Les photos et les rushes sont copiés directement dans « Awa - 12 décembre »." : "Les photos vont dans le premier sous-dossier de la liste ci-dessous (ancien rangement)."))),
+    h("label.field", h("span", "Sous-dossiers d'un projet photo"), inp(l.photoSubdirs.join(", "), (s) => { l.photoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean); example(); }, "", "02_SELECTION, 04_LIVRAISON"),
+      h("span.hint", rawRoot() ? "Créés vides à côté des photos. 02_SELECTION reçoit les photos choisies par le client, 04_LIVRAISON les photos retouchées." : "Le premier reçoit les photos ; les autres sont créés vides.")),
+    h("label.field", h("span", "Sous-dossiers d'un projet vidéo"), inp(l.videoSubdirs.join(", "), (s) => { l.videoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean); example(); }, "", "02_MONTAGE, 03_EXPORT"),
+      h("span.hint", rawRoot() ? "Créés vides à côté des rushes." : "Le premier reçoit les rushes ; les autres sont créés vides.")),
+    hint,
     h("div.row",
       h("button.small", { onclick: () => cleanUnused(v) }, "Supprimer les dossiers vides…"),
       h("button.primary.small", { onclick: async () => { try { await api.saveDriveConfig(v.path, c); toast("Disque enregistré", "ok"); refreshVolumes(); } catch (e) { toast(String(e), "err"); } } }, "Enregistrer")));
@@ -198,7 +283,22 @@ function claude(): HTMLElement {
     h("p", "Claude aide à classer les imports (type et nom du projet) et à trier les séries (flou, yeux fermés, doublons, meilleures images). Il propose ; vous décidez."),
     h("label.field", h("span", "Clé API Anthropic"), h("input", { type: "password", value: settings.claudeKey, placeholder: "sk-ant-…", oninput: (e: Event) => { settings.claudeKey = (e.target as HTMLInputElement).value.trim(); saveSettings(); } }),
       h("span.hint", "À créer sur console.anthropic.com (facturée à l'usage, séparément de l'abonnement Claude). Elle reste sur cet ordinateur.")),
+    organizeModelField(),
     h("p.muted.small", "Seules des vignettes réduites (512 px) et les noms de fichiers sont envoyés à Claude, et uniquement quand vous cliquez sur un bouton ✦."));
+}
+
+/** Modèle utilisé par « Ranger avec Claude » et « Ranger tout le disque ». */
+function organizeModelField(): HTMLElement {
+  const opts: ["fable" | "opus", string][] = [
+    ["fable", "Fable 5.2 (le plus poussé, recommandé)"],
+    ["opus", "Opus 5.5 (plus rapide)"],
+  ];
+  const sel = h("select", { onchange: () => {
+    settings.organizeModel = sel.value === "opus" ? "opus" : "fable";
+    saveSettings(); sendAiPrefs();
+  } }, ...opts.map(([v, t]) => h("option", { value: v, selected: settings.organizeModel === v }, t))) as HTMLSelectElement;
+  return h("label.field", h("span", "Modèle pour ranger les dossiers et les disques"), sel,
+    h("span.hint", "Fable 5.2 réfléchit plus longtemps et coûte environ deux fois plus cher qu'Opus 5.5. Si Fable n'est pas disponible sur votre compte, le rangement se fait automatiquement avec Opus 5.5."));
 }
 
 function raccourcis(): HTMLElement {

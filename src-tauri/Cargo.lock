@@ -3145,6 +3145,7 @@ dependencies = [
  "getrandom 0.3.4",
  "image",
  "kamadak-exif",
+ "libc",
  "memchr",
  "notify",
  "objc2",

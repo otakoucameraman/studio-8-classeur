@@ -1,7 +1,7 @@
 // « Ranger tout le disque avec Claude » : on lit tout un disque (baladeur ou archive), on
 // regroupe les fichiers par séance, Claude donne un type et un nom à chaque groupe, puis on
 // range le tout selon la même arborescence que l'importateur :
-//   PHOTOS | VIDEOS › CLIENTS | MARIAGES | PERSO | ÉVÉNEMENTS › année › mois › semaine › projet
+//   PHOTOS | VIDEOS › CLIENTS | MARIAGES | PERSO | ÉVÉNEMENTS › année › mois › jour › projet (photos directement dedans)
 // Rien ne bouge avant le clic sur « Ranger » : on relit, on corrige, on décoche, puis on range.
 // Aucun fichier n'est supprimé ni écrasé ; tout reste sur le même disque (pas de copie) ;
 // le rangement peut être annulé, mis en pause et repris, même après avoir quitté l'application.
@@ -9,7 +9,8 @@ import { api, isTauri, listen, Volume } from "./api";
 import { folderIcon } from "./icons";
 import { runJob, runningJobs } from "./jobs";
 import type { MenuItem } from "./menu";
-import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast, weekPath } from "./ui";
+import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast, shootFolderPath } from "./ui";
+import { rolePicker } from "./settings-view";
 
 // ---------- types (mêmes noms que le moteur, en camelCase) ----------
 
@@ -66,8 +67,10 @@ export interface DkEstimate {
   calls: number;
   thumbs: number;
   inputTokens: number; outputTokens: number;
-  /** Optionnel : si absent, calculé ici avec les prix d'Opus 5.5. */
+  /** Optionnel : si absent, calculé ici avec les prix du modèle choisi (réglage « Claude »). */
   usd?: number;
+  /** Modèle compté (« Fable 5.2 » ou « Opus 5.5 ») ; absent : celui des réglages. */
+  model?: string;
 }
 
 export interface DkClassifyReport { byRules: number; byClaude: number; failed: number; usd: number }
@@ -85,7 +88,7 @@ export interface DkItem {
   placed: boolean;
   category: DkCategory;
   media: DkMedia;
-  /** Date de la séance (AAAA-MM-JJ) qui donne année / mois / semaine. */
+  /** Date de la séance (AAAA-MM-JJ) qui donne année / mois / jour. */
   date: string | null;
   name: string;
   /** 0 à 1. */
@@ -142,7 +145,7 @@ export interface DkProgress { root: string; phase: DkPhase; done: number; total:
 export interface DkPending { root: string; drive: string; todo: number; done: number; failed: number; updated: number }
 
 /** Nouveautés hors convention sur un disque déjà rangé. */
-export interface DkNews { harmonized: boolean; lastRun: number | null; count: number; canUndo?: boolean; hasPlan?: boolean }
+export interface DkNews { harmonized: boolean; lastRun: number | null; count: number; canUndo?: boolean; hasPlan?: boolean; phase?: string }
 
 // ---------- accès au moteur ----------
 // Le moteur Rust (src-tauri/src/diskorg.rs) a ses propres formes de réponse : on les traduit
@@ -164,7 +167,7 @@ interface RsUnit {
 }
 interface RsPage { total: number; items: RsUnit[] }
 interface RsScan { key: string; units: number; files: number; bytes: number; toClassify: number; duplicates: number; leftFiles: number; warnings: string[] }
-interface RsEstimate { units: number; byRules: number; toClassify: number; calls: number; inputTokens: number; outputTokens: number; approxUsd: number }
+interface RsEstimate { units: number; byRules: number; toClassify: number; calls: number; inputTokens: number; outputTokens: number; approxUsd: number; model?: string }
 interface RsApply { run: number; done: number; failed: number; skipped: number; files: number; projects: number; cancelled: boolean; moves: [string, string][]; errors: [string, string][] }
 interface RsInfo { key: string; phase: string; scannedAt: number; convention: boolean; lastRun: number; canUndo: boolean }
 interface RsPending { root: string; name: string; key: string; phase: string; todo: number; done: number; failed: number }
@@ -237,7 +240,7 @@ export function diskCancel(root: string): Promise<void> {
 export async function diskEstimate(root: string): Promise<DkEstimate> {
   if (!isTauri) return later(() => mockEstimate(root), 300);
   const e = await invoke<RsEstimate>("diskorg_estimate", { root });
-  return { units: e.units, byRules: e.byRules, forClaude: e.toClassify, calls: e.calls, thumbs: 0, inputTokens: e.inputTokens, outputTokens: e.outputTokens, usd: e.approxUsd };
+  return { units: e.units, byRules: e.byRules, forClaude: e.toClassify, calls: e.calls, thumbs: 0, inputTokens: e.inputTokens, outputTokens: e.outputTokens, usd: e.approxUsd, model: e.model };
 }
 export async function diskClassify(key: string, root: string, onProg?: (p: DkProgress) => void): Promise<DkClassifyReport> {
   if (!isTauri) return mockClassify(root, onProg);
@@ -290,7 +293,7 @@ export async function diskPending(): Promise<DkPending[]> {
 export async function diskNews(root: string): Promise<DkNews> {
   if (!isTauri) return later(() => ({ harmonized: mock.harmonized.has(root), lastRun: mock.harmonized.get(root) ?? null, count: 0, canUndo: mock.journal.has(root), hasPlan: mock.plans.has(root) || mock.data.has(root) }), 50);
   const i = await invoke<RsInfo>("diskorg_info", { root });
-  return { harmonized: i.convention, lastRun: i.lastRun || null, count: 0, canUndo: i.canUndo, hasPlan: !!i.phase };
+  return { harmonized: i.convention, lastRun: i.lastRun || null, count: 0, canUndo: i.canUndo, hasPlan: !!i.phase, phase: i.phase };
 }
 /** Abandonne le plan du disque (rien ne bouge ; l'annulation des rangements déjà faits reste possible). */
 export async function diskForget(root: string): Promise<void> {
@@ -309,7 +312,9 @@ export async function diskScanned(root: string): Promise<DkInventory | null> {
 
 // ---------- petits outils ----------
 
-const PRICE_IN = 4 / 1e6, PRICE_OUT = 20 / 1e6;
+/** Prix en dollars par jeton (entrée, sortie) : Fable 5.2 = 8 $/40 $, Opus 5.5 = 4 $/20 $ par million (Haiku 5.5 = 0,10 $/0,50 $, tri des photos). */
+const PRICES = { fable: [8 / 1e6, 40 / 1e6], opus: [4 / 1e6, 20 / 1e6] } as const;
+const modelLabel = () => (settings.organizeModel === "opus" ? "Opus 5.5" : "Fable 5.2");
 /** Environ, pour parler en francs CFA. */
 const FCFA_PER_USD = 600;
 const ROW_H = 64;
@@ -328,7 +333,10 @@ const isLow = (i: DkItem) => i.confidence < LOW;
 /** Les caractères interdits par Windows ou macOS deviennent des espaces ; pas de point ni d'espace au bout. */
 export const cleanName = (s: string) => s.replace(/[\/\\:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").replace(/^[\s.]+|[\s.]+$/g, "");
 
-export function usdOf(e: DkEstimate): number { return e.usd ?? e.inputTokens * PRICE_IN + e.outputTokens * PRICE_OUT; }
+export function usdOf(e: DkEstimate): number {
+  const [pin, pout] = PRICES[settings.organizeModel === "opus" ? "opus" : "fable"];
+  return e.usd ?? e.inputTokens * pin + e.outputTokens * pout;
+}
 export function fmtCost(usd: number): string {
   if (usd < 0.01) return "moins de 0,01 $";
   const fcfa = Math.max(10, Math.round((usd * FCFA_PER_USD) / 10) * 10);
@@ -435,13 +443,155 @@ export async function checkPendingDiskPlans(): Promise<void> {
   }
 }
 
+// ---------- examen au branchement ----------
+// Dès qu'un disque arrive (et une fois au démarrage), un examen RAPIDE sans Claude (8 s au plus,
+// src-tauri/src/diskcheck.rs) compte ce qui n'est pas rangé selon l'organisation du studio. S'il y a
+// quelque chose, une fenêtre propose « Examiner et ranger » (le rangement complet avec Claude).
+// Une seule fenêtre à la fois : les disques arrivés en même temps attendent leur tour.
+
+/** Résultat de l'examen rapide (commande `disk_quick_check`). */
+export interface DkQuick {
+  photos: number; videos: number;
+  misplacedPhotos: number; misplacedVideos: number;
+  videosInPhotos: number; photosInVideos: number; loose: number;
+  mixedProjects: number; oldFormat: number;
+  /** Examen coupé par la limite de temps : les chiffres sont des minimums. */
+  partial: boolean;
+  registered: boolean; role: string; name: string;
+}
+
+export async function diskQuickCheck(root: string): Promise<DkQuick> {
+  if (!isTauri) { const { mock } = await import("./mock"); return mock("disk_quick_check", { path: root }) as Promise<DkQuick>; }
+  return invoke<DkQuick>("disk_quick_check", { path: root });
+}
+
+/** Quelque chose à ranger ? */
+export const quickNeedsWork = (q: DkQuick) => q.misplacedPhotos + q.misplacedVideos + q.mixedProjects + q.oldFormat > 0;
+
+/** Disque système (jamais examiné) : « / » sur Mac, « C:\ » sur Windows. */
+export const isSystemDisk = (path: string) => path === "/" || /^[cC]:[\\/]?$/.test(path);
+
+/** Clés « Ne plus demander » d'un disque : l'id de sa fiche, ou avant l'enregistrement son nom ET son
+ *  chemin (« Untitled|/Volumes/Untitled ») : deux disques neufs du même nom ne sont pas confondus. Les
+ *  anciennes clés (nom seul) restent lues pour un disque enregistré (nom de sa fiche). */
+const examKey = (v: Volume) => v.config?.id ?? `${v.name}|${v.path}`;
+const examKeys = (v: Volume) => [v.config?.id, v.config?.name, `${v.name}|${v.path}`].filter((k): k is string => !!k);
+export const examSkipped = (v: Volume) => examKeys(v).some((k) => settings.diskExamSkip.includes(k));
+
+/** Phrase de la fenêtre : « 1 240 photos et 86 vidéos à classer, 12 projets mélangent photos et vidéos ». */
+export function quickText(q: DkQuick): string {
+  const atLeast = q.partial ? "au moins " : "";
+  const parts: string[] = [];
+  const pv = [q.misplacedPhotos && plural(q.misplacedPhotos, "photo"), q.misplacedVideos && plural(q.misplacedVideos, "vidéo")].filter(Boolean).join(" et ");
+  if (pv) parts.push(`${atLeast}${pv} à classer`);
+  if (q.mixedProjects) parts.push(`${q.mixedProjects > 1 ? `${fmtN(q.mixedProjects)} projets mélangent` : "1 projet mélange"} photos et vidéos`);
+  if (q.oldFormat) parts.push(`${q.oldFormat > 1 ? `${fmtN(q.oldFormat)} projets sont` : "1 projet est"} encore dans l'ancien rangement (semaines, 01_RAW…)`);
+  return parts.join(", ");
+}
+
+/** `onRegistered` : le disque vient d'être enregistré depuis la fenêtre. `otherwise` : aucune fenêtre
+ *  d'examen n'a été montrée (disque déjà rangé, « Ne plus demander »…) ; attendu avant le disque suivant. */
+type ExamJob = { root: string; onRegistered?: () => void; otherwise?: () => Promise<void> | void };
+const examQueue: ExamJob[] = [];
+const examQueued = new Set<string>();
+let examRunning: Promise<void> | null = null;
+
+/** Met un disque dans la file d'examen. Rend une promesse résolue quand la file est vide. */
+export function queueDiskExam(root: string, hooks: Omit<ExamJob, "root"> = {}): Promise<void> {
+  if (!examQueued.has(root)) { examQueued.add(root); examQueue.push({ root, ...hooks }); }
+  if (!examRunning) examRunning = (async () => {
+    try {
+      while (examQueue.length) {
+        const j = examQueue.shift()!;
+        let shown = false;
+        try { shown = await examOne(j); } catch { /* disque débranché, illisible… */ }
+        try { if (!shown) await j.otherwise?.(); } catch { /* rien */ }
+        examQueued.delete(j.root);
+      }
+    } finally { examRunning = null; }
+  })();
+  return examRunning;
+}
+
+/** Une fenêtre de rangement ou d'examen est ouverte, ou un examen tourne ou attend dans la file :
+ *  le nettoyage des dossiers vides attendra. */
+export const diskWindowOpen = () => opened.size > 0 || examShown > 0 || examRunning !== null || examQueue.length > 0;
+/** Attend la fin de la file d'examen (rien à attendre : résolue tout de suite). */
+export const diskExamIdle = (): Promise<void> => examRunning ?? Promise.resolve();
+/** Fenêtres « Ranger ce disque ? » ouvertes. */
+let examShown = 0;
+
+/** Rend vrai si la fenêtre a été montrée (quelle que soit la réponse). */
+async function examOne(job: ExamJob): Promise<boolean> {
+  const { root } = job;
+  const v0 = volumeOf(root);
+  if (!v0 || v0.isCard || isSystemDisk(root) || examSkipped(v0) || opened.has(root)) return false;
+  if (!v0.config && settings.ignoredDrives.includes(v0.name + "|" + v0.path)) return false;
+  // Sans clé Claude, « Examiner et ranger » ne pourrait rien faire : la fenêtre reviendrait à chaque branchement.
+  if (isTauri && !settings.claudeKey.trim()) return false;
+  // Un rangement en cours ou un plan en attente sur ce disque : checkPendingDiskPlans s'en occupe.
+  const pending = await diskPending().catch(() => [] as DkPending[]);
+  if (pending.some((p) => p.root === root && p.todo > 0)) return false;
+  // Plan en attente (classé) ou rangement en cours : on ne réexamine pas. Un rangement terminé
+  // (« applied ») n'empêche pas l'examen : du vrac a pu arriver depuis.
+  if (v0.config) { const n = await diskNews(root).catch(() => null); if (n?.phase === "classified" || n?.phase === "applying") return false; }
+  const q = await diskQuickCheck(root);
+  if (!quickNeedsWork(q)) return false;
+  const v = volumeOf(root);
+  if (!v || opened.has(root)) return false;
+  await showExam(v, q, job.onRegistered);
+  return true;
+}
+
+function showExam(v: Volume, q: DkQuick, onRegistered?: () => void): Promise<void> {
+  examShown++;
+  return new Promise<void>((done) => {
+    const root = v.path;
+    let registered = !!v.config;
+    let go = false;
+    const m = modal("Ranger ce disque ?", { onClose: () => { examShown = Math.max(0, examShown - 1); done(); if (go) void openDiskOrganizer(root, { autostart: true }); } });
+    m.el.classList.add("dk-exam");
+    const name = v.config?.name ?? v.name;
+    const extra = [
+      q.videosInPhotos && `${plural(q.videosInPhotos, "vidéo")} rangée${q.videosInPhotos > 1 ? "s" : ""} dans des dossiers photo`,
+      q.photosInVideos && `${plural(q.photosInVideos, "photo")} rangée${q.photosInVideos > 1 ? "s" : ""} côté vidéos`,
+      q.loose && `${plural(q.loose, "fichier")} en vrac`,
+    ].filter(Boolean).join(" · ");
+    const regBox = h("div.card.soft");
+    const goBtn = h("button.primary.dk-cta", { onclick: () => { if (!registered) return; go = true; m.close(); } }, "Examiner et ranger") as HTMLButtonElement;
+    const renderReg = () => {
+      goBtn.disabled = !registered;
+      if (registered) { regBox.remove(); return; }
+      const cur = volumeOf(root) ?? v;
+      put(regBox,
+        h("p.small", { style: "margin:0 0 6px" }, "Ce disque n'est pas encore enregistré dans Studio 8. Dites d'abord à quoi il sert :"),
+        rolePicker(cur, async () => { registered = true; onRegistered?.(); renderReg(); }),
+        h("p.small.muted", { style: "margin:6px 0 0" }, "Baladeur : disque de travail qui se déplace. Archive : disque fixe où l'on garde les projets livrés."));
+    };
+    m.body.append(
+      h("p", "Le disque ", h("b", name), " n'est pas rangé selon votre organisation : ", quickText(q), "."),
+      extra ? h("p.small.muted", extra + (q.partial ? " (examen rapide : le disque est grand, il y en a sans doute plus)." : "")) : null,
+      h("p", "Claude peut tout examiner et vous proposer un rangement complet : photos et vidéos à part, Année › Mois › Client - date. ",
+        h("b", "Rien ne bouge sans votre accord, et tout s'annule.")),
+      regBox);
+    renderReg();
+    m.foot.append(
+      h("button", { title: "Ne plus proposer d'examiner ce disque quand il est branché (toujours possible par un clic droit sur le disque)",
+        onclick: () => { const k = examKey(volumeOf(root) ?? v); if (!settings.diskExamSkip.includes(k)) { settings.diskExamSkip.push(k); saveSettings(); } m.close(); } }, "Ne plus demander pour ce disque"),
+      h("button", { onclick: () => m.close() }, "Plus tard"),
+      goBtn);
+  });
+}
+
 const opened = new Set<string>();
 
 // ---------- fenêtre ----------
 
 const STEPS = ["Analyse du disque", "Classement avec Claude", "Vérifier le plan", "Ranger"];
 
-export async function openDiskOrganizer(root: string, opts: { incremental?: boolean } = {}): Promise<void> {
+/** `autostart` : l'utilisateur a déjà dit oui (fenêtre de l'examen au branchement) : l'analyse démarre
+ *  tout de suite, sans la page d'explication (un plan ou une analyse déjà faits sont toujours proposés). */
+export async function openDiskOrganizer(root: string, opts: { incremental?: boolean; autostart?: boolean } = {}): Promise<void> {
   if (isTauri && !settings.claudeKey) { toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000); return; }
   if (opened.has(root)) { toast("Le rangement de ce disque est déjà ouvert."); return; }
   if (volumeOf(root)?.isCard) { toast("C'est une carte mémoire : importez-la plutôt.", "err"); return; }
@@ -521,7 +671,8 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       put(m.foot, closeBtn(),
         h("button", { onclick: () => step1() }, "Tout réanalyser"),
         h("button.primary.dk-cta", { onclick: () => void step2(scanned) }, "Continuer : estimation du coût"));
-    } else step1();
+    } else if (opts.autostart) void runScan();
+    else step1();
   }
 
   // ----- 1. Analyse -----
@@ -546,7 +697,11 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
           h("h3", "Le rangement final"),
           h("div.dk-tree-box",
             ex("PHOTOS"), h("div.dk-ind", ex("CLIENTS · MARIAGES · PERSO · ÉVÉNEMENTS"),
-              h("div.dk-ind", ex("2026"), h("div.dk-ind", ex("05 - Mai"), h("div.dk-ind", ex("Semaine 3 - 15 au 21 mai"), h("div.dk-ind", ex("Mariage Kouamé & Ama")))))),
+              (() => {
+                // Même rangement que le disque (règle par défaut si rien n'est réglé) : 2026 › Mai › Mariage… - 16 mai
+                const layout = app.volumes.find((v) => v.path === root)?.config?.layout;
+                return shootFolderPath("2026-05-16", "Mariage Kouamé & Ama", layout).reduceRight<HTMLElement | null>((inner, s) => h("div.dk-ind", ex(s), inner), null);
+              })()),
             ex("VIDEOS"), h("div.dk-ind.muted.small", "même chose pour les vidéos")),
           h("p.small.muted", { style: "margin-top:6px" }, "C'est la même arborescence que l'import : les prochains fichiers importés iront au même endroit."))),
     );
@@ -612,7 +767,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         h("div", h("span.dk-dot", { style: "background:var(--green)" }), h("b", plural(e.byRules, "groupe")), ` reconnu${e.byRules > 1 ? "s" : ""} tout seul (déjà rangés, noms clairs, Capture One) : gratuit.`),
         h("div", h("span.dk-dot", { style: "background:var(--claude, #d97757)" }), h("b", plural(e.forClaude, "groupe")), " à faire classer par Claude",
           e.forClaude ? ` : ${plural(e.calls, "demande")}${e.thumbs ? `, ${fmtN(e.thumbs)} petite${e.thumbs > 1 ? "s" : ""} vignette${e.thumbs > 1 ? "s" : ""} pour les cas douteux` : ""}.` : ".")),
-      e.forClaude ? h("div.dk-cost", "Coût estimé : ", h("b", fmtCost(usd)), h("div.small.muted", "Payé sur votre compte Anthropic (Claude Opus 5.5). L'estimation peut varier un peu : un paquet que Claude n'arrive pas à classer est redécoupé et redemandé (payé une seconde fois).")) : null,
+      e.forClaude ? h("div.dk-cost", "Coût estimé : ", h("b", fmtCost(usd)), h("div.small.muted", `Payé sur votre compte Anthropic (Claude ${e.model || modelLabel()}). L'estimation peut varier un peu : un paquet que Claude n'arrive pas à classer est redécoupé et redemandé (payé une seconde fois).`)) : null,
       h("p.small.muted", { style: "margin:8px 0 0" }, "Claude ne voit que des noms de dossiers, des dates et quelques vignettes. Il propose ; vous vérifiez à l'étape suivante."));
     const go = h("button.primary.dk-cta", { onclick: async () => {
       if (e.forClaude && !(await confirmBox("Lancer le classement ?", `Claude va classer ${plural(e.forClaude, "groupe")} en ${plural(e.calls, "demande")}. Coût estimé : ${fmtCost(usd)}. Rien ne bouge sur le disque.`, "Lancer"))) return;
@@ -765,7 +920,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       const cat = h("select", { disabled: done || i.placed, title: "Type",
         onchange: () => { i.category = cat.value as DkCategory; i.by = "vous"; queue({ id: i.id, category: i.category }); } },
         ...CATS.map((c) => h("option", { value: c, selected: c === i.category }, `${CAT_ICON[c]} ${CAT_ONE[c]}`))) as HTMLSelectElement;
-      const date = h("input", { type: "date", value: i.date ?? "", disabled: done || i.placed, title: "Date de la séance (année, mois, semaine)",
+      const date = h("input", { type: "date", value: i.date ?? "", disabled: done || i.placed, title: "Date de la séance (année, mois, jour)",
         onchange: () => { i.date = date.value || null; i.by = "vous"; queue({ id: i.id, date: i.date }); } }) as HTMLInputElement;
       const pct = Math.round(i.confidence * 100);
       const conf = i.placed ? h("span.dk-conf.muted", "—")
@@ -1028,10 +1183,10 @@ const DEMO: DemoRow[] = [
   ["Capture One/Session Yao & Mireille", "captureone", 1210, 340, 0, 2, 61.2, "2026-04-11", "2026-04-11", "Nikon Z 6_2", "mariage", "photo", "Mariage Yao & Mireille", 0.95, "Session Capture One nommée d'après les mariés.", "regle", false, 0],
   ["Capture One/Catalogue Studio 2025.cocatalog", "captureone", 0, 0, 0, 1, 3.4, "2025-01-03", "2025-12-30", "", "divers", "photo", "Catalogue Studio 2025", 0.5, "Catalogue Capture One : bouge en entier ; type incertain.", "regle", false, 0],
   ["Lightroom/Catalogue 2024", "lightroom", 0, 0, 0, 3, 2.1, "2024-02-01", "2024-12-20", "", "divers", "photo", "Catalogue Lightroom 2024", 0.45, "Catalogue Lightroom et ses aperçus : bougent ensemble.", "regle", false, 0],
-  ["PHOTOS/CLIENTS/2026/03 - Mars/Semaine 2 - 08 au 14 mars/Shooting - Fatou", "projet", 240, 60, 0, 1, 11.8, "2026-03-12", "2026-03-12", "Nikon Z 6_2", "client", "photo", "Shooting - Fatou", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
-  ["PHOTOS/MARIAGES/2026/02 - Février/Semaine 3 - 15 au 21 févr/Mariage Diallo", "projet", 1530, 410, 0, 0, 74.5, "2026-02-21", "2026-02-21", "Nikon Z 6_2", "mariage", "photo", "Mariage Diallo", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
-  ["PHOTOS/PERSO/2026/06 - Juin/Semaine 1 - 01 au 07 juin/Shooting perso - Awa", "projet", 180, 20, 0, 0, 8.2, "2026-06-03", "2026-06-03", "Nikon Z 6_2", "perso", "photo", "Shooting perso - Awa", 1, "Déjà à sa place.", "regle", true, 0],
-  ["VIDEOS/CLIENTS/2026/07 - Juillet/Semaine 1 - 01 au 07 juil/Clip - Didi B", "projet", 0, 0, 86, 4, 212.0, "2026-07-02", "2026-07-03", "Sony FX3", "client", "video", "Clip - Didi B", 1, "Déjà à sa place.", "regle", true, 0],
+  ["PHOTOS/CLIENTS/2026/Mars/12 mars/Shooting - Fatou", "projet", 240, 60, 0, 1, 11.8, "2026-03-12", "2026-03-12", "Nikon Z 6_2", "client", "photo", "Shooting - Fatou", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
+  ["PHOTOS/MARIAGES/2026/Février/21 février/Mariage Diallo", "projet", 1530, 410, 0, 0, 74.5, "2026-02-21", "2026-02-21", "Nikon Z 6_2", "mariage", "photo", "Mariage Diallo", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
+  ["PHOTOS/PERSO/2026/Juin/03 juin/Shooting perso - Awa", "projet", 180, 20, 0, 0, 8.2, "2026-06-03", "2026-06-03", "Nikon Z 6_2", "perso", "photo", "Shooting perso - Awa", 1, "Déjà à sa place.", "regle", true, 0],
+  ["VIDEOS/CLIENTS/2026/Juillet/02 juillet/Clip - Didi B", "projet", 0, 0, 86, 4, 212.0, "2026-07-02", "2026-07-03", "Sony FX3", "client", "video", "Clip - Didi B", 1, "Déjà à sa place.", "regle", true, 0],
   ["Bureau/photos anniv fatou", "seance", 0, 320, 0, 0, 2.9, "2025-12-20", "2025-12-20", "iPhone 15 Pro", "evenement", "photo", "Anniversaire 30 ans Fatou", 0.88, "Nom du dossier : « anniv fatou » ; gâteau, ballons « 30 ».", "claude", false, 0],
   ["Séance du 2026-02-14", "vrac", 0, 46, 0, 0, 0.4, "2026-02-14", "2026-02-14", "iPhone 15 Pro", "perso", "photo", "Séance du 14 février 2026", 0.42, "Photos en vrac à la racine, sans indice clair.", "claude", false, 46],
   ["Séance du 2025-08-30", "vrac", 88, 0, 0, 0, 3.8, "2025-08-30", "2025-08-30", "Nikon D750", "client", "photo", "Shooting - Entreprise Sotra", 0.55, "Portraits en costume, fond gris : sans doute une entreprise.", "claude", false, 0],
@@ -1066,16 +1221,15 @@ const DEMO: DemoRow[] = [
 
 const DEFAULT_FOLDERS: Record<Exclude<DkCategory, "divers">, string> = { client: "CLIENTS", mariage: "MARIAGES", perso: "PERSO", evenement: "EVENEMENTS" };
 
-/** Destination calculée comme le moteur (drives::week_dir + nom), avec l'arborescence par défaut. */
+/** Destination calculée comme le moteur (drives::shoot_parent + project_folder), avec la règle par défaut (Année › Mois › Client - date). */
 function demoTarget(root: string, i: Pick<DkItem, "from" | "category" | "media" | "date" | "name" | "placed" | "kind" | "counts">): [string | null, string | null] {
   if (i.placed) return [null, null];
   if (i.kind === "divers") return [null, null];
   const media = filesOf(i.counts) === i.counts.other ? null : i.media;
   if (!media) return [null, null];
   if (i.category === "divers" || !i.date) return [`${root}/À TRIER/${relOf(root, i.from)}`, null];
-  const w = weekPath(i.date).join("/");
-  const name = cleanName(i.name) || "Sans nom";
-  const at = (video: boolean) => `${root}/${video ? "VIDEOS" : "PHOTOS"}/${DEFAULT_FOLDERS[i.category as Exclude<DkCategory, "divers">]}/${w}/${name}`;
+  const w = shootFolderPath(i.date, cleanName(i.name) || "Sans nom").join("/");
+  const at = (video: boolean) => `${root}/${video ? "VIDEOS" : "PHOTOS"}/${DEFAULT_FOLDERS[i.category as Exclude<DkCategory, "divers">]}/${w}`;
   if (media === "video") return [null, at(true)];
   if (media === "mixte" && i.kind !== "captureone" && i.kind !== "lightroom") return [at(false), at(true)];
   return [at(false), null];

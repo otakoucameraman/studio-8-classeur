@@ -10,22 +10,37 @@
 //!   (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge…). Studio 8 Sélection attend que
 //!   chaque fichier soit complet, puis le copie avec vérification.
 //!
+//! Mode « camera » (Mac) : un seul `gphoto2 --shell` tourne en continu dans un
+//! pseudo-terminal (sortie non mise en tampon). Un fil « moteur » lui envoie les
+//! commandes l'une après l'autre : déclencher, visée en direct, réglages, attente
+//! des photos. Si l'appareil se débranche ou s'éteint, la séance continue et le
+//! moteur se reconnecte tout seul ; seul « Arrêter » met fin au shooting.
+//! Les photos arrivent toutes par le même chemin : le dossier de réception caché,
+//! scruté, puis rangées (Ingest) → événement tether-shot.
+//!
 //! Rien n'est décodé ici : on ne fait que déplacer des octets, l'ordinateur ne rame pas.
+
+// Sur Windows, le pilotage à distance n'existe pas : ses outils y restent inutilisés.
+#![cfg_attr(not(unix), allow(dead_code))]
 
 use crate::{files, projects, scan};
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 const STAGING: &str = ".planche-tether";
+/// Journal des photos reçues pendant les séances (dans le dossier de réception du projet) :
+/// « nom sur la carte \t taille \t date (s) \t nom rangé ». Sert à « Récupérer les photos de
+/// l'appareil » pour ignorer celles déjà reçues, même renommées par un motif.
+const RECEIVED: &str = "recues.tsv";
 
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -76,11 +91,44 @@ pub struct CameraInfo {
 
 struct Running {
     stop: Arc<AtomicBool>,
-    child: Option<Arc<Mutex<Child>>>,
+    /// Moteur de l'appareil branché (mode camera).
+    engine: Option<EngineHandle>,
     _watcher: Option<notify::RecommendedWatcher>,
+    /// Mode camera : de quoi ranger les dernières photos du dossier de réception à l'arrêt.
+    flush: Option<Flush>,
+}
+
+/// Dernier passage à l'arrêt : le scrutateur s'arrête (`watch_stop`), puis tout fichier média resté
+/// dans le dossier de réception est rangé, sans attendre la stabilité (gphoto2 n'y crée le fichier
+/// final qu'en renommant son fichier temporaire : un fichier présent est complet).
+struct Flush {
+    ingest: Arc<Mutex<Ingest>>,
+    app: AppHandle,
+    staging: PathBuf,
+    watch_stop: Arc<AtomicBool>,
+}
+
+impl Flush {
+    fn run(self) {
+        self.watch_stop.store(true, Ordering::SeqCst);
+        // Laisse le scrutateur finir son tour (il tient le verrou d'Ingest pendant un rangement).
+        std::thread::sleep(Duration::from_millis(200));
+        let Ok(rd) = fs::read_dir(&self.staging) else { return };
+        let mut left: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && is_media(p) && !is_preview(p)).collect();
+        left.sort();
+        let mut ing = lock(&self.ingest);
+        for p in left {
+            ing.take(&self.app, &p, true);
+        }
+    }
 }
 
 static RUN: Mutex<Option<Running>> = Mutex::new(None);
+/// Tenu pendant tout start()/stop() : deux démarrages ne se chevauchent jamais.
+static START: Mutex<()> = Mutex::new(());
+
+/// Durée pendant laquelle un RAW et son JPEG sont associés (même numéro).
+const PAIR_TTL: Duration = Duration::from_secs(60);
 
 /// Nommage et rangement d'une photo reçue.
 struct Ingest {
@@ -90,8 +138,10 @@ struct Ingest {
     project: String,
     n: u32,
     existing: HashSet<String>,
-    /// Nom d'origine -> nouveau nom : le RAW et son JPEG gardent le même numéro.
-    pairs: HashMap<String, String>,
+    /// Nom d'origine -> (nouveau nom, moment) : le RAW et son JPEG gardent le même numéro.
+    /// Association courte (PAIR_TTL) et vidée à chaque connexion : certains appareils
+    /// numérotent d'après un compteur de gphoto2 (capt0000…) qui repart à zéro.
+    pairs: HashMap<String, (String, Instant)>,
     count: usize,
     last_touch: Option<Instant>,
 }
@@ -120,7 +170,8 @@ impl Ingest {
         let orig = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let stem = match self.pattern.clone() {
             Some(p) => {
-                if let Some(s) = self.pairs.get(&orig.to_lowercase()) {
+                let key = orig.to_lowercase();
+                if let Some((s, _)) = self.pairs.get(&key).filter(|(_, t)| t.elapsed() < PAIR_TTL) {
                     s.clone()
                 } else {
                     let numbered = p.contains("{n}") || p.contains("{nnnn}");
@@ -131,7 +182,8 @@ impl Ingest {
                             break s;
                         }
                     };
-                    self.pairs.insert(orig.to_lowercase(), s.clone());
+                    self.pairs.retain(|_, (_, t)| t.elapsed() < PAIR_TTL);
+                    self.pairs.insert(key, (s.clone(), Instant::now()));
                     s
                 }
             }
@@ -147,6 +199,12 @@ impl Ingest {
 
     /// `moved` : le fichier est dans notre dossier de réception, on peut le déplacer.
     fn take(&mut self, app: &AppHandle, src: &Path, moved: bool) {
+        // Déjà rangé par un autre passage (dernier passage à l'arrêt) : rien à faire.
+        if !src.is_file() {
+            return;
+        }
+        let orig = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let src_md = fs::metadata(src).ok();
         let target = self.target_for(src);
         let mut error = None;
         let ok = if moved {
@@ -159,6 +217,11 @@ impl Ingest {
         if let Err(e) = ok {
             let _ = app.emit("tether-error", format!("{} : {e}", src.display()));
             return;
+        }
+        if moved {
+            if let Some(md) = &src_md {
+                record_received(&self.dest, &orig, md, &target);
+            }
         }
         let backup = self.backup.as_ref().map(|b| {
             let r = fs::create_dir_all(b)
@@ -191,6 +254,33 @@ impl Ingest {
             projects::touch(&self.dest);
         }
     }
+}
+
+/// Note une photo reçue dans le journal du projet (best effort).
+fn record_received(dest: &Path, orig: &str, md: &fs::Metadata, target: &Path) {
+    use std::io::Write;
+    let secs = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let tname = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let line = format!("{}\t{}\t{secs}\t{}\n", orig.replace(['\t', '\n'], " "), md.len(), tname.replace(['\t', '\n'], " "));
+    let dir = dest.join(STAGING);
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join(RECEIVED)) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Photo reçue en séance : (nom sur la carte en minuscules, taille en octets, date en secondes).
+type Received = Vec<(String, u64, u64)>;
+
+fn read_received(dest: &Path) -> Received {
+    fs::read_to_string(dest.join(STAGING).join(RECEIVED))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split('\t').collect();
+            Some((t.first()?.to_lowercase(), t.get(1)?.parse().ok()?, t.get(2).and_then(|x| x.parse().ok()).unwrap_or(0)))
+        })
+        .collect()
 }
 
 fn is_media(p: &Path) -> bool {
@@ -277,60 +367,1546 @@ fn capture_one_running() -> bool {
 
 const BUSY: &str = "Capture One est ouvert : il garde l'appareil photo pour lui. Deux solutions : fermez Capture One puis relancez, ou choisissez la source « Dossier surveillé » (Capture One déclenche, Studio 8 Sélection range chaque photo).";
 
+/// Aide affichée quand aucun appareil n'est trouvé, selon la marque.
+pub const HELP_NOT_FOUND: &str = "Appareil introuvable. Vérifiez qu'il est allumé et branché directement sur l'ordinateur (pas via un écran ou un hub). Sony (A1 II…) : Menu › Réseau/Connexion › Mode connexion USB : « Prise de vue à distance (PC Remote) », et Destination d'enregistrement : « PC + Appareil ». Nikon Z : USB réglé sur « MTP/PTP ». Canon : coupez le Wi-Fi de l'appareil.";
+
+/// Code d'erreur gphoto2 : « *** Error (-53: 'Could not claim the USB device') *** » → -53.
+fn gp_code(msg: &str) -> Option<i32> {
+    let i = msg.rfind("Error (-")?;
+    let rest = &msg[i + 7..];
+    let end = rest.find(':')?;
+    rest[..end].trim().parse().ok()
+}
+
+/// Message d'erreur contenu dans une réponse de gphoto2 (None : pas d'erreur).
+fn gp_error(out: &str) -> Option<String> {
+    if !out.contains("*** Error") && !out.starts_with("ERROR:") {
+        return None;
+    }
+    let lines: Vec<&str> = out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && *l != "*** Error ***" && !l.starts_with("Waiting for ") && !l.starts_with("For debugging"))
+        .collect();
+    Some(lines.join(" "))
+}
+
+/// Erreur qui veut dire que la liaison avec l'appareil est coupée : il faut se reconnecter.
+fn is_lost(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    matches!(gp_code(msg), Some(-7 | -31 | -34 | -35 | -51 | -52 | -53 | -105))
+        || m.contains("could not find the requested device")
+        || m.contains("could not detect any camera")
+        || m.contains("i/o problem")
+}
+
 /// Traduit les erreurs de gphoto2 en phrases claires.
 pub fn explain(msg: &str) -> String {
     let m = msg.to_lowercase();
-    if m.contains("-53") || m.contains("could not claim") {
-        if capture_one_running() { return BUSY.into(); }
-        return "L'appareil est pris par un autre programme (Capture One, Transfert d'images, Photos, Lightroom…). Fermez-le, débranchez et rebranchez le câble, puis relancez le shooting.".into();
+    let code = gp_code(msg);
+    if code == Some(-53) || m.contains("could not claim") {
+        if capture_one_running() {
+            return BUSY.into();
+        }
+        return "L'appareil est pris par un autre programme (Capture One, Transfert d'images, Photos, Lightroom…). Fermez-le, débranchez et rebranchez le câble.".into();
     }
-    if m.contains("-52") || m.contains("could not find the requested device") || m.contains("no camera found") {
-        return "Appareil introuvable : vérifiez qu'il est allumé, bien branché, et réglé en mode USB « PTP » ou « MTP » (pas « stockage de masse »).".into();
+    if code == Some(-52) || code == Some(-105) || m.contains("could not find the requested device") || m.contains("no camera found") || m.contains("could not detect any camera") {
+        return HELP_NOT_FOUND.into();
     }
-    if m.contains("-7") && m.contains("i/o") || m.contains("i/o problem") {
-        return "La liaison avec l'appareil a coupé (câble ou port USB). Rebranchez le câble, de préférence directement sur l'ordinateur, puis relancez.".into();
+    if code == Some(-7) || m.contains("i/o problem") || code == Some(-34) || code == Some(-35) {
+        return "La liaison avec l'appareil a coupé (câble ou port USB). Rebranchez le câble, de préférence directement sur l'ordinateur.".into();
+    }
+    if m.contains("out of focus") || m.contains("focus failed") || m.contains("af failed") {
+        return "Mise au point impossible : l'appareil n'a pas trouvé le point.".into();
+    }
+    if m.contains("store full") || m.contains("card full") || m.contains("no space") || m.contains("storage full") {
+        return "La carte mémoire est pleine : videz-la ou changez de carte.".into();
+    }
+    if m.contains("store not available") || m.contains("no memory card") || m.contains("no card") || m.contains("storage not available") {
+        return "Pas de carte mémoire dans l'appareil (ou carte verrouillée). Mettez une carte, ou choisissez de ne pas garder les photos sur la carte.".into();
+    }
+    if m.contains("device busy") || code == Some(-110) || m.contains("camera is busy") {
+        return "L'appareil est occupé (il enregistre encore la photo précédente). Réessayez dans un instant.".into();
+    }
+    if m.contains("access denied") || m.contains("access_denied") {
+        return "L'appareil refuse la commande : mettez-le en mode prise de vue (pas en lecture des photos) et vérifiez qu'aucun menu n'est ouvert.".into();
+    }
+    if code == Some(-10) || m.contains("timeout") {
+        return "L'appareil met trop de temps à répondre.".into();
+    }
+    if code == Some(-6) || m.contains("unsupported operation") || m.contains("not supported") {
+        return "Cet appareil ne permet pas cette commande depuis l'ordinateur.".into();
+    }
+    if code == Some(-108) || m.contains("file not found") {
+        return "Fichier introuvable sur la carte de l'appareil.".into();
     }
     msg.to_string()
 }
+
+/// Sortie de `--auto-detect` : (modèle, port) des vrais appareils (USB ou réseau).
+fn parse_auto_detect(s: &str) -> Vec<(String, String)> {
+    s.lines()
+        .skip_while(|l| !l.starts_with("---"))
+        .skip(1)
+        .filter_map(|l| {
+            let i = l.rfind("usb:").or_else(|| l.rfind("ptpip:"))?;
+            let m = l[..i].trim();
+            (!m.is_empty()).then(|| (m.to_string(), l[i..].trim().to_string()))
+        })
+        .collect()
+}
+
+/// Options `--camera … --port …` de l'appareil branché, d'après `--auto-detect`.
+/// Sans elles, gphoto2 reprendrait l'appareil mémorisé dans ~/.gphoto/settings
+/// (parfois un faux appareil « Directory Browse »).
+fn detect_camera(g: &Path, slot: &Slot) -> Result<Vec<String>, String> {
+    let mut c = command(g);
+    c.arg("--auto-detect");
+    let out = output_timeout(c, slot, Duration::from_secs(20))?;
+    let (model, port) = parse_auto_detect(&out).into_iter().next().ok_or(HELP_NOT_FOUND)?;
+    Ok(vec!["--camera".into(), model, "--port".into(), port])
+}
+
+/// gphoto2 de « Détecter l'appareil » : avec un délai maximum, et arrêté par `stop()` (fermeture de l'app).
+static INFO_SLOT: std::sync::LazyLock<Slot> = std::sync::LazyLock::new(Slot::default);
 
 pub fn camera_info() -> CameraInfo {
     let Some(g) = gphoto_path() else { return CameraInfo::default() };
     let mut info = CameraInfo { gphoto: Some(g.to_string_lossy().into_owned()), ..Default::default() };
     free_camera();
-    match command(&g).arg("--auto-detect").output() {
-        Ok(o) => {
-            let s = String::from_utf8_lossy(&o.stdout);
-            // Modèle                   Port
-            // ------------------------------
-            // Nikon Z 6_2              usb:020,007
-            info.cameras = s
-                .lines()
-                .skip_while(|l| !l.starts_with("---"))
-                .skip(1)
-                .filter_map(|l| {
-                    let i = l.rfind("usb:").or_else(|| l.rfind("ptpip:"))?;
-                    let m = l[..i].trim();
-                    (!m.is_empty()).then(|| m.to_string())
-                })
-                .collect();
-            if !o.status.success() {
-                info.error = Some(explain(String::from_utf8_lossy(&o.stderr).trim()));
-            }
-        }
-        Err(e) => info.error = Some(e.to_string()),
+    let mut c = command(&g);
+    c.arg("--auto-detect");
+    // Port USB bloqué (câble douteux, hub) : gphoto2 ne rend pas la main ; on l'arrête au bout de 20 s.
+    match output_timeout(c, &INFO_SLOT, Duration::from_secs(20)) {
+        // Modèle                   Port
+        // ------------------------------
+        // Nikon Z 6_2              usb:020,007
+        Ok(s) => info.cameras = parse_auto_detect(&s).into_iter().map(|(m, _)| m).collect(),
+        Err(e) => info.error = Some(e),
     }
     info
 }
 
-// ---------- démarrage / arrêt ----------
+// ---------- réglages de l'appareil ----------
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CamSetting {
+    /// "iso" | "shutter" | "aperture" | "wb" | "exposure" | "quality" | "focus" | "drive"
+    pub key: String,
+    pub label: String,
+    pub value: String,
+    pub choices: Vec<String>,
+    pub readonly: bool,
+}
+
+const SETTING_KEYS: [(&str, &str); 8] = [
+    ("iso", "ISO"),
+    ("shutter", "Vitesse"),
+    ("aperture", "Ouverture"),
+    ("wb", "Balance des blancs"),
+    ("exposure", "Correction d'exposition"),
+    ("quality", "Qualité"),
+    ("focus", "Mise au point"),
+    ("drive", "Mode d'entraînement"),
+];
+
+/// Noms gphoto possibles d'un réglage, dans l'ordre de préférence pour la marque.
+fn setting_candidates(key: &str, brand: &str) -> &'static [&'static str] {
+    let b = brand.to_lowercase();
+    let (nikon, canon) = (b.contains("nikon"), b.contains("canon"));
+    match key {
+        "iso" => &["iso"],
+        "shutter" if nikon => &["shutterspeed2", "shutterspeed"],
+        "shutter" => &["shutterspeed", "shutterspeed2"],
+        "aperture" if canon => &["aperture", "f-number"],
+        "aperture" => &["f-number", "aperture"],
+        "wb" => &["whitebalance"],
+        "exposure" => &["exposurecompensation"],
+        "quality" if canon => &["imageformat", "imagequality"],
+        "quality" => &["imagequality", "imageformat"],
+        "focus" => &["focusmode", "focusmode2"],
+        "drive" if canon => &["drivemode", "capturemode", "stillcapturemode"],
+        "drive" => &["capturemode", "drivemode", "stillcapturemode"],
+        _ => &[],
+    }
+}
+
+/// Chemin complet du réglage (tel que donné par list-config) à utiliser pour `key`.
+fn pick_setting(key: &str, brand: &str, configs: &[String]) -> Option<String> {
+    setting_candidates(key, brand).iter().find_map(|name| {
+        configs.iter().find(|c| c.rsplit('/').next() == Some(*name)).cloned()
+    })
+}
+
+/// Réponse de `get-config`.
+#[derive(Debug, Default, PartialEq)]
+struct GpConfig {
+    label: String,
+    readonly: bool,
+    kind: String,
+    current: String,
+    /// (numéro gphoto, valeur)
+    choices: Vec<(u32, String)>,
+}
+
+fn parse_get_config(out: &str) -> Option<GpConfig> {
+    let mut c = GpConfig::default();
+    let (mut bottom, mut top, mut step) = (None::<f64>, None::<f64>, None::<f64>);
+    let mut seen = false;
+    for l in out.lines().map(str::trim) {
+        if let Some(v) = l.strip_prefix("Label:") {
+            c.label = v.trim().into();
+            seen = true;
+        } else if let Some(v) = l.strip_prefix("Readonly:") {
+            c.readonly = v.trim() == "1";
+        } else if let Some(v) = l.strip_prefix("Type:") {
+            c.kind = v.trim().into();
+        } else if let Some(v) = l.strip_prefix("Current:") {
+            c.current = v.trim().into();
+        } else if let Some(v) = l.strip_prefix("Choice:") {
+            let v = v.trim();
+            let (n, val) = v.split_once(' ').unwrap_or((v, ""));
+            if let Ok(n) = n.parse() {
+                c.choices.push((n, val.trim().to_string()));
+            }
+        } else if let Some(v) = l.strip_prefix("Bottom:") {
+            bottom = v.trim().parse().ok();
+        } else if let Some(v) = l.strip_prefix("Top:") {
+            top = v.trim().parse().ok();
+        } else if let Some(v) = l.strip_prefix("Step:") {
+            step = v.trim().parse().ok();
+        }
+    }
+    if c.kind == "RANGE" {
+        if let (Some(b), Some(t), Some(s)) = (bottom, top, step) {
+            if s > 0.0 && (t - b) / s <= 200.0 {
+                let fmt = |x: f64| {
+                    let r = (x * 10.0).round() / 10.0;
+                    if r == r.trunc() { format!("{}", r as i64) } else { format!("{r:.1}") }
+                };
+                let mut x = b;
+                let mut i = 0;
+                while x <= t + s / 2.0 {
+                    c.choices.push((i, fmt(x)));
+                    x += s;
+                    i += 1;
+                }
+                if let Ok(cur) = c.current.parse::<f64>() {
+                    c.current = fmt(cur);
+                }
+            }
+        }
+    }
+    seen.then_some(c)
+}
+
+/// Sortie de `list-config` : un chemin par ligne (/main/imgsettings/iso…).
+fn parse_list_config(out: &str) -> Vec<String> {
+    out.lines().map(str::trim).filter(|l| l.starts_with('/') && !l.contains(' ')).map(String::from).collect()
+}
+
+/// (marque, modèle) d'après `summary`.
+fn parse_summary(out: &str) -> (Option<String>, Option<String>) {
+    let mut man = None;
+    let mut model = None;
+    for l in out.lines().map(str::trim) {
+        if let Some(v) = l.strip_prefix("Manufacturer:") {
+            man.get_or_insert_with(|| v.trim().to_string());
+        } else if let Some(v) = l.strip_prefix("Model:") {
+            model.get_or_insert_with(|| v.trim().to_string());
+        }
+    }
+    (man.filter(|s| !s.is_empty()), model.filter(|s| !s.is_empty()))
+}
+
+/// Nom lisible de l'appareil : « Nikon Z 6_2 », « Sony ILCE-1M2 », « Canon EOS R6m2 ».
+fn camera_label(man: Option<&str>, model: Option<&str>) -> Option<String> {
+    let brand = man.and_then(|m| m.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty())).map(|b| {
+        let mut c = b.chars();
+        match c.next() {
+            Some(f) if b.chars().all(|x| x.is_uppercase()) => f.to_string() + &c.as_str().to_lowercase(),
+            _ => b.to_string(),
+        }
+    });
+    match (brand, model) {
+        (Some(b), Some(m)) if m.to_lowercase().starts_with(&b.to_lowercase()) => Some(m.to_string()),
+        (Some(b), Some(m)) => Some(format!("{b} {m}")),
+        (None, Some(m)) => Some(m.to_string()),
+        (Some(b), None) => Some(b),
+        _ => None,
+    }
+}
+
+// ---------- outils ----------
+
+/// Aperçu de visée (capture-preview) : à ne jamais ranger comme une photo.
+fn is_preview(p: &Path) -> bool {
+    let n = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    n.starts_with("capture_preview") || n.starts_with("preview")
+}
+
+/// Fin de réponse : la dernière ligne est l'invite « gphoto2: {dossier} /> ».
+/// Renvoie la position où commence l'invite.
+fn prompt_at(s: &str) -> Option<usize> {
+    if !s.ends_with("> ") {
+        return None;
+    }
+    let start = s.rfind(['\n', '\r']).map(|i| i + 1).unwrap_or(0);
+    s[start..].contains("gphoto2: {").then_some(start)
+}
+
+/// Retire les retours chariot, barres de progression et séquences de terminal.
+fn clean_output(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for d in chars.by_ref() {
+                    if d.is_ascii_alphabetic() || d == '~' {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out.split(['\n', '\r'])
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty() && !l.contains("... |"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Chemins des fichiers écrits par gphoto2 (« Saving file as … »).
+fn saved_files(out: &str) -> Vec<PathBuf> {
+    out.lines().filter_map(|l| l.trim().strip_prefix("Saving file as ")).map(|p| PathBuf::from(p.trim())).collect()
+}
+
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        s.push(T[(n >> 18) as usize & 63] as char);
+        s.push(T[(n >> 12) as usize & 63] as char);
+        s.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        s.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    s
+}
+
+/// Largeur et hauteur d'un JPEG (lecture de l'en-tête SOF, sans décoder).
+fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
+    if d.len() < 4 || d[0] != 0xFF || d[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2;
+    while i + 9 < d.len() {
+        if d[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        let m = d[i + 1];
+        if m == 0xFF {
+            i += 1;
+            continue;
+        }
+        if m == 0xD8 || m == 0x01 || (0xD0..=0xD7).contains(&m) {
+            i += 2;
+            continue;
+        }
+        let len = (d[i + 2] as usize) << 8 | d[i + 3] as usize;
+        if (0xC0..=0xCF).contains(&m) && m != 0xC4 && m != 0xC8 && m != 0xCC {
+            let h = (d[i + 5] as u32) << 8 | d[i + 6] as u32;
+            let w = (d[i + 7] as u32) << 8 | d[i + 8] as u32;
+            return Some((w, h));
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+/// Un fichier sur la carte de l'appareil (sortie de --list-files).
+#[derive(Debug, Clone, PartialEq)]
+struct CardFile {
+    /// Numéro global donné par gphoto2 (à passer à --get-file).
+    idx: u32,
+    folder: String,
+    name: String,
+    kb: u64,
+    /// Date du fichier sur la carte (secondes), si gphoto2 la donne.
+    mtime: Option<u64>,
+}
+
+fn parse_list_files(out: &str) -> Vec<CardFile> {
+    let mut folder = String::new();
+    let mut v = Vec::new();
+    for l in out.lines().map(str::trim) {
+        if l.starts_with("There ") && l.contains(" in folder '") {
+            if let (Some(a), Some(b)) = (l.find('\''), l.rfind('\'')) {
+                if b > a {
+                    folder = l[a + 1..b].to_string();
+                }
+            }
+            continue;
+        }
+        let Some(rest) = l.strip_prefix('#') else { continue };
+        let t: Vec<&str> = rest.split_whitespace().collect();
+        let Some(k) = t.iter().position(|x| *x == "KB") else { continue };
+        if k < 4 {
+            continue;
+        }
+        let (Ok(idx), Ok(kb)) = (t[0].parse(), t[k - 1].parse()) else { continue };
+        let mtime = t.last().filter(|_| t.len() > k + 1).and_then(|x| x.parse::<u64>().ok()).filter(|&x| x > 100_000_000);
+        v.push(CardFile { idx, folder: folder.clone(), name: t[1..k - 2].join(" "), kb, mtime });
+    }
+    v
+}
+
+/// Numéros consécutifs regroupés : [1,2,3,7,9,10] → ["1-3","7","9-10"].
+fn to_ranges(idx: &[u32]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < idx.len() {
+        let mut j = i;
+        while j + 1 < idx.len() && idx[j + 1] == idx[j] + 1 {
+            j += 1;
+        }
+        out.push(if i == j { idx[i].to_string() } else { format!("{}-{}", idx[i], idx[j]) });
+        i = j + 1;
+    }
+    out
+}
+
+/// Même date à l'heure près (décalage de fuseau ou d'heure d'été entre la carte et l'ordinateur).
+fn same_time(a: u64, b: u64) -> bool {
+    let d = a.abs_diff(b);
+    d <= 2 || (d <= 14 * 3600 + 2 && (d % 3600 <= 2 || d % 3600 >= 3598))
+}
+
+/// Même nom, même taille (gphoto2 donne la taille en Ko arrondis au-dessus) et, si la
+/// carte la donne, même date : deux DSC00001.ARW non compressés de dossiers différents
+/// ont la même taille mais pas la même date.
+/// Les variantes « nom-1.ext » créées lors d'une récupération précédente comptent aussi.
+fn already_there(dest: &Path, f: &CardFile, received: &Received) -> bool {
+    // Reçue pendant une séance, peut-être sous un autre nom (motif de renommage).
+    let lname = f.name.to_lowercase();
+    if received.iter().any(|(n, len, t)| {
+        *n == lname && len.div_ceil(1024) == f.kb && (*t == 0 || f.mtime.is_none_or(|card| same_time(card, *t)))
+    }) {
+        return true;
+    }
+    let same = |p: PathBuf| {
+        fs::metadata(p)
+            .map(|m| {
+                m.is_file()
+                    && m.len().div_ceil(1024) == f.kb
+                    && match (f.mtime, m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())) {
+                        (Some(card), Some(local)) => same_time(card, local.as_secs()),
+                        _ => true,
+                    }
+            })
+            .unwrap_or(false)
+    };
+    if same(dest.join(&f.name)) {
+        return true;
+    }
+    let p = Path::new(&f.name);
+    let (stem, ext) = (p.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default(), p.extension().map(|e| e.to_string_lossy()));
+    (1..10).any(|i| same(dest.join(match &ext {
+        Some(e) => format!("{stem}-{i}.{e}"),
+        None => format!("{stem}-{i}"),
+    })))
+}
+
+/// Deux fichiers au contenu identique (comparaison octet par octet).
+fn same_content(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) else { return false };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    let (Ok(fa), Ok(fb)) = (fs::File::open(a), fs::File::open(b)) else { return false };
+    let (mut ra, mut rb) = (std::io::BufReader::with_capacity(1 << 20, fa), std::io::BufReader::with_capacity(1 << 20, fb));
+    let (mut ba, mut bb) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    loop {
+        let n = match ra.read(&mut ba) {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        if n == 0 {
+            return true;
+        }
+        if rb.read_exact(&mut bb[..n]).is_err() || ba[..n] != bb[..n] {
+            return false;
+        }
+    }
+}
+
+type Slot = Arc<Mutex<Option<Child>>>;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn kill_slot(slot: &Slot) {
+    if let Some(mut c) = lock(slot).take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+/// Lance gphoto2 et rend sa sortie, en l'arrêtant s'il dépasse le délai.
+fn output_timeout(mut cmd: Command, slot: &Slot, limit: Duration) -> Result<String, String> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("gphoto2 : {e}"))?;
+    let (mut so, mut se) = (child.stdout.take(), child.stderr.take());
+    let t_out = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(o) = so.as_mut() {
+            let _ = o.read_to_string(&mut s);
+        }
+        s
+    });
+    let t_err = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(o) = se.as_mut() {
+            let _ = o.read_to_string(&mut s);
+        }
+        s
+    });
+    *lock(slot) = Some(child);
+    let t0 = Instant::now();
+    let ok = loop {
+        let st = match lock(slot).as_mut() {
+            Some(c) => c.try_wait(),
+            None => break None, // arrêté de l'extérieur
+        };
+        match st {
+            Ok(Some(s)) => break Some(s.success()),
+            Err(_) => break None,
+            Ok(None) if t0.elapsed() > limit => {
+                kill_slot(slot);
+                return Err("L'appareil ne répond plus (délai dépassé). Débranchez et rebranchez le câble.".into());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    lock(slot).take();
+    let (out, err) = (t_out.join().unwrap_or_default(), t_err.join().unwrap_or_default());
+    match ok {
+        Some(true) => Ok(out),
+        None => Err("Opération interrompue.".into()),
+        Some(false) => Err(explain(gp_error(&err).or_else(|| gp_error(&out)).as_deref().unwrap_or(err.trim()))),
+    }
+}
+
+// ---------- récupération des photos de la carte ----------
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadProgress {
+    pub done: u32,
+    pub total: u32,
+    pub name: String,
+}
+
+static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+
+const DL_STAGING: &str = ".planche-download";
+
+/// Récupère les photos et vidéos de la carte de l'appareil vers `dest`.
+/// `extra` : options gphoto2 en plus (choix de l'appareil, pour les tests).
+fn run_download(
+    g: &Path,
+    extra: &[String],
+    dest: &Path,
+    only_new: bool,
+    slot: &Slot,
+    stop: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(u32, u32, &str),
+) -> Result<u32, String> {
+    fs::create_dir_all(dest).map_err(|e| format!("dossier de destination : {e}"))?;
+    let detected;
+    let extra = if extra.is_empty() {
+        if capture_one_running() {
+            return Err(BUSY.into());
+        }
+        free_camera();
+        detected = detect_camera(g, slot)?;
+        if stop() {
+            return Err("Récupération interrompue.".into());
+        }
+        &detected[..]
+    } else {
+        extra
+    };
+    let gp = |args: &[&str]| {
+        let mut c = command(g);
+        c.args(extra).args(args);
+        c
+    };
+    let all = parse_list_files(&output_timeout(gp(&["--list-files"]), slot, Duration::from_secs(60))?);
+    let received = read_received(dest);
+    let new: Option<HashSet<(String, String)>> = if only_new {
+        let l = parse_list_files(&output_timeout(gp(&["--list-files", "--new"]), slot, Duration::from_secs(60))?);
+        Some(l.into_iter().map(|f| (f.folder, f.name)).collect())
+    } else {
+        None
+    };
+    let mut todo: Vec<CardFile> = all
+        .into_iter()
+        .filter(|f| is_media(Path::new(&f.name)))
+        .filter(|f| new.as_ref().is_none_or(|n| n.contains(&(f.folder.clone(), f.name.clone()))))
+        .filter(|f| !already_there(dest, f, &received))
+        .collect();
+    todo.sort_by_key(|f| f.idx);
+    let total = todo.len() as u32;
+    progress(0, total, "");
+    if total == 0 {
+        return Ok(0);
+    }
+    let stage = dest.join(DL_STAGING);
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("attrib").arg("+h").arg(&stage).status();
+    }
+    // Lots sans doublon de nom (deux dossiers de la carte peuvent avoir le même nom de fichier).
+    let mut batches: Vec<Vec<CardFile>> = vec![Vec::new()];
+    let mut names = HashSet::new();
+    for f in todo {
+        let key = f.name.to_lowercase();
+        if names.contains(&key) || batches.last().is_some_and(|b| b.len() >= 300) {
+            batches.push(Vec::new());
+            names.clear();
+        }
+        names.insert(key);
+        batches.last_mut().unwrap().push(f);
+    }
+    let (mut done, mut copied, mut failed) = (0u32, 0u32, 0u32);
+    let mut last_err = String::new();
+    // Rend le nom final du fichier rangé (None : échec). Un fichier déjà là n'est
+    // écarté que s'il a exactement le même contenu (pas seulement la même taille).
+    let place = |staged: &Path, name: &str, copied: &mut u32, failed: &mut u32| -> String {
+        let same = dest.join(name);
+        if same_content(staged, &same) {
+            let _ = fs::remove_file(staged);
+            return name.to_string();
+        }
+        let p = Path::new(name);
+        let (stem, ext) = (p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), p.extension().map(|e| e.to_string_lossy().into_owned()));
+        for i in 1..10 {
+            let v = dest.join(match &ext {
+                Some(e) => format!("{stem}-{i}.{e}"),
+                None => format!("{stem}-{i}"),
+            });
+            if !v.exists() {
+                break;
+            }
+            if same_content(staged, &v) {
+                let _ = fs::remove_file(staged);
+                return v.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            }
+        }
+        let target = files::unique(same);
+        let r = fs::rename(staged, &target).or_else(|_| {
+            files::copy_verified(staged, &target).map_err(std::io::Error::other).and_then(|_| fs::remove_file(staged))
+        });
+        if r.is_ok() {
+            *copied += 1;
+        } else {
+            *failed += 1;
+        }
+        target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    };
+    let result = (|| -> Result<(), String> {
+        for batch in &batches {
+            let idx: Vec<u32> = batch.iter().map(|f| f.idx).collect();
+            let mut cmd = gp(&[]);
+            cmd.arg("--filename").arg(stage.join("%f.%C")).arg("--force-overwrite");
+            for r in to_ranges(&idx) {
+                cmd.arg("--get-file").arg(r);
+            }
+            cmd.current_dir(&stage).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+            let mut child = cmd.spawn().map_err(|e| format!("gphoto2 : {e}"))?;
+            let err_buf: Arc<Mutex<String>> = Arc::default();
+            if let Some(e) = child.stderr.take() {
+                let eb = err_buf.clone();
+                std::thread::spawn(move || {
+                    for line in BufReader::new(e).lines().map_while(Result::ok) {
+                        let mut b = lock(&eb);
+                        b.push_str(&line);
+                        b.push('\n');
+                    }
+                });
+            }
+            *lock(slot) = Some(child);
+            let mut next = 0;
+            let mut last_change = Instant::now();
+            let mut last_size = 0u64;
+            loop {
+                let exited = match lock(slot).as_mut() {
+                    Some(c) => !matches!(c.try_wait(), Ok(None)),
+                    None => true,
+                };
+                // Un fichier est complet quand le suivant apparaît (gphoto2 les écrit l'un après l'autre).
+                while next < batch.len() {
+                    let p = stage.join(&batch[next].name);
+                    if !p.exists() {
+                        if exited {
+                            failed += 1;
+                            done += 1;
+                            progress(done, total, &batch[next].name);
+                            next += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    let following = batch.get(next + 1).is_some_and(|f| stage.join(&f.name).exists());
+                    if !(following || exited) {
+                        break;
+                    }
+                    let placed = place(&p, &batch[next].name, &mut copied, &mut failed);
+                    done += 1;
+                    progress(done, total, &placed);
+                    next += 1;
+                }
+                if exited && next >= batch.len() {
+                    break;
+                }
+                if stop() {
+                    kill_slot(slot);
+                    return Err("Récupération interrompue.".into());
+                }
+                let size: u64 = fs::read_dir(&stage)
+                    .map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
+                    .unwrap_or(0)
+                    + next as u64;
+                if size != last_size {
+                    last_size = size;
+                    last_change = Instant::now();
+                } else if last_change.elapsed() > Duration::from_secs(60) {
+                    kill_slot(slot);
+                    return Err("L'appareil ne répond plus pendant la récupération. Débranchez et rebranchez le câble, puis relancez.".into());
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            lock(slot).take();
+            let e = lock(&err_buf).clone();
+            if let Some(m) = gp_error(&e) {
+                last_err = m;
+            }
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    result?;
+    if failed > 0 {
+        let why = if last_err.is_empty() { String::new() } else { format!(" ({})", explain(&last_err)) };
+        return Err(if copied == 0 {
+            format!("Aucun fichier n'a pu être récupéré{why}. Ne formatez pas la carte.")
+        } else {
+            format!("Récupération incomplète : {failed} fichier(s) sur {total} n'ont pas pu être copiés{why}. {copied} fichier(s) copiés. Relancez la récupération avant de formater la carte.")
+        });
+    }
+    Ok(copied)
+}
+
+// ---------- moteur de shooting ----------
+
+#[derive(Serialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TetherStatus {
+    /// "connecte" | "reconnexion" | "arrete"
+    pub state: &'static str,
+    pub camera: Option<String>,
+    pub battery: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Preview {
+    pub data: String,
+    pub w: u32,
+    pub h: u32,
+}
+
+enum Job {
+    Trigger,
+    Live(bool),
+    Settings,
+    Set(String, String),
+    Download(String, bool),
+}
+
+enum Reply {
+    Done,
+    Settings(Vec<CamSetting>),
+    Count(u32),
+}
+
+struct Cmd {
+    job: Job,
+    reply: mpsc::Sender<Result<Reply, String>>,
+    /// Au-delà, l'appelant a abandonné : la commande est jetée, jamais exécutée en retard.
+    deadline: Instant,
+}
+
+/// Prochaine commande encore attendue ; les commandes périmées sont jetées.
+fn next_cmd(rx: &mpsc::Receiver<Cmd>) -> Result<Cmd, mpsc::TryRecvError> {
+    loop {
+        let c = rx.try_recv()?;
+        if Instant::now() < c.deadline {
+            return Ok(c);
+        }
+    }
+}
+
+struct EngineHandle {
+    tx: mpsc::Sender<Cmd>,
+    slot: Slot,
+    /// Fermé quand le fil du moteur se termine.
+    done: mpsc::Receiver<()>,
+}
+
+const NOT_RUNNING: &str = "Aucun appareil en shooting : lancez d'abord le shooting avec la source « Appareil branché ».";
+const NOT_CONNECTED: &str = "L'appareil n'est pas connecté (reconnexion en cours).";
+#[cfg(not(unix))]
+const WIN_NO_REMOTE: &str = "Sur Windows, déclenchez avec l'appareil : le pilotage à distance (déclencheur, visée, réglages) n'est disponible que sur Mac.";
+
+/// Ce que fait la boucle après une séance.
+enum Flow {
+    Stop,
+    Lost(String),
+    Again,
+}
+
+/// Erreur d'une commande : la liaison est coupée, ou simple refus de l'appareil.
+enum Fail {
+    Lost(String),
+    Msg(String),
+}
+
+impl From<Fail> for String {
+    fn from(f: Fail) -> String {
+        match f {
+            Fail::Lost(m) | Fail::Msg(m) => m,
+        }
+    }
+}
+
+struct Engine {
+    app: AppHandle,
+    g: PathBuf,
+    staging: PathBuf,
+    keep: bool,
+    stop: Arc<AtomicBool>,
+    slot: Slot,
+    live: bool,
+    camera: Option<String>,
+    brand: String,
+    battery: Option<String>,
+    configs: Vec<String>,
+    last_status: Option<TetherStatus>,
+    ingest: Arc<Mutex<Ingest>>,
+}
+
+impl Engine {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    fn status(&mut self, state: &'static str, message: Option<String>) {
+        let s = TetherStatus { state, camera: self.camera.clone(), battery: self.battery.clone(), message };
+        if self.last_status.as_ref() != Some(&s) {
+            let _ = self.app.emit("tether-status", s.clone());
+            self.last_status = Some(s);
+        }
+    }
+
+    fn download(&mut self, dest: &str, only_new: bool) -> Result<Reply, String> {
+        let (app, stop) = (self.app.clone(), self.stop.clone());
+        run_download(&self.g, &[], Path::new(dest), only_new, &self.slot, &|| stop.load(Ordering::SeqCst), &mut |done, total, name| {
+            let _ = app.emit("tether-download", DownloadProgress { done, total, name: name.to_string() });
+        })
+        .map(Reply::Count)
+    }
+
+    /// Attend ~2 s avant de réessayer, en répondant aux demandes. false : arrêt demandé.
+    fn wait_retry(&mut self, rx: &mpsc::Receiver<Cmd>) -> bool {
+        for _ in 0..20 {
+            if self.stopped() {
+                return false;
+            }
+            match next_cmd(rx) {
+                Ok(Cmd { job: Job::Download(dest, only_new), reply, .. }) => {
+                    let _ = reply.send(self.download(&dest, only_new));
+                    return !self.stopped();
+                }
+                Ok(Cmd { job: Job::Live(false), reply, .. }) => {
+                    self.live = false;
+                    let _ = reply.send(Ok(Reply::Done));
+                }
+                Ok(c) => {
+                    let _ = c.reply.send(Err(NOT_CONNECTED.into()));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => return false,
+                Err(mpsc::TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+        !self.stopped()
+    }
+
+    fn main(mut self, rx: mpsc::Receiver<Cmd>) {
+        self.status("reconnexion", Some("Recherche de l'appareil…".into()));
+        while !self.stopped() {
+            // Nouvelle connexion = nouveau gphoto2 : ses compteurs (capt0000…) repartent à zéro.
+            lock(&self.ingest).pairs.clear();
+            let flow = self.connect_and_run(&rx);
+            kill_slot(&self.slot);
+            if self.stopped() {
+                break;
+            }
+            match flow {
+                Flow::Stop => break,
+                Flow::Again => continue,
+                Flow::Lost(msg) => {
+                    self.live = false;
+                    self.status("reconnexion", Some(msg));
+                    if !self.wait_retry(&rx) {
+                        break;
+                    }
+                }
+            }
+        }
+        kill_slot(&self.slot);
+        self.live = false;
+        self.status("arrete", None);
+    }
+}
+
+// --- Mac / Linux : un seul gphoto2 --shell, piloté dans un pseudo-terminal ---
+
+#[cfg(unix)]
+#[allow(clippy::unnecessary_mut_passed)] // &mut requis sur Mac (pointeur *mut)
+fn open_pty() -> std::io::Result<(fs::File, fs::File)> {
+    use std::os::fd::FromRawFd;
+    let (mut m, mut s) = (0, 0);
+    let mut ws = libc::winsize { ws_row: 50, ws_col: 1000, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: openpty remplit deux descripteurs neufs, dont on prend aussitôt possession.
+    let r = unsafe { libc::openpty(&mut m, &mut s, std::ptr::null_mut(), std::ptr::null_mut(), &mut ws) };
+    if r != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: descripteurs valides, appartenant à nous seuls.
+    let (master, slave) = unsafe { (fs::File::from_raw_fd(m), fs::File::from_raw_fd(s)) };
+    // SAFETY: appels termios/fcntl sur nos propres descripteurs.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(s, &mut t) == 0 {
+            t.c_lflag &= !(libc::ECHO | libc::ECHONL);
+            libc::tcsetattr(s, libc::TCSANOW, &t);
+        }
+        libc::fcntl(m, libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::fcntl(s, libc::F_SETFD, libc::FD_CLOEXEC);
+    }
+    Ok((master, slave))
+}
+
+#[cfg(unix)]
+struct Shell {
+    w: fs::File,
+    rx: mpsc::Receiver<Vec<u8>>,
+    /// `quit` déjà appelé (pause pour une récupération de carte).
+    closed: bool,
+}
+
+#[cfg(unix)]
+impl Shell {
+    /// Lance `cmd` (gphoto2 … --shell) dans un pseudo-terminal : sa sortie n'est pas
+    /// mise en tampon, on sait donc exactement quand chaque commande est finie.
+    fn spawn(mut cmd: Command, slot: &Slot, first: Duration) -> Result<Shell, String> {
+        use std::os::unix::process::CommandExt;
+        let (master, slave) = open_pty().map_err(|e| format!("terminal : {e}"))?;
+        let io = |f: &fs::File| f.try_clone().map(Stdio::from).map_err(|e| e.to_string());
+        cmd.env("TERM", "dumb").stdin(io(&slave)?).stdout(io(&slave)?).stderr(io(&slave)?);
+        // SAFETY: setsid/ioctl sont permis entre fork et exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+                Ok(())
+            });
+        }
+        let child = cmd.spawn().map_err(|e| format!("gphoto2 : {e}"));
+        drop(cmd);
+        drop(slave);
+        let child = child?;
+        *lock(slot) = Some(child);
+        let mut r = master.try_clone().map_err(|e| e.to_string())?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut b = vec![0u8; 1 << 16];
+            loop {
+                match r.read(&mut b) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.send(b[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+        let mut sh = Shell { w: master, rx, closed: false };
+        sh.read_prompt(first)?;
+        Ok(sh)
+    }
+
+    /// Lit jusqu'à la prochaine invite. Err : gphoto2 arrêté ou MUET plus de `limit`
+    /// (délai d'inactivité : chaque morceau reçu, barres de progression comprises,
+    /// relance l'échéance ; un long téléchargement n'est donc jamais coupé).
+    fn read_prompt(&mut self, limit: Duration) -> Result<String, String> {
+        let mut end = Instant::now() + limit;
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.rx.recv_timeout(left) {
+                Ok(chunk) => {
+                    end = Instant::now() + limit;
+                    buf.extend_from_slice(&chunk);
+                    if buf.ends_with(b"> ") {
+                        let s = String::from_utf8_lossy(&buf);
+                        if let Some(i) = prompt_at(&s) {
+                            return Ok(clean_output(&s[..i]));
+                        }
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err("L'appareil ne répond plus (délai dépassé).".into());
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let s = clean_output(&String::from_utf8_lossy(&buf));
+                    return Err(match gp_error(&s) {
+                        Some(e) => explain(&e),
+                        None => "L'appareil s'est déconnecté.".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Envoie une commande et rend sa réponse (sans l'invite). Err : liaison perdue.
+    fn run(&mut self, line: &str, limit: Duration) -> Result<String, String> {
+        use std::io::Write;
+        self.w.write_all(format!("{line}\n").as_bytes()).map_err(|_| "L'appareil s'est déconnecté.".to_string())?;
+        let out = self.read_prompt(limit)?;
+        // Écho éventuel de la commande.
+        Ok(match out.split_once('\n') {
+            Some((first, rest)) if first.trim() == line => rest.to_string(),
+            _ if out.trim() == line => String::new(),
+            _ => out,
+        })
+    }
+
+    fn quit(&mut self) {
+        use std::io::Write;
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        let _ = self.w.write_all(b"exit\n");
+        let end = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < end {
+            if let Err(mpsc::RecvTimeoutError::Disconnected) = self.rx.recv_timeout(Duration::from_millis(100)) {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+const T_NORMAL: Duration = Duration::from_secs(10);
+#[cfg(unix)]
+const T_LONG: Duration = Duration::from_secs(60);
+
+#[cfg(unix)]
+impl Engine {
+    /// Commande gphoto2 + vérification de la réponse.
+    fn gp(&self, sh: &mut Shell, line: &str, limit: Duration) -> Result<String, Fail> {
+        let out = sh.run(line, limit).map_err(Fail::Lost)?;
+        match gp_error(&out) {
+            Some(e) if is_lost(&e) => Err(Fail::Lost(explain(&e))),
+            Some(e) => Err(Fail::Msg(explain(&e))),
+            None => Ok(out),
+        }
+    }
+
+    fn has(&self, name: &str) -> Option<String> {
+        self.configs.iter().find(|c| c.rsplit('/').next() == Some(name)).cloned()
+    }
+
+    fn read_battery(&mut self, sh: &mut Shell) -> Result<(), Fail> {
+        if let Some(b) = self.has("batterylevel") {
+            match self.gp(sh, &format!("get-config {b}"), T_NORMAL) {
+                Ok(out) => self.battery = parse_get_config(&out).map(|c| c.current).filter(|s| !s.is_empty()),
+                Err(Fail::Lost(m)) => return Err(Fail::Lost(m)),
+                Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn connect(&mut self) -> Result<Shell, Fail> {
+        if capture_one_running() {
+            return Err(Fail::Lost(BUSY.into()));
+        }
+        free_camera();
+        let _ = fs::create_dir_all(&self.staging);
+        // Toujours l'appareil réellement branché, jamais celui mémorisé par gphoto2.
+        let which = detect_camera(&self.g, &self.slot).map_err(Fail::Lost)?;
+        if self.stopped() {
+            return Err(Fail::Lost(String::new()));
+        }
+        let mut cmd = command(&self.g);
+        cmd.args(&which).arg("--filename").arg(self.staging.join("%f.%C")).arg("--force-overwrite");
+        if self.keep {
+            cmd.arg("--keep");
+        }
+        cmd.arg("--shell").current_dir(&self.staging);
+        let mut sh = Shell::spawn(cmd, &self.slot, Duration::from_secs(25)).map_err(Fail::Lost)?;
+        if self.stopped() {
+            return Err(Fail::Lost(String::new()));
+        }
+        let st = self.staging.to_string_lossy().into_owned();
+        if !st.contains(char::is_whitespace) {
+            let _ = self.gp(&mut sh, &format!("lcd {st}"), T_NORMAL);
+        }
+        // Un vrai appareil répond à summary et list-config ; -6 (« non pris en charge »)
+        // veut dire que gphoto2 ne parle pas à un appareil photo.
+        let not_camera = |out: &str| gp_error(out).and_then(|e| gp_code(&e)) == Some(-6);
+        let out = sh.run("summary", T_NORMAL).map_err(Fail::Lost)?;
+        if not_camera(&out) {
+            return Err(Fail::Lost(HELP_NOT_FOUND.into()));
+        }
+        match gp_error(&out) {
+            Some(e) if is_lost(&e) => return Err(Fail::Lost(explain(&e))),
+            Some(_) => {}
+            None => {
+                let (man, model) = parse_summary(&out);
+                self.brand = format!("{} {}", man.as_deref().unwrap_or(""), model.as_deref().unwrap_or(""));
+                self.camera = camera_label(man.as_deref(), model.as_deref());
+            }
+        }
+        let out = sh.run("list-config", T_NORMAL).map_err(Fail::Lost)?;
+        if not_camera(&out) {
+            return Err(Fail::Lost(HELP_NOT_FOUND.into()));
+        }
+        match gp_error(&out) {
+            Some(e) if is_lost(&e) => return Err(Fail::Lost(explain(&e))),
+            Some(_) => self.configs.clear(),
+            None => self.configs = parse_list_config(&out),
+        }
+        if let Some(ct) = self.has("capturetarget") {
+            // Sony n'a pas ce réglage : sans importance.
+            let idx = if self.keep { 1 } else { 0 };
+            if let Err(Fail::Lost(m)) = self.gp(&mut sh, &format!("set-config-index {ct}={idx}"), T_NORMAL) {
+                return Err(Fail::Lost(m));
+            }
+        }
+        self.read_battery(&mut sh)?;
+        Ok(sh)
+    }
+
+    fn connect_and_run(&mut self, rx: &mpsc::Receiver<Cmd>) -> Flow {
+        let mut sh = match self.connect() {
+            Ok(sh) => sh,
+            Err(Fail::Lost(m) | Fail::Msg(m)) => return if self.stopped() { Flow::Stop } else { Flow::Lost(m) },
+        };
+        self.status("connecte", None);
+        let flow = self.session(&mut sh, rx);
+        if matches!(flow, Flow::Stop | Flow::Again) {
+            if self.live {
+                if let Some(v) = self.has("viewfinder") {
+                    let _ = sh.run(&format!("set-config {v}=0"), Duration::from_secs(3));
+                }
+                self.live = false;
+            }
+            if matches!(flow, Flow::Stop) {
+                self.drain(&mut sh);
+            }
+            sh.quit();
+        }
+        flow
+    }
+
+    /// À l'arrêt : quelques `wait-event-and-download` courts jusqu'à ce que plus rien n'arrive
+    /// (photos encore dans la mémoire tampon de l'appareil, ou en cours de transfert ; sans
+    /// « Garder sur la carte » elles ne sont nulle part ailleurs). Plafonné à quelques secondes.
+    fn drain(&mut self, sh: &mut Shell) {
+        if sh.closed {
+            return;
+        }
+        let end = Instant::now() + Duration::from_secs(8);
+        let mut quiet = 0;
+        while quiet < 2 && Instant::now() < end {
+            let Ok(out) = sh.run("wait-event-and-download 500ms", Duration::from_secs(10)) else { break };
+            if gp_error(&out).is_some() {
+                break;
+            }
+            if saved_files(&out).is_empty() {
+                quiet += 1;
+            } else {
+                quiet = 0;
+            }
+        }
+    }
+
+    fn settings(&self, sh: &mut Shell) -> Result<Vec<CamSetting>, Fail> {
+        let mut v = Vec::new();
+        for (key, label) in SETTING_KEYS {
+            let Some(name) = pick_setting(key, &self.brand, &self.configs) else { continue };
+            match self.gp(sh, &format!("get-config {name}"), T_NORMAL) {
+                Ok(out) => {
+                    if let Some(c) = parse_get_config(&out) {
+                        v.push(CamSetting {
+                            key: key.into(),
+                            label: label.into(),
+                            value: c.current,
+                            choices: c.choices.into_iter().map(|(_, s)| s).collect(),
+                            readonly: c.readonly,
+                        });
+                    }
+                }
+                Err(Fail::Lost(m)) => return Err(Fail::Lost(m)),
+                Err(_) => {}
+            }
+        }
+        Ok(v)
+    }
+
+    fn set(&self, sh: &mut Shell, key: &str, value: &str) -> Result<(), Fail> {
+        let name = pick_setting(key, &self.brand, &self.configs).ok_or_else(|| Fail::Msg("Ce réglage n'existe pas sur cet appareil.".into()))?;
+        let c = parse_get_config(&self.gp(sh, &format!("get-config {name}"), T_NORMAL)?)
+            .ok_or_else(|| Fail::Msg("Réglage illisible.".into()))?;
+        if c.readonly {
+            return Err(Fail::Msg("Ce réglage se change sur l'appareil (molette ou mode de prise de vue).".into()));
+        }
+        let line = if c.kind == "RANGE" || c.choices.is_empty() {
+            if value.contains(char::is_whitespace) {
+                return Err(Fail::Msg("Valeur non acceptée.".into()));
+            }
+            format!("set-config-value {name}={value}")
+        } else {
+            let (n, _) = c.choices.iter().find(|(_, v)| v == value).ok_or_else(|| Fail::Msg(format!("« {value} » n'est pas disponible pour ce réglage.")))?;
+            format!("set-config-index {name}={n}")
+        };
+        self.gp(sh, &line, T_NORMAL).map(|_| ())
+    }
+
+    /// Une image de visée : capture-preview, lue, envoyée, effacée.
+    fn preview(&self, sh: &mut Shell) -> Result<(), Fail> {
+        let out = self.gp(sh, "capture-preview", T_NORMAL)?;
+        let p = saved_files(&out).into_iter().find(|p| is_preview(p)).unwrap_or_else(|| self.staging.join("capture_preview.jpg"));
+        let data = fs::read(&p).map_err(|e| Fail::Msg(e.to_string()))?;
+        let _ = fs::remove_file(&p);
+        let (w, h) = jpeg_size(&data).ok_or_else(|| Fail::Msg("image de visée illisible".into()))?;
+        let _ = self.app.emit("tether-preview", Preview { data: format!("data:image/jpeg;base64,{}", base64(&data)), w, h });
+        Ok(())
+    }
+
+    fn session(&mut self, sh: &mut Shell, rx: &mpsc::Receiver<Cmd>) -> Flow {
+        let mut last_batt = Instant::now();
+        let mut last_frame = Instant::now() - Duration::from_secs(1);
+        let (mut idle_errs, mut prev_errs) = (0u32, 0u32);
+        loop {
+            if self.stopped() {
+                return Flow::Stop;
+            }
+            match next_cmd(rx) {
+                Ok(Cmd { job, reply, .. }) => {
+                    let r: Result<Reply, Fail> = match job {
+                        Job::Download(dest, only_new) => {
+                            // gphoto2 ne parle qu'à un programme à la fois : on met le shell en pause.
+                            if self.live {
+                                if let Some(v) = self.has("viewfinder") {
+                                    let _ = sh.run(&format!("set-config {v}=0"), Duration::from_secs(3));
+                                }
+                                self.live = false;
+                            }
+                            sh.quit();
+                            kill_slot(&self.slot);
+                            let _ = reply.send(self.download(&dest, only_new));
+                            return if self.stopped() { Flow::Stop } else { Flow::Again };
+                        }
+                        Job::Trigger => self.gp(sh, "capture-image-and-download", T_LONG).map(|_| Reply::Done),
+                        Job::Live(on) => {
+                            if !on && self.live {
+                                if let Some(v) = self.has("viewfinder") {
+                                    let _ = self.gp(sh, &format!("set-config {v}=0"), T_NORMAL);
+                                }
+                            }
+                            self.live = on;
+                            prev_errs = 0;
+                            Ok(Reply::Done)
+                        }
+                        Job::Settings => self.settings(sh).map(Reply::Settings),
+                        Job::Set(k, v) => self.set(sh, &k, &v).map(|_| Reply::Done),
+                    };
+                    match r {
+                        Ok(x) => {
+                            let _ = reply.send(Ok(x));
+                        }
+                        Err(Fail::Msg(m)) => {
+                            let _ = reply.send(Err(m));
+                        }
+                        Err(Fail::Lost(m)) => {
+                            let _ = reply.send(Err(m.clone()));
+                            return Flow::Lost(m);
+                        }
+                    }
+                    continue;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => return Flow::Stop,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            let wait = if self.live {
+                // Au plus ~15 images par seconde.
+                let gap = Duration::from_millis(66).saturating_sub(last_frame.elapsed());
+                if !gap.is_zero() {
+                    std::thread::sleep(gap);
+                }
+                last_frame = Instant::now();
+                match self.preview(sh) {
+                    Ok(()) => prev_errs = 0,
+                    Err(Fail::Lost(m)) => return Flow::Lost(m),
+                    Err(Fail::Msg(m)) => {
+                        prev_errs += 1;
+                        if prev_errs >= 3 {
+                            self.live = false;
+                            let _ = self.app.emit("tether-error", format!("Visée en direct arrêtée : {m}"));
+                        }
+                    }
+                }
+                "wait-event-and-download 30ms"
+            } else {
+                "wait-event-and-download 400ms"
+            };
+            match self.gp(sh, wait, T_LONG) {
+                Ok(_) => idle_errs = 0,
+                Err(Fail::Lost(m)) => return Flow::Lost(m),
+                Err(Fail::Msg(m)) => {
+                    // Appareil sans événements (-6) : on patiente simplement.
+                    if m != explain("Error (-6: 'Unsupported operation')") {
+                        idle_errs += 1;
+                        if idle_errs >= 5 {
+                            return Flow::Lost(m);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            }
+            if !self.live && last_batt.elapsed() > Duration::from_secs(60) {
+                last_batt = Instant::now();
+                if let Err(Fail::Lost(m)) = self.read_battery(sh) {
+                    return Flow::Lost(m);
+                }
+                self.status("connecte", None);
+            }
+        }
+    }
+}
+
+// --- Windows : gphoto2 --capture-tethered (l'appareil déclenche, l'app range) ---
+
+#[cfg(not(unix))]
+impl Engine {
+    fn connect_and_run(&mut self, rx: &mpsc::Receiver<Cmd>) -> Flow {
+        if capture_one_running() {
+            return Flow::Lost(BUSY.into());
+        }
+        free_camera();
+        let _ = fs::create_dir_all(&self.staging);
+        let which = match detect_camera(&self.g, &self.slot) {
+            Ok(w) => w,
+            Err(m) => return Flow::Lost(m),
+        };
+        let mut cmd = command(&self.g);
+        cmd.args(&which).arg("--capture-tethered")
+            .arg("--filename")
+            .arg(self.staging.join("%f.%C"))
+            .arg("--force-overwrite")
+            .current_dir(&self.staging)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        if self.keep {
+            cmd.arg("--keep");
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => return Flow::Lost(format!("gphoto2 : {e}")),
+        };
+        let last_err: Arc<Mutex<String>> = Arc::default();
+        if let Some(err) = child.stderr.take() {
+            let le = last_err.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(err).lines().map_while(Result::ok) {
+                    let l = line.trim();
+                    if !l.is_empty() {
+                        *lock(&le) = l.to_string();
+                    }
+                }
+            });
+        }
+        *lock(&self.slot) = Some(child);
+        let t0 = Instant::now();
+        let mut announced = false;
+        loop {
+            if self.stopped() {
+                // --capture-tethered télécharge seul : on lui laisse le temps de vider l'appareil
+                // (le dossier de réception ne bouge plus pendant ~1 s, 8 s au plus) avant l'arrêt.
+                let snap = |d: &Path| -> Vec<(String, u64)> {
+                    let mut v: Vec<(String, u64)> = fs::read_dir(d)
+                        .map(|rd| rd.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.metadata().map(|m| m.len()).unwrap_or(0))).collect())
+                        .unwrap_or_default();
+                    v.sort();
+                    v
+                };
+                let end = Instant::now() + Duration::from_secs(8);
+                let (mut last, mut since) = (snap(&self.staging), Instant::now());
+                while Instant::now() < end && since.elapsed() < Duration::from_millis(1200) {
+                    if !matches!(lock(&self.slot).as_mut().map(|c| c.try_wait()), Some(Ok(None))) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                    let now = snap(&self.staging);
+                    if now != last {
+                        last = now;
+                        since = Instant::now();
+                    }
+                }
+                return Flow::Stop;
+            }
+            let alive = matches!(lock(&self.slot).as_mut().map(|c| c.try_wait()), Some(Ok(None)));
+            if !alive {
+                std::thread::sleep(Duration::from_millis(300));
+                let msg = lock(&last_err).clone();
+                return Flow::Lost(if msg.is_empty() { "L'appareil s'est déconnecté.".into() } else { explain(&msg) });
+            }
+            if !announced && t0.elapsed() > Duration::from_millis(1500) {
+                announced = true;
+                self.status("connecte", None);
+            }
+            match next_cmd(rx) {
+                Ok(Cmd { job: Job::Download(dest, only_new), reply, .. }) => {
+                    kill_slot(&self.slot);
+                    let _ = reply.send(self.download(&dest, only_new));
+                    return if self.stopped() { Flow::Stop } else { Flow::Again };
+                }
+                Ok(Cmd { job: Job::Live(false), reply, .. }) => {
+                    let _ = reply.send(Ok(Reply::Done));
+                }
+                Ok(c) => {
+                    let _ = c.reply.send(Err(WIN_NO_REMOTE.into()));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => return Flow::Stop,
+                Err(mpsc::TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(200)),
+            }
+        }
+    }
+}
+
+/// Le scrutateur du dossier de réception : chaque fichier complet est rangé (Ingest),
+/// sauf les images de visée.
+/// `stop` : drapeau du scrutateur seul (levé par `Flush::run` une fois l'appareil vidé), pas celui
+/// de la séance : les photos qui arrivent pendant le dernier vidage de l'appareil sont encore rangées.
+fn watch_staging(ingest: Arc<Mutex<Ingest>>, app: AppHandle, staging: PathBuf, stop: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        let mut seen: HashMap<PathBuf, (u64, u32)> = HashMap::new();
+        while !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(150));
+            let Ok(rd) = fs::read_dir(&staging) else { continue };
+            let mut present = HashSet::new();
+            for e in rd.flatten() {
+                let p = e.path();
+                if !is_media(&p) || is_preview(&p) {
+                    continue;
+                }
+                present.insert(p.clone());
+                let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+                let st = seen.entry(p.clone()).or_insert((len, 0));
+                if st.0 != len || len == 0 {
+                    *st = (len, 0);
+                    continue;
+                }
+                st.1 += 1;
+                // Taille stable pendant ~300 ms : fichier complet.
+                if st.1 >= 2 {
+                    lock(&ingest).take(&app, &p, true);
+                    seen.remove(&p);
+                }
+            }
+            seen.retain(|k, _| present.contains(k));
+        }
+    });
+}
+
+// ---------- démarrage / arrêt / commandes ----------
+
+/// Arrête le shooting ET une récupération de carte faite hors séance
+/// (bouton « Arrêter », fermeture de l'app).
 pub fn stop() {
-    if let Some(r) = RUN.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    kill_slot(&INFO_SLOT);
+    let _g = lock(&START);
+    stop_session();
+    cancel_download();
+}
+
+/// Récupération hors séance : son gphoto2 et son drapeau d'arrêt.
+static DL_RUN: Mutex<Option<(Slot, Arc<AtomicBool>)>> = Mutex::new(None);
+
+fn cancel_download() {
+    let r = lock(&DL_RUN).clone();
+    if let Some((slot, stop)) = r {
+        stop.store(true, Ordering::SeqCst);
+        kill_slot(&slot);
+        // Laisse le fil faire le ménage (dossier de réception caché).
+        let end = Instant::now() + Duration::from_secs(3);
+        while DOWNLOADING.load(Ordering::SeqCst) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Délai laissé au moteur pour vider l'appareil (photos en mémoire tampon ou en cours de transfert)
+/// avant d'arrêter gphoto2 de force.
+const DRAIN_WAIT: Duration = Duration::from_secs(12);
+
+fn stop_session() {
+    let r = lock(&RUN).take();
+    if let Some(r) = r {
         r.stop.store(true, Ordering::SeqCst);
-        if let Some(c) = r.child {
-            let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = c.kill();
-            let _ = c.wait();
+        if let Some(e) = r.engine {
+            drop(e.tx);
+            // Le moteur voit l'arrêt, récupère ce qui reste dans l'appareil (quelques secondes au
+            // plus) puis ferme gphoto2. Il n'est tué que s'il ne rend pas la main à temps
+            // (déclenchement long, appareil figé).
+            if let Err(mpsc::RecvTimeoutError::Timeout) = e.done.recv_timeout(DRAIN_WAIT) {
+                kill_slot(&e.slot);
+                let _ = e.done.recv_timeout(Duration::from_secs(5));
+            }
+            kill_slot(&e.slot);
+        }
+        if let Some(f) = r.flush {
+            f.run();
         }
     }
 }
@@ -339,8 +1915,78 @@ pub fn running() -> bool {
     RUN.lock().map(|r| r.is_some()).unwrap_or(false)
 }
 
+fn call(job: Job, wait: Duration) -> Result<Reply, String> {
+    let tx = lock(&RUN).as_ref().and_then(|r| r.engine.as_ref().map(|e| e.tx.clone())).ok_or(NOT_RUNNING)?;
+    let (rt, rr) = mpsc::channel();
+    tx.send(Cmd { job, reply: rt, deadline: Instant::now() + wait }).map_err(|_| NOT_RUNNING.to_string())?;
+    match rr.recv_timeout(wait) {
+        Ok(r) => r,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err("L'appareil ne répond pas. Vérifiez le câble.".into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("Le shooting s'est arrêté.".into()),
+    }
+}
+
+/// Déclenche : la photo arrive comme les autres (événement tether-shot).
+pub fn trigger() -> Result<(), String> {
+    call(Job::Trigger, Duration::from_secs(75)).map(|_| ())
+}
+
+/// Visée en direct (événements tether-preview).
+pub fn live(on: bool) -> Result<(), String> {
+    call(Job::Live(on), Duration::from_secs(20)).map(|_| ())
+}
+
+pub fn settings() -> Result<Vec<CamSetting>, String> {
+    match call(Job::Settings, Duration::from_secs(60))? {
+        Reply::Settings(v) => Ok(v),
+        _ => Ok(Vec::new()),
+    }
+}
+
+pub fn set(key: String, value: String) -> Result<(), String> {
+    call(Job::Set(key, value), Duration::from_secs(20)).map(|_| ())
+}
+
+/// Récupère les photos/vidéos de la carte de l'appareil branché vers `dest`.
+/// Pendant un shooting, c'est le moteur qui s'en charge (pause puis reprise).
+pub fn download(app: AppHandle, dest: String, only_new: bool) -> Result<u32, String> {
+    let in_session = lock(&RUN).as_ref().is_some_and(|r| r.engine.is_some());
+    if in_session {
+        return match call(Job::Download(dest, only_new), Duration::from_secs(12 * 3600))? {
+            Reply::Count(n) => Ok(n),
+            _ => Ok(0),
+        };
+    }
+    let g = gphoto_path().ok_or("gphoto2 n'est pas installé sur cet ordinateur")?;
+    let slot: Slot = Arc::default();
+    let halt = Arc::new(AtomicBool::new(false));
+    {
+        // Pas de shooting qui démarre entre la vérification et la réservation.
+        let _g = lock(&START);
+        if lock(&RUN).as_ref().is_some_and(|r| r.engine.is_some()) {
+            drop(_g);
+            return download(app, dest, only_new);
+        }
+        if DOWNLOADING.swap(true, Ordering::SeqCst) {
+            return Err("Une récupération est déjà en cours.".into());
+        }
+        *lock(&DL_RUN) = Some((slot.clone(), halt.clone()));
+    }
+    let r = run_download(&g, &[], Path::new(&dest), only_new, &slot, &|| halt.load(Ordering::SeqCst), &mut |done, total, name| {
+        let _ = app.emit("tether-download", DownloadProgress { done, total, name: name.to_string() });
+    });
+    kill_slot(&slot);
+    *lock(&DL_RUN) = None;
+    DOWNLOADING.store(false, Ordering::SeqCst);
+    r
+}
+
 pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
-    stop();
+    let _g = lock(&START);
+    if DOWNLOADING.load(Ordering::SeqCst) {
+        return Err("Une récupération des photos de l'appareil est en cours : attendez qu'elle se termine (ou arrêtez-la) avant de lancer le shooting.".into());
+    }
+    stop_session();
     let dest = PathBuf::from(&req.dest);
     fs::create_dir_all(&dest).map_err(|e| format!("dossier de destination : {e}"))?;
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -405,8 +2051,7 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                     }
                 }
             });
-            *RUN.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(Running { stop: stop_flag, child: None, _watcher: Some(watcher) });
+            *lock(&RUN) = Some(Running { stop: stop_flag, engine: None, _watcher: Some(watcher), flush: None });
         }
         "camera" => {
             let g = gphoto_path().ok_or("gphoto2 n'est pas installé sur cet ordinateur")?;
@@ -419,87 +2064,44 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
             {
                 let _ = Command::new("attrib").arg("+h").arg(&staging).status();
             }
-            free_camera();
-            let mut cmd = command(&g);
-            cmd.arg("--capture-tethered")
-                .arg("--filename")
-                .arg(staging.join("%f.%C"))
-                .arg("--force-overwrite")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped());
-            if req.keep_on_card {
-                cmd.arg("--keep");
-            }
-            let mut child = cmd.spawn().map_err(|e| format!("gphoto2 : {e}"))?;
-            let err = child.stderr.take();
-            let child = Arc::new(Mutex::new(child));
-            let last_err: Arc<Mutex<String>> = Arc::default();
-            // On ne se fie pas aux messages de gphoto2 (mis en tampon quand ils
-            // passent par un tube) : on regarde directement le dossier de réception.
-            {
-                let (ing, app2, staging2, stop2) = (ingest.clone(), app.clone(), staging.clone(), stop_flag.clone());
-                std::thread::spawn(move || {
-                    let mut seen: HashMap<PathBuf, (u64, u32)> = HashMap::new();
-                    while !stop2.load(Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(150));
-                        let Ok(rd) = fs::read_dir(&staging2) else { continue };
-                        let mut present = HashSet::new();
-                        for e in rd.flatten() {
-                            let p = e.path();
-                            if !is_media(&p) {
-                                continue;
-                            }
-                            present.insert(p.clone());
-                            let len = e.metadata().map(|m| m.len()).unwrap_or(0);
-                            let st = seen.entry(p.clone()).or_insert((len, 0));
-                            if st.0 != len || len == 0 {
-                                *st = (len, 0);
-                                continue;
-                            }
-                            st.1 += 1;
-                            // Taille stable pendant ~300 ms : fichier complet.
-                            if st.1 >= 2 {
-                                ing.lock().unwrap_or_else(|e| e.into_inner()).take(&app2, &p, true);
-                                seen.remove(&p);
-                            }
-                        }
-                        seen.retain(|k, _| present.contains(k));
-                    }
-                });
-            }
-            if let Some(err) = err {
-                let le = last_err.clone();
-                std::thread::spawn(move || {
-                    for line in BufReader::new(err).lines().map_while(Result::ok) {
-                        let l = line.trim();
-                        if !l.is_empty() {
-                            *le.lock().unwrap_or_else(|e| e.into_inner()) = l.to_string();
-                        }
-                    }
-                });
-            }
-            // Surveille la fin de gphoto2 (câble débranché, appareil éteint…).
-            let (c2, stop2, app2) = (child.clone(), stop_flag.clone(), app.clone());
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(500));
-                if stop2.load(Ordering::SeqCst) {
-                    return;
+            // Restes d'une séance précédente : aperçus de visée périmés.
+            if let Ok(rd) = fs::read_dir(&staging) {
+                for e in rd.flatten().filter(|e| is_preview(&e.path())) {
+                    let _ = fs::remove_file(e.path());
                 }
-                let st = c2.lock().unwrap_or_else(|e| e.into_inner()).try_wait();
-                if let Ok(Some(_)) | Err(_) = st {
-                    std::thread::sleep(Duration::from_millis(300));
-                    let msg = last_err.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    let mut run = RUN.lock().unwrap_or_else(|e| e.into_inner());
-                    if run.as_ref().is_some_and(|r| Arc::ptr_eq(&r.stop, &stop2)) {
-                        *run = None;
-                    }
-                    let _ = app2.emit("tether-stopped", if msg.is_empty() { "L'appareil s'est déconnecté.".to_string() } else { explain(&msg) });
-                    return;
-                }
+            }
+            // On ne se fie pas aux messages de gphoto2 : on regarde directement le dossier de réception.
+            let watch_stop = Arc::new(AtomicBool::new(false));
+            watch_staging(ingest.clone(), app.clone(), staging.clone(), watch_stop.clone());
+            let flush = Flush { ingest: ingest.clone(), app: app.clone(), staging: staging.clone(), watch_stop };
+            let slot: Slot = Arc::default();
+            let (tx, rx) = mpsc::channel();
+            let (done_tx, done_rx) = mpsc::channel::<()>();
+            let engine = Engine {
+                app,
+                g,
+                staging,
+                keep: req.keep_on_card,
+                stop: stop_flag.clone(),
+                slot: slot.clone(),
+                live: false,
+                camera: None,
+                brand: String::new(),
+                battery: None,
+                configs: Vec::new(),
+                last_status: None,
+                ingest,
+            };
+            std::thread::spawn(move || {
+                let _done = done_tx;
+                engine.main(rx);
             });
-            *RUN.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(Running { stop: stop_flag, child: Some(child), _watcher: None });
+            *lock(&RUN) = Some(Running {
+                stop: stop_flag,
+                engine: Some(EngineHandle { tx, slot, done: done_rx }),
+                _watcher: None,
+                flush: Some(flush),
+            });
         }
         _ => return Err("source inconnue".into()),
     }
@@ -535,4 +2137,238 @@ mod tests {
         assert!(is_media(Path::new("a/IMG_1.CR3")) && !is_media(Path::new("a/.tmp.NEF")) && !is_media(Path::new("a/x.txt")));
         let _ = fs::remove_dir_all(&base);
     }
+
+    const NIKON_SUMMARY: &str = "Camera summary:\nManufacturer: Nikon Corporation\nModel: Z 6_2\n  Version: V1.60\n  Serial Number: 000006012345\nVendor Extension ID: 0xa (1.0)\n\nCapture Formats: JPEG\nDisplay Formats: Association/Directory, Defined Type, JPEG, DSC, Apple Quicktime, MS AVI\n";
+    const SONY_SUMMARY: &str = "Camera summary:\nManufacturer: Sony Corporation\nModel: ILCE-1M2\n  Version: 1.00\n  Serial Number: 00000000000000003282933003539839\nVendor Extension ID: 0x11 (1.0)\n";
+    const CANON_SUMMARY: &str = "Camera summary:\nManufacturer: Canon.Inc\nModel: Canon EOS R6m2\n  Version: 3-1.4.0\n  Serial Number: 0b5d8f2c3c8b4a0a\n";
+
+    const NIKON_LIST: &str = "/main/actions/autofocusdrive\n/main/actions/viewfinder\n/main/settings/capturetarget\n/main/status/batterylevel\n/main/imgsettings/imagequality\n/main/imgsettings/iso\n/main/imgsettings/whitebalance\n/main/capturesettings/f-number\n/main/capturesettings/focusmode\n/main/capturesettings/shutterspeed\n/main/capturesettings/shutterspeed2\n/main/capturesettings/exposurecompensation\n/main/capturesettings/capturemode\n";
+    const SONY_LIST: &str = "/main/actions/autofocus\n/main/actions/capture\n/main/status/batterylevel\n/main/imgsettings/imagequality\n/main/imgsettings/iso\n/main/imgsettings/whitebalance\n/main/capturesettings/f-number\n/main/capturesettings/focusmode\n/main/capturesettings/shutterspeed\n/main/capturesettings/exposurecompensation\n/main/capturesettings/capturemode\n";
+    const CANON_LIST: &str = "/main/actions/viewfinder\n/main/settings/capturetarget\n/main/status/batterylevel\n/main/imgsettings/imageformat\n/main/imgsettings/iso\n/main/imgsettings/whitebalance\n/main/capturesettings/aperture\n/main/capturesettings/shutterspeed\n/main/capturesettings/exposurecompensation\n/main/capturesettings/drivemode\n/main/capturesettings/focusmode\n";
+
+    #[test]
+    fn prompt_detection() {
+        assert_eq!(prompt_at("Local directory now '/tmp'.\r\ngphoto2: {/tmp} /> "), Some(29));
+        assert_eq!(prompt_at("drivers... 95%\r      \rgphoto2: {/Users/a/b} /store_00010001/DCIM> "), Some(22));
+        assert_eq!(prompt_at("gphoto2: {/tmp} /> "), Some(0));
+        assert_eq!(prompt_at("Waiting for 400 milliseconds for events from camera."), None);
+        assert_eq!(prompt_at("Choice: 3 >> "), None);
+        let out = clean_output("Getting file... |-----| 100.0%   \r          \rSaving file as /tmp/a.NEF\r\n");
+        assert_eq!(out, "Saving file as /tmp/a.NEF");
+        assert_eq!(saved_files(&out), vec![PathBuf::from("/tmp/a.NEF")]);
+    }
+
+    #[test]
+    fn summaries_and_brand_names() {
+        let (m, md) = parse_summary(NIKON_SUMMARY);
+        assert_eq!(camera_label(m.as_deref(), md.as_deref()).as_deref(), Some("Nikon Z 6_2"));
+        let (m, md) = parse_summary(SONY_SUMMARY);
+        assert_eq!(camera_label(m.as_deref(), md.as_deref()).as_deref(), Some("Sony ILCE-1M2"));
+        let (m, md) = parse_summary(CANON_SUMMARY);
+        assert_eq!(camera_label(m.as_deref(), md.as_deref()).as_deref(), Some("Canon EOS R6m2"));
+        assert_eq!(camera_label(Some("FUJIFILM"), Some("X-T5")).as_deref(), Some("Fujifilm X-T5"));
+    }
+
+    #[test]
+    fn settings_names_by_brand() {
+        let nikon = parse_list_config(NIKON_LIST);
+        assert_eq!(nikon.len(), 13);
+        let b = "Nikon Corporation Z 6_2";
+        assert_eq!(pick_setting("shutter", b, &nikon).as_deref(), Some("/main/capturesettings/shutterspeed2"));
+        assert_eq!(pick_setting("aperture", b, &nikon).as_deref(), Some("/main/capturesettings/f-number"));
+        assert_eq!(pick_setting("quality", b, &nikon).as_deref(), Some("/main/imgsettings/imagequality"));
+        assert_eq!(pick_setting("drive", b, &nikon).as_deref(), Some("/main/capturesettings/capturemode"));
+        let sony = parse_list_config(SONY_LIST);
+        let b = "Sony Corporation ILCE-1M2";
+        assert_eq!(pick_setting("shutter", b, &sony).as_deref(), Some("/main/capturesettings/shutterspeed"));
+        assert_eq!(pick_setting("aperture", b, &sony).as_deref(), Some("/main/capturesettings/f-number"));
+        assert!(!sony.iter().any(|c| c.ends_with("/capturetarget")));
+        let canon = parse_list_config(CANON_LIST);
+        let b = "Canon.Inc Canon EOS R6m2";
+        assert_eq!(pick_setting("aperture", b, &canon).as_deref(), Some("/main/capturesettings/aperture"));
+        assert_eq!(pick_setting("quality", b, &canon).as_deref(), Some("/main/imgsettings/imageformat"));
+        assert_eq!(pick_setting("drive", b, &canon).as_deref(), Some("/main/capturesettings/drivemode"));
+        assert_eq!(pick_setting("wb", b, &canon).as_deref(), Some("/main/imgsettings/whitebalance"));
+        // Réglage absent : rien.
+        assert_eq!(pick_setting("focus", b, &[]), None);
+        assert_eq!(SETTING_KEYS.iter().filter(|(k, _)| pick_setting(k, b, &canon).is_some()).count(), 8);
+    }
+
+    #[test]
+    fn get_config_parsing() {
+        let nikon_iso = "Label: ISO Speed\nReadonly: 0\nType: RADIO\nCurrent: 400\nChoice: 0 100\nChoice: 1 125\nChoice: 2 160\nChoice: 3 200\nChoice: 4 400\nChoice: 5 Hi 1.0\nEND\n";
+        let c = parse_get_config(nikon_iso).unwrap();
+        assert_eq!((c.label.as_str(), c.readonly, c.kind.as_str(), c.current.as_str()), ("ISO Speed", false, "RADIO", "400"));
+        assert_eq!(c.choices.len(), 6);
+        assert_eq!(c.choices[5], (5, "Hi 1.0".to_string()));
+        let sony_shutter = "Label: Shutter Speed\nReadonly: 0\nType: RADIO\nCurrent: 1/250\nChoice: 0 30\nChoice: 1 25\nChoice: 2 1/250\nChoice: 3 1/8000\nChoice: 4 Bulb\nEND\n";
+        let c = parse_get_config(sony_shutter).unwrap();
+        assert_eq!(c.current, "1/250");
+        assert_eq!(c.choices.iter().find(|(_, v)| v == "1/8000").map(|x| x.0), Some(3));
+        let canon_ap = "Label: Aperture\nReadonly: 1\nType: RADIO\nCurrent: 2.8\nChoice: 0 2.8\nChoice: 1 3.2\nEND\n";
+        assert!(parse_get_config(canon_ap).unwrap().readonly);
+        let range = "Label: Exposure Compensation\nReadonly: 0\nType: RANGE\nCurrent: -0.333\nBottom: -5\nTop: 5\nStep: 0.333333\nEND\n";
+        let c = parse_get_config(range).unwrap();
+        assert_eq!(c.current, "-0.3");
+        assert_eq!(c.choices.first().map(|x| x.1.as_str()), Some("-5"));
+        assert_eq!(c.choices.last().map(|x| x.1.as_str()), Some("5"));
+        assert!(c.choices.iter().any(|x| x.1 == "0"));
+        let batt = "Label: Battery Level\nReadonly: 1\nType: TEXT\nCurrent: 85%\nEND\n";
+        assert_eq!(parse_get_config(batt).unwrap().current, "85%");
+        assert_eq!(parse_get_config("*** Error (-2: 'Bad parameters') ***"), None);
+    }
+
+    #[test]
+    fn errors_in_french() {
+        let busy = "*** Error ***\nPTP Device Busy\n*** Error (-110: 'I/O in progress') ***";
+        assert_eq!(gp_code(busy), Some(-110));
+        assert!(explain(&gp_error(busy).unwrap()).contains("occupé"));
+        let af = "New file is in location /capt0000.jpg on the camera\n*** Error ***\nOut of Focus\n*** Error (-1: 'Unspecified error') ***";
+        assert_eq!(explain(&gp_error(af).unwrap()), "Mise au point impossible : l'appareil n'a pas trouvé le point.");
+        let io = "*** Error (-7: 'I/O problem') ***";
+        assert!(is_lost(io) && explain(io).contains("liaison"));
+        let gone = "*** Error (-52: 'Could not find the requested device on the USB port') ***";
+        assert!(is_lost(gone) && explain(gone).contains("PC Remote"));
+        assert!(!is_lost("*** Error (-70: 'Hal error') ***"));
+        assert!(explain("PTP Store Full").contains("pleine"));
+        assert!(explain("PTP Store Not Available").contains("Pas de carte"));
+        assert_eq!(gp_error("Waiting for 400 milliseconds for events from camera. Press Ctrl-C to abort."), None);
+    }
+
+    #[test]
+    fn previews_are_never_filed() {
+        assert!(is_preview(Path::new("/x/.planche-tether/capture_preview.jpg")));
+        assert!(is_preview(Path::new("/x/preview.jpg")));
+        assert!(!is_preview(Path::new("/x/DSC_0001.NEF")) && !is_preview(Path::new("/x/_DSC0001.ARW")));
+    }
+
+    #[test]
+    fn card_listing_and_ranges() {
+        let out = "There are 3 files in folder '/store_00010001/DCIM/100NZ6_2'.\n#1     DSC_0001.NEF               rd 24567 KB image/x-nikon-nef 1734567890\n#2     DSC_0001.JPG               rd  8123 KB 6048x4024 image/jpeg 1734567890\n#3     DSC_0002.MOV               rd 512000 KB video/quicktime 1734567999\nThere is no file in folder '/store_00010001/DCIM'.\nThere is 1 file in folder '/store_00020001/DCIM/100MSDCF'.\n#4     DSC00012.ARW               rd 50123 KB image/x-sony-arw 1734568000\n";
+        let v = parse_list_files(out);
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[1], CardFile { idx: 2, folder: "/store_00010001/DCIM/100NZ6_2".into(), name: "DSC_0001.JPG".into(), kb: 8123, mtime: Some(1734567890) });
+        assert_eq!(v[3].folder, "/store_00020001/DCIM/100MSDCF");
+        assert_eq!(to_ranges(&[1, 2, 3, 7, 9, 10]), vec!["1-3", "7", "9-10"]);
+        // Même nom, même taille, mais pas la même date : pas « déjà là ».
+        assert!(same_time(1734567890, 1734567890 + 3600) && same_time(1734567890, 1734567891));
+        assert!(!same_time(1734567890, 1734567890 + 600));
+        assert_eq!(parse_auto_detect("Model                          Port\n----------------------------------------------------------\nSony Alpha-A1 II               usb:020,011\n"), vec![("Sony Alpha-A1 II".to_string(), "usb:020,011".to_string())]);
+        assert!(parse_auto_detect("Model    Port\n------\n").is_empty());
+        assert_eq!(to_ranges(&[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn renamed_shots_are_not_downloaded_twice() {
+        let dest = std::env::temp_dir().join(format!("planche_tether_recues_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dest);
+        fs::create_dir_all(&dest).unwrap();
+        // Reçue en séance sous le nom du motif : Awa_001.NEF (2 500 octets).
+        let src = dest.join("DSC_0100.NEF");
+        fs::write(&src, vec![0u8; 2500]).unwrap();
+        let md = fs::metadata(&src).unwrap();
+        let secs = md.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        fs::rename(&src, dest.join("Awa_001.NEF")).unwrap();
+        record_received(&dest, "DSC_0100.NEF", &md, &dest.join("Awa_001.NEF"));
+        let rec = read_received(&dest);
+        assert_eq!(rec, vec![("dsc_0100.nef".to_string(), 2500, secs)]);
+        let card = |name: &str, kb: u64, mtime: Option<u64>| CardFile { idx: 1, folder: "/DCIM".into(), name: name.into(), kb, mtime };
+        assert!(already_there(&dest, &card("DSC_0100.NEF", 3, Some(secs)), &rec));
+        assert!(already_there(&dest, &card("dsc_0100.nef", 3, None), &rec));
+        // Autre photo, autre taille ou autre date : à récupérer.
+        assert!(!already_there(&dest, &card("DSC_0101.NEF", 3, Some(secs)), &rec));
+        assert!(!already_there(&dest, &card("DSC_0100.NEF", 9, Some(secs)), &rec));
+        assert!(!already_there(&dest, &card("DSC_0100.NEF", 3, Some(secs + 600)), &rec));
+        let _ = fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn jpeg_header_and_base64() {
+        // SOI, APP0 (taille 4), SOF0 : hauteur 480, largeur 640.
+        let j = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x01, 0xE0, 0x02, 0x80, 0x03, 0, 0, 0, 0];
+        assert_eq!(jpeg_size(&j), Some((640, 480)));
+        assert_eq!(jpeg_size(b"PNG"), None);
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"M"), "TQ==");
+    }
+
+    /// Faux appareil « Directory Browse » de gphoto2 : un dossier joue la carte.
+    #[cfg(unix)]
+    fn fake_card(name: &str) -> (PathBuf, Vec<String>) {
+        let card = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&card);
+        fs::create_dir_all(card.join("DCIM/101")).unwrap();
+        fs::write(card.join("DSC_0001.JPG"), vec![1u8; 3000]).unwrap();
+        fs::write(card.join("DSC_0002.NEF"), vec![2u8; 5000]).unwrap();
+        fs::write(card.join("notes.txt"), b"x").unwrap();
+        fs::write(card.join("DCIM/101/DSC_0001.JPG"), vec![3u8; 7000]).unwrap();
+        let extra = vec!["--camera".into(), "Directory Browse".into(), "--port".into(), format!("disk:{}", card.display())];
+        (card, extra)
+    }
+
+    /// Pilotage réel de gphoto2 --shell dans un pseudo-terminal (gphoto2 requis) :
+    /// cargo test --lib tether -- --ignored
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn gphoto2_shell_in_pty() {
+        let (card, extra) = fake_card("planche_pty_card");
+        let out = std::env::temp_dir().join("planche_pty_out");
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).unwrap();
+        let mut cmd = Command::new("gphoto2");
+        cmd.env("LC_ALL", "C").args(&extra).arg("--filename").arg(out.join("%f.%C")).arg("--force-overwrite").arg("--shell").current_dir(&out);
+        let slot: Slot = Arc::default();
+        let t0 = Instant::now();
+        let mut sh = Shell::spawn(cmd, &slot, Duration::from_secs(20)).expect("invite gphoto2");
+        eprintln!("invite en {:?}", t0.elapsed());
+        let help = sh.run("help", Duration::from_secs(5)).unwrap();
+        assert!(help.contains("capture-image-and-download") && help.contains("wait-event-and-download"));
+        assert!(!help.contains("gphoto2: {"));
+        let lcd = sh.run("lcd /tmp", Duration::from_secs(5)).unwrap();
+        assert_eq!(lcd, "Local directory now '/tmp'.");
+        let got = sh.run("get DSC_0002.NEF", Duration::from_secs(10)).unwrap();
+        assert_eq!(saved_files(&got), vec![out.join("DSC_0002.NEF")]);
+        assert_eq!(fs::metadata(out.join("DSC_0002.NEF")).unwrap().len(), 5000);
+        let t1 = Instant::now();
+        let w = sh.run("wait-event-and-download 30ms", Duration::from_secs(5)).unwrap();
+        eprintln!("wait-event 30ms en {:?}", t1.elapsed());
+        assert_eq!(gp_code(&gp_error(&w).unwrap()), Some(-6));
+        let prev = sh.run("capture-preview", Duration::from_secs(5)).unwrap();
+        assert!(explain(&gp_error(&prev).unwrap()).contains("ne permet pas"));
+        sh.quit();
+        let st = lock(&slot).as_mut().unwrap().wait().unwrap();
+        assert!(st.success());
+        let _ = fs::remove_dir_all(&out);
+        let _ = fs::remove_dir_all(&card);
+    }
+
+    /// Récupération de la carte (gphoto2 requis) : cargo test --lib tether -- --ignored
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn gphoto2_download_from_card() {
+        let (card, extra) = fake_card("planche_dl_card");
+        let dest = std::env::temp_dir().join("planche_dl_dest");
+        let _ = fs::remove_dir_all(&dest);
+        fs::create_dir_all(&dest).unwrap();
+        // Déjà là (même nom, même taille) : ignoré.
+        fs::write(dest.join("DSC_0002.NEF"), vec![2u8; 5000]).unwrap();
+        let slot: Slot = Arc::default();
+        let mut steps = Vec::new();
+        let n = run_download(Path::new("gphoto2"), &extra, &dest, false, &slot, &|| false, &mut |d, t, name| steps.push((d, t, name.to_string()))).unwrap();
+        // Deux DSC_0001.JPG (dossiers différents) : le second est renommé.
+        assert_eq!(n, 2, "{steps:?}");
+        assert_eq!(steps.last().map(|s| (s.0, s.1)), Some((2, 2)));
+        assert_eq!(fs::metadata(dest.join("DSC_0001.JPG")).unwrap().len(), 3000);
+        assert_eq!(fs::metadata(dest.join("DSC_0001-1.JPG")).unwrap().len(), 7000);
+        assert!(!dest.join("notes.txt").exists() && !dest.join(DL_STAGING).exists());
+        // Deuxième passage : tout est déjà là.
+        let n = run_download(Path::new("gphoto2"), &extra, &dest, false, &slot, &|| false, &mut |_, _, _| {}).unwrap();
+        assert_eq!(n, 0);
+        let _ = fs::remove_dir_all(&dest);
+        let _ = fs::remove_dir_all(&card);
+    }
+
 }
