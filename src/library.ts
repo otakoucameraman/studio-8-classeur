@@ -7,7 +7,7 @@ import { folderIcon } from "./icons";
 import { runJob } from "./jobs";
 import { openOrganizer } from "./organize";
 import { diskNews, diskOrganizerMenuItems, isDriveRoot, undoLastDiskRun } from "./diskorg";
-import { clientPicks, pickKey } from "./online";
+import { clientPicks, pickKey, recoverSelection } from "./online";
 import { openReview } from "./review";
 import { sendToClient } from "./online";
 import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./stacks";
@@ -1337,6 +1337,7 @@ export class Library {
       { label: "C'est pour un client…", action: () => openAssignClient(this.withAll(list).map((x) => x.path)) },
       photos.length ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(photos) } : null,
       one?.isDir ? { label: "Envoyer au client…", action: () => this.sendToClient([one]) } : photos.length ? { label: "Envoyer au client…", action: () => this.sendToClient(photos) } : null,
+      one?.isDir ? { label: "♥ Récupérer la sélection", action: () => void recoverSelection(one.path, () => window.dispatchEvent(new Event("planche:fs-changed"))) } : null,
       "-",
       media.length ? { row: h("div.ctx-meta", ...[1, 2, 3, 4, 5].map((n) => h("button.star", { title: `${n} étoile(s)`, onclick: () => { this.rate(n); } }, "★")), h("span.grow"), ...COLORS.map((c) => h("button.dotbtn", { title: settings.labels[c].name, onclick: () => this.labelSel(c) }, h("span.dot." + c)))) } : null,
       media.length ? "-" : null,
@@ -1383,6 +1384,7 @@ export class Library {
       { label: "Trier ce dossier", action: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) },
       { label: "Planche contact PDF…", action: () => this.contactSheet() },
       { label: "Envoyer au client…", action: () => this.sendToClient([]) },
+      this.cwd ? { label: "♥ Récupérer la sélection", action: () => void recoverSelection(this.cwd!, () => window.dispatchEvent(new Event("planche:fs-changed"))) } : null,
       { label: "✨ Ranger avec Claude…", action: () => this.organize() },
       ...(this.cwd && isDriveRoot(this.cwd) ? diskOrganizerMenuItems(this.cwd, news) : []),
       { label: "✦ Trier avec l'IA…", action: () => this.aiSort() },

@@ -532,7 +532,9 @@ pub fn apply(project: &str, picked: &[String]) -> Result<ApplyReport, String> {
             missing.push(n.clone());
             continue;
         };
+        // Le client a vu un JPEG : c'est le RAW de la même photo qui part à la retouche.
         let src = abs(&root, r);
+        let src = raw_twin(&root, &src).unwrap_or(src);
         let Some(fname) = src.file_name() else { continue };
         if !src.exists() {
             missing.push(fname.to_string_lossy().into_owned());
@@ -551,6 +553,29 @@ pub fn apply(project: &str, picked: &[String]) -> Result<ApplyReport, String> {
         projects::save(&root, &p)?;
     }
     Ok(ApplyReport { copied, already, missing, dest: dest.to_string_lossy().into_owned() })
+}
+
+/// Le RAW d'une photo proposée en JPEG : même nom, dans le même dossier, dans le dossier au-dessus,
+/// ou dans celui des RAW du projet. Jamais une autre photo qui porterait le même numéro.
+fn raw_twin(root: &Path, src: &Path) -> Option<PathBuf> {
+    let kind = |p: &Path| crate::scan::kind_of(&p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default());
+    if kind(src) == Some("raw") {
+        return None;
+    }
+    let stem = src.file_stem()?.to_string_lossy().to_lowercase();
+    let here = src.parent()?;
+    let above = here.parent().filter(|p| p.starts_with(root));
+    [Some(here.to_path_buf()), Some(source_dir(root)), above.map(Path::to_path_buf)].into_iter().flatten().find_map(|d| {
+        fs::read_dir(d).ok()?.flatten().map(|e| e.path()).find(|p| {
+            kind(p) == Some("raw")
+                && !crate::scan::is_hidden(&p.file_name().unwrap_or_default().to_string_lossy())
+                && p.file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase() == stem)
+                && match (crate::preview::capture_time(src), crate::preview::capture_time(p)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+        })
+    })
 }
 
 /// Retient les photos choisies par le client sans rien copier (sélection déjà récupérée par une
@@ -577,6 +602,28 @@ mod tests {
         assert_eq!(a.len(), 16);
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn a_jpeg_shown_to_the_client_brings_back_its_raw() {
+        let t = std::env::temp_dir().join(format!("planche-online-{}", new_id().unwrap()));
+        fs::create_dir_all(t.join("JPG")).unwrap();
+        for f in ["DSC_1.NEF", "JPG/DSC_1.jpg", "JPG/DSC_2.JPG", "JPG/DSC_2.nef", "JPG/DSC_3.jpg"] {
+            fs::write(t.join(f), f.as_bytes()).unwrap();
+        }
+        fs::write(t.join("JPG/._DSC_3.NEF"), b"double").unwrap();
+        let mut g = Gallery { id: "abcdefghijkl".into(), ..Default::default() };
+        for (n, f) in [("DSC_1.jpg", "JPG/DSC_1.jpg"), ("DSC_2.jpg", "JPG/DSC_2.JPG"), ("DSC_3.jpg", "JPG/DSC_3.jpg")] {
+            g.files.insert(n.into(), f.into());
+        }
+        projects::save(&t, &projects::Project { id: "p".into(), name: "T".into(), gallery: Some(g), ..Default::default() }).unwrap();
+        // Pas encore de dossier Sélection : il est créé.
+        let r = apply(t.to_str().unwrap(), &["DSC_1.jpg".into(), "DSC_2.jpg".into(), "DSC_3.jpg".into()]).unwrap();
+        assert_eq!((r.copied, r.missing.len()), (3, 0));
+        let mut got: Vec<String> = fs::read_dir(&r.dest).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        got.sort();
+        assert_eq!(got, ["DSC_1.NEF", "DSC_2.nef", "DSC_3.jpg"]);
+        let _ = fs::remove_dir_all(&t);
     }
 
     #[test]

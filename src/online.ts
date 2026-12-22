@@ -59,6 +59,32 @@ export async function applyValidated(p: ProjectEntry, s: Selection | null): Prom
   } finally { applying.delete(p.path); }
 }
 
+/** Copie les photos choisies (en RAW) dans le dossier Sélection du projet, puis montre ce dossier. */
+async function copyPicked(p: ProjectEntry, s: Selection): Promise<boolean> {
+  if (!s.validated && !(await confirmBox("Récupérer maintenant ?", `Le ${qui(p.category)} n'a pas encore validé : sa sélection peut encore changer. Copier quand même les photos choisies pour l'instant ?`, "Copier"))) return false;
+  try {
+    const r = await api.galleryApply(p.path, s.picked);
+    p.gallery = { ...p.gallery!, picked: s.picked, appliedAt: Date.now(), appliedCount: r.copied + r.already };
+    window.dispatchEvent(new CustomEvent("planche:picked"));
+    toast(`${plural(r.copied, "original copié", "originaux copiés")} dans ${basename(r.dest)}${r.already ? ` (${r.already} déjà présents)` : ""}${r.missing.length ? ` · ${r.missing.length} introuvable(s)` : ""}`, r.missing.length ? "err" : "ok", 8000);
+    reveal(r.dest);
+    return true;
+  } catch (e) { toast("Copie impossible : " + e, "err", 8000); return false; }
+}
+
+/** Clic droit sur un dossier › « Récupérer la sélection » : crée le dossier Sélection et y met les
+ *  RAW des photos choisies par le client. */
+export async function recoverSelection(folder: string, onDone: () => void) {
+  if (!onlineReady()) return setupHelp();
+  const found = await api.projectOf(folder).catch(() => null);
+  if (!found?.[1].gallery?.id) return toast(`Aucun lien de sélection n'a été envoyé pour « ${basename(folder)} ». Utilisez d'abord « Envoyer au client… ».`, "info", 7000);
+  const p: ProjectEntry = { drivePath: "", driveName: "", lastFileChange: 0, fileCount: 0, ...found[1], path: found[0] };
+  const s = await fetchSelection(p);
+  if (!s) return toast("Sélection illisible : " + (selErr.get(p.path) ?? "vérifiez la connexion internet") + ".", "err", 8000);
+  if (!s.picked.length) return toast(`Le ${qui(p.category)} n'a encore choisi aucune photo.`, "info", 6000);
+  if (await copyPicked(p, s)) onDone();
+}
+
 const appliedText = (r: ApplyReport) =>
   `${plural(r.copied + r.already, "photo choisie", "photos choisies")} dans « ${basename(r.dest)} »${r.missing.length ? `, ${r.missing.length} introuvable${r.missing.length > 1 ? "s" : ""}` : ""}`;
 
@@ -352,17 +378,8 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false, 
       m.close();
       window.dispatchEvent(new CustomEvent("planche:show-picked", { detail: full ? dirname(full) : p.path }));
     } }, `♥ Voir les photos choisies`) : null,
-    picked.length ? h("button" + (s?.validated && !p.gallery?.appliedAt ? ".primary" : ""), { onclick: async () => {
-      if (!s!.validated && !(await confirmBox("Récupérer maintenant ?", `Le ${w} n'a pas encore validé : sa sélection peut encore changer. Copier quand même les photos choisies pour l'instant ?`, "Copier"))) return;
-      try {
-        const r = await api.galleryApply(p.path, picked);
-        p.gallery = { ...p.gallery!, picked, appliedAt: Date.now(), appliedCount: r.copied + r.already };
-        window.dispatchEvent(new CustomEvent("planche:picked"));
-        toast(`${plural(r.copied, "original copié", "originaux copiés")} dans ${basename(r.dest)}${r.already ? ` (${r.already} déjà présents)` : ""}${r.missing.length ? ` · ${r.missing.length} introuvable(s)` : ""}`, r.missing.length ? "err" : "ok", 8000);
-        reveal(r.dest);
-        m.close(); onChange();
-      } catch (e) { toast("Copie impossible : " + e, "err", 8000); }
-    } }, p.gallery?.appliedAt ? "Recopier dans le dossier Sélection" : `Récupérer la sélection (${picked.length}) dans le dossier Sélection`) : null,
+    picked.length ? h("button" + (s?.validated && !p.gallery?.appliedAt ? ".primary" : ""), { onclick: async () => { if (await copyPicked(p, s!)) { m.close(); onChange(); } } },
+      p.gallery?.appliedAt ? "Recopier dans le dossier Sélection" : `Récupérer la sélection (${picked.length}) dans le dossier Sélection`) : null,
     h("button" + (start ? ".primary" : ""), { onclick: () => { m.close(); publishForm(p, onChange, true, start); } }, "Ajouter des photos…"),
     s?.validated ? h("button", { onclick: async () => {
       try { await api.galleryReopen(cfg(), p.path); toast(`Le ${w} peut à nouveau modifier sa sélection`, "ok"); m.close(); statusView(p, onChange); } catch (e) { toast(String(e), "err"); }

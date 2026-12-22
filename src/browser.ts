@@ -10,7 +10,7 @@ import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, file
 import { openExport } from "./export-dialog";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
-import { clientPicks, pickKey, sendToClient } from "./online";
+import { clientPicks, pickKey, recoverSelection, sendToClient } from "./online";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
 import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
@@ -810,6 +810,7 @@ export class Browser {
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
       { label: "C'est pour un client…", action: () => openAssignClient([path]) },
       { label: "Envoyer au client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
+      { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
       { label: "✦ Ranger avec Claude…", action: () => openOrganizer(path, { refresh: () => { this.refreshTreeIcons(); void this.reload([path, dirname(path)]); } }) },
       "-",
       { label: "Supprimer le dossier…", key: "Suppr", danger: true, action: () => this.deleteFolder(path) },
@@ -823,6 +824,7 @@ export class Browser {
     contextMenu(ev, [
       { label: "Nouveau dossier…", key: "Ctrl+Maj+N", action: () => this.newFolderIn(here) },
       { label: clip ? `Coller ici (${clip.paths.size})` : "Coller ici", key: "Ctrl+V", disabled: !clip, action: () => this.pasteInto(here) },
+      { label: "♥ Récupérer la sélection", action: () => void recoverSelection(here, () => void this.reload([here])) },
       { label: "Tout sélectionner", key: "Ctrl+A", action: () => { this.view.forEach((x) => this.sel.add(x.path)); this.repaint(); } },
       { label: "Actualiser", key: "F5", action: () => this.open(here) },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(here) },
