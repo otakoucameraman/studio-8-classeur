@@ -215,6 +215,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       ? { photos: 15_872, videos: 412, misplacedPhotos: 1240, misplacedVideos: 86, videosInPhotos: 31, photosInVideos: 0, loose: 57, mixedProjects: 12, oldFormat: 9, partial: false, registered: true, role: "archive", name: "Kobayashi" }
       : { photos: 3210, videos: 40, misplacedPhotos: 0, misplacedVideos: 0, videosInPhotos: 0, photosInVideos: 0, loose: 0, mixedProjects: 0, oldFormat: 0, partial: false, registered: true, role: "baladeur", name: "Baladeur 1" };
     case "list_projects": return projects;
+    case "folder_stamp": return (window as unknown as { __stamp?: string }).__stamp ?? "0";
     case "scan_source": return source();
     case "import_places": {
       const r = args.req as Req & { files: string[]; photoDest?: string; studioLayout?: boolean };

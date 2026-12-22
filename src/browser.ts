@@ -327,6 +327,25 @@ export class Browser {
     this.markPicked(); this.buildFilters(); this.repaint();
   }
 
+  /** Actualisation toute seule : fichiers arrivés, partis ou notés ailleurs ; sélection et défilement gardés. */
+  async autoRefresh() {
+    const f = this.folder;
+    if (!f || this.loading || this.viewer) return;
+    const [list, dirs] = await Promise.all([api.listFolder(f, this.recursive).catch(() => null), api.listDirs(f).catch(() => null)]);
+    if (!list || this.folder !== f || this.loading || this.viewer) return;
+    const sig = (l: Entry[]) => l.map((e) => [e.path, e.size, e.mtime, e.rating, e.label].join("|")).join("\n");
+    if (dirs && dirs.map((d) => d.path).join("\n") !== this.subdirs.map((d) => d.path).join("\n")) { this.subdirs = dirs; this.renderFolders(); }
+    if (sig(list) === sig(this.all)) return;
+    const old = new Map(this.all.map((e) => [e.path, e])), fresh = list.filter((e) => !old.has(e.path));
+    for (const e of list) { const o = old.get(e.path); if (o) { e.c1 = o.c1; e.delivered = o.delivered; } }
+    const top = this.grid.scrollTop, first = this.view[this.anchor]?.path;
+    this.all = list;
+    this.markPicked(); this.refilter();
+    this.anchor = first ? this.view.findIndex((e) => e.path === first) : -1;
+    this.grid.scrollTop = top;
+    if (fresh.length) { api.warmCache(fresh.filter((e) => e.kind !== "video").map((e) => e.path)); this.loadC1(f, list); this.loadDelivered(f, list); }
+  }
+
   marksAt = 0;
   /** De retour dans l'application : les étoiles et couleurs posées entre-temps dans Capture One apparaissent. */
   async refreshMarks() {

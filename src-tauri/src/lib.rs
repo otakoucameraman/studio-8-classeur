@@ -51,6 +51,11 @@ async fn list_all(path: String) -> R<Vec<scan::Item>> {
     blocking(move || scan::list_all(&path)).await
 }
 
+#[tauri::command]
+async fn folder_stamp(path: String, deep: bool) -> R<String> {
+    blocking(move || scan::stamp(&path, deep)).await
+}
+
 /// Ouvre un fichier avec le logiciel habituel de l'ordinateur (Aperçu, Photos, DaVinci…).
 #[tauri::command]
 fn open_default(app: AppHandle, path: String) -> R<()> {
@@ -873,6 +878,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_folder,
             list_all,
+            folder_stamp,
             open_default,
             list_dirs,
             home_dirs,

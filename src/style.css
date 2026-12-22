@@ -1108,3 +1108,5 @@ label.dd-row { cursor: pointer; }
 .dup-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 .dup-row .grow { min-width: 0; overflow-wrap: anywhere; }
 .dup-n { min-width: 30px; text-align: right; font-weight: 700; color: var(--amber); }
+
+.update-btn.ready { border-color: var(--amber); color: var(--amber); }

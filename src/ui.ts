@@ -406,6 +406,8 @@ export interface Settings {
   libInfo: boolean;
   libSize: number;
   libLast: string;
+  /** Redémarrage après une mise à jour : on rouvre là où on était. */
+  resume: { tab: string; version: string } | null;
   /** Tri de Trier et de la Bibliothèque : critère et sens (1 = croissant). */
   trierSort: { key: string; dir: number };
   libSort: { key: string; dir: number };
@@ -469,6 +471,7 @@ export const DEFAULTS: Settings = {
   libInfo: true,
   libSize: 150,
   libLast: "",
+  resume: null,
   trierSort: { key: "name", dir: 1 },
   libSort: { key: "name", dir: 1 },
   filterShown: [],

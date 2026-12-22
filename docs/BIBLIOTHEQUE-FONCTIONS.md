@@ -271,3 +271,8 @@ L'estimation montre le coût des deux passes (Opus « au plus »). Chaque photo 
 - **Apprentissage** : un dossier de rangement choisi avec « Modifier… » (ou le rangement de Studio 8 préféré) est retenu pour ce disque et ce type de projet. Le shooting en connecté suit la même règle.
 - **Retouches** : si le photographe a déjà son dossier (`PHOTO RETOUCHE/decembre`), celles des nouveaux projets y vont.
 - **Doublons** : les photos de la carte déjà présentes sur les disques branchés (même renommées), ou deux fois sur la carte, sont montrées avec leur dossier. « Ne pas les recopier » est coché d'avance. Rien n'est supprimé.
+
+## Tout se tient à jour seul
+
+- **Nouvelles versions** : cherchées au démarrage, toutes les 20 minutes et au retour dans l'application, téléchargées en arrière-plan, installées avec un redémarrage après 2 minutes sans un geste (6 si on travaille dans un autre logiciel). Jamais pendant une copie, un envoi, un shooting, un import préparé, un travail de Claude, une fenêtre ouverte ou un message commencé. Le bouton de version, en haut, installe tout de suite. Une installation refusée n'est pas retentée en boucle.
+- **Dossiers** : Trier et la Bibliothèque regardent toutes les 4 secondes si le dossier affiché a changé (Finder, copie, étoiles Capture One) et l'actualisent en gardant la sélection et le défilement. « Mes projets » : toutes les 2 minutes et au retour dans l'application.

@@ -113,10 +113,15 @@ export interface ImportSuggestion { category: Category; projectName: string; rea
 export interface ContactOpts { title: string; columns: number; page: "A4" | "A3" | "Letter"; landscape: boolean; showNames: boolean; showRating: boolean; footer: string }
 export interface Review { photos: { index: number; rating: number; issues: string[]; note: string }[]; summary: string }
 
+/** Travaux demandés au moteur et pas encore finis (envoi en ligne, copie…) : pas de redémarrage pendant ce temps. */
+export let pendingCalls = 0;
 async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
-  if (!isTauri) return mock(cmd, args) as Promise<T>;
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<T>(cmd, args);
+  pendingCalls++;
+  try {
+    if (!isTauri) return await (mock(cmd, args) as Promise<T>);
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<T>(cmd, args);
+  } finally { pendingCalls--; }
 }
 
 export interface ImportPlace { dir: string; how: "choisi" | "appris" | "vu" | "studio" }
@@ -126,6 +131,7 @@ export interface SourceDouble { path: string; at: string; onSource: boolean }
 export const api = {
   listFolder: (path: string, recursive: boolean) => call<Entry[]>("list_folder", { path, recursive }),
   listDirs: (path: string) => call<Dir[]>("list_dirs", { path }),
+  folderStamp: (path: string, deep: boolean) => call<string>("folder_stamp", { path, deep }),
   listAll: (path: string) => call<unknown[]>("list_all", { path }),
   openDefault: (path: string) => call<void>("open_default", { path }),
   homeDirs: () => call<Dir[]>("home_dirs"),

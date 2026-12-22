@@ -433,6 +433,15 @@ export class Library {
     await this.refresh();
   }
 
+  /** Actualisation toute seule : rien ne bouge à l'écran si rien n'a changé, le défilement est gardé. */
+  async autoRefresh() {
+    const cwd = this.cwd;
+    if (!cwd || this.quick) return;
+    const top = this.main.scrollTop, left = this.main.scrollLeft;
+    await this.refresh();
+    if (this.cwd === cwd) { this.main.scrollTop = top; this.main.scrollLeft = left; }
+  }
+
   async refresh() {
     if (!this.cwd) return;
     this.cache.clear();

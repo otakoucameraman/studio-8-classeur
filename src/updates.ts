@@ -1,13 +1,25 @@
-// Mises à jour automatiques : au démarrage puis toutes les 6 heures, Studio 8 Sélection
-// regarde s'il existe une version plus récente (signée) et propose de l'installer.
-import { isTauri } from "./api";
-import { h, modal, progressBar, toast } from "./ui";
+// Mises à jour toutes seules : au démarrage, puis toutes les 20 minutes et au retour dans l'application,
+// Studio 8 Sélection cherche une version plus récente (signée), la télécharge en arrière-plan, puis
+// s'installe et redémarre dès que personne ne s'en sert. Le bouton du haut fait la même chose tout de suite.
+import type { Update } from "@tauri-apps/plugin-updater";
+import { api, isTauri, pendingCalls } from "./api";
+import { idleFor, occupied } from "./fresh";
+import { h, modal, progressBar, settings, toast } from "./ui";
 
 /** Renvoie vrai si un travail en cours (copie, shooting) interdit de redémarrer. */
 let busy: () => boolean = () => false;
 export function setBusyCheck(f: () => boolean) { busy = f; }
+/** Onglet ouvert, pour y revenir après le redémarrage. */
+let tabNow: () => string = () => "projets";
+export function setTabCheck(f: () => string) { tabNow = f; }
 
-let shown = false;
+/** Sans un geste dans l'application pendant ce temps, elle peut redémarrer. */
+const CALM = 2 * 60_000;
+/** Plus long quand on travaille dans un autre logiciel : le redémarrage fait passer la fenêtre devant. */
+const CALM_AWAY = 6 * 60_000;
+let ready: Update | null = null;
+let loading = false, installing = false, asked = 0;
+let button: HTMLElement | null = null;
 
 export async function appVersion(): Promise<string> {
   if (!isTauri) return "démo";
@@ -15,12 +27,62 @@ export async function appVersion(): Promise<string> {
   return getVersion();
 }
 
+/** Bouton de version, en haut : il dit aussi où en est la mise à jour. */
+export function updateButton(): HTMLElement {
+  button = h("button.small.update-btn", { title: "Les mises à jour se font toutes seules. Cliquez pour vérifier maintenant.", onclick: () => checkForUpdate(true) }, "⟳ Mise à jour");
+  appVersion().then((v) => { if (!ready && !loading) button!.textContent = `⟳ v${v}`; }, () => {});
+  return button;
+}
+
+async function find(): Promise<Update | null> {
+  const { check } = await import("@tauri-apps/plugin-updater");
+  return check();
+}
+
+async function install(up: Update) {
+  installing = true;
+  try {
+    // Retenu avant : si l'installation ne prend pas, on ne redémarre pas en boucle.
+    settings.resume = { tab: tabNow(), version: up.version };
+    await api.saveSettings(settings);
+    await up.install();
+    const { relaunch } = await import("@tauri-apps/plugin-process");
+    await relaunch();
+  } catch (e) { installing = false; ready = null; throw e; }
+}
+
+/** Cherche et télécharge sans rien demander. */
+async function fetchQuietly() {
+  if (!isTauri || ready || loading || installing || Date.now() - asked < 15 * 60_000) return;
+  asked = Date.now();
+  try {
+    const up = await find();
+    // Déjà essayée sans succès : on ne recommence pas toute seule, le bouton reste là.
+    if (!up || settings.resume?.version === up.version) return;
+    loading = true;
+    if (button) button.textContent = `⟳ v${up.version} arrive…`;
+    await up.download();
+    ready = up;
+    if (button) { button.textContent = `⟳ v${up.version} prête`; button.classList.add("ready"); button.title = "Elle s'installe toute seule dès que vous n'utilisez plus l'application pendant 2 minutes. Cliquez pour l'installer maintenant."; }
+  } catch { /* hors connexion, ou version pas encore prête pour cet ordinateur : on réessaiera */
+    if (button) appVersion().then((v) => { button!.textContent = `⟳ v${v}`; }, () => {});
+  } finally { loading = false; }
+}
+
+/** Un message commencé pour Claude ne doit pas se perdre. */
+const drafting = () => [...document.querySelectorAll<HTMLTextAreaElement>("textarea.as-input")].some((t) => t.value.trim());
+
+async function installWhenCalm() {
+  if (!ready || installing || busy() || pendingCalls > 0 || occupied() || drafting() || idleFor() < (document.hasFocus() ? CALM : CALM_AWAY)) return;
+  await install(ready).catch((e) => toast("La mise à jour n'a pas pu s'installer : " + e, "err", 9000));
+}
+
+let shown = false;
 export async function checkForUpdate(manual = false): Promise<void> {
   if (!isTauri) { if (manual) toast("Mises à jour : disponible dans l'application installée"); return; }
-  if (shown) return;
+  if (shown || installing) return;
   try {
-    const { check } = await import("@tauri-apps/plugin-updater");
-    const up = await check();
+    const up = ready ?? await find();
     if (!up) { if (manual) toast("Studio 8 Sélection est à jour (" + (await appVersion()) + ")", "ok"); return; }
     shown = true;
     const m = modal(`Nouvelle version de Studio 8 Sélection : ${up.version}`, { onClose: () => { shown = false; } });
@@ -36,13 +98,12 @@ export async function checkForUpdate(manual = false): Promise<void> {
       m.body.append(prog.el);
       let total = 0, done = 0;
       try {
-        await up.downloadAndInstall((ev) => {
+        if (up !== ready) await up.download((ev) => {
           if (ev.event === "Started") total = ev.data.contentLength ?? 0;
           else if (ev.event === "Progress") { done += ev.data.chunkLength; prog.set(done, total || done, "Téléchargement…"); }
-          else if (ev.event === "Finished") prog.set(1, 1, "Installation…");
         });
-        const { relaunch } = await import("@tauri-apps/plugin-process");
-        await relaunch();
+        prog.set(1, 1, "Installation…");
+        await install(up);
       } catch (e) {
         toast("Échec de la mise à jour : " + e, "err", 9000);
         (go as HTMLButtonElement).disabled = false; (later as HTMLButtonElement).disabled = false;
@@ -57,7 +118,19 @@ export async function checkForUpdate(manual = false): Promise<void> {
   }
 }
 
+/** Juste après une mise à jour : l'annonce, et rend l'onglet où l'on était. */
+export async function afterUpdate(): Promise<string | null> {
+  const r = settings.resume;
+  if (!r || !isTauri || (await appVersion()) !== r.version) return null;
+  settings.resume = null;
+  await api.saveSettings(settings).catch(() => {});
+  toast(`Studio 8 Sélection s'est mis à jour : version ${r.version}`, "ok", 8000);
+  return r.tab;
+}
+
 export function startUpdateChecks() {
-  setTimeout(() => checkForUpdate(false), 8000);
-  setInterval(() => checkForUpdate(false), 6 * 3600_000);
+  setTimeout(fetchQuietly, 8000);
+  setInterval(fetchQuietly, 20 * 60_000);
+  window.addEventListener("focus", () => void fetchQuietly());
+  setInterval(() => void installWhenCalm(), 15_000);
 }

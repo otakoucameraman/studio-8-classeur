@@ -144,6 +144,82 @@ pub struct Item {
     pub keywords: Vec<String>,
 }
 
+/// Empreinte d'un dossier : change dès qu'un fichier arrive, part ou est modifié (étoiles et réglages
+/// Capture One compris). Bien plus rapide qu'une lecture complète : sert à savoir s'il faut la refaire.
+pub fn stamp(path: &str, deep: bool) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    fn one(sum: &mut u64, n: &mut u64, dir: &Path, name: &str, md: Option<fs::Metadata>, is_dir: bool) {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        dir.hash(&mut h);
+        name.hash(&mut h);
+        if let (false, Some(m)) = (is_dir, md) {
+            m.len().hash(&mut h);
+            ms(m.modified()).hash(&mut h);
+        }
+        // Somme : l'ordre dans lequel le disque donne les fichiers ne compte pas.
+        *sum = sum.wrapping_add(h.finish());
+        *n += 1;
+    }
+    fn walk(dir: &Path, deep: bool, depth: usize, sum: &mut u64, n: &mut u64) -> std::io::Result<()> {
+        for e in fs::read_dir(dir)?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if is_hidden(&name) || name.ends_with(".planche-part") {
+                continue;
+            }
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            one(sum, n, dir, &name, if is_dir { None } else { e.metadata().ok() }, is_dir);
+            if !is_dir {
+                continue;
+            }
+            if name == "CaptureOne" {
+                for s in fs::read_dir(e.path()).into_iter().flatten().flatten().filter(|s| s.file_name().to_string_lossy().starts_with("Settings")) {
+                    for c in fs::read_dir(s.path()).into_iter().flatten().flatten() {
+                        one(sum, n, &s.path(), &c.file_name().to_string_lossy(), c.metadata().ok(), false);
+                    }
+                }
+            } else if deep && depth < 8 {
+                let _ = walk(&e.path(), true, depth + 1, sum, n);
+            }
+        }
+        Ok(())
+    }
+    let (mut sum, mut n) = (0, 0);
+    walk(Path::new(path), deep, 0, &mut sum, &mut n).map_err(|e| e.to_string())?;
+    Ok(format!("{n}-{sum:x}"))
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+
+    #[test]
+    fn stamp_follows_changes() {
+        let d = std::env::temp_dir().join(format!("planche-stamp-{}", std::process::id()));
+        let c1 = d.join("CaptureOne/Settings164");
+        fs::create_dir_all(&c1).unwrap();
+        fs::create_dir_all(d.join("Sous")).unwrap();
+        let s = |deep| stamp(&d.to_string_lossy(), deep).unwrap();
+        let a = s(false);
+        assert_eq!(a, s(false));
+        fs::write(d.join("DSC_1.NEF.planche-part"), b"x").unwrap();
+        assert_eq!(a, s(false), "une copie pas terminée ne compte pas");
+        fs::write(d.join("DSC_1.NEF"), b"x").unwrap();
+        let b = s(false);
+        assert_ne!(a, b);
+        fs::write(c1.join("DSC_1.NEF.cos"), b"etoile").unwrap();
+        let c = s(false);
+        assert_ne!(b, c, "une étoile posée dans Capture One");
+        let deep = s(true);
+        fs::write(d.join("Sous/DSC_2.NEF"), b"y").unwrap();
+        assert_eq!(c, s(false));
+        assert_ne!(deep, s(true));
+        fs::remove_file(d.join("DSC_1.NEF")).unwrap();
+        assert_ne!(c, s(false));
+        assert!(stamp("/nulle/part", false).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+}
+
 pub fn list_all(path: &str) -> Result<Vec<Item>, String> {
     let dir = Path::new(path);
     let mut xmps = std::collections::HashSet::new();

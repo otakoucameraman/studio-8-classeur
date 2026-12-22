@@ -8,7 +8,8 @@ import { Projects } from "./projects";
 import { Studio } from "./studio";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
-import { appVersion, checkForUpdate, setBusyCheck, startUpdateChecks } from "./updates";
+import { afterUpdate, setBusyCheck, setTabCheck, startUpdateChecks, updateButton } from "./updates";
+import { keepFresh, occupied } from "./fresh";
 import { askDrive, cleanUnused, legacyEmptyDirs, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
 import { claudeWorking } from "./background";
@@ -41,7 +42,7 @@ async function main() {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
-    (() => { const b = h("button.small.update-btn", { title: "Rechercher une mise à jour de Studio 8 Sélection", onclick: () => checkForUpdate(true) }, "⟳ Mise à jour"); appVersion().then((v) => (b.textContent = "⟳ v" + v)); return b; })(),
+    updateButton(),
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
   document.body.append(top, views.projets, views.bibliotheque, views.trier, views.importer, views.studio, views.equipe, views.assistant);
 
@@ -186,12 +187,29 @@ async function main() {
   setInterval(() => projects.refresh(), 3600_000);
   // La sélection d'un client arrive dans les 5 minutes qui suivent sa validation.
   setInterval(() => void projects.pollSelections(), 5 * 60_000);
-  setBusyCheck(() => importer.busy || studio.running || runningJobs > 0 || claudeWorking());
+  // Un import préparé mais pas lancé compte aussi : ses réponses seraient perdues.
+  setBusyCheck(() => importer.busy || !importer.idle() || studio.running || runningJobs > 0 || claudeWorking());
+  setTabCheck(() => (Object.keys(views) as Tab[]).find((k) => views[k].classList.contains("active")) ?? "projets");
   startUpdateChecks();
 
+  // Le dossier affiché et les projets s'actualisent tout seuls.
+  keepFresh(() => (library.visible && library.cwd ? { path: library.cwd, deep: library.deep, refresh: () => library.autoRefresh() }
+    : views.trier.classList.contains("active") && browser.folder ? { path: browser.folder, deep: browser.recursive, refresh: () => browser.autoRefresh() } : null));
+  let projectsAt = Date.now();
+  const freshProjects = async (after: number) => {
+    if (!views.projets.classList.contains("active") || projects.loading || occupied() || Date.now() - projectsAt < after) return;
+    projectsAt = Date.now();
+    const top = views.projets.scrollTop;
+    await projects.refresh();
+    views.projets.scrollTop = top;
+  };
+  setInterval(() => void freshProjects(110_000), 15_000);
+  window.addEventListener("focus", () => void freshProjects(20_000));
+
+  const back = await afterUpdate().catch(() => null);
   const card = app.volumes.find((v) => v.isCard && !v.config);
   if (card) { show("importer"); importer.start(card.path); }
-  else show("projets");
+  else show((back && back in views ? back : "projets") as Tab);
   if (settings.lastFolder) browser.open(settings.lastFolder).catch(() => {});
   if (!isTauri) document.body.classList.add("demo");
 }
