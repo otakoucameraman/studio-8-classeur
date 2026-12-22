@@ -135,7 +135,7 @@ fn category_word(w: &str) -> Option<&'static str> {
 /// Mots des dossiers de rangement sans type (« PHOTOS », « LIVRAISON CLIENTS »…).
 fn generic_word(w: &str) -> bool {
     const G: &[&str] = &[
-        "photo", "photos", "video", "videos", "images", "livraison", "livraisons", "retouche", "retouches", "archive",
+        "photo", "photos", "video", "videos", "images", "livraison", "livraisons", "retouche", "retouches", "retouchees", "exportees", "archive",
         "archives", "backup", "sauvegarde", "sauvegardes", "divers", "shootings", "projet", "projets", "seances",
     ];
     G.iter().any(|g| near(w, g))
@@ -154,7 +154,7 @@ fn work_name(name: &str) -> bool {
         "brut", "bruts", "jpg", "jpeg", "jpegs", "jpgs", "tif", "tiff", "png", "ext", "export", "exports", "exportes",
         "dcim", "civil", "dot", "rushes", "selection", "selections", "select", "retouche", "retouches", "retouchees",
         "retouchee", "aretoucher", "livraison", "originaux", "originals", "original", "sources", "rejets", "hd", "web",
-        "edit", "edits", "final", "finals", "finales", "audio", "lowres", "highres",
+        "edit", "edits", "final", "finals", "finales", "audio", "lowres", "highres", "asset", "assets", "montage", "montages",
     ];
     if EXACT.contains(&core.as_str()) {
         return true;
@@ -367,7 +367,7 @@ pub fn classify(name: &str) -> Kind {
     let all_known = ws.iter().all(|w| num(w) || category_word(w).is_some() || generic_word(w));
     if all_known && ws.iter().any(|w| !num(w)) {
         // « LIVRAISON CLIENTS », « PHOTO RETOUCHE » : pas une catégorie de séances.
-        let not_shoots = ws.iter().any(|w| ["livraison", "livraisons", "retouche", "retouches"].iter().any(|g| near(w, g)));
+        let not_shoots = ws.iter().any(|w| ["livraison", "livraisons", "retouche", "retouches", "retouchees", "exportees"].iter().any(|g| near(w, g)));
         if !not_shoots {
             if let Some(c) = ws.iter().find_map(|w| category_word(w)) {
                 return Kind::Category(c);

@@ -99,6 +99,24 @@ pub fn touch(path: &Path) {
     }
 }
 
+/// Dossier à part des photos retouchées (ou vidéos finales) d'un projet : à la racine de son disque,
+/// PHOTOS RETOUCHEES/2026/Décembre/« Awa - 12 décembre ». Sur un disque pas enregistré : à côté du
+/// projet. Jamais dans le projet, que le photographe supprime une fois fini. Rien n'est créé ici.
+pub fn export_dir(pdir: &Path) -> PathBuf {
+    let p = load(pdir).unwrap_or_default();
+    let name = pdir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let root = drives::drive_root_of(pdir);
+    let l = root.as_deref().and_then(drives::read_config).map(|c| c.layout).unwrap_or_default();
+    let in_videos = root.as_deref().and_then(|r| pdir.strip_prefix(r).ok()).and_then(|r| r.iter().next())
+        .is_some_and(|t| shoots::fold(&t.to_string_lossy()) == shoots::fold(&l.videos));
+    let video = in_videos || p.media == "video";
+    let Some(root) = root else {
+        return pdir.parent().unwrap_or(pdir).join(l.exports(video)).join(name);
+    };
+    let (y, m, d) = parse_date(&p.shoot_date).or_else(|| parse_date(&files::ymd(if p.created > 0 { p.created } else { now() }))).unwrap_or((2000, 1, 1));
+    root.join(l.export_rel(video, &name, y, m, d))
+}
+
 fn stats(dir: &Path, depth: u32, last: &mut u64, count: &mut usize) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -915,7 +933,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
             }
             None => {
                 let parent = drives::shoot_parent(&root, l, video, &cat, y, m, d);
-                let folder = l.project_folder(&folder_base(&req, &name, separate.is_some()), y, m, d);
+                let folder = l.folder_for(&cat.key, &folder_base(&req, &name, separate.is_some()), y, m, d);
                 let pdir = drives::project_dir(&parent, &cat, &folder, subdirs, l.placeholders > 0)?;
                 let dest = l.media_dir(&pdir, video);
                 (pdir, dest)
@@ -968,7 +986,7 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     let l = &cfg.layout;
     let parent = drives::shoot_parent(&root, l, false, &cat, y, m, d);
     let name = project_name(req);
-    let folder = l.project_folder(&folder_base(req, &name, false), y, m, d);
+    let folder = l.folder_for(&cat.key, &folder_base(req, &name, false), y, m, d);
     let pdir = drives::project_dir(&parent, &cat, &folder, &l.photo_subdirs, l.placeholders > 0)?;
     let dest = l.media_dir(&pdir, false);
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;

@@ -47,6 +47,11 @@ pub struct Layout {
     pub placeholders: u32,
     pub photo_subdirs: Vec<String>,
     pub video_subdirs: Vec<String>,
+    /// Dossier, à la racine du disque, des photos retouchées et exportées. Jamais dans le dossier
+    /// des photos brutes : le photographe supprime celui-ci sans regarder quand le projet est fini.
+    pub photo_exports: String,
+    /// Même chose pour les vidéos finales.
+    pub video_exports: String,
 }
 
 impl Default for Layout {
@@ -68,22 +73,31 @@ impl Default for Layout {
             placeholders: 0,
             photo_subdirs: default_photo_subdirs(),
             video_subdirs: default_video_subdirs(),
+            photo_exports: "PHOTOS RETOUCHEES".into(),
+            video_exports: "VIDEOS EXPORTEES".into(),
         }
     }
 }
 
 fn default_photo_subdirs() -> Vec<String> {
-    vec!["02_SELECTION".into(), "04_LIVRAISON".into()]
+    vec!["02_SELECTION".into()]
 }
 
 fn default_video_subdirs() -> Vec<String> {
-    vec!["02_MONTAGE".into(), "03_EXPORT".into()]
+    vec!["02_MONTAGE".into(), "03_ASSETS".into()]
 }
 
 /// « 03_A_RETOUCHER », « A retoucher », « Retouche à faire » : redondant avec la sélection.
 fn is_to_retouch(name: &str) -> bool {
     let f: String = crate::shoots::fold(name).chars().filter(char::is_ascii_alphanumeric).collect();
     f.contains("aretoucher") || f.contains("retoucheafaire")
+}
+
+/// « 04_LIVRAISON », « 03_EXPORT », « Retouches », « Final » : ces fichiers vont dans le dossier à
+/// part (PHOTOS RETOUCHEES, VIDEOS EXPORTEES), plus jamais dans le projet.
+pub fn is_export_subdir(name: &str) -> bool {
+    let f: String = crate::shoots::fold(name).chars().filter(char::is_ascii_alphanumeric).collect();
+    !is_to_retouch(name) && ["livr", "deliver", "export", "retouch", "final"].iter().any(|k| f.contains(k)) && !f.contains("finalcut")
 }
 
 /// Arborescence sous l'année.
@@ -97,7 +111,7 @@ pub enum Tree {
     Mois,
 }
 
-pub const LAYOUT_VERSION: u32 = 3;
+pub const LAYOUT_VERSION: u32 = 4;
 
 impl Layout {
     pub fn tree(&self) -> Tree {
@@ -108,15 +122,35 @@ impl Layout {
         }
     }
 
-    /// Ancienne disposition (semaines, dossiers préparés, 01_RAW…, ou la version 2 par jour)
-    /// -> Année › Mois › « Client - date », photos directement dans le dossier du projet,
-    /// 02_SELECTION et 04_LIVRAISON créés à côté. Le premier sous-dossier (01_RAW / 01_RUSHES)
-    /// et « à retoucher » disparaissent de la liste. Ne touche à aucun dossier.
+    /// Met une ancienne fiche au format actuel. Ne touche à aucun dossier du disque.
+    /// - Avant la version 3 (semaines, dossiers préparés, 01_RAW…) -> Année › Mois ›
+    ///   « Client - date », photos directement dans le dossier du projet.
+    /// - Version 4 : plus de livraison ni d'export dans le projet, ils sont à part.
     /// Renvoie vrai si la fiche a changé.
     pub fn migrate(&mut self) -> bool {
         if self.version >= LAYOUT_VERSION {
             return false;
         }
+        if self.version < 3 {
+            self.migrate_v3();
+        }
+        let had_export = self.video_subdirs.iter().any(|s| is_export_subdir(s));
+        self.photo_subdirs.retain(|s| !is_export_subdir(s));
+        self.video_subdirs.retain(|s| !is_export_subdir(s));
+        if had_export && !self.video_subdirs.iter().any(|s| work_core(s).starts_with("asset")) {
+            self.video_subdirs.push("03_ASSETS".into());
+        }
+        if self.photo_subdirs.is_empty() {
+            self.photo_subdirs = default_photo_subdirs();
+        }
+        if self.video_subdirs.is_empty() {
+            self.video_subdirs = default_video_subdirs();
+        }
+        self.version = LAYOUT_VERSION;
+        true
+    }
+
+    fn migrate_v3(&mut self) {
         // Liste absente de l'ancienne fiche : elle a déjà la valeur par défaut, rien à retirer.
         let rest = |v: &[String], def: Vec<String>| -> Vec<String> {
             if v == def.as_slice() {
@@ -131,8 +165,6 @@ impl Layout {
         self.weekly = false;
         self.placeholders = 0;
         self.raw_in_root = true;
-        self.version = LAYOUT_VERSION;
-        true
     }
 
     /// Dossiers créés dans un projet photo ou vidéo.
@@ -149,6 +181,35 @@ impl Layout {
     /// Dossier où arrivent les photos / rushes du projet `pdir`.
     pub fn media_dir(&self, pdir: &Path, video: bool) -> PathBuf {
         self.media_subdir(video).map(|s| pdir.join(s)).unwrap_or_else(|| pdir.to_path_buf())
+    }
+
+    /// Mariages et événements : un seul dossier par client, directement sous l'année
+    /// (MARIAGES/2026/Stella), même si le shooting dure plusieurs jours (dot, mairie, fête).
+    pub fn by_client(&self, category: &str) -> bool {
+        self.tree() == Tree::Jour && matches!(category, "mariage" | "evenement")
+    }
+
+    /// Nom du dossier d'un projet selon son type : « Stella » pour un mariage ou un événement,
+    /// « Awa - 12 décembre » sinon. Un nom qui se confondrait avec un rangement (« Avril »,
+    /// « Mariage », vide) garde sa date.
+    pub fn folder_for(&self, category: &str, name: &str, y: i32, m: u32, d: u32) -> String {
+        let n = name.trim();
+        if self.by_client(category) && crate::shoots::classify(n) == crate::shoots::Kind::Name {
+            return n.to_string();
+        }
+        self.project_folder(name, y, m, d)
+    }
+
+    /// Dossier à part, à la racine du disque : photos retouchées, ou vidéos finales.
+    pub fn exports(&self, video: bool) -> &str {
+        if video { &self.video_exports } else { &self.photo_exports }
+    }
+
+    /// Place, relative au disque, des retouches ou exports d'un projet :
+    /// PHOTOS RETOUCHEES/2026/Décembre/« Stella - 12 décembre » (toujours avec la date, pour ne
+    /// pas mélanger deux séances du même client).
+    pub fn export_rel(&self, video: bool, name: &str, y: i32, m: u32, d: u32) -> PathBuf {
+        Path::new(self.exports(video)).join(y.to_string()).join(layout_month_folder(self, m)).join(sanitize(&project_folder_name(name, y, m, d)))
     }
 
     /// Nom du dossier du projet : « Awa - 12 décembre » (arborescence par client et date),
@@ -416,14 +477,18 @@ pub fn week_of(d: u32) -> u32 {
 }
 
 /// Dossier où se rangent les projets de cette date (rien n'est créé ici) :
-/// jour -> …/2026/Décembre (le projet s'y appelle « Awa - 12 décembre ») ;
+/// jour -> …/2026/Décembre (le projet s'y appelle « Awa - 12 décembre »), ou …/2026 pour un mariage
+/// ou un événement (le projet s'y appelle « Stella », voir `folder_for`) ;
 /// semaine -> …/2026/12 - Décembre/Semaine 3 - … ; mois -> …/2026/12 - Décembre.
 pub fn shoot_parent(root: &Path, l: &Layout, video: bool, cat: &Category, y: i32, m: u32, d: u32) -> PathBuf {
     let base = root
         .join(if video { &l.videos } else { &l.photos })
         .join(&cat.folder)
-        .join(y.to_string())
-        .join(layout_month_folder(l, m));
+        .join(y.to_string());
+    if l.by_client(&cat.key) {
+        return base;
+    }
+    let base = base.join(layout_month_folder(l, m));
     match l.tree() {
         Tree::Jour | Tree::Mois => base,
         Tree::Semaine => {
@@ -552,7 +617,7 @@ fn kept_work_dir(l: &Layout, name: &str) -> bool {
     }
     // « 02_SELECTION », « 03 - Export » : numéro de rangement devant.
     let core = work_core(n);
-    ["selection", "selections", "livraison", "livraisons", "montage", "montages", "export", "exports"].contains(&core.as_str())
+    ["selection", "selections", "livraison", "livraisons", "montage", "montages", "export", "exports", "asset", "assets"].contains(&core.as_str())
 }
 
 /// Nom compacté sans numéro de rangement : « 02_SELECTION » et « Sélection » -> « selection ».
@@ -1082,5 +1147,36 @@ pub(crate) mod tests {
         let again = unused_dirs(&root).unwrap();
         assert!(again.iter().all(|d| hand_week.starts_with(d) || stale.starts_with(d)), "{again:?}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Retouches et exports hors du projet ; mariages et événements par client.
+    #[test]
+    fn exports_apart_and_weddings_by_client() {
+        let l = Layout::default();
+        assert_eq!((l.photo_subdirs.join(","), l.video_subdirs.join(",")), ("02_SELECTION".to_string(), "02_MONTAGE,03_ASSETS".to_string()));
+        let at = |video: bool, cat: &str, name: &str| {
+            let c = l.category(cat).unwrap();
+            shoot_parent(Path::new(""), &l, video, &c, 2026, 12, 12).join(l.folder_for(cat, name, 2026, 12, 12)).to_string_lossy().replace('\\', "/")
+        };
+        assert_eq!(at(false, "mariage", "Stella"), "PHOTOS/MARIAGES/2026/Stella");
+        assert_eq!(at(true, "evenement", "Stella"), "VIDEOS/EVENEMENTS/2026/Stella");
+        assert_eq!(at(false, "client", "Awa"), "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre");
+        assert_eq!(at(false, "perso", "Lyne"), "PHOTOS/PERSO/2026/Décembre/Lyne - 12 décembre");
+        // Un nom qui serait pris pour un mois ou un type garde sa date.
+        assert_eq!(at(false, "mariage", "Avril"), "PHOTOS/MARIAGES/2026/Avril - 12 décembre");
+        assert_eq!(at(false, "mariage", "Mariage"), "PHOTOS/MARIAGES/2026/Mariage - 12 décembre");
+        let e = |v: bool, n: &str| l.export_rel(v, n, 2026, 12, 12).to_string_lossy().replace('\\', "/");
+        assert_eq!(e(false, "Stella"), "PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre");
+        assert_eq!(e(true, "Awa - 12 décembre"), "VIDEOS EXPORTEES/2026/Décembre/Awa - 12 décembre");
+        for n in ["04_LIVRAISON", "03_EXPORT", "Retouches", "Livraison HD", "Final"] {
+            assert!(is_export_subdir(n), "{n}");
+        }
+        for n in ["02_SELECTION", "02_MONTAGE", "03_ASSETS", "03_A_RETOUCHER", "Final Cut"] {
+            assert!(!is_export_subdir(n), "{n}");
+        }
+        // Fiche de la version 3 : livraison et export quittent le projet, le reste est gardé.
+        let mut v3 = Layout { version: 3, photo_subdirs: vec!["02_SELECTION".into(), "04_LIVRAISON".into(), "05_ALBUM".into()], video_subdirs: vec!["02_MONTAGE".into(), "03_EXPORT".into()], ..Layout::default() };
+        assert!(v3.migrate() && !v3.migrate());
+        assert_eq!((v3.photo_subdirs.join(","), v3.video_subdirs.join(",")), ("02_SELECTION,05_ALBUM".to_string(), "02_MONTAGE,03_ASSETS".to_string()));
     }
 }
