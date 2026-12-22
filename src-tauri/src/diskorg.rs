@@ -684,6 +684,17 @@ fn sub_role(name: &str, video: bool) -> SubRole {
     SubRole::Keep
 }
 
+/// Rôle d'un sous-dossier à l'intérieur d'un projet : en plus, « Photos » (ou « Images ») y est
+/// inutile, les photos vont directement dans le dossier du client. Pas pour repérer les shootings :
+/// ailleurs, « Photos » est souvent un grand dossier qui en regroupe plusieurs.
+fn inner_role(name: &str, video: bool) -> SubRole {
+    let w = role_words(name);
+    if !video && w.len() == 1 && ["photo", "photos", "image", "images"].contains(&w[0].as_str()) {
+        return SubRole::Raw;
+    }
+    sub_role(name, video)
+}
+
 /// Dossier de travail où les photos sont copiées exprès (sélection du client, livraison,
 /// envoi web…) : ses fichiers ne sont pas des doublons à supprimer.
 pub(crate) fn is_work_copy(name: &str) -> bool {
@@ -2867,7 +2878,7 @@ fn merge_into(cx: &mut Ctx, unit: u32, from: &str, to: &str, flat: bool, video: 
         if d.eq_ignore_ascii_case("CaptureOne") || skip_dir(&d) || closed_dir(&src.join(&d), &d) || depth >= 6 {
             // Réglages Capture One (déjà suivis photo par photo), aperçus, projet ou séance entiers.
             move_free(cx, unit, &f, &t, 0)?;
-        } else if flat && sub_role(&d, video) == SubRole::Raw {
+        } else if flat && inner_role(&d, video) == SubRole::Raw {
             merge_into(cx, unit, &f, to, true, video, depth + 1)?;
         } else {
             merge_into(cx, unit, &f, &t, false, video, depth + 1)?;
@@ -2890,7 +2901,7 @@ fn needs_flatten(root: &Path, l: &drives::Layout, u: &Unit) -> bool {
         if name.eq_ignore_ascii_case("CaptureOne") || skip_dir(&name) || closed_dir(&e.path(), &name) {
             return false;
         }
-        match sub_role(&name, video) {
+        match inner_role(&name, video) {
             SubRole::Keep => false,
             SubRole::Old => !has_files(&e.path()),
             SubRole::Raw => true,
@@ -2921,7 +2932,7 @@ fn normalize_project(cx: &mut Ctx, l: &drives::Layout, unit: u32, dest: &str, vi
             continue;
         }
         let from = join_rel(dest, &name);
-        match sub_role(&name, video) {
+        match inner_role(&name, video) {
             // Dossier resté vide (ses vidéos sont parties côté VIDEOS…) : retiré, sauf un dossier de travail.
             SubRole::Keep => {
                 if !l.subdirs(video).iter().any(|s| same(s, &name)) && !has_files(&dir.join(&name)) {
@@ -4324,12 +4335,40 @@ mod tests {
         ] {
             assert_eq!(sub_role(n, false), r, "{n}");
         }
+        assert_eq!((inner_role("Photos", false), inner_role("01_Photos", false), inner_role("Photos", true)), (Raw, Raw, Keep));
+        assert_eq!((inner_role("Photos famille", false), inner_role("Photos retouchées", false)), (Keep, Delivery));
+        assert_eq!(sub_role("Photos", false), Keep);
         assert_eq!(sub_role("Sélection", true), Keep);
         assert_eq!(sub_role("01_RUSHES", true), Raw);
         let l = drives::Layout::default();
         assert_eq!(work_target(&l, false, Delivery).as_deref(), Some("04_LIVRAISON"));
         assert_eq!(work_target(&l, false, Selection).as_deref(), Some("02_SELECTION"));
         assert_eq!(work_target(&l, true, Delivery).as_deref(), Some("03_EXPORT"));
+    }
+
+    #[test]
+    fn photos_folder_inside_a_project_is_not_needed() {
+        let (root, store) = tmp("photos-inutile");
+        drives::register(&root, "B", "baladeur").unwrap();
+        let old = "PHOTOS/CLIENTS/2024/03 - Mars/Semaine 1 - 01 au 07 mars/Awa";
+        let ama = "PHOTOS/CLIENTS/2024/Mars/Ama - 03 mars";
+        put(&root, &format!("{old}/Photos/DSC_1.ARW"), "2024-03-02");
+        put(&root, &format!("{old}/Photos/100MSDCF/DSC_2.ARW"), "2024-03-02");
+        put(&root, &format!("{ama}/Photos/DSC_3.ARW"), "2024-03-03");
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!(rep.failed, 0, "{:?}", rep.errors);
+        let awa = root.join("PHOTOS/CLIENTS/2024/Mars/Awa - 02 mars");
+        assert!(awa.join("DSC_1.ARW").is_file() && awa.join("DSC_2.ARW").is_file() && root.join(ama).join("DSC_3.ARW").is_file());
+        for d in [&awa, &root.join(ama)] {
+            let mut subs = subdirs_of(d);
+            subs.sort();
+            assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
+        }
+        let un = undo(None, &store, &root, "").unwrap();
+        assert!(un.failed.is_empty(), "{:?}", un.failed);
+        assert!(root.join(old).join("Photos/100MSDCF/DSC_2.ARW").is_file() && root.join(ama).join("Photos/DSC_3.ARW").is_file());
     }
 
     #[test]

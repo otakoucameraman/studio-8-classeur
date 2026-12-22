@@ -170,7 +170,7 @@ VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre/
 « Ranger tout le disque » reprend aussi les projets rangés avec une ancienne organisation (semaines, « 12 - Décembre », dossier du jour, 01_RAW) :
 
 - ils passent au format Année › Mois › Client - date ;
-- les photos de RAW, 01_RAW, 100MSDCF… remontent directement dans le dossier du client ;
+- les photos de RAW, 01_RAW, Photos, 100MSDCF… remontent directement dans le dossier du client ;
 - les dossiers Retouches, Export, Final… vont dans **04_LIVRAISON**, les sélections dans **02_SELECTION** ;
 - les vidéos mélangées aux photos vont côté VIDEOS ;
 - les anciens dossiers vidés sont proposés à la corbeille à la fin.
