@@ -139,7 +139,16 @@ async function client(req, env, parts, url) {
     // cette nouveauté ne les envoie pas : on garde alors celles déjà connues.
     const inPicked = new Set(picked);
     const rejected = [...new Set((Array.isArray(b.rejected) ? b.rejected : s.rejected || []).filter((n) => names.has(n) && !inPicked.has(n)))];
-    const out = { ...s, picked, rejected, comment: String(b.comment || "").slice(0, 2000), validated: !!b.validate, updated: Date.now() };
+    // Coup de cœur et petit mot, photo par photo.
+    let notes = s.notes || {};
+    if (b.notes && typeof b.notes === "object" && !Array.isArray(b.notes)) {
+      notes = {};
+      for (const [n, v] of Object.entries(b.notes)) {
+        const text = String(v?.text || "").trim().slice(0, 300), love = !!v?.love;
+        if (names.has(n) && (text || love)) notes[n] = { love, text };
+      }
+    }
+    const out = { ...s, picked, rejected, notes, comment: String(b.comment || "").slice(0, 2000), validated: !!b.validate, updated: Date.now() };
     if (out.validated) out.validatedAt = Date.now();
     await env.BUCKET.put(key, JSON.stringify(out));
     return json({ ok: true, selection: out });

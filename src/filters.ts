@@ -7,7 +7,7 @@ import { h, modal, plural, saveSettings, settings, toast } from "./ui";
 /** Ce qu'il faut savoir d'un fichier pour le filtrer (Entry de Trier, Item de la Bibliothèque). */
 export interface Photo {
   name: string; path: string; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null;
-  keywords?: string[]; c1?: "edited" | "exported"; picked?: boolean; isDir?: boolean;
+  keywords?: string[]; c1?: "edited" | "exported"; picked?: boolean; remark?: { love: boolean; text: string }; isDir?: boolean;
 }
 export type Op = "eq" | "ne" | "ge" | "le" | "gt" | "lt" | "has" | "nothas" | "starts" | "ends";
 type RateOp = "ge" | "eq" | "le" | "gt" | "lt" | "ne";
@@ -68,6 +68,8 @@ const CRITS: Crit[] = [
   { key: "adjusted", group: G.c1, label: "Retouchée", type: "bool", need: "c1", bool: (x) => !!x.c1, facet: "off" },
   { key: "processed", group: G.c1, label: "Exportée", type: "bool", need: "c1", bool: (x) => x.c1 === "exported", facet: "off" },
   { key: "picked", group: G.c1, label: "Choisie par le client", type: "bool", bool: (x) => !!x.picked },
+  { key: "love", group: G.c1, label: "Coup de cœur du client", type: "bool", bool: (x) => !!x.remark?.love },
+  { key: "note", group: G.c1, label: "Note du client", type: "bool", bool: (x) => !!x.remark?.text },
   { key: "camera", group: G.cam, label: "Appareil", type: "text", need: "shot", text: (_, s) => s?.camera, facet: "on" },
   { key: "make", group: G.cam, label: "Marque", type: "text", need: "shot", text: (_, s) => s?.make, facet: "off" },
   { key: "lens", group: G.cam, label: "Objectif", type: "text", need: "shot", text: (_, s) => s?.lens, facet: "on" },

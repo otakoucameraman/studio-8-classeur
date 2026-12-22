@@ -389,7 +389,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "online_ping": return null;
     // Galerie toute neuve de la démo : le client n'a encore rien ouvert.
     case "gallery_selection": if ((projects.find((x) => x.path === args.project) as { gallery?: { id: string } } | undefined)?.gallery?.id === "N3wGa11eryX9pQ2m") return { picked: [], validated: false, updated: now, comment: "", opened: 0, validatedAt: null };
-      return { picked: Array.from({ length: 8 }, (_, i) => `DSC_${1201 + i * 3}.jpg`), validated: true, updated: now - 3600_000, comment: "Merci beaucoup ! Pouvez-vous enlever le bouton sur la photo 12 ?", opened: now - DAY, validatedAt: now - 3600_000 };
+      return { picked: Array.from({ length: 8 }, (_, i) => `DSC_${1201 + i * 3}.jpg`), validated: true, notes: { "DSC_1204.jpg": { love: true, text: "Ma préférée, je la veux en grand format" }, "DSC_1210.jpg": { love: false, text: "Pouvez-vous enlever le bouton sur la joue ?" } }, updated: now - 3600_000, comment: "Merci beaucoup ! Pouvez-vous enlever le bouton sur la photo 12 ?", opened: now - DAY, validatedAt: now - 3600_000 };
     case "gallery_apply": return { copied: 8, already: 0, missing: [], dest: "/Volumes/Baladeur 1/…/02_SELECTION" };
     case "gallery_publish": {
       const total = (args.req as { files: string[] }).files.length;
@@ -400,7 +400,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       if (p) p.gallery = gallery;
       return { gallery, uploaded: total, failed: [] };
     }
-    case "gallery_mark": case "gallery_reopen": case "gallery_remove": return null;
+    case "gallery_notes": case "gallery_mark": case "gallery_reopen": case "gallery_remove": return null;
     case "team_publish": return null;
     case "team_read": return [
       { member: "Studio", updated: Date.now() - 120000, rows: projects.filter((p: { media: string }) => p.media !== "video").map((p: Record<string, unknown>, i: number) => ({ ...p, photos: p.fileCount, edited: [120, 0, 380, 50, 0, 10][i % 6], exported: [80, 0, 200, 0, 0, 0][i % 6], member: "Studio", seen: Date.now() })) },

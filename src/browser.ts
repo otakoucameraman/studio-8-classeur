@@ -11,7 +11,7 @@ import { openExport } from "./export-dialog";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
 import { activeChips, Filters, Host, rateBar, renderPanel, Shots, sideTabs, sortControl, sorter } from "./filters";
-import { clientPicks, pickKey, recoverSelection, sendToClient } from "./online";
+import { clientPicks, clientRemarks, pickKey, remarkBadges, remarkCard, recoverSelection, sendToClient } from "./online";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
 import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
@@ -314,7 +314,8 @@ export class Browser {
   markPicked() {
     const set = clientPicks(this.project);
     this.hasPicked = false;
-    for (const e of this.all) { e.picked = set.size > 0 && set.has(pickKey(e.path)); this.hasPicked ||= !!e.picked; }
+    const remark = clientRemarks(this.project);
+    for (const e of this.all) { e.remark = remark(e.path); e.picked = set.size > 0 && set.has(pickKey(e.path)); this.hasPicked ||= !!e.picked; }
   }
 
   /** Une sélection vient d'arriver : le dossier ouvert la montre tout de suite. */
@@ -539,6 +540,8 @@ export class Browser {
     const pk = el.querySelector(".pick");
     if (e.picked && !pk) el.querySelector(".thumb")?.append(h("span.pick", { title: "Choisie en ligne" }, "♥ " + personLabel(this.project?.[1].category)));
     else if (!e.picked) pk?.remove();
+    el.querySelector(".remarks")?.remove();
+    if (e.remark) el.querySelector(".thumb")?.append(h("span.remarks", ...remarkBadges(e.remark)));
     let d = el.querySelector(".dlv") as HTMLElement | null;
     if (e.delivered && !d) el.querySelector(".thumb")?.append(h("span.dlv", { title: "Déjà dans le dossier de livraison" }, "Livrée"));
     else if (!e.delivered) d?.remove();
@@ -1124,6 +1127,7 @@ export class Browser {
       h("div.rate-edit", ...[1, 2, 3, 4, 5].map((n) => h("button.star" + (e.rating >= n ? ".on" : ""), { title: `${n} (touche ${n})`, onclick: () => this.rate(this.targets(), e.rating === n ? 0 : n) }, "★")),
         h("button.rej" + (e.rating < 0 ? ".on" : ""), { title: "Rejeter (X)", onclick: () => this.reject(this.targets()) }, "✕")),
       h("div.label-edit", ...COLORS.map((c) => h("button.lab" + (e.label === c ? ".on" : ""), { title: `${settings.labels[c].name} (${{ red: 6, yellow: 7, green: 8, blue: 9, purple: "V" }[c]})`, onclick: () => this.label(this.targets(), c) }, h("span.dot." + c), settings.labels[c].name))),
+      remarkCard(e.remark) ?? "",
       exif,
       h("div.row", h("button.small", { onclick: () => reveal(e.path) }, "Afficher le fichier"), h("button.small", { onclick: () => this.openViewer(this.cur) }, "Agrandir")),
       h("div.row",

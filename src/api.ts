@@ -18,6 +18,8 @@ export interface Entry {
   delivered?: boolean;
   /** Choisie par le client dans sa galerie en ligne. */
   picked?: boolean;
+  /** Coup de cœur ou note du client. */
+  remark?: Remark;
   /** Mots-clés IPTC (dc:subject) lus dans le XMP. */
   keywords?: string[];
 }
@@ -70,8 +72,12 @@ export interface Project {
 }
 export interface Gallery { id: string; url: string; published: number; count: number; pin: string; expires: number; files: Record<string, string>; appliedAt: number | null; appliedCount: number;
   /** Noms en ligne choisis par le client à la dernière récupération. */
-  picked?: string[] }
-export interface Selection { picked: string[]; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null }
+  picked?: string[];
+  /** Coups de cœur et petites notes du client (noms en ligne). */
+  notes?: Record<string, Remark> }
+/** Ce que le client dit d'une photo dans sa galerie. */
+export interface Remark { love: boolean; text: string }
+export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null }
 export interface OnlineCfg { url: string; token: string }
 export interface PublishReport { gallery: Gallery; uploaded: number; failed: [string, string][] }
 export interface ApplyReport { copied: number; already: number; missing: string[]; dest: string }
@@ -232,6 +238,7 @@ export const api = {
   galleryPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job?: string) => call<PublishReport>("gallery_publish", { cfg, req, job }),
   gallerySelection: (cfg: OnlineCfg, project: string) => call<Selection>("gallery_selection", { cfg, project }),
   galleryApply: (project: string, picked: string[]) => call<ApplyReport>("gallery_apply", { project, picked }),
+  galleryNotes: (project: string, notes: Record<string, Remark>) => call<null>("gallery_notes", { project, notes }),
   galleryMark: (project: string, picked: string[]) => call<null>("gallery_mark", { project, picked }),
   galleryReopen: (cfg: OnlineCfg, project: string) => call<void>("gallery_reopen", { cfg, project }),
   galleryRemove: (cfg: OnlineCfg, project: string) => call<void>("gallery_remove", { cfg, project }),

@@ -50,11 +50,22 @@ pub struct Gallery {
     /// Photos choisies par le client à la dernière récupération (noms en ligne) : signalées dans
     /// leur dossier d'origine.
     pub picked: Vec<String>,
+    /// Coups de cœur et petites notes du client (noms en ligne).
+    pub notes: BTreeMap<String, Remark>,
+}
+
+/// Ce que le client dit d'une photo.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Remark {
+    pub love: bool,
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Selection {
+    pub notes: BTreeMap<String, Remark>,
     pub picked: Vec<String>,
     pub validated: bool,
     pub updated: u64,
@@ -587,6 +598,17 @@ pub fn mark(project: &str, picked: &[String]) -> Result<(), String> {
     projects::save(&root, &p)
 }
 
+/// Retient les coups de cœur et les notes du client, pour les montrer sur les photos.
+pub fn keep_notes(project: &str, notes: BTreeMap<String, Remark>) -> Result<(), String> {
+    let (root, mut p, mut g) = gallery_of(project)?;
+    if g.notes == notes {
+        return Ok(());
+    }
+    g.notes = notes;
+    p.gallery = Some(g);
+    projects::save(&root, &p)
+}
+
 fn urlencode(s: &str) -> String {
     percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
@@ -602,6 +624,25 @@ mod tests {
         assert_eq!(a.len(), 16);
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn client_notes_are_kept_with_the_project() {
+        let t = std::env::temp_dir().join(format!("planche-notes-{}", new_id().unwrap()));
+        fs::create_dir_all(&t).unwrap();
+        fs::write(t.join("DSC_1.NEF"), b"raw").unwrap();
+        let mut g = Gallery { id: "abcdefghijkl".into(), ..Default::default() };
+        g.files.insert("DSC_1.jpg".into(), "DSC_1.NEF".into());
+        projects::save(&t, &projects::Project { id: "p".into(), name: "T".into(), gallery: Some(g), ..Default::default() }).unwrap();
+        // Ce que le serveur renvoie ; un serveur d'avant les notes reste lisible.
+        let s: Selection = serde_json::from_str(r#"{"picked":["DSC_1.jpg"],"rejected":[],"validated":true,"notes":{"DSC_1.jpg":{"love":true,"text":"Mon préféré"}}}"#).unwrap();
+        assert!(serde_json::from_str::<Selection>(r#"{"picked":[],"validated":false}"#).unwrap().notes.is_empty());
+        let path = t.to_str().unwrap();
+        keep_notes(path, s.notes.clone()).unwrap();
+        apply(path, &s.picked).unwrap();
+        let g = projects::load(&t).unwrap().gallery.unwrap();
+        assert_eq!((g.notes, g.picked.len()), (s.notes, 1));
+        let _ = fs::remove_dir_all(&t);
     }
 
     #[test]

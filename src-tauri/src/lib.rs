@@ -725,6 +725,15 @@ async fn gallery_apply(project: String, picked: Vec<String>) -> R<online::ApplyR
 }
 
 #[tauri::command]
+async fn gallery_notes(project: String, notes: std::collections::BTreeMap<String, online::Remark>) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&project])?;
+        online::keep_notes(&project, notes)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn gallery_mark(project: String, picked: Vec<String>) -> R<()> {
     blocking(move || {
         let _use = diskorg::use_guard(&[&project])?;
@@ -962,6 +971,7 @@ pub fn run() {
             gallery_selection,
             gallery_apply,
             gallery_mark,
+            gallery_notes,
             gallery_reopen,
             gallery_remove,
             ai_suggest_import,

@@ -1110,3 +1110,14 @@ label.dd-row { cursor: pointer; }
 .dup-n { min-width: 30px; text-align: right; font-weight: 700; color: var(--amber); }
 
 .update-btn.ready { border-color: var(--amber); color: var(--amber); }
+
+/* ---------- coups de cœur et notes du client ---------- */
+.loveb, .noteb { background: var(--amber); color: #111; border-radius: 4px; padding: 0 5px; font-weight: 700; font-size: 10.5px; white-space: nowrap; }
+.noteb { background: #f4f1ea; }
+.remarks { position: absolute; left: 10px; bottom: 34px; display: flex; gap: 4px; flex-wrap: wrap; pointer-events: none; }
+.love-text { color: var(--amber); font-weight: 700; }
+.remark { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.notes-box { margin-top: 12px; }
+.notes-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; max-height: 260px; overflow: auto; }
+.note-row { display: flex; gap: 10px; align-items: center; overflow-wrap: anywhere; }
+.note-row img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; flex: none; }

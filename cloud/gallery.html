@@ -63,6 +63,19 @@ main{max-width:1300px;margin:0 auto;padding:10px 8px 140px}
 .steps .ic.p{background:var(--pink)}.steps .ic.g{background:var(--gold);color:#111}.steps .ic svg{width:22px;height:22px;fill:#fff}
 .steps b{display:block}.steps small{color:var(--muted);font-size:14px}
 @media (max-width:520px){.tabs-in{gap:5px;padding:9px 8px}.tab{padding:8px 10px;font-size:13px;white-space:nowrap}.saved{display:none}.help{margin-left:auto}.bar .btn{padding:13px 14px}}
+.marks{position:absolute;right:5px;top:5px;display:flex;gap:4px}
+.mk{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.5);backdrop-filter:blur(4px);font-size:16px;color:#fff}
+span.mk{width:26px;height:26px;font-size:13px}.mk.on{background:var(--gold);color:#111}
+.grid.big{grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+@media (max-width:520px){.grid.big{grid-template-columns:repeat(2,1fr);gap:8px}}
+.big .tile{aspect-ratio:auto;outline:0;display:flex;flex-direction:column}.big .tile img{aspect-ratio:4/5;height:auto;filter:none}
+.acts{display:flex;gap:6px;padding:7px}.acts .mk{width:40px;height:40px;flex:none;border-radius:10px;background:var(--line);font-size:18px}.acts .mk.on{background:var(--gold)}
+.acts .t-act{position:static;flex:1;background:var(--line);border-radius:10px;padding:0 4px;min-height:40px}
+.v-note{color:#eee;text-align:center;padding:10px 16px 0;font-size:15px;overflow-wrap:anywhere}.v-note:empty{display:none}
+.v-extra{display:flex;gap:10px;justify-content:center;padding:12px 14px 0}
+.chip{padding:10px 15px;border-radius:99px;background:rgba(255,255,255,.13);font-weight:650;font-size:14px}.chip.on{background:var(--gold);color:#111}
+.sheet{max-height:94vh;overflow:auto}.n-head{display:flex;gap:14px;align-items:center;margin-bottom:14px}.n-head img{width:64px;height:84px;object-fit:cover;border-radius:8px}.n-head h2{margin:0}
+.sheet .chip{background:var(--line);margin-bottom:12px}.sheet .chip.on{background:var(--gold)}
 .hint{font-size:13px;color:var(--muted);margin-top:3px}
 .btn{padding:14px 20px;border-radius:12px;background:var(--gold);color:#111;font-weight:750;white-space:nowrap}
 .btn:disabled{opacity:.4;cursor:default}
@@ -106,7 +119,7 @@ textarea{min-height:80px;resize:vertical}
   const app = document.getElementById("app");
   const HEART = '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 3 5 6.5 5c2 0 3.6 1.1 4.5 2.6C11.9 6.1 13.5 5 15.5 5 19 5 21 8.6 19.6 11.8 17.5 16.4 12 21 12 21z"/></svg>';
   let pin = localStorage.getItem("pin:" + id) || "";
-  let G = null, picked = new Set(), rejected = new Set(), validated = false, filter = "all", saveT = 0, viewer = null, dirty = false;
+  let G = null, picked = new Set(), rejected = new Set(), notes = {}, validated = false, filter = "all", saveT = 0, viewer = null, dirty = false;
   // Ouvert depuis Planche (« Voir comme le client ») : ne compte pas comme une ouverture par le client.
   const preview = new URLSearchParams(location.search).has("apercu");
 
@@ -130,6 +143,7 @@ textarea{min-height:80px;resize:vertical}
     if (r.status === 401 && d.pin) return askPin(pin ? "Code incorrect, réessayez." : "");
     if (!r.ok) return fatal(d.error || "Galerie indisponible.");
     G = d; picked = new Set(d.selection.picked || []); validated = !!d.selection.validated;
+    notes = d.selection.notes || {};
     rejected = new Set((d.selection.rejected || []).filter((n) => !picked.has(n)));
     document.title = (G.title || "Sélection") + (G.studio ? " · " + G.studio : "");
     render();
@@ -170,7 +184,7 @@ textarea{min-height:80px;resize:vertical}
       el("button", { class: "tab" + (filter === "no" ? " on" : ""), onclick: () => { filter = "no"; render(); } }, `Non retenues (${rejected.size})`),
       saved, validated ? null : el("button", { class: "help", "aria-label": "Aide", onclick: help }, "?")));
     const list = shown();
-    const grid = el("div", { class: "grid" }, list.map((p) => tile(p)));
+    const grid = el("div", { class: "grid" + (filter !== "all" && !validated ? " big" : "") }, list.map((p) => tile(p)));
     const main = el("main", {}, guide(), list.length ? grid : el("div", { class: "empty" }, filter === "no" ? "Aucune photo écartée. Celles que vous retirez arrivent ici, et vous pouvez les reprendre." : "Aucune photo choisie pour l'instant. Touchez le cœur ♥ sur vos photos préférées."));
     app.replaceChildren(head, tabs, main, bottom());
   }
@@ -198,9 +212,17 @@ textarea{min-height:80px;resize:vertical}
     const t = el("div", { class: cls() },
       el("img", { src: imgUrl(p.n), loading: "lazy", alt: "", onclick: () => { const l = shown(); openViewer(l, l.indexOf(p)); } }),
       el("span", { class: "num" }, String(indexOf(p.n) + 1)));
+    const mine = notes[p.n] || {};
+    // Les boutons sont sous la photo : rien ne cache les visages.
+    const acts = el("div", { class: "acts" });
+    if (filter !== "all" && !validated) t.append(acts);
+    if (filter === "mine" && !validated) acts.append(
+      el("button", { class: "mk" + (mine.love ? " on" : ""), "aria-label": "Coup de cœur", onclick: act(() => { love(p.n); render(); }) }, "★"),
+      el("button", { class: "mk" + (mine.text ? " on" : ""), "aria-label": "Écrire une note", onclick: act(() => noteSheet(p.n, render)) }, "✎"));
+    else if (picked.has(p.n) && (mine.love || mine.text)) t.append(el("div", { class: "marks" }, mine.love ? el("span", { class: "mk on" }, "★") : null, mine.text ? el("span", { class: "mk on" }, "✎") : null));
     if (validated) { if (picked.has(p.n)) t.append(el("span", { class: "heart", html: HEART })); return t; }
-    if (filter === "mine") t.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "no"); render(); undoBar(p.n, "yes", "Photo mise dans « Non retenues »"); }) }, "✕ Retirer"));
-    else if (filter === "no") t.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "yes"); render(); undoBar(p.n, "no", "Photo remise dans vos choix"); }) }, "♥ Reprendre"));
+    if (filter === "mine") acts.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "no"); render(); undoBar(p.n, "yes", "Photo mise dans « Non retenues »"); }) }, "✕ Retirer"));
+    else if (filter === "no") acts.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "yes"); render(); undoBar(p.n, "no", "Photo remise dans vos choix"); }) }, "♥ Reprendre"));
     else {
       const paint = () => { t.className = cls(); refreshBar(); };
       t.append(
@@ -209,6 +231,38 @@ textarea{min-height:80px;resize:vertical}
         el("button", { class: "heart", "aria-label": "Choisir", html: HEART, onclick: act(() => { mark(p.n, picked.has(p.n) ? "no" : "yes"); paint(); }) }));
     }
     return t;
+  }
+
+  /** Coup de cœur : la photo est forcément choisie. */
+  function love(n) {
+    if (validated) return;
+    const on = !notes[n]?.love;
+    setNote(n, on, notes[n]?.text || "");
+    if (on && !picked.has(n)) mark(n, "yes");
+  }
+  function setNote(n, loved, text) {
+    if (loved || text) notes[n] = { love: loved, text }; else delete notes[n];
+    later();
+  }
+  /** Petite note sur une photo. Fermer la fenêtre garde ce qui est écrit. */
+  function noteSheet(n, done) {
+    const txt = el("textarea", { maxlength: "300", placeholder: "Ex. : enlever le bouton sur la joue, recadrer plus serré…" });
+    txt.value = notes[n]?.text || "";
+    let loved = !!notes[n]?.love;
+    const chip = el("button", { class: "chip", onclick: () => { loved = !loved; paint(); } }, "★ Mon coup de cœur");
+    const paint = () => { chip.className = "chip" + (loved ? " on" : ""); };
+    const save = () => {
+      back.remove();
+      const text = txt.value.trim();
+      setNote(n, loved, text);
+      if ((loved || text) && !picked.has(n)) mark(n, "yes");
+      done();
+    };
+    const back = el("div", { class: "sheet-back", onclick: (e) => e.target === back && save() }, el("div", { class: "sheet" },
+      el("div", { class: "n-head" }, el("img", { src: imgUrl(n), alt: "" }), el("div", {}, el("h2", {}, `Photo ${indexOf(n) + 1}`), el("div", { class: "hint" }, "Le studio lira votre note."))),
+      chip, txt, el("div", { class: "row" }, el("button", { class: "btn", onclick: save }, "Enregistrer"))));
+    paint();
+    document.body.append(back);
   }
 
   let undoT = 0;
@@ -229,6 +283,7 @@ textarea{min-height:80px;resize:vertical}
       el("ul", { class: "steps" },
         step("p", HEART, "Gardez vos préférées", t ? `Touchez le cœur. ${plural(t, "photo est prévue", "photos sont prévues")}, vous pouvez en prendre plus.` : "Touchez le cœur."),
         step("", "✕", "Écartez les autres", "Elles vont dans « Non retenues ». Rien n'est supprimé, vous pouvez les reprendre."),
+        step("g", "★", "Un coup de cœur, une remarque ?", "Dans « Mes choix », touchez ★ ou ✎ pour écrire une petite note au studio."),
         step("", "⇄", "Trop de photos ?", "Ouvrez « Mes choix », puis « Trier mes choix »."),
         step("g", "✓", "Validez à la fin", "Le studio reçoit votre sélection.")),
       el("div", { class: "row" }, el("button", { class: "btn", onclick: close }, "J'ai compris"))));
@@ -270,6 +325,10 @@ textarea{min-height:80px;resize:vertical}
     if (validated) return;
     picked.delete(n); rejected.delete(n);
     if (state === "yes") picked.add(n); else if (state === "no") rejected.add(n);
+    later();
+  }
+  /** Enregistre un instant après le dernier geste. */
+  function later() {
     clearTimeout(saveT); dirty = true;
     const s = document.getElementById("saved"); if (s) s.textContent = "…";
     saveT = setTimeout(() => save(false), 700);
@@ -278,7 +337,7 @@ textarea{min-height:80px;resize:vertical}
   const flush = () => {
     if (!dirty || validated) return;
     clearTimeout(saveT); dirty = false;
-    fetch(`/api/g/${id}/selection`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-pin": pin }, body: JSON.stringify({ picked: [...picked], rejected: [...rejected], validate: false }) }).catch(() => {});
+    fetch(`/api/g/${id}/selection`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-pin": pin }, body: JSON.stringify({ picked: [...picked], rejected: [...rejected], notes, validate: false }) }).catch(() => {});
   };
   addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush());
@@ -287,7 +346,7 @@ textarea{min-height:80px;resize:vertical}
     dirty = false;
     const r = await fetch(`/api/g/${id}/selection`, {
       method: "POST", headers: { "content-type": "application/json", "x-pin": pin },
-      body: JSON.stringify({ picked: [...picked], rejected: [...rejected], validate, comment }),
+      body: JSON.stringify({ picked: [...picked], rejected: [...rejected], notes, validate, comment }),
     }).catch(() => null);
     const s = document.getElementById("saved");
     if (!r || !r.ok) {
@@ -325,6 +384,9 @@ textarea{min-height:80px;resize:vertical}
     const counter = el("span", {}), total = el("span", { class: "v-count" });
     const no = el("button", { class: "v-b nope" }), yes = el("button", { class: "v-b yes" });
     const undo = sort ? el("button", { class: "v-back", onclick: () => { const [k, was] = past.pop(); mark(list[k].n, was); cur = k; paint(); } }, "↶ Revenir") : null;
+    const note = el("div", { class: "v-note" });
+    const heartB = el("button", { class: "chip", onclick: () => { love(list[cur].n); paint(); } }, "★ Coup de cœur");
+    const noteB = el("button", { class: "chip", onclick: () => noteSheet(list[cur].n, paint) });
     const state = (n) => (picked.has(n) ? "yes" : rejected.has(n) ? "no" : "");
     const paint = () => {
       const p = list[cur], s = state(p.n), t = G.target || 0;
@@ -336,6 +398,10 @@ textarea{min-height:80px;resize:vertical}
       yes.innerHTML = HEART + (validated ? (s === "yes" ? "Choisie" : "Non choisie") : sort ? "Garder" : s === "yes" ? "Choisie" : "Choisir");
       no.textContent = sort ? "✕ Retirer" : s === "no" ? "✕ Non retenue" : "✕ Écarter";
       if (undo) undo.disabled = !past.length;
+      const mine = notes[p.n] || {};
+      note.textContent = mine.text ? `« ${mine.text} »` : "";
+      heartB.className = "chip" + (mine.love ? " on" : "");
+      noteB.className = "chip" + (mine.text ? " on" : ""); noteB.textContent = mine.text ? "✎ Modifier la note" : "✎ Ajouter une note";
       [list[cur + 1], list[cur - 1]].forEach((q) => q && (new Image().src = imgUrl(q.n)));
     };
     const go = (d) => { cur = Math.max(0, Math.min(list.length - 1, cur + d)); paint(); };
@@ -365,7 +431,7 @@ textarea{min-height:80px;resize:vertical}
       document.body.append(back);
     };
     const close = () => { viewer.remove(); viewer = null; document.removeEventListener("keydown", key); render(); };
-    const key = (e) => { if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); else if (e.key === " ") { e.preventDefault(); answer("yes"); } else if (e.key === "x" || e.key === "Delete" || e.key === "Backspace") answer("no"); };
+    const key = (e) => { if (document.querySelector(".sheet-back")) return; if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); else if (e.key === " ") { e.preventDefault(); answer("yes"); } else if (e.key === "x" || e.key === "Delete" || e.key === "Backspace") answer("no"); };
     document.addEventListener("keydown", key);
     const area = el("div", { class: "v-img" }, img, el("button", { class: "v-nav l", onclick: () => go(-1) }, "‹"), el("button", { class: "v-nav r", onclick: () => go(1) }, "›"));
     let sx = 0, sy = 0;
@@ -373,7 +439,8 @@ textarea{min-height:80px;resize:vertical}
     area.addEventListener("touchend", (e) => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1); });
     let lastTap = 0;
     if (!sort) img.addEventListener("click", () => { const now = Date.now(); if (now - lastTap < 300) answer("yes"); lastTap = now; });
-    viewer = el("div", { class: "viewer" }, el("div", { class: "v-top" }, el("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕"), counter, undo, total), area,
+    viewer = el("div", { class: "viewer" }, el("div", { class: "v-top" }, el("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕"), counter, undo, total), area, note,
+      validated ? null : el("div", { class: "v-extra" }, heartB, noteB),
       el("div", { class: "v-bot" }, el("div", { class: "v-two" }, validated ? null : no, yes)));
     document.body.append(viewer);
     paint();

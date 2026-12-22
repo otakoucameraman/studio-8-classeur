@@ -276,3 +276,9 @@ L'estimation montre le coût des deux passes (Opus « au plus »). Chaque photo 
 
 - **Nouvelles versions** : cherchées au démarrage, toutes les 20 minutes et au retour dans l'application, téléchargées en arrière-plan, installées avec un redémarrage après 2 minutes sans un geste (6 si on travaille dans un autre logiciel). Jamais pendant une copie, un envoi, un shooting, un import préparé, un travail de Claude, une fenêtre ouverte ou un message commencé. Le bouton de version, en haut, installe tout de suite. Une installation refusée n'est pas retentée en boucle.
 - **Dossiers** : Trier et la Bibliothèque regardent toutes les 4 secondes si le dossier affiché a changé (Finder, copie, étoiles Capture One) et l'actualisent en gardant la sélection et le défilement. « Mes projets » : toutes les 2 minutes et au retour dans l'application.
+
+## Page du client : tri, coups de cœur et notes
+
+- **Trois onglets** : Toutes, Mes choix, Non retenues (ce qu'il écarte ou retire ; il peut reprendre). « Trier » fait passer les photos une par une : Garder ou Retirer, avec « Revenir ».
+- **★ Coup de cœur et ✎ note** (300 caractères) sur chaque photo choisie. Aide à la première ouverture, puis avec « ? ».
+- **Dans l'application** : liste des notes dans la fenêtre « Sélection en ligne » (même avant la validation) ; après la validation, marques sur les photos dans Trier et la Bibliothèque (dossier d'origine et dossier Sélection), texte dans le panneau d'infos, filtres « Coup de cœur du client » et « Note du client ».

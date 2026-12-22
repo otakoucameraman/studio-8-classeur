@@ -7,7 +7,7 @@ import { folderIcon } from "./icons";
 import { runJob } from "./jobs";
 import { openOrganizer } from "./organize";
 import { diskNews, diskOrganizerMenuItems, isDriveRoot, undoLastDiskRun } from "./diskorg";
-import { clientPicks, pickKey, recoverSelection } from "./online";
+import { clientPicks, clientRemarks, pickKey, recoverSelection, remarkBadges, remarkCard } from "./online";
 import { openReview } from "./review";
 import { openExport } from "./export-dialog";
 import { activeChips, Filters, Host, rateBar, renderPanel, sideTabs, sortControl, sorter, turned } from "./filters";
@@ -19,7 +19,7 @@ import { openAssignClient, openNewClient } from "./client-dialog";
 import { guardExports, putInSelection, screens } from "./retouches";
 import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, macRightClick } from "./ui";
 
-export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; picked?: boolean; pair?: Item }
+export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; remark?: import("./api").Remark; picked?: boolean; pair?: Item }
 type Mode = "icons" | "list" | "columns" | "film";
 
 const sepOf = (p: string) => (p.includes("\\") && !p.includes("/") ? "\\" : "/");
@@ -355,10 +355,11 @@ export class Library {
         const here = new Set(items.map((x) => x.path));
         items = [...items, ...deep.filter((e) => !here.has(e.path)).map(fromEntry)];
       }
-      const picks = clientPicks(await api.projectOf(this.cwd).catch(() => null));
+      const proj = await api.projectOf(this.cwd).catch(() => null), picks = clientPicks(proj), remark = clientRemarks(proj);
       if (tok !== this.loadToken) return;
       this.picks = picks;
       this.items = items;
+      for (const x of items) x.remark = x.kind ? remark(x.path) : undefined;
       for (const x of items) x.picked = picks.size > 0 && !!x.kind && picks.has(pickKey(x.path));
       for (const x of items) { const sh = this.carryShots.get(x.path); if (sh && !this.shots.has(this.shotKey(x))) this.shots.set(this.shotKey(x), sh); }
       this.carryShots.clear();
@@ -623,7 +624,7 @@ export class Library {
       ? h("span.stackb" + (open ? ".open" : ""), { title: open ? "Réduire la pile (G)" : `Pile de ${stk.members.length} vues prises en rafale · cliquer pour l'ouvrir (G)`,
         onmousedown: (e: Event) => e.stopPropagation(), onclick: (e: Event) => { e.stopPropagation(); this.toggleStack(stk); } }, (open ? "▾ " : "▤ ") + stk.members.length)
       : null;
-    return h("span.badges", sb, pk ? h("span.pickb", { title: "Choisie par le client dans sa galerie en ligne" }, "♥ Client") : null, it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
+    return h("span.badges", sb, pk ? h("span.pickb", { title: "Choisie par le client dans sa galerie en ligne" }, "♥ Client") : null, ...remarkBadges(it.remark), it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
   }
 
   wire(el: HTMLElement, it: Item, i: number) {
@@ -787,6 +788,7 @@ export class Library {
     target.replaceChildren(h("div.pi",
       media,
       h("div.pi-name", it.name),
+      remarkCard(it.remark),
       it.kind ? this.metaEditor(photos.length > 1 ? photos.map((x) => x.path) : [it.path]) : null,
       photos.length ? this.kwEditor(photos) : null,
       photos.length ? this.iptcBox(photos) : null,

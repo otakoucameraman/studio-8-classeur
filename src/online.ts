@@ -1,6 +1,6 @@
 // Sélection client en ligne : Studio 8 Sélection met des JPEG légers sur le serveur du studio,
 // le client choisit depuis un lien, et Studio 8 Sélection récupère les originaux choisis.
-import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFolder, Project, ProjectEntry, reveal, Selection } from "./api";
+import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFolder, Project, ProjectEntry, reveal, Selection, Remark, fileUrl } from "./api";
 import { CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, h, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
 /** « client » ou « modèle » (shooting perso), en minuscules pour les phrases. */
@@ -33,6 +33,29 @@ export function clientPicks(proj: [string, Project] | null): Set<string> {
   return new Set(g.picked.map((n) => g.files[n]).filter(Boolean).map((r) => pickKey(/^([A-Za-z]:|\/|\\\\)/.test(r) ? r : join(proj[0], r))));
 }
 
+/** Coups de cœur et notes du client : sur la photo d'origine et sur sa copie dans le dossier Sélection. */
+export function clientRemarks(proj: [string, Project] | null): (path: string) => Remark | undefined {
+  const g = proj?.[1].gallery;
+  if (!proj || !g?.notes || !g.picked?.length) return () => undefined;
+  const exact = new Map<string, Remark>(), byName = new Map<string, Remark | null>();
+  for (const n of g.picked) {
+    const r = g.files[n], note = g.notes[n];
+    if (!r) continue;
+    const key = pickKey(/^([A-Za-z]:|\/|\\\\)/.test(r) ? r : join(proj[0], r)), name = key.slice(key.lastIndexOf("/") + 1);
+    if (note) exact.set(key, note);
+    // Deux photos choisies du même nom (deux appareils) : on ne devine pas laquelle c'est.
+    byName.set(name, byName.has(name) ? null : note ?? null);
+  }
+  return (path) => {
+    const key = pickKey(path), at = key.lastIndexOf("/");
+    return exact.get(key) ?? (/selection|sélection/.test(basename(key.slice(0, at))) ? byName.get(key.slice(at + 1)) ?? undefined : undefined);
+  };
+}
+/** Marques posées sur la vignette. */
+export const remarkBadges = (r?: Remark) => r ? [r.love ? h("span.loveb", { title: "Coup de cœur du client" }, "★ Coup de cœur") : null, r.text ? h("span.noteb", { title: "Note du client : « " + r.text + " »" }, "✎ Note") : null] : [];
+/** Encadré du panneau d'infos. */
+export const remarkCard = (r?: Remark) => r ? h("div.card.soft.remark", r.love ? h("div.strong.love-text", "★ Coup de cœur du client") : null, r.text ? h("div", h("div.small.muted", "Note du client"), "« " + r.text + " »") : null) : null;
+
 const applying = new Set<string>();
 
 /** Le client a validé : ses photos sont copiées dans le dossier Sélection et signalées dans leur
@@ -41,6 +64,12 @@ export async function applyValidated(p: ProjectEntry, s: Selection | null): Prom
   const g = p.gallery;
   if (!g?.id || !s?.validated || !s.picked.length || applying.has(p.path)) return null;
   const known = g.picked ?? [];
+  // Les notes d'abord : elles s'affichent dès que les photos arrivent.
+  if (JSON.stringify(g.notes ?? {}) !== JSON.stringify(s.notes ?? {})) {
+    await api.galleryNotes(p.path, s.notes ?? {});
+    g.notes = s.notes ?? {};
+    if (g.appliedAt) window.dispatchEvent(new CustomEvent("planche:picked"));
+  }
   const same = known.length === s.picked.length && known.every((n) => s.picked.includes(n));
   if (g.appliedAt && same) return null;
   applying.add(p.path);
@@ -63,6 +92,7 @@ export async function applyValidated(p: ProjectEntry, s: Selection | null): Prom
 async function copyPicked(p: ProjectEntry, s: Selection): Promise<boolean> {
   if (!s.validated && !(await confirmBox("Récupérer maintenant ?", `Le ${qui(p.category)} n'a pas encore validé : sa sélection peut encore changer. Copier quand même les photos choisies pour l'instant ?`, "Copier"))) return false;
   try {
+    if (s.notes) { await api.galleryNotes(p.path, s.notes); p.gallery!.notes = s.notes; }
     const r = await api.galleryApply(p.path, s.picked);
     p.gallery = { ...p.gallery!, picked: s.picked, appliedAt: Date.now(), appliedCount: r.copied + r.already };
     window.dispatchEvent(new CustomEvent("planche:picked"));
@@ -382,6 +412,7 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false, 
         : picked.length ? h("div", h("div.strong.warn-text", `Le ${w} est en train de choisir`), h("div", `${picked.length}${n ? " / " + n : ""} photos choisies pour l'instant · ${fmtDateTime(s.updated)}`))
           : s.opened ? h("div", h("div.strong", `Le ${w} a ouvert le lien`), h("div.muted", "le " + fmtDateTime(s.opened) + " · aucune photo choisie pour l'instant"))
             : h("div", h("div.strong", `Pas encore ouvert par le ${w}`), h("div.muted", "Envoyez-lui le lien ci-dessus.")),
+    notesBox(p, s),
     got ? h("div.strong.ok-text", { style: "margin-top:8px" }, "✓ Copiées toutes seules : " + appliedText(got)) : null,
     late ? h("div.warn-text", { style: "margin-top:8px" }, "Copie automatique impossible pour le moment : " + late) : null,
     p.gallery?.appliedAt ? h("div.small.muted", `Dernière récupération : ${plural(p.gallery.appliedCount, "photo")} le ${fmtDateTime(p.gallery.appliedAt)}. Dans le dossier d'origine, elles portent la marque « ♥ ${personLabel(p.category)} ».`) : null,
@@ -405,6 +436,20 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false, 
       try { await api.galleryRemove(cfg(), p.path); p.gallery = null; selCache.delete(p.path); toast("Galerie effacée en ligne", "ok"); m.close(); onChange(); } catch (e) { toast(String(e), "err"); }
     } }, "Supprimer en ligne"),
   );
+}
+
+/** Ce que le client a écrit, photo par photo ; ses coups de cœur en premier. */
+function notesBox(p: ProjectEntry, s: Selection | null): HTMLElement | null {
+  const list = (s?.picked ?? []).filter((n) => s!.notes?.[n]).map((n) => [n, s!.notes![n]] as const).sort((a, b) => +b[1].love - +a[1].love);
+  if (!list.length) return null;
+  const loves = list.filter(([, r]) => r.love).length, texts = list.filter(([, r]) => r.text).length;
+  return h("div.notes-box",
+    h("div.strong", [loves ? plural(loves, "coup de cœur", "coups de cœur") : "", texts ? plural(texts, "note") : ""].filter(Boolean).join(" et ")),
+    h("div.notes-list", ...list.map(([n, r]) => {
+      const f = p.gallery?.files[n], full = f ? (/^([A-Za-z]:|\/|\\\\)/.test(f) ? f : join(p.path, f)) : "";
+      return h("div.note-row", full ? h("img", { src: fileUrl("thumb", full, 0), loading: "lazy" }) : null,
+        h("div.grow", h("div.small.muted", f ? basename(f) : n), r.love ? h("div.love-text.small", "★ Coup de cœur") : null, r.text ? h("div", "« " + r.text + " »") : null));
+    })));
 }
 
 /** Numéro au format international sans « + » (Côte d'Ivoire par défaut : 225). Vide si absent. */
