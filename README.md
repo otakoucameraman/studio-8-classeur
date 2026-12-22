@@ -100,7 +100,8 @@ Studio 8 Sélection ne traite pas les images pendant le shooting : il se content
 
 ## Limites connues
 
-- L'export JPEG d'un RAW utilise l'aperçu intégré par l'appareil (rendu boîtier). Il convient pour une sélection client. Pour une livraison retouchée, exporter depuis Lightroom.
+- L'export JPEG d'un RAW utilise l'aperçu intégré par l'appareil (rendu boîtier). Il convient pour une sélection client. Pour une livraison retouchée, passer par l'onglet Développer.
+- Développer : les RAW Nikon « Haute efficacité » (HE, HE*) ne sont pas encore décodés, l'application part alors de l'image de l'appareil. Ajouter une autre image en calque n'est pas encore possible.
 - Pour les fichiers Canon CR3, le zoom est limité à l'aperçu intégré (environ 1620 px).
 - Sous Windows, la lecture des vidéos HEVC/H.265 et ProRes dépend des codecs installés (extension « Vidéo HEVC » du Microsoft Store).
 - Les rappels de délai ne s'affichent que si Studio 8 Sélection est ouvert. L'option « Lancer au démarrage » se trouve dans Réglages → Général.

@@ -170,7 +170,9 @@ export class Engine {
   mw = 0; mh = 0;
 
   constructor(public canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: false, powerPreference: "high-performance" });
+    // preserveDrawingBuffer : l'histogramme et les masques calculent aussi sur cette surface ; sans cela, WebKit
+    // remettrait à l'écran l'image d'avant.
+    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
     if (!gl) throw new Error("La carte graphique de cet ordinateur ne permet pas le développement.");
     this.gl = gl;
     if (!gl.getExtension("EXT_color_buffer_float")) console.warn("export 16 bits réduit à 8 bits");

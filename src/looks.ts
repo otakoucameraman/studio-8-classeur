@@ -102,6 +102,10 @@ export class Looks {
     // Une vidéo sans cette permission rendrait l'image illisible par la carte graphique.
     const make = w.document.createElement.bind(w.document);
     w.document.createElement = ((t: string, o?: ElementCreationOptions) => { const e = make(t, o); if (t.toLowerCase() === "video") (e as HTMLVideoElement).crossOrigin = "anonymous"; return e; }) as typeof w.document.createElement;
+    // WebKit remettrait à l'écran l'image d'avant après un calcul sur la même surface (vignettes, mesures).
+    const proto = w.HTMLCanvasElement.prototype, ctx = proto.getContext as (this: HTMLCanvasElement, k: string, o?: object) => unknown;
+    proto.getContext = function (this: HTMLCanvasElement, k: string, o?: object) { return ctx.call(this, k, k === "webgl2" ? { ...o, preserveDrawingBuffer: true } : o); } as typeof proto.getContext;
+    w.addEventListener("DOMContentLoaded", () => { const s = make("style"); s.textContent = ".top{grid-template-columns:minmax(0,1fr)}"; w.document.head.append(s); });
     // Lecture d'une vidéo par morceaux (son, table des matières) : directement par le moteur, sans limite de taille.
     const net = w.fetch.bind(w);
     w.fetch = async (u: RequestInfo | URL, o?: RequestInit) => {

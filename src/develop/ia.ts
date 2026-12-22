@@ -23,9 +23,11 @@ async function files(): Promise<Files> {
 const lib = () => import("@mediapipe/tasks-vision");
 const once = <T>(f: () => Promise<T>) => { let p: Promise<T> | null = null; return () => (p ??= f().catch((e) => { p = null; throw e; })); };
 
-const people = once<ImageSegmenter>(async () => (await lib()).ImageSegmenter.createFromOptions(await files(), { baseOptions: { modelAssetBuffer: await io.model("personnes"), delegate: "CPU" }, runningMode: "IMAGE", outputConfidenceMasks: true, outputCategoryMask: false }));
-const faces = once<FaceLandmarker>(async () => (await lib()).FaceLandmarker.createFromOptions(await files(), { baseOptions: { modelAssetBuffer: await io.model("visage"), delegate: "CPU" }, runningMode: "IMAGE", numFaces: 12, minFaceDetectionConfidence: 0.4 }));
-const thing = once<InteractiveSegmenter>(async () => (await lib()).InteractiveSegmenter.createFromOptions(await files(), { baseOptions: { modelAssetBuffer: await io.model("objet"), delegate: "CPU" }, outputConfidenceMasks: true, outputCategoryMask: false }));
+/** Un vrai canevas : celui « hors écran » choisi par défaut n'a pas de carte graphique dans WebKit (l'application sur Mac). */
+const surface = () => ({ canvas: document.createElement("canvas") });
+const people = once<ImageSegmenter>(async () => (await lib()).ImageSegmenter.createFromOptions(await files(), { ...surface(), baseOptions: { modelAssetBuffer: await io.model("personnes"), delegate: "CPU" }, runningMode: "IMAGE", outputConfidenceMasks: true, outputCategoryMask: false }));
+const faces = once<FaceLandmarker>(async () => (await lib()).FaceLandmarker.createFromOptions(await files(), { ...surface(), baseOptions: { modelAssetBuffer: await io.model("visage"), delegate: "CPU" }, runningMode: "IMAGE", numFaces: 12, minFaceDetectionConfidence: 0.4 }));
+const thing = once<InteractiveSegmenter>(async () => (await lib()).InteractiveSegmenter.createFromOptions(await files(), { ...surface(), baseOptions: { modelAssetBuffer: await io.model("objet"), delegate: "CPU" }, outputConfidenceMasks: true, outputCategoryMask: false }));
 
 const canvasOf = (g: Guide) => { const c = document.createElement("canvas"); c.width = g.w; c.height = g.h; c.getContext("2d")!.putImageData(new ImageData(g.data as Uint8ClampedArray<ArrayBuffer>, g.w, g.h), 0, 0); return c; };
 type Box = { x: number; y: number; w: number; h: number };
