@@ -13,9 +13,9 @@ import { openReview } from "./review";
 import { sendToClient } from "./online";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
-import { exportsHint, exportsLabel, guardExports, isExportsPlace, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
+import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
-  $, app, ago, CATEGORY_LABEL, confirmBox, exportDest, isExportFolder, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
+  $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, isExportsPlace, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
   settings, stars, STATUS_LABEL, toast, accessHelp,
 } from "./ui";
 
@@ -168,7 +168,7 @@ export class Browser {
       const n = counts.get(c) ?? 0;
       return h("div.basket" + (this.filter.labels.has(c) ? ".on" : ""), { title: "Afficher les photos de ce panier (dossier ouvert et ses sous-dossiers)", onclick: () => this.openBasket(c) },
         h("span.dot." + c), h("span.grow", settings.labels[c].name), h("span.count", n || ""),
-        n ? h("button.mini", { title: isExportFolder(settings.labels[c].folder) ? "Copier dans le dossier à part des photos retouchées" : `Copier dans ${settings.labels[c].folder}`, onclick: (e: Event) => { e.stopPropagation(); this.copyDialog(this.all.filter((x) => x.label === c), c); } }, "Copier →") : null);
+        n ? h("button.mini", { title: colorApart(c) ? "Copier dans un dossier à part, hors des photos brutes" : `Copier dans ${settings.labels[c].folder}`, onclick: (e: Event) => { e.stopPropagation(); this.copyDialog(this.all.filter((x) => x.label === c), c); } }, "Copier →") : null);
     }));
   }
 
@@ -967,7 +967,7 @@ export class Browser {
     if (digit !== null && colorKey[digit]) { e.preventDefault(); this.label(list, colorKey[digit]); return; }
     if (k === "v" || k === "V") { e.preventDefault(); this.label(list, "purple"); return; }
     if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
-    if (k === "s" || k === "S") { e.preventDefault(); this.toSelection(list); return; }
+    if (k === "s" || k === "S") { e.preventDefault(); this.toSelection(this.viewer ? list : undefined); return; }
     if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); return; }
     if (this.viewer) { this.viewer.onKey(e); return; }
     switch (k) {
@@ -1124,7 +1124,7 @@ export class Browser {
 
   // ---------- copie ----------
 
-  /** « Mettre dans Sélection » : les photos données (S, clic droit), sinon celles choisies ou les étoilées. */
+  /** « Mettre dans Sélection » : les photos données (visionneuse, clic droit), sinon celles choisies ou les étoilées. */
   toSelection(list?: Entry[]) {
     const photos = (l: Entry[]) => l.filter((e) => e.kind !== "video").map((e) => e.path);
     if (list) {
@@ -1146,17 +1146,17 @@ export class Browser {
     const m = modal(`Copier ${plural(list.length, "fichier")}`);
     let dest = "", asked: Color | null = null;
     const destLabel = h("div.path", "Choisissez une destination");
-    // Les retouches vont dans le dossier à part du projet : son chemin est demandé au moteur.
+    // Retouches et réseaux sociaux vont dans un dossier à part : son chemin est demandé au moteur.
     const pickColor = async (c: Color) => {
       asked = c; dest = ""; destLabel.textContent = "…";
-      const d = await exportDest(base, settings.labels[c].folder).catch((e) => { toast("Dossier introuvable : " + e, "err", 7000); return ""; });
+      const d = await exportDest(base, settings.labels[c].folder, c).catch((e) => { toast("Dossier introuvable : " + e, "err", 7000); return ""; });
       if (asked === c) { dest = d; destLabel.textContent = d || "Choisissez une destination"; }
     };
     if (color) void pickColor(color);
     const opts = COLORS.map((c) => h("button.choice" + (color === c ? ".on" : ""), { onclick: (ev: Event) => {
       void pickColor(c);
       m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
-    } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", settings.labels[c].folder)));
+    } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", colorApart(c) ? "Dossier à part" : settings.labels[c].folder)));
     const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { asked = null; dest = p; destLabel.textContent = p; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
     const rename = h("input", { type: "text", placeholder: "Laisser vide pour garder les noms d'origine", value: settings.renamePattern }) as HTMLInputElement;
     m.body.append(

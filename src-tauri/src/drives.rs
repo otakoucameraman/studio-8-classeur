@@ -97,7 +97,20 @@ fn is_to_retouch(name: &str) -> bool {
 /// part (PHOTOS RETOUCHEES, VIDEOS EXPORTEES), plus jamais dans le projet.
 pub fn is_export_subdir(name: &str) -> bool {
     let f: String = crate::shoots::fold(name).chars().filter(char::is_ascii_alphanumeric).collect();
-    !is_to_retouch(name) && ["livr", "deliver", "export", "retouch", "final"].iter().any(|k| f.contains(k)) && !f.contains("finalcut")
+    !is_to_retouch(name) && (["livr", "deliver", "export", "retouch"].iter().any(|k| f.contains(k)) || (f.contains("final") && !finale_event(name))) && !f.contains("finalcut")
+}
+
+/// « Finale Miss CI », « Demi-finale », « Grande finale » : un concours, pas des fichiers finis.
+/// « Finale », « Vidéo finale », « Finale HD », « Stella final » : oui, des fichiers finis.
+pub(crate) fn finale_event(name: &str) -> bool {
+    const FILE: &[&str] = &["photo", "photos", "video", "videos", "image", "images", "jpeg", "jpg", "tif", "tiff", "hd", "web", "client", "clients", "version", "montage", "film", "export", "exports"];
+    let f = crate::shoots::fold(name);
+    let ws: Vec<&str> = f.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit())).collect();
+    let Some(i) = ws.iter().position(|w| ["finale", "finales"].contains(w)) else { return false };
+    if i > 0 {
+        return ["demi", "quart", "quarts", "grande", "petite", "de", "la"].contains(&ws[i - 1]);
+    }
+    ws[1..].iter().any(|w| w.len() > 2 && !FILE.contains(w) && !["livr", "export", "retouch"].iter().any(|k| w.starts_with(k)))
 }
 
 /// Arborescence sous l'année.

@@ -291,6 +291,39 @@ fn size(b: u64) -> String {
     if g >= 1.0 { format!("{g:.1} Go") } else { format!("{:.0} Mo", b as f64 / 1e6) }
 }
 
+/// Ce que la mise à la corbeille emporterait : retouches et vidéos finales restées dedans, ou le
+/// dossier des retouches lui-même. Un dossier qu'on n'a pas pu vérifier le dit aussi.
+fn trash_warning(paths: &[String]) -> String {
+    let (mut left, mut unsure, mut kept) = (0, Vec::new(), Vec::new());
+    for p in paths {
+        let q = Path::new(p);
+        if let Some(e) = crate::clients::exports_places(q).into_iter().find(|e| q.starts_with(e) || e.starts_with(q)) {
+            if e.exists() {
+                kept.push(e.file_name().unwrap_or_default().to_string_lossy().into_owned());
+            }
+        }
+        if q.is_dir() {
+            match crate::clients::exports_inside(p) {
+                Ok(r) => left += r.files,
+                Err(e) => unsure.push(e),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if !kept.is_empty() {
+        kept.dedup();
+        out.push(format!("Attention : cela comprend vos photos retouchées ou vos vidéos finales ({}), pas seulement des photos brutes.", kept.join(", ")));
+    }
+    if left > 0 {
+        out.push(format!("Attention : {left} photo(s) retouchée(s) ou vidéo(s) finale(s) sont encore dedans. Mieux vaut refuser, puis supprimer le dossier depuis la Bibliothèque : elle propose de mettre d'abord les retouches à l'abri."));
+    }
+    if !unsure.is_empty() {
+        out.push(format!("Attention : je n'ai pas pu vérifier s'il reste des photos retouchées dedans ({}).", unsure.join(", ")));
+    }
+    out.push("Ils resteront récupérables dans la corbeille.".into());
+    out.join(" ")
+}
+
 fn report(r: &fsops::OpReport, verb: &str) -> String {
     let mut s = format!("{} élément(s) {verb} vers {} ({}).", r.done, r.dest, size(r.bytes));
     if !r.renamed.is_empty() {
@@ -488,12 +521,7 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
         "trash" => {
             let a = input!(Paths);
             // Comme à l'écran : prévenir s'il reste des retouches ou des vidéos finales dedans.
-            let left: usize = a.paths.iter().filter(|p| Path::new(p).is_dir()).filter_map(|p| crate::clients::exports_inside(p).ok()).map(|r| r.files).sum();
-            let detail = if left > 0 {
-                format!("Attention : {left} photo(s) retouchée(s) ou vidéo(s) finale(s) sont encore dedans. Ils resteront récupérables dans la corbeille.")
-            } else {
-                "Ils resteront récupérables dans la corbeille.".into()
-            };
+            let detail = trash_warning(&a.paths);
             if !confirm(app, format!("Mettre {} élément(s) à la corbeille ?", a.paths.len()), detail, &names(&a.paths)) {
                 return declined("la suppression");
             }
@@ -681,5 +709,36 @@ impl PopUser for Vec<BetaMessageParam> {
         if !has_result {
             self.pop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trash_says_when_retouches_would_go() {
+        let d = std::env::temp_dir().join(format!("s8-agent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let t = |p: &str| d.join(p).to_string_lossy().into_owned();
+        for f in ["PHOTOS/CLIENTS/Awa/DSC_1.NEF", "PHOTOS/CLIENTS/Awa/HD/DSC_1.jpg", "PHOTOS/CLIENTS/Yao/DSC_1.NEF", "PHOTOS RETOUCHEES/2026/Awa/DSC_1.jpg"] {
+            std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            std::fs::write(d.join(f), f).unwrap();
+        }
+        crate::drives::register(&d, "Baladeur", "baladeur").unwrap();
+        assert!(trash_warning(&[t("PHOTOS/CLIENTS/Awa")]).contains("1 photo(s) retouchée(s)"));
+        assert!(!trash_warning(&[t("PHOTOS/CLIENTS/Yao"), t("PHOTOS/CLIENTS/Yao/DSC_1.NEF")]).contains("Attention"));
+        for p in ["PHOTOS RETOUCHEES", "PHOTOS RETOUCHEES/2026", "PHOTOS RETOUCHEES/2026/Awa/DSC_1.jpg"] {
+            assert!(trash_warning(&[t(p)]).contains("vos photos retouchées ou vos vidéos finales (PHOTOS RETOUCHEES)"), "{p}");
+        }
+        #[cfg(unix)]
+        if unsafe { libc::geteuid() } != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            let y = d.join("PHOTOS/CLIENTS/Yao");
+            std::fs::set_permissions(&y, std::fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(trash_warning(&[t("PHOTOS/CLIENTS/Yao")]).contains("pas pu vérifier"));
+            std::fs::set_permissions(&y, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

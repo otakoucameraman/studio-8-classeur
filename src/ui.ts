@@ -1,5 +1,5 @@
 // Petits outils d'interface, réglages et état partagé.
-import { api, Category, Color, join, Volume, Watermark } from "./api";
+import { api, basename, Category, Color, dirname, join, Volume, Watermark } from "./api";
 
 type Attrs = Record<string, unknown> & { class?: string; style?: string };
 type Child = Node | string | number | null | undefined | false | Child[];
@@ -312,15 +312,25 @@ export function isExportFolder(name: string): boolean {
   if (f.includes("aretoucher") || f.includes("retoucheafaire") || f.includes("finalcut")) return false;
   return ["livr", "deliver", "export", "retouch", "final"].some((k) => f.includes(k));
 }
-/** Où ranger un export ou une copie : les retouches d'un projet dans son dossier à part (créé au
- *  besoin), le reste dans un sous-dossier de `base`. */
-export async function exportDest(base: string, folder: string): Promise<string> {
+/** Vrai si le chemin est (dans) le dossier à part des retouches ou des vidéos exportées d'un disque. */
+export function isExportsPlace(path: string): boolean {
+  return app.volumes.some((v) => v.config && [v.config.layout.photoExports || "PHOTOS RETOUCHEES", v.config.layout.videoExports || "VIDEOS EXPORTEES"].some((d) => {
+    const place = join(v.path, d);
+    return path === place || path.startsWith(place + (place.includes("\\") ? "\\" : "/"));
+  }));
+}
+/** Couleurs dont les copies sont des photos finies (à livrer, réseaux sociaux) : jamais dans le projet,
+ *  quel que soit le nom de dossier choisi dans les réglages. */
+export const colorApart = (c: Color) => c === "green" || c === "blue" || isExportFolder(settings.labels[c].folder);
+/** Où ranger un export ou une copie : les photos finies dans le dossier à part (créé au besoin), même
+ *  si le dossier ouvert n'est pas suivi comme projet ; le reste dans un sous-dossier de `base`. */
+export async function exportDest(base: string, folder: string, color?: Color): Promise<string> {
   if (!base) return "";
-  if (isExportFolder(folder)) {
-    const p = await api.projectOf(base);
-    if (p) return api.deliveryFolder(p[0]);
-  }
-  return join(base, folder);
+  // Déjà dans le dossier à part, ou à la racine d'un disque : rien à éviter.
+  if (!(color ? colorApart(color) : isExportFolder(folder)) || isExportsPlace(base) || app.volumes.some((v) => v.path === base)) return join(base, folder);
+  const d = await api.deliveryFolder(base);
+  // Réseaux sociaux : juste à côté des retouches, pour ne pas être comptés comme des photos livrées.
+  return color === "blue" ? join(dirname(d), `${basename(d)} - ${folder.replace(/^[\d\s_-]+/, "") || "RESEAUX SOCIAUX"}`) : d;
 }
 /** Sous-dossier où vont les photos (ou rushes) d'un projet : "" = directement dans le dossier du projet. */
 export function rawSubdir(layout: { rawInRoot?: boolean; photoSubdirs: string[]; videoSubdirs: string[] } | undefined | null, video = false): string {
@@ -396,7 +406,7 @@ export const DEFAULTS: Settings = {
     red: { name: "À retoucher", folder: "03_A_RETOUCHER" },
     yellow: { name: "Sélection client", folder: "02_SELECTION" },
     green: { name: "À livrer", folder: "PHOTOS RETOUCHEES" },
-    blue: { name: "Réseaux sociaux", folder: "05_RESEAUX" },
+    blue: { name: "Réseaux sociaux", folder: "RESEAUX SOCIAUX" },
     purple: { name: "En cours", folder: "EN_COURS" },
   },
   autoAdvance: true,
@@ -465,6 +475,7 @@ export async function loadSettings() {
     if (!Array.isArray(s.presets) || !s.presets.length) settings.presets = structuredClone(DEFAULTS.presets);
     // Anciens réglages : les retouches allaient dans 04_LIVRAISON, à l'intérieur du projet.
     if (settings.labels.green.folder === "04_LIVRAISON") settings.labels.green = { ...settings.labels.green, folder: DEFAULTS.labels.green.folder };
+    if (settings.labels.blue.folder === "05_RESEAUX") settings.labels.blue = { ...settings.labels.blue, folder: DEFAULTS.labels.blue.folder };
     settings.presets = settings.presets.map((p) => (p.folder === "04_LIVRAISON" ? { ...p, folder: DEFAULTS.labels.green.folder } : p));
     if (!Array.isArray(s.libKeywordSets)) settings.libKeywordSets = [...DEFAULTS.libKeywordSets];
     settings.libIptcPreset = { ...DEFAULTS.libIptcPreset, ...(s.libIptcPreset ?? {}) };

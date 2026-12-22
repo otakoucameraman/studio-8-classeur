@@ -84,7 +84,7 @@ export function openNewClient(o: { drive?: string; files?: string[] } = {}) {
       app.emit(); // l'onglet Projets relit sa liste
       m.close();
       if (o.files) { toast(`${req.name} est créé.`, "ok"); openAssign(o.files, req); } else created(req, r);
-    } catch (e) { err.textContent = "Impossible de créer les dossiers : " + e; go.disabled = false; }
+    } catch (e) { err.textContent = "Impossible de créer les dossiers : " + e; err.scrollIntoView({ block: "nearest" }); go.disabled = false; }
   };
   const go = h("button.primary", { onclick: create }, o.files ? "Créer et continuer" : "Créer le client") as HTMLButtonElement;
   name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void create(); } });
@@ -233,16 +233,21 @@ export function openAssign(paths: string[], client: ClientReq) {
     void screens.refresh([...paths.map(dirname), ...[r.photoDir, r.videoDir, r.photoExports, r.videoExports].filter((x): x is string => !!x).map(dirname)]);
     app.emit();
   };
-  const undo = async (r: AssignReport) => {
+  /** Rend faux si rien n'a pu être annulé (disque occupé ou débranché) : on peut réessayer. */
+  const undo = async (r: AssignReport): Promise<boolean> => {
     try {
       const n = await api.undoMoves(r.moves);
       rekeyFolders([...r.moves].reverse().map(([a, b]) => [b, a]));
       screens.undone(r.moves);
       if (n < r.moves.length) toast(`${n} sur ${r.moves.length} remis à leur place : le reste n'est plus là où je l'avais mis.`, "err", 9000);
       else toast("Annulé : tout est revenu à sa place d'avant.", "ok");
-    } catch (e) { toast("Impossible d'annuler : " + e, "err", 9000); return; }
+    } catch (e) {
+      toast("Impossible d'annuler : " + e, "err", 12000, open ? undefined : { label: "Réessayer", run: () => void undo(r) });
+      return false;
+    }
     changed(r);
     if (open) m.close();
+    return true;
   };
 
   const done = (r: AssignReport) => {
@@ -251,7 +256,7 @@ export function openAssign(paths: string[], client: ClientReq) {
       h("p.small.muted", r.copy ? "Les originaux sont toujours sur l'autre disque. Chaque copie a été vérifiée." : "Un doute ? « Annuler » remet tout à sa place d'avant."));
     const dir = r.photoDir ?? r.videoDir ?? r.photoExports ?? r.videoExports;
     m.foot.replaceChildren(...[
-      r.moves.length ? h("button", { onclick: (e: Event) => { (e.currentTarget as HTMLButtonElement).disabled = true; void undo(r); } }, "Annuler le rangement") : null,
+      r.moves.length ? h("button", { onclick: async (e: Event) => { const b = e.currentTarget as HTMLButtonElement; b.disabled = true; b.disabled = await undo(r); } }, "Annuler le rangement") : null,
       h("div.grow"),
       dir ? h("button", { onclick: () => { m.close(); window.dispatchEvent(new CustomEvent("planche:open", { detail: dir })); } }, "Ouvrir le dossier") : null,
       h("button.primary", { onclick: () => m.close() }, "Terminé"),

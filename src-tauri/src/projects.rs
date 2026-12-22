@@ -37,6 +37,10 @@ pub struct Project {
     pub last_activity: u64,
     pub archived_at: Option<u64>,
     pub archive_path: String,
+    /// Dossier à part de ses retouches, quand ce n'est pas celui que donnent son nom et sa date :
+    /// projet renommé, redaté, homonyme… Relatif au disque, ou complet s'il est sur un autre disque.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub exports: String,
     pub notes: String,
     /// Nombre de photos choisies par le client, à livrer.
     pub deliver_count: Option<u32>,
@@ -113,11 +117,101 @@ pub fn export_dir(pdir: &Path) -> PathBuf {
     let in_videos = root.as_deref().and_then(|r| pdir.strip_prefix(r).ok()).and_then(|r| r.iter().next())
         .is_some_and(|t| shoots::fold(&t.to_string_lossy()) == shoots::fold(&l.videos));
     let video = in_videos || p.media == "video";
-    let Some(root) = root else {
-        return pdir.parent().unwrap_or(pdir).join(l.exports(video)).join(name);
-    };
+    // Posé à côté du projet, du temps où le disque n'était pas enregistré.
+    let beside = pdir.parent().unwrap_or(pdir).join(l.exports(video)).join(&name);
+    let kept = Path::new(&p.exports);
+    if kept.is_absolute() && kept.is_dir() {
+        return kept.to_path_buf();
+    }
+    let Some(root) = root else { return beside };
+    if !p.exports.is_empty() && !kept.is_absolute() {
+        return root.join(kept);
+    }
     let (y, m, d) = parse_date(&p.shoot_date).or_else(|| day.as_deref().and_then(parse_date)).or_else(|| parse_date(&files::ymd(if p.created > 0 { p.created } else { now() }))).unwrap_or((2000, 1, 1));
-    root.join(l.export_rel(video, &name, y, m, d))
+    let usual = root.join(l.export_rel(video, &name, y, m, d));
+    if !usual.is_dir() && beside.is_dir() { beside } else { usual }
+}
+
+/// Projets sous `dir` (ou `dir` lui-même) qui ont déjà des retouches à part : (place sous `dir`, retouches).
+/// À lire avant de déplacer ou de renommer `dir`, puis à passer à `keep_exports`.
+pub(crate) fn exports_under(dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut dirs = Vec::new();
+    find_projects(dir, 6, &mut dirs);
+    dirs.into_iter()
+        .map(|d| (d.strip_prefix(dir).map(Path::to_path_buf).unwrap_or_default(), export_dir(&d)))
+        .filter(|(_, e)| e.is_dir() && !e.starts_with(dir))
+        .collect()
+}
+
+/// Le dossier est maintenant `dir` : ses projets retrouvent leurs retouches là où elles sont restées.
+pub(crate) fn keep_exports(dir: &Path, list: &[(PathBuf, PathBuf)]) {
+    for (rel, e) in list {
+        let d = if rel.as_os_str().is_empty() { dir.to_path_buf() } else { dir.join(rel) };
+        if export_dir(&d) == *e {
+            continue;
+        }
+        if let Some(mut p) = load(&d) {
+            p.exports = match drives::drive_root_of(&d).and_then(|r| e.strip_prefix(r).ok().map(Path::to_path_buf)) {
+                // Barres « / » : le disque passe d'un Mac à un PC.
+                Some(r) => r.to_string_lossy().replace('\\', "/"),
+                None => e.to_string_lossy().into_owned(),
+            };
+            let _ = save(&d, &p);
+        }
+    }
+}
+
+/// Nouveau projet : « Awa » client et « Awa » perso le même jour n'ont pas le même dossier de
+/// retouches. Le second reçoit « Awa - 12 décembre (2) ». `p` : sa fiche, pas encore enregistrée.
+pub(crate) fn own_exports(dir: &Path, p: &mut Project) {
+    let Some(root) = drives::drive_root_of(dir) else { return };
+    let Some(l) = drives::read_config(&root).map(|c| c.layout) else { return };
+    let Some((y, m, d)) = parse_date(&p.shoot_date) else { return };
+    let video = p.media == "video";
+    let mine = root.join(l.export_rel(video, &shoots::label(dir), y, m, d));
+    let taken: Vec<PathBuf> = l.categories.iter()
+        .flat_map(|c| shoots::subdirs(&drives::shoot_parent(&root, &l, video, c, y, m, d)))
+        .filter(|o| o != dir && load(o).is_some_and(|x| x.id != p.id))
+        .map(|o| export_dir(&o))
+        .collect();
+    if taken.contains(&mine) {
+        let free = (2..1000).map(|i| mine.with_file_name(format!("{} ({i})", shoots::label(&mine)))).find(|c| !c.exists() && !taken.contains(c));
+        p.exports = free.and_then(|c| c.strip_prefix(&root).ok().map(|r| r.to_string_lossy().replace('\\', "/"))).unwrap_or_default();
+    }
+}
+
+/// Champs modifiés à l'écran, fusionnés dans la fiche sur le disque. Une nouvelle date ne perd pas
+/// les retouches déjà rangées sous l'ancienne.
+pub fn update(dir: &Path, patch: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    let cur = load(dir).ok_or("projet introuvable (.planche.json)")?;
+    let old = export_dir(dir);
+    let mut v = serde_json::to_value(&cur).map_err(|e| e.to_string())?;
+    if let Some(o) = v.as_object_mut() {
+        for (k, x) in patch {
+            o.insert(k, x);
+        }
+    }
+    let p: Project = serde_json::from_value(v).map_err(|e| e.to_string())?;
+    save(dir, &p)?;
+    if old.is_dir() {
+        keep_exports(dir, &[(PathBuf::new(), old)]);
+    }
+    Ok(())
+}
+
+/// MARIAGES/2026/Stella : un seul dossier par nom et par an. Une séance très éloignée de celle de la
+/// fiche est sans doute celle d'une autre Stella : ses photos ne doivent pas s'y mélanger.
+fn other_client(l: &drives::Layout, cat: &str, dir: &Path, date: &str) -> Result<(), String> {
+    let day = |s: &str| parse_date(s).map(|(y, m, d)| y as i64 * 372 + m as i64 * 31 + d as i64);
+    let Some(p) = load(dir).filter(|_| l.by_client(cat)) else { return Ok(()) };
+    match (day(&p.shoot_date), day(date)) {
+        // Dot, civil, église : le même mariage s'étale parfois sur quelques semaines.
+        (Some(a), Some(b)) if a.abs_diff(b) > 62 => {
+            let (y, m, d) = parse_date(&p.shoot_date).unwrap_or_default();
+            Err(format!("« {} » existe déjà cette année (séance du {} {y}). Si c'est un autre client, écrivez un nom un peu différent. Si c'est le même, choisissez son dossier à la main", shoots::label(dir), drives::day_folder(m, d)))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn stats(dir: &Path, depth: u32, last: &mut u64, count: &mut usize) {
@@ -947,6 +1041,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
             None => {
                 let parent = drives::shoot_parent(&root, l, video, &cat, y, m, d);
                 let folder = l.folder_for(&cat.key, &folder_base(&req, &name, separate.is_some()), y, m, d);
+                other_client(l, &cat.key, &parent.join(files::sanitize(&folder)), &req.date)?;
                 let pdir = drives::project_dir(&parent, &cat, &folder, subdirs, l.placeholders > 0)?;
                 let dest = l.media_dir(&pdir, video);
                 (pdir, dest)
@@ -960,7 +1055,9 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
             &mut res.report,
         );
         done += list.len();
-        let mut p = load(&pdir).unwrap_or_else(|| Project {
+        let known = load(&pdir);
+        let new = known.is_none();
+        let mut p = known.unwrap_or_else(|| Project {
             id: pid.clone(),
             name: name.clone(),
             client: req.client.clone(),
@@ -976,6 +1073,9 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
             ..Default::default()
         });
         p.last_activity = p.last_activity.max(p.created);
+        if new {
+            own_exports(&pdir, &mut p);
+        }
         save(&pdir, &p)?;
         remember(&pdir);
         let s = Some(pdir.to_string_lossy().into_owned());
@@ -1000,12 +1100,13 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     let parent = drives::shoot_parent(&root, l, false, &cat, y, m, d);
     let name = project_name(req);
     let folder = l.folder_for(&cat.key, &folder_base(req, &name, false), y, m, d);
+    other_client(l, &cat.key, &parent.join(files::sanitize(&folder)), &req.date)?;
     let pdir = drives::project_dir(&parent, &cat, &folder, &l.photo_subdirs, l.placeholders > 0)?;
     let dest = l.media_dir(&pdir, false);
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     if load(&pdir).is_none() {
         let n = now();
-        let p = Project {
+        let mut p = Project {
             id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{}{n}", name, req.date).as_bytes())),
             name: name.clone(),
             client: req.client.clone(),
@@ -1021,9 +1122,26 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
             last_activity: n,
             ..Default::default()
         };
+        own_exports(&pdir, &mut p);
         save(&pdir, &p)?;
     }
     Ok((pdir.to_string_lossy().into_owned(), dest.to_string_lossy().into_owned()))
+}
+
+/// Place d'un projet sur l'archive : la même que sur son disque, sauf si une AUTRE séance du même nom
+/// y est déjà (deux « Stella » de deux baladeurs) : alors « Stella - 12 décembre ».
+fn archive_place(p: Option<&Project>, usual: PathBuf) -> PathBuf {
+    let Some(p) = p else { return usual };
+    let other = |d: &Path| load(d).is_some_and(|q| q.id != p.id && !q.id.is_empty() && q.shoot_date != p.shoot_date);
+    if !other(&usual) {
+        return usual;
+    }
+    let name = shoots::label(&usual);
+    let dated = parse_date(&p.shoot_date).map(|(y, m, d)| drives::project_folder_name(&name, y, m, d)).unwrap_or_else(|| format!("{name} (2)"));
+    std::iter::once(dated.clone()).chain((2..1000).map(|i| format!("{dated} ({i})")))
+        .map(|n| usual.with_file_name(n))
+        .find(|d| *d != usual && !other(d))
+        .unwrap_or(usual)
 }
 
 /// Copie (vérifiée) un projet vers le disque d'archive, au même emplacement relatif, avec ses
@@ -1031,11 +1149,18 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
 pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Result<Report, String> {
     let src_root = drives::drive_root_of(dir).ok_or("le projet n'est pas sur un disque Studio 8 Sélection")?;
     let rel = dir.strip_prefix(&src_root).map_err(|e| e.to_string())?;
-    let dst = archive_root.join(rel);
+    let sheet = load(dir);
+    let dst = archive_place(sheet.as_ref(), archive_root.join(rel));
     let mut rep = Report::default();
     let apart = export_dir(dir);
+    if let Some(e) = sheet.as_ref().map(|p| Path::new(&p.exports)).filter(|e| e.is_absolute() && !e.is_dir()) {
+        return Err(format!("les retouches de ce projet sont sur un autre disque ({}) : branchez-le, puis recommencez", e.display()));
+    }
+    crate::fsops::room_for(&[dir, &apart], &[&dst, &archive_root.join(apart.strip_prefix(&src_root).unwrap_or(&apart))], archive_root)?;
     if apart.is_dir() {
-        let r = apart.strip_prefix(&src_root).map_err(|e| e.to_string())?;
+        // Restées sur un autre disque que le projet : même place relative à ce disque.
+        let from = drives::drive_root_of(&apart).unwrap_or_else(|| src_root.clone());
+        let r = apart.strip_prefix(&from).map_err(|e| e.to_string())?;
         files::copy_tree_beside(app, &apart, &archive_root.join(r), &mut rep);
     }
     files::copy_tree(app, dir, &dst, &mut rep);
@@ -1044,7 +1169,18 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
             p.archived_at = Some(now());
             p.archive_path = dst.to_string_lossy().into_owned();
             save(dir, &p)?;
-            save(&dst, &p)?;
+            // Même séance venue d'un autre disque : la fiche déjà archivée garde ses notes.
+            if load(&dst).is_none_or(|q| q.id == p.id) {
+                if Path::new(&p.exports).is_absolute() {
+                    p.exports = String::new();
+                }
+                save(&dst, &p)?;
+                // Les retouches archivées ne sont pas là où l'archive les chercherait.
+                if apart.is_dir() {
+                    let from = drives::drive_root_of(&apart).unwrap_or(src_root);
+                    keep_exports(&dst, &[(PathBuf::new(), archive_root.join(apart.strip_prefix(&from).unwrap_or(&apart)))]);
+                }
+            }
         }
     }
     Ok(rep)
@@ -1570,5 +1706,135 @@ mod auto_tests {
         assert!(!out.contains(&dec) && !dec.join(FILE).exists());
         assert_eq!(shoots::direct_media(&dec), 0);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Un disque vide, et de quoi importer « Stella » dessus.
+    fn disk(base: &Path, name: &str, role: &str) -> PathBuf {
+        let d = base.join(name);
+        fs::create_dir_all(&d).unwrap();
+        drives::register(&d, name, role).unwrap();
+        d
+    }
+    fn base(tag: &str) -> PathBuf {
+        let b = std::env::temp_dir().join(format!("s8-projets-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&b);
+        fs::create_dir_all(&b).unwrap();
+        b
+    }
+    fn put(p: PathBuf, data: &str) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, data).unwrap();
+    }
+    fn shoot(base: &Path, drive: &Path, category: &str, name: &str, date: &str, data: &str) -> Result<PathBuf, String> {
+        let f = base.join(format!("carte-{data}/DSC_1.NEF"));
+        put(f.clone(), data);
+        let req = ImportReq {
+            files: vec![f.to_string_lossy().into_owned()], drive: drive.to_string_lossy().into_owned(), category: category.into(), name: name.into(), client: String::new(),
+            date: date.into(), deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None,
+        };
+        let r = import(None, req.clone());
+        if r.is_err() {
+            assert_eq!(prepare(&req).unwrap_err(), r.as_ref().err().unwrap().clone(), "le shooting en connecté refuse pareil");
+        }
+        r.map(|r| PathBuf::from(r.photo_dir.unwrap()))
+    }
+
+    /// Deux « Stella » de deux baladeurs, archivées sur le même disque : aucune n'écrase l'autre.
+    #[test]
+    fn two_clients_of_the_same_name_stay_apart_on_the_archive() {
+        let b = base("archive");
+        let arch = disk(&b, "archive", "archive");
+        let mut dirs = Vec::new();
+        for (d, date) in [("un", "2026-03-07"), ("deux", "2026-12-12")] {
+            let drive = disk(&b, d, "baladeur");
+            let p = shoot(&b, &drive, "mariage", "Stella", date, d).unwrap();
+            put(export_dir(&p).join("DSC_1.jpg"), &format!("retouche {d}"));
+            dirs.push(p);
+        }
+        let places: Vec<PathBuf> = dirs.iter().map(|p| { let r = archive(None, p, &arch).unwrap(); assert!(r.failed.is_empty()); PathBuf::from(r.dest) }).collect();
+        assert_eq!(places[0], arch.join("PHOTOS/MARIAGES/2026/Stella"));
+        assert_eq!(places[1], arch.join("PHOTOS/MARIAGES/2026/Stella - 12 décembre"));
+        for (i, d) in ["un", "deux"].iter().enumerate() {
+            assert_eq!(fs::read_to_string(places[i].join("DSC_1.NEF")).unwrap(), *d);
+            assert_eq!(load(&places[i]).unwrap().id, load(&dirs[i]).unwrap().id);
+            assert_eq!(fs::read_to_string(export_dir(&places[i]).join("DSC_1.jpg")).unwrap(), format!("retouche {d}"));
+        }
+        // Une 2e fois : mêmes places, rien en double. Un réglage plus récent est mis à jour, une photo
+        // différente n'est jamais remplacée.
+        put(dirs[1].join("DSC_1.xmp"), "cinq étoiles");
+        put(dirs[1].join("DSC_1.NEF"), "autre contenu");
+        assert_eq!(PathBuf::from(archive(None, &dirs[1], &arch).unwrap().dest), places[1]);
+        assert_eq!(fs::read_to_string(places[1].join("DSC_1.NEF")).unwrap(), "deux");
+        assert_eq!(fs::read_to_string(places[1].join("DSC_1 (2).NEF")).unwrap(), "autre contenu");
+        assert_eq!(fs::read_to_string(places[1].join("DSC_1.xmp")).unwrap(), "cinq étoiles");
+        let _ = fs::remove_dir_all(&b);
+    }
+
+    /// Projet renommé, redaté, changé de disque, ou disque enregistré après coup : on retrouve ses
+    /// retouches, et l'archive les emporte.
+    #[test]
+    fn retouches_stay_linked_to_their_project() {
+        let b = base("lien");
+        let (un, deux, arch) = (disk(&b, "un", "baladeur"), disk(&b, "deux", "baladeur"), disk(&b, "archive", "archive"));
+        let p = shoot(&b, &un, "client", "Awa", "2026-12-12", "raw").unwrap();
+        let e = export_dir(&p);
+        assert_eq!(e, un.join("PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre"));
+        put(e.join("DSC_1.jpg"), "fini");
+        let p = PathBuf::from(crate::fsops::rename(p.to_str().unwrap(), "Awa Koné - 12 décembre").unwrap());
+        assert_eq!(export_dir(&p), e, "renommé");
+        let patch = serde_json::json!({ "shootDate": "2026-11-05", "notes": "n" });
+        update(&p, patch.as_object().unwrap().clone()).unwrap();
+        assert_eq!((export_dir(&p), load(&p).unwrap().shoot_date.as_str()), (e.clone(), "2026-11-05"), "redaté");
+        // Autre disque : la fiche se souvient d'où sont les retouches (ici, déplacement simulé).
+        let list = exports_under(&p);
+        let q = deux.join("PHOTOS/Awa Koné");
+        fs::create_dir_all(q.parent().unwrap()).unwrap();
+        fs::rename(&p, &q).unwrap();
+        keep_exports(&q, &list);
+        assert_eq!(export_dir(&q), e, "autre disque");
+        let r = archive(None, &q, &arch).unwrap();
+        assert!(r.failed.is_empty());
+        assert_eq!(fs::read_to_string(export_dir(Path::new(&r.dest)).join("DSC_1.jpg")).unwrap(), "fini");
+        // Le disque des retouches n'est pas là : l'archive ne dit pas que tout va bien.
+        fs::rename(&un, b.join("débranché")).unwrap();
+        assert!(archive(None, &q, &arch).err().unwrap().contains("autre disque"));
+        // Retouches posées à côté du projet, avant l'enregistrement du disque.
+        let x = b.join("trois");
+        put(x.join("CLIENT/Yao/DSC_1.NEF"), "raw");
+        save(&x.join("CLIENT/Yao"), &Project { id: "y".into(), shoot_date: "2026-12-12".into(), ..Default::default() }).unwrap();
+        let e = export_dir(&x.join("CLIENT/Yao"));
+        put(e.join("DSC_1.jpg"), "fini");
+        drives::register(&x, "Trois", "baladeur").unwrap();
+        assert_eq!(export_dir(&x.join("CLIENT/Yao")), e);
+        let _ = fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn same_name_same_day_in_two_categories_do_not_share_retouches() {
+        let b = base("homonymes");
+        let d = disk(&b, "un", "baladeur");
+        let c = shoot(&b, &d, "client", "Awa", "2026-12-12", "c").unwrap();
+        let p = shoot(&b, &d, "perso", "Awa", "2026-12-12", "p").unwrap();
+        assert_eq!(export_dir(&c), d.join("PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre"));
+        assert_eq!(export_dir(&p), d.join("PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre (2)"));
+        // Même projet complété par une 2e carte : rien ne change.
+        assert_eq!(shoot(&b, &d, "perso", "Awa", "2026-12-12", "p2").unwrap(), p);
+        assert!(export_dir(&p).ends_with("Awa - 12 décembre (2)"));
+        let _ = fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn two_weddings_of_the_same_name_are_not_mixed() {
+        let b = base("deux-stella");
+        let d = disk(&b, "un", "baladeur");
+        let s = shoot(&b, &d, "mariage", "Stella", "2026-03-07", "a").unwrap();
+        // L'église le lendemain, la dot un mois plus tard : le même mariage.
+        assert_eq!(shoot(&b, &d, "mariage", "Stella", "2026-03-08", "b").unwrap(), s);
+        assert_eq!(shoot(&b, &d, "mariage", "Stella", "2026-04-11", "c").unwrap(), s);
+        let n = fs::read_dir(&s).unwrap().count();
+        let e = shoot(&b, &d, "mariage", "Stella", "2026-12-12", "d").unwrap_err();
+        assert!(e.contains("7 mars 2026") || e.contains("07 mars 2026"), "{e}");
+        assert_eq!(fs::read_dir(&s).unwrap().count(), n, "un refus ne copie rien");
+        let _ = fs::remove_dir_all(&b);
     }
 }

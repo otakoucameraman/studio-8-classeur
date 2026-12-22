@@ -101,6 +101,15 @@ fn near(w: &str, target: &str) -> bool {
     if w == target {
         return true;
     }
+    // Prénoms proches d'un mot de rangement (« Marianne » / « mariage ») : ce sont des clients.
+    const FIRST_NAMES: &[&str] = &[
+        "marianne", "mariane", "marianna", "mariana", "mariama", "mariame", "mariam", "marlene", "marine", "auguste", "augusta", "augustin", "augustine",
+        "evens", "evan", "evans", "evann", "clint", "clinton", "clement", "clemence", "juliet", "juliette", "julien", "julienne", "juliana", "juliane",
+        "avrile", "avrilia", "perla", "persis", "octavie", "octave", "octavia", "retha",
+    ];
+    if FIRST_NAMES.contains(&w) {
+        return false;
+    }
     let n = w.chars().count().min(target.chars().count());
     if n < 5 || w.chars().next() != target.chars().next() {
         return false;
@@ -363,7 +372,8 @@ pub fn classify(name: &str) -> Kind {
     if ws.is_empty() {
         return Kind::Name;
     }
-    if ws[0] == "semaine" || ws[0] == "week" {
+    // « Semaine 3 - 15 au 21 déc », « Week 2 », pas « Semaine de la mode » ni « Week-end Assinie ».
+    if (ws[0] == "semaine" || ws[0] == "week") && ws.get(1).is_none_or(|w| w.starts_with(|c: char| c.is_ascii_digit()) || ["du", "au"].contains(&w.as_str())) {
         return Kind::Week;
     }
     if is_day(t) {
@@ -872,6 +882,31 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("DSC_1.NEF"), b"x").unwrap();
         assert!(shoots_of(&cat).contains(&"Lapka".to_string()));
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// « Week-end Assinie », « Semaine de la mode » : des séances, retrouvées une fois rangées.
+    #[test]
+    fn week_words_in_a_client_name_are_a_shoot() {
+        for n in ["Week-end Assinie", "Weekend à Bassam", "Semaine de la mode", "Semaine de la mode - 12 décembre"] {
+            assert_ne!(classify(n), Kind::Week, "{n}");
+        }
+        for n in ["Semaine 3", "Semaine 3 - 15 au 21 déc", "Week 2", "Semaine", "Semaine du 15 décembre"] {
+            assert_eq!(classify(n), Kind::Week, "{n}");
+        }
+        let t = std::env::temp_dir().join(format!("s8-semaine-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        for n in ["PHOTOS/EVENEMENTS/2026/Semaine de la mode", "PHOTOS/MARIAGES/2026/Week-end Assinie"] {
+            let d = t.join(n);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("DSC_1.NEF"), b"x").unwrap();
+            crate::projects::save(&d, &crate::projects::Project { id: n.into(), ..Default::default() }).unwrap();
+            assert!(!misplaced_quick(&d), "{n}");
+            assert_eq!(crate::projects::find_root(&d.join("DSC_1.NEF")), Some(d.clone()));
+            let mut found = Vec::new();
+            crate::projects::find_projects(&t.join("PHOTOS"), 6, &mut found);
+            assert!(found.contains(&d), "{n} : {found:?}");
+        }
         let _ = fs::remove_dir_all(&t);
     }
 }

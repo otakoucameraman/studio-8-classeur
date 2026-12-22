@@ -1094,12 +1094,34 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     vbox.append(spacer, layer);
     let rows: DkItem[] = [];
     let raf = 0;
+    let drawn = new Map<string, HTMLElement>(); // lignes affichées, par groupe
     vbox.addEventListener("scroll", () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(drawRows); });
     function drawRows() {
       const top = vbox.scrollTop, hgt = vbox.clientHeight || 480;
       const a = Math.max(0, Math.floor(top / ROW_H) - 6), b = Math.min(rows.length, Math.ceil((top + hgt) / ROW_H) + 6);
       layer.style.transform = `translateY(${a * ROW_H}px)`;
-      put(layer, ...rows.slice(a, b).map(view === "wait" ? waitRow : row));
+      drawn = new Map(rows.slice(a, b).map((i) => [i.id, view === "wait" ? waitRow(i) : row(i)]));
+      put(layer, ...drawn.values());
+    }
+    /** Redessine seulement ces lignes : ce qui est en cours de saisie, même dessus, ne bouge pas. */
+    function drawSome(ids: string[]) {
+      for (const id of ids) {
+        const old = drawn.get(id), i = byId.get(id);
+        if (!old || !i) continue;
+        const fields = (el: HTMLElement) => [...el.querySelectorAll<HTMLInputElement>("input, select")];
+        const at = fields(old).indexOf(document.activeElement as HTMLInputElement), was = fields(old)[at];
+        const typed = was?.type === "text" ? { v: was.value, a: was.selectionStart, b: was.selectionEnd } : null;
+        const el = view === "wait" ? waitRow(i) : row(i);
+        old.replaceWith(el);
+        drawn.set(id, el);
+        const now = fields(el)[at];
+        now?.focus({ preventScroll: true });
+        if (typed && now) {
+          now.value = typed.v; now.setSelectionRange(typed.a, typed.b);
+          // Une valeur remise par le code ne déclenche pas « change » toute seule en quittant le champ.
+          now.addEventListener("blur", () => now.dispatchEvent(new Event("change")), { once: true });
+        }
+      }
     }
     const countEl = h("span.small.muted");
 
@@ -1107,9 +1129,11 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       pendingEdits.set(e.id, { ...pendingEdits.get(e.id), ...e });
       clearTimeout(editTimer);
       editTimer = window.setTimeout(async () => {
+        const ids = [...pendingEdits.keys()];
         const back = await flushEdits();
         merge(back);
-        if (back.length) { if (view === "list" || view === "wait") drawRows(); else if (view === "tree") drawTree(); drawSummary(); drawTabs(); drawFoot(); }
+        if (view === "list" || view === "wait") drawSome([...new Set([...ids, ...back.map((i) => i.id)])]); // même en échec : on peut réessayer
+        if (back.length) { if (view === "tree") drawTree(); drawSummary(); drawTabs(); drawFoot(); }
       }, 450);
     }
 
@@ -1151,16 +1175,21 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     }
 
     // --- mariages et événements laissés en place : « C'est quel client ? » ---
+    /** Saisies pas encore validées : gardées même si la liste est redessinée. */
+    const drafts = new Map<string, { name?: string; category?: string; date?: string }>();
     function waitRow(i: DkItem): HTMLElement {
       const done = i.status === "done", told = moves(i);
-      const name = h("input", { type: "text", value: i.name, placeholder: "Nom du client", title: "Nom du client (ex. Stella)", disabled: done }) as HTMLInputElement;
-      const cat = h("select", { title: "Type", disabled: done }, ...CATS.filter((c) => c !== "divers").map((c) => h("option", { value: c, selected: c === i.category }, `${CAT_ICON[c]} ${CAT_ONE[c]}`))) as HTMLSelectElement;
-      const date = h("input", { type: "date", value: i.date ?? "", title: "Date du shooting", disabled: done }) as HTMLInputElement;
+      const draft = (d: { name?: string; category?: string; date?: string }) => { drafts.set(i.id, { ...drafts.get(i.id), ...d }); };
+      const had = drafts.get(i.id);
+      const name = h("input", { type: "text", value: had?.name ?? i.name, oninput: () => draft({ name: name.value }), placeholder: "Nom du client", title: "Nom du client (ex. Stella)", disabled: done }) as HTMLInputElement;
+      const cat = h("select", { title: "Type", disabled: done, onchange: () => draft({ category: cat.value }) }, ...CATS.filter((c) => c !== "divers").map((c) => h("option", { value: c, selected: c === (had?.category ?? i.category) }, `${CAT_ICON[c]} ${CAT_ONE[c]}`))) as HTMLSelectElement;
+      const date = h("input", { type: "date", value: had?.date ?? i.date ?? "", oninput: () => draft({ date: date.value }), title: "Date du shooting", disabled: done }) as HTMLInputElement;
       const say = () => {
         const n = cleanName(name.value);
         if (!n) { toast("Écrivez le nom du client."); return name.focus(); }
         if (!date.value) { toast("Indiquez la date du shooting."); return date.focus(); }
         Object.assign(i, { name: n, category: cat.value, date: date.value, by: "vous", selected: true });
+        drafts.delete(i.id);
         queue({ id: i.id, name: n, category: i.category, date: i.date, selected: true });
         btn.disabled = true; btn.textContent = "…";
       };

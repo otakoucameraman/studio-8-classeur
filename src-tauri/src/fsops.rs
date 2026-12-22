@@ -4,7 +4,7 @@
 //! « nom (2) », « nom (3) »…
 
 use crate::files::Progress;
-use crate::{drives, scan, xmp};
+use crate::{drives, projects, scan, xmp};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -109,7 +109,96 @@ impl<R: io::Read> io::Read for Stoppable<R> {
     }
 }
 
-/// Copie un fichier ou un dossier entier ; vérifie la taille de chaque fichier copié.
+/// Place libre sur le disque de `path` (ou du premier dossier existant au-dessus). None : inconnue.
+fn free_space(path: &Path) -> Option<u64> {
+    let dir = path.ancestors().find(|a| a.exists())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        #[cfg(target_os = "macos")]
+        {
+            let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+            let ok = unsafe { libc::statfs(c.as_ptr(), &mut s) } == 0;
+            (ok && s.f_blocks > 0).then(|| s.f_bavail * s.f_bsize as u64)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+            let ok = unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0;
+            #[allow(clippy::unnecessary_cast)]
+            (ok && s.f_blocks > 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDiskFreeSpaceExW(dir: *const u16, free: *mut u64, total: *mut u64, all_free: *mut u64) -> i32;
+        }
+        let w: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let (mut free, mut total) = (0u64, 0u64);
+        let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) } != 0;
+        (ok && total > 0).then_some(free)
+    }
+}
+
+/// Assez de place pour copier `need` octets vers `dest` ? Dit avant de commencer, pas au milieu.
+pub(crate) fn room(dest: &Path, need: u64) -> Result<(), String> {
+    match free_space(dest) {
+        Some(free) if need > free => {
+            let go = |b: u64| if b >= 100_000_000 { format!("{:.1} Go", b as f64 / 1e9).replace('.', ",") } else { format!("{} Mo", b.div_ceil(1_000_000)) };
+            Err(format!("pas assez de place sur le disque : il faut {}, il reste {}. Libérez de la place, puis recommencez", go(need), go(free)))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Pareil pour des dossiers à copier : ce qui est déjà arrivé (même taille) ne compte pas.
+pub(crate) fn room_for(from: &[&Path], to: &[&Path], disk: &Path) -> Result<(), String> {
+    let mut need = 0;
+    for (src, dst) in from.iter().zip(to) {
+        let mut stack = vec![src.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    stack.push(p);
+                    continue;
+                }
+                let n = e.metadata().map(|m| m.len()).unwrap_or(0);
+                let there = p.strip_prefix(src).ok().and_then(|r| fs::metadata(dst.join(r)).ok()).map(|m| m.len());
+                need += if there == Some(n) { 0 } else { n };
+            }
+        }
+    }
+    room(disk, need)
+}
+
+/// Lit tout `from` : (nombre d'octets, empreinte).
+fn pour(from: &mut dyn io::Read, to: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result<(u64, u64)> {
+    let (mut h, mut n) = (xxhash_rust::xxh3::Xxh3::new(), 0);
+    let mut buf = vec![0; 4 << 20];
+    loop {
+        let k = from.read(&mut buf)?;
+        if k == 0 {
+            return Ok((n, h.digest()));
+        }
+        h.update(&buf[..k]);
+        to(&buf[..k])?;
+        n += k as u64;
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Essais : abîme la copie, comme un disque ou un câble défaillant.
+    static SPOIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Copie un fichier ou un dossier entier. Chaque fichier copié est écrit pour de bon sur le disque,
+/// puis relu et comparé à l'original : un déplacement supprime l'original juste après.
 fn copy_any(src: &Path, dst: &Path) -> io::Result<u64> {
     let md = fs::symlink_metadata(src)?;
     if md.is_dir() {
@@ -127,12 +216,22 @@ fn copy_any(src: &Path, dst: &Path) -> io::Result<u64> {
             return Err(io::Error::other("arrêté"));
         }
         let n = (|| {
-            let mut from = Stoppable(io::BufReader::with_capacity(4 << 20, fs::File::open(src)?));
-            let mut to = io::BufWriter::with_capacity(4 << 20, fs::File::create(&tmp)?);
-            let n = io::copy(&mut from, &mut to)?;
-            io::Write::flush(&mut to)?;
+            let mut from = Stoppable(fs::File::open(src)?);
+            let mut to = fs::File::create(&tmp)?;
+            let (n, sum) = pour(&mut from, &mut |b| io::Write::write_all(&mut to, b))?;
+            #[cfg(test)]
+            if SPOIL.get() {
+                use std::io::{Seek, Write};
+                to.rewind()?;
+                to.write_all(b"?")?;
+            }
+            to.sync_all()?;
             if let Ok(t) = md.modified() {
-                let _ = to.get_ref().set_modified(t);
+                let _ = to.set_modified(t);
+            }
+            drop(to);
+            if pour(&mut Stoppable(fs::File::open(&tmp)?), &mut |_| Ok(()))? != (n, sum) {
+                return Err(io::Error::other("la copie relue est différente de l'original : l'original est gardé"));
             }
             Ok::<u64, io::Error>(n)
         })();
@@ -158,10 +257,12 @@ pub(crate) fn move_one(src: &Path, dst: &Path) -> io::Result<u64> {
         Ok(()) => Ok(bytes),
         // Autre disque : copie vérifiée, puis suppression de l'original.
         Err(_) if !dst.exists() => {
+            room(dst, bytes).map_err(io::Error::other)?;
             let n = copy_any(src, dst).inspect_err(|_| {
                 let _ = if dst.is_dir() { fs::remove_dir_all(dst) } else { fs::remove_file(dst) };
             })?;
-            if size_of(dst) != bytes {
+            // `src` relu aussi : un fichier ajouté pendant la copie serait perdu.
+            if size_of(dst) != bytes || size_of(src) != bytes {
                 return Err(io::Error::other("vérification de la copie échouée : l'original est gardé"));
             }
             if src.is_dir() { fs::remove_dir_all(src)? } else { fs::remove_file(src)? }
@@ -215,8 +316,10 @@ pub fn move_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Resu
             continue;
         }
         let target = unique(dest_p.join(&name));
+        let exports = if src.is_dir() { projects::exports_under(src) } else { Vec::new() };
         match move_one(src, &target) {
             Ok(n) => {
+                projects::keep_exports(&target, &exports);
                 r.done += 1;
                 r.bytes += n;
                 let new_name = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -235,8 +338,9 @@ pub fn move_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Resu
 /// Copie des fichiers et dossiers dans `dest` (copier-coller). Rien n'est écrasé.
 pub fn copy_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Result<OpReport, String> {
     let dest_p = Path::new(dest);
-    fs::create_dir_all(dest_p).map_err(|e| e.to_string())?;
     let list = with_sidecars(items);
+    room(dest_p, list.iter().map(|p| size_of(p)).sum())?;
+    fs::create_dir_all(dest_p).map_err(|e| e.to_string())?;
     let mut r = OpReport { dest: dest.into(), ..Default::default() };
     for (i, src) in list.iter().enumerate() {
         let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -271,18 +375,26 @@ pub fn copy_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Resu
 
 /// Annule un déplacement : chaque fichier revient à sa place (si elle est libre). Les dossiers vidés
 /// puis retirés par le déplacement sont recréés.
+///
+/// Un fichier qui ne peut pas revenir n'arrête pas les autres : ils reviennent tous, puis on le dit.
 pub fn undo_moves(moves: &[(String, String)]) -> Result<usize, String> {
     let mut n = 0;
+    let mut stuck: Vec<(String, String)> = Vec::new();
     for (from, to) in moves.iter().rev() {
         let (from, to) = (Path::new(from), Path::new(to));
         if from.exists() || !to.exists() {
             continue;
         }
-        if let Some(p) = from.parent() {
-            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        match from.parent().map(fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| move_one(to, from)) {
+            Ok(_) => n += 1,
+            Err(e) => stuck.push((to.to_string_lossy().into_owned(), e.to_string())),
         }
-        move_one(to, from).map_err(|e| e.to_string())?;
-        n += 1;
+    }
+    crate::clients::undone(moves);
+    if let Some((p, e)) = stuck.first() {
+        let k = stuck.len();
+        let what = if k > 1 { format!("{k} éléments n'ont pas pu revenir et sont restés à leur place, dont") } else { "un élément n'a pas pu revenir et est resté à sa place :".into() };
+        return Err(format!("{n} remis à leur place, mais {what} « {p} » ({e})"));
     }
     Ok(n)
 }
@@ -301,7 +413,10 @@ pub fn rename(path: &str, new_name: &str) -> Result<String, String> {
         return Err(format!("« {name} » existe déjà ici"));
     }
     let sc = xmp::sidecar(src);
+    // Le dossier des retouches porte le nom et la date du projet : il reste lié au projet renommé.
+    let exports = if src.is_dir() { projects::exports_under(src) } else { Vec::new() };
     fs::rename(src, &dst).map_err(|e| e.to_string())?;
+    projects::keep_exports(&dst, &exports);
     if src.extension().map(|e| !e.eq_ignore_ascii_case("xmp")).unwrap_or(false) && sc.exists() && sc != *src {
         let nsc = xmp::sidecar(&dst);
         if !nsc.exists() {
@@ -801,5 +916,56 @@ mod tests {
         assert_eq!(get("A"), d.join("PHOTOS RETOUCHEES/A"), "retrouvé la 2e fois");
         assert!(delivery_folder(&d.join("absent").to_string_lossy()).is_err());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Autre disque : si la copie relue n'est pas l'original, l'original reste.
+    #[test]
+    fn a_spoiled_copy_never_costs_the_original() {
+        let t = tmp("abimee");
+        fs::create_dir_all(t.join("a/sous")).unwrap();
+        fs::write(t.join("a/sous/DSC_1.NEF"), b"photo brute").unwrap();
+        SPOIL.set(true);
+        let r = copy_any(&t.join("a"), &t.join("b"));
+        SPOIL.set(false);
+        assert!(r.unwrap_err().to_string().contains("différente"));
+        assert!(!t.join("b/sous/DSC_1.NEF").exists() && fs::read_dir(t.join("b/sous")).unwrap().count() == 0, "pas de copie abîmée");
+        fs::remove_dir_all(t.join("b")).unwrap();
+        assert_eq!(copy_any(&t.join("a"), &t.join("b")).unwrap(), 11);
+        assert_eq!(fs::read(t.join("b/sous/DSC_1.NEF")).unwrap(), b"photo brute");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn undo_goes_on_after_a_file_that_cannot_come_back() {
+        let t = tmp("annuler");
+        for n in ["1", "2", "3"] {
+            fs::create_dir_all(t.join(format!("src{n}"))).unwrap();
+            fs::write(t.join(format!("src{n}/a.NEF")), n).unwrap();
+        }
+        fs::create_dir_all(t.join("dest")).unwrap();
+        let s = |p: &str| t.join(p).to_string_lossy().into_owned();
+        let r = move_paths(None, &[s("src1/a.NEF"), s("src2/a.NEF"), s("src3/a.NEF")], &s("dest")).unwrap();
+        // « src2 » est devenu un fichier : a.NEF ne peut plus y revenir.
+        fs::remove_dir(t.join("src2")).unwrap();
+        fs::write(t.join("src2"), b"x").unwrap();
+        let e = undo_moves(&r.moves).unwrap_err();
+        assert!(e.starts_with("2 remis à leur place") && e.contains("a (2).NEF"), "{e}");
+        assert_eq!((fs::read(t.join("src1/a.NEF")).unwrap(), fs::read(t.join("src3/a.NEF")).unwrap()), (b"1".to_vec(), b"3".to_vec()));
+        assert_eq!(fs::read(t.join("dest/a (2).NEF")).unwrap(), b"2", "resté où il était");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn not_enough_room_is_said_before_copying() {
+        let t = tmp("place");
+        assert!(free_space(&t.join("pas/encore/créé")).is_some());
+        assert!(room(&t, 1).is_ok());
+        let e = room(&t, u64::MAX).unwrap_err();
+        assert!(e.contains("pas assez de place") && e.contains("Go"), "{e}");
+        // Ce qui est déjà arrivé ne compte pas.
+        fs::create_dir_all(t.join("a")).unwrap();
+        fs::write(t.join("a/x"), b"123").unwrap();
+        assert!(room_for(&[&t.join("a")], &[&t.join("b")], &t).is_ok());
+        let _ = fs::remove_dir_all(&t);
     }
 }

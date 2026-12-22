@@ -1463,4 +1463,22 @@ mod tests {
         assert_eq!((count("1.JPG"), count("2.JPG"), count("3.JPG")), (1, 1, 1), "{r:#?} {a:#?}");
         assert!(root.join("M/3.JPG").exists());
     }
+
+    /// La même photo dans « Output » ou « HD » et parmi les RAW : la copie livrée n'est jamais proposée.
+    #[test]
+    fn finished_copies_are_never_offered_for_removal() {
+        for (i, dir) in ["Output", "HD", "Envoi client", "Photos traitées", "PSD"].into_iter().enumerate() {
+            let root = tmp(&format!("livre{i}"));
+            for k in 0..3u8 {
+                put(&root, &format!("WEDDING/Kone/DSC_{k}.NEF"), &bytes(k, 200_000));
+                for d in ["WEDDING/Kone".to_string(), format!("WEDDING/Kone/{dir}")] {
+                    put(&root, &format!("{d}/DSC_{k}.jpg"), &bytes(k + 50, 150_000));
+                }
+            }
+            let r = scan(None, &root, &format!("t-{i}")).unwrap();
+            let gone = format!("{:?}", rels(&root, &r.folders.iter().flat_map(|f| f.remove.clone()).collect::<Vec<_>>()));
+            assert!(!gone.contains(dir), "{dir} : {r:#?}");
+            assert!(!format!("{:?}", r.batches).contains(&format!("/{dir}")), "{dir} : {r:#?}");
+        }
+    }
 }

@@ -1,7 +1,7 @@
 // Sélection (02_SELECTION, à ouvrir dans Capture One) et retouches à l'abri : le dossier des photos
 // brutes est supprimé à la fin d'un projet, il ne doit donc jamais emporter des photos retouchées.
 import { api, basename, copyText, dirname, Project, reveal } from "./api";
-import { app, confirmBox, h, isExportFolder, modal, plural, settings, saveSettings, toast } from "./ui";
+import { confirmBox, h, isExportFolder, isExportsPlace, modal, plural, settings, saveSettings, toast } from "./ui";
 
 const inside = (p: string, parent: string) => p === parent || p.startsWith(parent + (parent.includes("\\") ? "\\" : "/"));
 const openFolder = (p: string) => api.openDefault(p).catch(() => reveal(p)).catch((e) => toast("Impossible d'ouvrir le dossier : " + e, "err", 7000));
@@ -22,12 +22,6 @@ export function rekeyFolders(moves: [string, string][]) {
     delete map[k]; changed = true;
   }
   if (changed) saveSettings();
-}
-
-/** Vrai si le chemin est (dans) le dossier à part des retouches ou des vidéos exportées d'un disque. */
-export function isExportsPlace(path: string): boolean {
-  return app.volumes.some((v) => v.config && [v.config.layout.photoExports || "PHOTOS RETOUCHEES", v.config.layout.videoExports || "VIDEOS EXPORTEES"]
-    .some((d) => inside(path, v.path + (v.path.includes("\\") ? "\\" : "/") + d)));
 }
 
 /** Liste lisible de ce qui n'a pas pu être fait : [chemin, raison]. */

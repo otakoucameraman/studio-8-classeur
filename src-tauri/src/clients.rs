@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter};
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -162,7 +164,7 @@ impl Place {
                 return Err(format!("la fiche du projet « {} » est illisible", label(&dir)));
             }
             let n = projects::now();
-            projects::save(&dir, &projects::Project {
+            let mut sheet = projects::Project {
                 id: self.id.clone(),
                 name: self.name.clone(),
                 client: self.name.clone(),
@@ -174,7 +176,9 @@ impl Place {
                 status: "tri".into(),
                 last_activity: n,
                 ..Default::default()
-            })?;
+            };
+            projects::own_exports(&dir, &mut sheet);
+            projects::save(&dir, &sheet)?;
         }
         projects::remember(&dir);
         Ok(dir)
@@ -208,7 +212,7 @@ pub fn create(req: &ClientReq) -> Result<Dirs, String> {
     let dates: Vec<String> = p.dirs.iter().filter_map(|d| projects::load(d)).map(|x| x.shoot_date).filter(|d| !d.is_empty()).collect();
     if p.layout.by_client(&p.cat.key) && !dates.is_empty() && !dates.contains(&p.date) {
         let day = projects::parse_date(&dates[0]).map(|(y, m, d)| format!("{} {y}", drives::day_folder(m, d))).unwrap_or_else(|| dates[0].clone());
-        return Err(format!("« {} » existe déjà cette année (séance du {day}). Choisissez ce client dans la liste, ou écrivez un nom un peu différent", p.name));
+        return Err(format!("« {} » existe déjà cette année (séance du {day}). Pour lui ranger des fichiers : clic droit sur leur dossier, « C'est pour un client… ». Pour un autre client, écrivez un nom un peu différent", p.name));
     }
     let side = |on: bool, video: bool| if on { p.ensure(video).map(|d| Some(text(&d))) } else { Ok(None) };
     Ok(Dirs { photo_dir: side(req.photo, false)?, video_dir: side(req.video, true)? })
@@ -377,19 +381,57 @@ fn says_nothing(name: &str) -> bool {
 
 /// Dossier de retouches ou d'exports d'après son nom, « Output » de Capture One compris.
 fn is_exports(name: &str) -> bool {
-    drives::is_export_subdir(name) || shoots::fold(name.trim()) == "output"
+    diskorg::is_finished_dir(name, true)
+}
+
+/// « Album », « Pour le client », « Tirages », « Instagram » : des photos finies, si aucun RAW n'est dedans.
+fn is_client_dir(name: &str) -> bool {
+    const DONE: &[&str] = &["album", "albums", "tirage", "tirages", "impression", "impressions", "imprimer", "print", "prints", "insta", "instagram", "facebook", "reseaux"];
+    const WITH: &[&str] = &["photo", "photos", "image", "images", "pour", "le", "la", "les", "l", "a", "sociaux", "client", "clients", "cliente"];
+    let ws = words(name);
+    // « CLIENT », « Photos clients » : souvent un dossier principal.
+    let pour = ws.iter().any(|w| w == "pour") && ws.iter().any(|w| w.starts_with("client"));
+    (pour || ws.iter().any(|w| DONE.contains(&w.as_str()))) && ws.iter().all(|w| DONE.contains(&w.as_str()) || WITH.contains(&w.as_str()) || w.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn words(name: &str) -> Vec<String> {
+    shoots::fold(name).split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+/// Nom de fichier qui dit « fini » : « DSC_1-retouche », « DSC_1-Modifier », « Stella film final ».
+fn done_stem(stem: &str) -> bool {
+    let ws = words(stem);
+    let has = |l: &[&str]| ws.iter().any(|w| l.contains(&w.as_str()));
+    !has(&["non", "retoucher"]) && !drives::finale_event(stem)
+        && ws.iter().any(|w| ["retouch", "modifi", "livr", "export"].iter().any(|k| w.starts_with(k)) || ["edit", "edited", "edits", "final", "finale", "finals", "finales", "master"].contains(&w.as_str()))
+}
+
+/// Photo retouchée ou vidéo finale d'après son nom ou son type : PSD, TIFF au milieu de RAW,
+/// « DSC_1-retouche.jpg ». Le JPEG d'un RAW du même nom vient de l'appareil.
+fn is_done(n: &Node, f: &FileE) -> bool {
+    let st = stem_of(&f.name);
+    match f.kind {
+        // « titre.psd » au milieu de rushes : il sert au montage.
+        Some("psd") => n.raws > 0 || n.videos == 0,
+        Some("image") if n.raws > 0 && ["tif", "tiff"].contains(&ext_of(&f.name).as_str()) => true,
+        Some("image") => done_stem(st) && !n.files.iter().any(|x| x.kind == Some("raw") && stem_of(&x.name).eq_ignore_ascii_case(st)),
+        Some("video") => done_stem(st),
+        _ => false,
+    }
 }
 
 /// « 04_LIVRAISON », « Retouches », « Output » : le nom ne dit rien de plus que « retouches ».
 /// « Livraison HD » ou « Stella final » si.
 fn plain_exports(name: &str) -> bool {
-    is_exports(name) && matches!(shoots::classify(name), shoots::Kind::Work | shoots::Kind::Generic) || shoots::fold(name.trim()) == "output"
+    is_exports(name) && matches!(shoots::classify(name), shoots::Kind::Work | shoots::Kind::Generic) || ["output", "hd", "psd"].contains(&shoots::fold(name.trim()).as_str())
 }
 
 /// Dossier de retouches ou d'exports avec des photos ou des vidéos dedans. « Stella final » et ses
 /// 500 NEF n'en est pas un, même si son nom le laisse croire.
 fn holds_exports(n: &Node) -> bool {
-    n.media() > 0 && is_exports(&n.name) && (plain_exports(&n.name) || n.raws < n.images + n.videos)
+    (n.media() > 0 && is_exports(&n.name) && (plain_exports(&n.name) || n.raws < n.images + n.videos))
+        || (n.images > n.videos && n.raws * 2 < n.images && diskorg::is_finished_dir(&n.name, false))
+        || (n.raws == 0 && n.images > 0 && is_client_dir(&n.name))
 }
 
 /// Dossier de montage Premiere, After Effects… : les liens du projet dépendent des dossiers à côté.
@@ -571,19 +613,21 @@ impl Plan {
 
     /// Fichiers posés directement dans un dossier : les prises de vue avec leurs réglages, puis le reste.
     fn put_files(&mut self, n: &Node, rel: &Path, vrel: &Path, zone: Zone, dom_video: bool) {
-        // Prise de vue : (vidéo ?, nom sans extension) -> fichiers.
-        let mut shots: BTreeMap<(bool, String), (String, Vec<Member>)> = BTreeMap::new();
+        // Prise de vue : (retouche ou film fini ?, vidéo ?, nom sans extension) -> fichiers. Une retouche
+        // posée au milieu des RAW (DSC_1.psd, DSC_1-Modifier.tif) va dans le dossier à part.
+        type Shot = (bool, bool, String);
+        let mut shots: BTreeMap<Shot, (String, Vec<Member>)> = BTreeMap::new();
         // « dsc_0001.nef » -> sa prise de vue.
-        let mut full: HashMap<String, (bool, String)> = HashMap::new();
+        let mut full: HashMap<String, Shot> = HashMap::new();
         for f in n.files.iter().filter(|f| f.kind.is_some()) {
             let st = stem_of(&f.name);
-            let k = (f.kind == Some("video"), st.to_lowercase());
+            let k = (zone != Zone::Out && is_done(n, f), f.kind == Some("video"), st.to_lowercase());
             full.insert(f.name.to_lowercase(), k.clone());
             shots.entry(k).or_insert_with(|| (st.to_string(), Vec::new())).1
                 .push(Member { src: n.path.join(&f.name), sub: PathBuf::new(), tail: f.name[st.len()..].to_string(), size: f.size, kind: f.kind, side: false });
         }
         // Compagnon d'une prise : « DSC_1.xmp », « DSC_1.NEF.cos », « C0001.srt », « C0001M01.XML ».
-        let owner = |name: &str| -> Option<(bool, String)> {
+        let owner = |name: &str| -> Option<Shot> {
             let low = name.to_lowercase();
             let mut cur = low.as_str();
             while let Some(i) = cur.rfind('.').filter(|i| *i > 0) {
@@ -597,13 +641,13 @@ impl Plan {
                 return None;
             }
             let video_first = ["thm", "srt", "vtt", "lrf", "lrv", "xml", "wav", "sav"].contains(&ext.as_str());
-            [video_first, !video_first].into_iter().map(|v| (v, st.to_string())).find(|k| shots.contains_key(k)).or_else(|| {
+            [(false, video_first), (false, !video_first), (true, video_first), (true, !video_first)].into_iter().map(|(d, v)| (d, v, st.to_string())).find(|k| shots.contains_key(k)).or_else(|| {
                 let b = st.as_bytes();
                 let sony = b.len() > 3 && ext == "xml" && b[b.len() - 3] == b'm' && b[b.len() - 2..].iter().all(u8::is_ascii_digit);
-                sony.then(|| (true, st[..st.len() - 3].to_string())).filter(|k| shots.contains_key(k))
+                sony.then(|| (false, true, st[..st.len() - 3].to_string())).filter(|k| shots.contains_key(k))
             })
         };
-        let mut found: Vec<((bool, String), Member)> = Vec::new();
+        let mut found: Vec<(Shot, Member)> = Vec::new();
         let mut loose: Vec<(&Node, &FileE, PathBuf)> = Vec::new();
         let mut follow = |d: &Node, f: &FileE, sub: &Path| -> bool {
             let Some(k) = owner(&f.name) else { return false };
@@ -642,8 +686,9 @@ impl Plan {
             (Zone::Normal, false) => Area::Photo,
         };
         let way = |video: bool| if video { vrel } else { rel };
-        for ((video, _), (stem, members)) in shots {
-            self.put(area(video), way(video), &stem, members);
+        for ((done, video, _), (stem, members)) in shots {
+            let a = if done { [Area::PhotoOut, Area::VideoOut][video as usize] } else { area(video) };
+            self.put(a, way(video), &stem, members);
         }
         for (d, f, sub) in loose {
             let ext = ext_of(&f.name);
@@ -709,7 +754,8 @@ impl Plan {
             if is_montage(&c.name) || is_assets(&c.name) {
                 let a = if is_montage(&c.name) { Area::Montage } else { Area::Assets };
                 for x in c.files.iter() {
-                    self.put_one(a, vrel, c, x, empty);
+                    let film = x.kind == Some("video") && is_done(c, x);
+                    self.put_one(if film { Area::VideoOut } else { a }, vrel, c, x, empty);
                 }
                 for d in &c.dirs {
                     if holds_exports(d) {
@@ -779,7 +825,8 @@ impl Plan {
         let keep = std::mem::take(&mut self.keep_name[area as usize]);
         let mut skip: Vec<PathBuf> = Vec::new();
         if area != Area::PhotoOut && area != Area::VideoOut {
-            let mut stack: Vec<&Node> = c.dirs.iter().filter(|d| !is_c1(&d.name)).collect();
+            // « CaptureOne/Output » : aussi des exports.
+            let mut stack: Vec<&Node> = c.dirs.iter().flat_map(|d| if is_c1(&d.name) { d.dirs.iter().filter(|x| holds_exports(x)).collect() } else { vec![d] }).collect();
             while let Some(d) = stack.pop() {
                 if holds_exports(d) || (c.session && self.leaves_session(d)) {
                     skip.push(d.path.clone());
@@ -895,6 +942,11 @@ impl Plan {
                     done = std::array::from_fn(|k| done[k] + it.n[k]);
                     if !self.copy {
                         moves.push((text(&it.src), text(&dst)));
+                        // « ._DSC_1.NEF » (étiquettes du Finder, disque exFAT) suit sa photo.
+                        let (a, b) = (double_of(&it.src), double_of(&dst));
+                        if a.is_file() && !b.exists() && fs::rename(&a, &b).is_ok() {
+                            moves.push((text(&a), text(&b)));
+                        }
                     }
                 }
                 Err(e) => {
@@ -913,6 +965,10 @@ impl Plan {
         }
         (done, bytes)
     }
+}
+
+fn double_of(p: &Path) -> PathBuf {
+    p.with_file_name(format!("._{}", label(p)))
 }
 
 fn sealed_files(dir: &Path) -> Vec<(PathBuf, u64, Option<&'static str>)> {
@@ -1026,6 +1082,8 @@ struct Sources {
     nodes: Vec<(Node, bool, bool)>,
     /// Dossiers qui portaient une fiche de projet.
     fiches: Vec<PathBuf>,
+    /// Leurs retouches, déjà dans le dossier à part : elles suivent chez le client.
+    apart: Vec<PathBuf>,
     failed: Vec<(String, String)>,
 }
 
@@ -1060,7 +1118,7 @@ fn sources(p: &Place, paths: &[String]) -> Result<Sources, String> {
     if list.is_empty() {
         return Err("choisissez un dossier ou des photos à ranger".into());
     }
-    let mut s = Sources { nodes: Vec::new(), fiches: Vec::new(), failed: Vec::new() };
+    let mut s = Sources { nodes: Vec::new(), fiches: Vec::new(), apart: Vec::new(), failed: Vec::new() };
     let mut files: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
     for q in &list {
         if !q.is_dir() {
@@ -1088,6 +1146,16 @@ fn sources(p: &Place, paths: &[String]) -> Result<Sources, String> {
         let n = picked_files(&dir, &names, &mut s.failed);
         let out = is_exports(&label(&dir)) || under_exports(&dir);
         s.nodes.push((n, out, false));
+    }
+    for d in &s.fiches {
+        let e = projects::export_dir(d);
+        let known = [p.exports(false), p.exports(true)].iter().any(|x| x.starts_with(&e) || e.starts_with(x));
+        if known || s.apart.contains(&e) || list.iter().any(|q| e.starts_with(q) || q.starts_with(&e)) || !e.is_dir() || !diskorg::has_files(&e) {
+            continue;
+        }
+        let n = read(&e, false, &mut Vec::new(), &mut s.failed);
+        s.nodes.push((n, true, false));
+        s.apart.push(e);
     }
     // Une galerie en ligne retrouve ses photos par leur place dans le projet.
     for d in &s.fiches {
@@ -1205,6 +1273,9 @@ fn preview_with(p: &Place, s: Sources, copy: bool) -> Result<AssignReport, Strin
     }
     r.failed = s.failed;
     r.failed.extend(pl.notes);
+    if copy {
+        r.failed.extend(fsops::room(&p.root, r.bytes).err().map(|e| ("Place sur le disque".into(), e)));
+    }
     Ok(r)
 }
 
@@ -1219,12 +1290,20 @@ pub fn assign(app: Option<&AppHandle>, req: &ClientReq) -> Result<AssignReport, 
 
 fn assign_with(app: Option<&AppHandle>, p: &Place, s: Sources, copy: bool) -> Result<AssignReport, String> {
     let mut pl = best_plan(p, &s, copy, true);
+    if copy {
+        fsops::room(&p.root, pl.items.iter().map(|i| i.bytes).sum())?;
+    }
     let [photo, video] = sides(p, &pl);
     let mut r = report(p, &pl, copy);
+    let mut trace = Trace::default();
     for (v, on) in [(false, photo), (true, video)] {
         if on {
+            trace.will_make(&p.dirs[v as usize]);
             p.ensure(v)?;
         }
+    }
+    for it in &pl.items {
+        trace.will_make(it.dst.parent().unwrap_or(&it.dst));
     }
     r.failed = s.failed;
     r.failed.append(&mut pl.notes);
@@ -1236,12 +1315,16 @@ fn assign_with(app: Option<&AppHandle>, p: &Place, s: Sources, copy: bool) -> Re
         r.failed.push((if n > 1 { format!("{n} fichiers en double") } else { "1 fichier en double".into() }, format!("déjà chez {} à l'identique : laissés à leur place", p.name)));
     }
     if !r.moves.is_empty() {
-        set_sheets_aside(p, &s.fiches, video && !photo, &mut r.moves);
+        set_sheets_aside(p, &s.fiches, video && !photo, &mut r.moves, &mut trace);
         for (n, _, whole) in &s.nodes {
-            if *whole {
+            if *whole || s.apart.contains(&n.path) {
+                trace.gone.extend(tree(&n.path));
                 remove_if_empty(&n.path);
             }
         }
+        trace.gone.retain(|d| !d.exists());
+        trace.first = r.moves[0].clone();
+        TRACES.lock().unwrap_or_else(|e| e.into_inner()).push(trace);
     }
     for d in p.dirs.iter().filter(|d| projects::load(d).is_some()) {
         projects::touch(d);
@@ -1249,9 +1332,79 @@ fn assign_with(app: Option<&AppHandle>, p: &Place, s: Sources, copy: bool) -> Re
     Ok(r)
 }
 
+/// Ce qu'un rangement chez un client a créé ou retiré en plus des fichiers déplacés, pour que
+/// « Annuler » remette aussi les dossiers et les notes. Gardé tant que l'application est ouverte.
+#[derive(Default)]
+struct Trace {
+    /// Premier déplacement : reconnaît le rangement annulé.
+    first: (String, String),
+    /// Dossiers créés, du plus haut au plus bas.
+    made: Vec<PathBuf>,
+    /// Dossiers vides retirés, du plus haut au plus bas.
+    gone: Vec<PathBuf>,
+    /// Fiche du client avant et après la reprise des notes.
+    notes: Vec<(PathBuf, projects::Project, projects::Project)>,
+}
+
+static TRACES: Mutex<Vec<Trace>> = Mutex::new(Vec::new());
+
+impl Trace {
+    fn will_make(&mut self, dir: &Path) {
+        let mut new: Vec<PathBuf> = dir.ancestors().take_while(|a| !a.exists() && !self.made.iter().any(|m| m == a)).map(Path::to_path_buf).collect();
+        new.reverse();
+        self.made.append(&mut new);
+    }
+}
+
+/// Un dossier et ses sous-dossiers, du plus haut au plus bas.
+fn tree(dir: &Path) -> Vec<PathBuf> {
+    let mut out = if dir.is_dir() { vec![dir.to_path_buf()] } else { Vec::new() };
+    let mut i = 0;
+    while i < out.len() {
+        let kids = shoots::subdirs(&out[i]);
+        out.extend(kids);
+        i += 1;
+    }
+    out
+}
+
+/// Suite de `fsops::undo_moves` : si c'était un rangement chez un client, on retire les dossiers qu'il
+/// avait créés (vides, fiche jamais utilisée) et on remet ceux qu'il avait retirés.
+pub(crate) fn undone(moves: &[(String, String)]) {
+    let mut all = TRACES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(i) = all.iter().rposition(|t| moves.first() == Some(&t.first)) else { return };
+    // Un fichier n'a pas pu revenir : on ne touche plus à rien.
+    if moves.iter().any(|(_, to)| Path::new(to).exists()) {
+        return;
+    }
+    let t = all.remove(i);
+    for d in &t.gone {
+        let _ = fs::create_dir_all(d);
+    }
+    for (dir, before, after) in t.notes {
+        let Some(mut p) = projects::load(&dir) else { continue };
+        if p.notes == after.notes { p.notes = before.notes }
+        if p.assignee == after.assignee { p.assignee = before.assignee }
+        if p.deliver_count == after.deliver_count { p.deliver_count = before.deliver_count }
+        let _ = projects::save(&dir, &p);
+    }
+    for d in t.made.iter().rev() {
+        // `remove_dir` seul retirerait un dossier vide : la fiche neuve part avant, si elle est seule.
+        let blank = |p: &projects::Project| p.status == "tri" && p.notes.is_empty() && p.assignee.is_empty() && p.gallery.is_none() && p.archived_at.is_none() && p.deliver_count.is_none();
+        let alone = fs::read_dir(d).is_ok_and(|rd| rd.flatten().all(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n == projects::FILE || junk(&n) || (e.path().is_dir() && !diskorg::has_files(&e.path()))
+        }));
+        if alone && projects::load(d).is_some_and(|p| blank(&p)) {
+            let _ = fs::remove_file(d.join(projects::FILE));
+        }
+        remove_if_empty(d);
+    }
+}
+
 /// Le dossier d'origine était suivi comme un projet : sa fiche (« .planche.json.ancien ») part avec les
 /// fichiers, et ses notes passent au client s'il n'en a pas.
-fn set_sheets_aside(p: &Place, fiches: &[PathBuf], video: bool, moves: &mut Vec<(String, String)>) {
+fn set_sheets_aside(p: &Place, fiches: &[PathBuf], video: bool, moves: &mut Vec<(String, String)>, trace: &mut Trace) {
     let to = &p.dirs[video as usize];
     for d in fiches {
         // Dossier parti en entier (session Capture One) : la fiche est maintenant dedans.
@@ -1262,10 +1415,12 @@ fn set_sheets_aside(p: &Place, fiches: &[PathBuf], video: bool, moves: &mut Vec<
             continue;
         }
         if let (Some(old), Some(mut new)) = (from.parent().and_then(projects::load), projects::load(to)) {
+            let before = new.clone();
             if new.notes.trim().is_empty() { new.notes = old.notes }
             if new.assignee.trim().is_empty() { new.assignee = old.assignee }
             new.deliver_count = new.deliver_count.or(old.deliver_count);
             let _ = projects::save(to, &new);
+            trace.notes.push((to.clone(), before, new));
         }
         let dst = fsops::unique(to.join(format!("{}.ancien", projects::FILE)));
         if fsops::move_one(&from, &dst).is_ok() {
@@ -1295,18 +1450,83 @@ fn remove_if_empty(dir: &Path) {
 
 // ---------- retouches restées dans un dossier ----------
 
-/// Profondeur de recherche : assez pour une année entière (2026/Décembre/Stella/DOT/Retouches).
-const DEPTH: u32 = 5;
-
 /// Dossiers à part de ce disque (PHOTOS RETOUCHEES, VIDEOS EXPORTEES).
-fn exports_places(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn exports_places(dir: &Path) -> Vec<PathBuf> {
     drives::drive_root_of(dir)
         .and_then(|r| drives::read_config(&r).map(|c| vec![r.join(&c.layout.photo_exports), r.join(&c.layout.video_exports)]))
         .unwrap_or_default()
 }
 
-/// Dossiers de retouches ou d'exports restés dans `dir` (ou `dir` lui-même).
-fn export_nodes(dir: &Path) -> Result<Vec<Node>, String> {
+/// Des retouches ou des films finis encore dans un dossier à supprimer.
+struct Left {
+    /// Dossier où ils sont.
+    at: PathBuf,
+    /// (chemin, chemin dans ce dossier, photo ou vidéo ?)
+    files: Vec<(PathBuf, PathBuf, bool)>,
+}
+
+/// Les RAW d'une séance, pour reconnaître le JPEG de l'appareil d'une photo exportée plus tard.
+#[derive(Default)]
+struct Raws {
+    by_stem: HashMap<String, Vec<PathBuf>>,
+    /// Début des noms (« dsc_ ») : une autre photo du même appareil.
+    starts: HashSet<String>,
+}
+
+fn name_start(stem: &str) -> &str {
+    stem.trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
+impl Raws {
+    fn of(n: &Node) -> Raws {
+        let mut r = Raws::default();
+        let mut stack = vec![n];
+        while let Some(d) = stack.pop() {
+            for f in d.files.iter().filter(|f| f.kind == Some("raw")) {
+                let st = stem_of(&f.name).to_lowercase();
+                r.starts.insert(name_start(&st).to_string());
+                r.by_stem.entry(st).or_default().push(d.path.join(&f.name));
+            }
+            stack.extend(d.dirs.iter());
+        }
+        r
+    }
+
+    /// Ce JPEG, posé dans une séance qui a des RAW, a-t-il été exporté ? Celui de l'appareil porte le
+    /// nom d'un RAW et la même heure, à quelques minutes près.
+    fn exported(&self, p: &Path, stem: &str) -> bool {
+        let low = stem.to_lowercase();
+        if self.by_stem.is_empty() {
+            return false;
+        }
+        if let Some(raws) = self.by_stem.get(&low) {
+            let t = mtime(p);
+            return raws.iter().all(|r| t > mtime(r) + 30 * 60_000);
+        }
+        // Capture d'écran, modèle de pose reçu par WhatsApp : pas une retouche.
+        let other = ["whatsapp", "screenshot", "capture", "mood", "inspi", "reference"].iter().any(|k| low.contains(k));
+        !other && !camera_stem(stem) && !self.starts.contains(name_start(&low))
+    }
+}
+
+/// Nom donné par un appareil : DSC_0001, _DSC0001, IMG_20261212_101010, C0001, 5A3A1234.
+fn camera_stem(stem: &str) -> bool {
+    // « DSC_0001 (2) » : renommé pour ne rien écraser.
+    let st = stem.rsplit_once(" (").filter(|(_, r)| r.trim_end_matches(')').chars().all(|c| c.is_ascii_digit())).map(|x| x.0).unwrap_or(stem);
+    let digits = st.chars().filter(char::is_ascii_digit).count();
+    st.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        && (st.chars().any(|c| c.is_ascii_uppercase()) && digits > 0 || digits > 3)
+}
+
+/// « Film », « Teaser », « Aftermovie » : les vidéos dedans sont finies, sauf celles d'une caméra.
+fn is_film_dir(name: &str) -> bool {
+    words(name).iter().any(|w| ["film", "films", "teaser", "teasers", "trailer", "reel", "reels", "aftermovie"].contains(&w.as_str()))
+}
+
+/// Retouches et exports restés dans `dir` (ou `dir` lui-même) : dossiers de retouches entiers, et
+/// fichiers finis posés au milieu des photos brutes. `dir` va peut-être être supprimé sans qu'on
+/// le regarde : dans le doute, on prévient.
+fn leftovers(dir: &Path) -> Result<Vec<Left>, String> {
     if !dir.is_dir() {
         return Err("dossier introuvable".into());
     }
@@ -1314,33 +1534,76 @@ fn export_nodes(dir: &Path) -> Result<Vec<Node>, String> {
     if places.iter().any(|x| dir.starts_with(x)) {
         return Ok(Vec::new());
     }
+    let load = |d: &Path| -> Result<(Node, HashSet<PathBuf>), String> {
+        let (mut fiches, mut failed) = (Vec::new(), Vec::new());
+        let n = read(d, false, &mut fiches, &mut failed);
+        // Un dossier illisible cache peut-être des retouches : on ne dit pas que tout va bien.
+        match failed.iter().find(|f| Path::new(&f.0).is_absolute()) {
+            Some((p, e)) => Err(format!("« {} » : {e}", label(Path::new(p)))),
+            None => Ok((n, fiches.into_iter().collect())),
+        }
+    };
+    let (top, fiches) = load(dir)?;
+    // Un sous-dossier d'un projet (Awa/JPG) : les RAW sont à côté.
+    let around = match projects::find_root(dir).filter(|r| r != dir && !is_disk(r)) {
+        Some(r) => Some(Rc::new(Raws::of(&load(&r)?.0))),
+        None => None,
+    };
     let mut out = Vec::new();
-    let mut stack = vec![(dir.to_path_buf(), 0)];
-    while let Some((d, k)) = stack.pop() {
-        let name = label(&d);
-        if places.contains(&d) || (k > 0 && (is_c1(&name) || name.starts_with('.') || diskorg::PACKAGES.contains(&ext_of(&name).as_str()))) {
+    // (dossier, RAW de sa séance, dans un montage ?)
+    let mut stack = vec![(&top, around, false)];
+    while let Some((n, mut raws, mut montage)) = stack.pop() {
+        let core = drives::work_core(&n.name);
+        // Copies de travail et petites images de l'application (ENVOI_SELECTION) : rien à garder.
+        let small = core.contains("envoi") && core.contains("select");
+        if n.sealed || n.media() == 0 || places.contains(&n.path) || small || ["proxy", "proxies", "mediacache", "autosave"].iter().any(|k| core.contains(k)) {
             continue;
         }
-        if is_exports(&name) && !is_disk(&d) {
-            let mut failed = Vec::new();
-            let n = read(&d, false, &mut Vec::new(), &mut failed);
-            // Un dossier illisible cache peut-être des retouches : on ne dit pas que tout va bien.
-            if let Some((p, e)) = failed.iter().find(|f| Path::new(&f.0).is_absolute()) {
-                return Err(format!("« {} » : {e}", label(Path::new(p))));
+        if !is_disk(&n.path) && (is_exports(&n.name) || holds_exports(n)) {
+            let mut files = files_of(n);
+            if !holds_exports(n) {
+                // « Livraison Awa » avec autant de RAW que de JPEG : les RAW restent.
+                files.retain(|(p, _, media)| *media && scan::kind_of(&ext_of(&label(p))) != Some("raw"));
             }
-            if holds_exports(&n) {
-                out.push(n);
+            if !files.is_empty() {
+                out.push(Left { at: n.path.clone(), files });
+            }
+            if holds_exports(n) || n.raws < n.media() {
                 continue;
             }
         }
-        if k < DEPTH {
-            // `read_dir` en échec : dossier illisible, même prudence.
-            let rd = fs::read_dir(&d).map_err(|e| format!("« {name} » est illisible : {e}"))?;
-            stack.extend(rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| (e.path(), k + 1)));
+        if n.raws > 0 && (fiches.contains(&n.path) || (raws.is_none() && (n.files.iter().any(|f| f.kind == Some("raw")) || matches!(shoots::role(&n.path), shoots::Role::Shoot)))) {
+            raws = Some(Rc::new(Raws::of(n)));
         }
+        let own = is_montage(&n.name);
+        montage |= own;
+        let assets = is_assets(&n.name) || ASSET_DIRS.contains(&core.as_str());
+        let done = |f: &FileE| {
+            let st = stem_of(&f.name);
+            match f.kind {
+                Some("video") => !assets && (done_stem(st) || ((own || is_film_dir(&n.name)) && !camera_stem(st))),
+                // Logos et titres d'un montage : pas des retouches.
+                Some("image" | "psd") if assets || (montage && raws.is_none()) => false,
+                Some("image" | "psd") => {
+                    let tif = ["tif", "tiff"].contains(&ext_of(&f.name).as_str());
+                    is_done(n, f) || tif || raws.as_ref().is_some_and(|r| f.kind == Some("image") && r.exported(&n.path.join(&f.name), st))
+                }
+                _ => false,
+            }
+        };
+        let files: Vec<_> = n.files.iter().filter(|f| done(f)).map(|f| (n.path.join(&f.name), PathBuf::from(&f.name), true)).collect();
+        if !files.is_empty() {
+            out.push(Left { at: n.path.clone(), files });
+        }
+        stack.extend(n.dirs.iter().map(|d| (d, raws.clone(), montage)));
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out.sort_by(|a, b| a.at.cmp(&b.at));
     Ok(out)
+}
+
+/// Dossier de travail : son nom ne dit rien des retouches qu'on y trouve.
+fn work_name(name: &str) -> bool {
+    says_nothing(name) || is_c1(name) || captureone::is_selection(name) || is_montage(name)
 }
 
 /// Place à l'abri d'un dossier de retouches trouvé dans `dir` : le dossier à part de SON projet,
@@ -1364,11 +1627,11 @@ fn shelter(e: &Path, dir: &Path) -> PathBuf {
     // Ce qui distingue ce dossier dans le projet : « DOT », « Livraison HD ».
     for c in up.strip_prefix(&project).into_iter().flat_map(|r| r.components()) {
         let n = c.as_os_str().to_string_lossy();
-        if !says_nothing(&n) {
+        if !work_name(&n) {
             to = to.join(n.as_ref());
         }
     }
-    if e != project && !plain_exports(&label(e)) {
+    if e != project && !plain_exports(&label(e)) && !work_name(&label(e)) {
         to = to.join(label(e));
     }
     to
@@ -1390,17 +1653,17 @@ fn files_of(n: &Node) -> Vec<(PathBuf, PathBuf, bool)> {
     out
 }
 
-/// Retouches et exports encore DANS un dossier (ancien 04_LIVRAISON, 03_EXPORT, « Retouches »…). Une
+/// Retouches et exports encore DANS un dossier (04_LIVRAISON, « Retouches », PSD au milieu des RAW…). Une
 /// retouche déjà à l'abri, à l'identique, dans le dossier à part ne compte pas.
 pub fn exports_inside(dir: &str) -> Result<Inside, String> {
     let dir = Path::new(dir);
     let mut r = Inside::default();
-    for n in export_nodes(dir)? {
-        let to = shelter(&n.path, dir);
-        let left = files_of(&n).into_iter().filter(|(p, rel, media)| *media && fsops::free_slot(p, to.join(rel)).is_some()).count();
+    for l in leftovers(dir)? {
+        let to = shelter(&l.at, dir);
+        let left = l.files.iter().filter(|(p, rel, media)| *media && fsops::free_slot(p, to.join(rel)).is_some()).count();
         if left > 0 {
             r.files += left;
-            r.dirs.push(text(&n.path));
+            r.dirs.push(text(&l.at));
         }
     }
     Ok(r)
@@ -1412,9 +1675,9 @@ pub fn rescue_exports(dir: &str) -> Result<Rescued, String> {
     let dir = Path::new(dir);
     let mut r = Rescued::default();
     let mut dests: Vec<PathBuf> = Vec::new();
-    for n in export_nodes(dir)? {
-        let to = shelter(&n.path, dir);
-        for (p, rel, media) in files_of(&n) {
+    for l in leftovers(dir)? {
+        let to = shelter(&l.at, dir);
+        for (p, rel, media) in l.files {
             let Some(dst) = fsops::free_slot(&p, to.join(rel)) else { continue };
             let done = dst.parent().map(fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| fsops::move_one(&p, &dst));
             match done {
@@ -1848,7 +2111,7 @@ mod tests {
             projects::save(&d.at(&format!("{month}/{n}")), &projects::Project { id: n.into(), shoot_date: day.into(), ..Default::default() }).unwrap();
         }
         d.put(&format!("{month}/Awa - 12 décembre/DOT/Livraison HD/DSC_2.jpg"), "hd");
-        d.put(&format!("{month}/Awa - 12 décembre/CaptureOne/Export/x.jpg"), "aperçu");
+        d.put(&format!("{month}/Awa - 12 décembre/CaptureOne/Cache/Previews/x.jpg"), "aperçu");
         d.put(&format!("{month}/Awa - 12 décembre/03_EXPORT/lisez.txt"), "pas une photo");
         let inside = |rel: &str| exports_inside(&text(&d.at(rel))).unwrap();
         assert_eq!(inside(&format!("{month}/Awa - 12 décembre")).files, 2);
@@ -1897,5 +2160,120 @@ mod tests {
         let r = rescue_exports(&text(&all)).unwrap();
         assert_eq!((r.moved, exports_inside(&text(&all)).unwrap().files), (2, 0), "{r:?}");
         assert!(r.moves.iter().all(|m| !Path::new(&m.1).starts_with(&all)), "{r:?}");
+    }
+
+    /// Tout ce qui est fini compte, quel que soit le nom du dossier ; les photos de l'appareil, non.
+    /// Après la mise à l'abri, plus rien ne reste et tout peut s'annuler.
+    #[test]
+    fn nothing_finished_is_missed_before_a_deletion() {
+        let old = "PHOTOS/MARIAGES/2025/12 - Décembre/Semaine 3 - 15 au 21 déc/16 décembre/Stella";
+        let cases: &[(&str, usize)] = &[
+            ("CaptureOne/Output/a.jpg", 1), ("CaptureOne/Output/b.tif", 1), ("CaptureOne/Session/Retouches/c.jpg", 1),
+            ("02_SELECTION/DSC_1.psd", 1), ("02_SELECTION/DSC_1.tif", 1), ("DSC_1-retouche.jpg", 1), ("DSC_1-Modifier.tif", 1), ("DSC_1.psd", 1),
+            ("HD/DSC_1.jpg", 1), ("JPG/Awa portrait.jpg", 1), ("EN_COURS/a.psd", 1), ("Pour le client/DSC_1.jpg", 1), ("Album/DSC_1.jpg", 1),
+            ("02_MONTAGE/Awa final.mp4", 1), ("02_MONTAGE/Awa.mp4", 1), ("Film/Awa.mp4", 1), ("Stella film final.mp4", 1),
+            ("DOT/Eglise/Suite/Encore/Plus bas/04_LIVRAISON/DSC_1.jpg", 1),
+            // Appareil, réglages, montage, petites images de l'application : rien à craindre.
+            ("DSC_1.JPG", 0), ("JPG/DSC_1.JPG", 0), ("JPG/DSC_9.JPG", 0), ("02_SELECTION/DSC_1.JPG", 0), ("CaptureOne/Cache/Previews/a.jpg", 0), ("ENVOI_SELECTION/a.jpg", 0),
+            ("C0001.MP4", 0), ("03_ASSETS/logo.psd", 0), ("02_MONTAGE/C0001.MP4", 0), ("Finale Miss CI_001.mp4", 0),
+        ];
+        for (i, (f, want)) in cases.iter().enumerate() {
+            for (k, base) in ["PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre", old].into_iter().enumerate() {
+                let d = Disk::new(&format!("garde{i}-{k}"));
+                d.put(&format!("{base}/DSC_1.NEF"), "raw");
+                if k == 0 {
+                    projects::save(&d.at(base), &projects::Project { id: "a".into(), shoot_date: "2026-12-12".into(), ..Default::default() }).unwrap();
+                }
+                d.put(&format!("{base}/{f}"), f);
+                let before = d.all("");
+                let whole = ["PHOTOS/CLIENTS", "PHOTOS/MARIAGES"][k];
+                for dir in [base, whole] {
+                    let n = exports_inside(&text(&d.at(dir))).unwrap();
+                    assert_eq!(n.files, *want, "{f} dans {dir} : {n:?}");
+                }
+                let r = rescue_exports(&text(&d.at(whole))).unwrap();
+                assert_eq!((r.moved, r.failed.len(), exports_inside(&text(&d.at(whole))).unwrap().files), (*want, 0, 0), "{f}");
+                assert!(d.has(&format!("{base}/DSC_1.NEF")) && r.moves.iter().all(|m| m.1.contains(" RETOUCHEES") || m.1.contains(" EXPORTEES")), "{r:?}");
+                fsops::undo_moves(&r.moves).unwrap();
+                assert_eq!(d.all(""), before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_delivery_with_its_raws_and_a_late_jpeg_are_seen() {
+        let d = Disk::new("garde-mixte");
+        for n in ["Livraison Awa", "Awa final"] {
+            for f in ["DSC_1.NEF", "DSC_1.JPG", "DSC_2.NEF", "DSC_2.JPG"] {
+                d.put(&format!("PHOTOS/{n}/{f}"), &format!("{n}{f}"));
+            }
+            assert_eq!(exports_inside(&text(&d.at(&format!("PHOTOS/{n}")))).unwrap().files, 2, "{n}");
+        }
+        // Le JPEG exporté le lendemain à côté de son RAW ; celui de l'appareil porte la même heure.
+        d.put_at("PHOTOS/Yao/DSC_1.NEF", "r1", 0);
+        d.put_at("PHOTOS/Yao/DSC_1.jpg", "j1", 24 * 60);
+        d.put_at("PHOTOS/Yao/DSC_2.NEF", "r2", 0);
+        d.put_at("PHOTOS/Yao/DSC_2.JPG", "j2", 0);
+        assert_eq!(exports_inside(&text(&d.at("PHOTOS/Yao"))).unwrap().files, 1);
+    }
+
+    #[test]
+    fn retouches_among_the_raws_go_apart() {
+        let d = Disk::new("melange");
+        for f in ["DSC_1.NEF", "DSC_1.xmp", "DSC_1.JPG", "DSC_1-retouche.jpg", "DSC_1.psd", "DSC_1-Modifier.tif", "Pour le client/DSC_1.jpg", "Album/p1.jpg", "HD/DSC_1.jpg", "C0001.MP4", "Stella film final.mp4", "02_MONTAGE/Stella final.mp4", "CaptureOne/Output/c.jpg"] {
+            d.put(&format!("Vrac/{f}"), f);
+        }
+        let before = d.all("");
+        let r = d.stella(&["Vrac"]);
+        let raw: Vec<String> = d.all("PHOTOS").into_keys().chain(d.all("VIDEOS").into_keys()).collect();
+        assert_eq!(raw, ["PHOTOS/MARIAGES/2026/Stella/DSC_1.JPG", "PHOTOS/MARIAGES/2026/Stella/DSC_1.NEF", "PHOTOS/MARIAGES/2026/Stella/DSC_1.xmp", "VIDEOS/MARIAGES/2026/Stella/C0001.MP4"]);
+        assert_eq!(r.retouched, 9);
+        for t in ["PHOTOS/MARIAGES/2026/Stella", "VIDEOS/MARIAGES/2026/Stella"] {
+            assert_eq!(exports_inside(&text(&d.at(t))).unwrap().files, 0);
+        }
+        fsops::undo_moves(&r.moves).unwrap();
+        assert_eq!(d.all(""), before);
+    }
+
+    /// Le projet Awa devient celui de Stella : ses retouches, déjà à part, suivent. « Annuler » remet
+    /// tout, y compris les dossiers vides, et ne laisse ni client ni notes.
+    #[test]
+    fn retouches_already_apart_follow_and_undo_is_complete() {
+        let d = Disk::new("suit");
+        let a = "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre";
+        let e = "PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre";
+        d.put(&format!("{a}/DSC_1.NEF"), "raw");
+        d.put(&format!("{e}/Album/DSC_1.jpg"), "fini");
+        fs::create_dir_all(d.at(&format!("{a}/02_SELECTION"))).unwrap();
+        fs::create_dir_all(d.at("PHOTOS/MARIAGES")).unwrap();
+        projects::save(&d.at(a), &projects::Project { id: "a".into(), notes: "acompte".into(), deliver_count: Some(20), shoot_date: "2026-12-12".into(), ..Default::default() }).unwrap();
+        let dirs = |d: &Disk| { let mut v = tree(&d.0); v.sort(); v };
+        let before = (d.all(""), dirs(&d));
+        let r = d.stella(&[a]);
+        assert_eq!((r.photos, r.retouched), (1, 1));
+        assert_eq!(d.read("PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/Album/DSC_1.jpg"), "fini");
+        assert_eq!(projects::load(&d.at("PHOTOS/MARIAGES/2026/Stella")).unwrap().deliver_count, Some(20));
+        fsops::undo_moves(&r.moves).unwrap();
+        assert_eq!((d.all(""), dirs(&d)), before);
+        // Client créé d'abord par le photographe : il reste, sans les notes d'Awa.
+        create(&ClientReq { photo: true, ..d.req("mariage", "Stella", &[]) }).unwrap();
+        let r = d.stella(&[a]);
+        fsops::undo_moves(&r.moves).unwrap();
+        let p = projects::load(&d.at("PHOTOS/MARIAGES/2026/Stella")).unwrap();
+        assert_eq!((p.notes.as_str(), p.deliver_count), ("", None));
+        assert!(d.at(&format!("{a}/02_SELECTION")).is_dir());
+    }
+
+    /// Disque exFAT : « ._DSC_1.NEF » porte les étiquettes du Finder.
+    #[test]
+    fn finder_doubles_follow_the_photo() {
+        let d = Disk::new("doubles");
+        d.put("Vrac/DSC_1.NEF", "raw");
+        d.put("Vrac/._DSC_1.NEF", "étiquettes");
+        let before = d.all("");
+        let r = d.stella(&["Vrac"]);
+        assert_eq!(d.read("PHOTOS/MARIAGES/2026/Stella/._DSC_1.NEF"), "étiquettes");
+        fsops::undo_moves(&r.moves).unwrap();
+        assert_eq!(d.all(""), before);
     }
 }

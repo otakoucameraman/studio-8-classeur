@@ -182,7 +182,7 @@ function general(): HTMLElement {
 
 function paniers(): HTMLElement {
   return h("div",
-    h("p.muted.small", "Chaque couleur a un nom et un dossier. « Copier → » dans un panier copie les fichiers de cette couleur dans ce dossier, à l'intérieur du projet. Les photos retouchées (couleur « À livrer ») vont toujours dans le dossier à part du projet, pour ne pas partir avec les photos brutes."),
+    h("p.muted.small", "Chaque couleur a un nom et un dossier. « Copier → » dans un panier copie les fichiers de cette couleur dans ce dossier, à l'intérieur du projet. Deux couleurs vont toujours dans un dossier à part, dans PHOTOS RETOUCHEES, pour ne pas partir avec les photos brutes : la verte (« À livrer ») et la bleue (« Réseaux sociaux »)."),
     h("div.label-grid", h("span"), h("span.small.muted", "Nom"), h("span.small.muted", "Dossier de copie"),
       ...COLORS.flatMap((c) => [
         h("span.dot." + c),

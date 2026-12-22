@@ -415,17 +415,34 @@ pub fn selection_dir(root: &Path) -> PathBuf {
     root.join("02_SELECTION")
 }
 
+/// Une AUTRE prise porte-t-elle déjà ce nom, avec une autre extension (DSC_1.NEF du premier boîtier,
+/// DSC_1.JPG du second) ? Leurs réglages se partageraient un seul DSC_1.xmp. Le RAW et le JPEG d'une
+/// même photo, eux, vont ensemble.
+fn other_shot(src: &Path, target: &Path) -> bool {
+    let time = |p: &Path| crate::scan::ms(fs::metadata(p).and_then(|m| m.modified()));
+    let (sc, st) = (crate::xmp::sidecar(src), crate::xmp::sidecar(target));
+    let settings = sc.exists() && st.exists() && !same_content(&sc, &st);
+    fs::read_dir(target.parent().unwrap_or(target)).into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
+        let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if p == target || p.file_stem() != target.file_stem() || crate::scan::kind_of(&ext).is_none() {
+            return false;
+        }
+        let twin = p.extension().map(|x| src.with_extension(x)).unwrap_or_default();
+        !same_content(&twin, &p) && (settings || time(&p).abs_diff(time(src)) > 10_000)
+    })
+}
+
 /// Copie un original (et son .xmp) dans le dossier Sélection `dest`. Jamais d'écrasement : un fichier
 /// du même nom mais différent (autre boîtier, autre séance) est gardé, et l'original choisi arrive à
-/// côté sous un nom libre (« -1 »). Faux : il y était déjà.
+/// côté sous un nom libre (« -1 »), pour lui et son .xmp. Faux : il y était déjà.
 fn copy_to_selection(src: &Path, dest: &Path) -> Result<bool, String> {
     let fname = src.file_name().ok_or("nom de fichier invalide")?;
     let (stem, ext) = (src.file_stem().unwrap_or_default().to_string_lossy().into_owned(), src.extension().map(|e| e.to_string_lossy().into_owned()));
     let mut target = dest.join(fname);
     let mut i = 0;
     let mut found = false;
-    while target.exists() {
-        if same_content(&target, src) {
+    while target.exists() || other_shot(src, &target) {
+        if target.exists() && same_content(&target, src) {
             found = true;
             break;
         }
@@ -433,6 +450,7 @@ fn copy_to_selection(src: &Path, dest: &Path) -> Result<bool, String> {
         target = dest.join(match &ext { Some(e) => format!("{stem}-{i}.{e}"), None => format!("{stem}-{i}") });
     }
     if !found {
+        crate::fsops::room(dest, fs::metadata(src).map(|m| m.len()).unwrap_or(0))?;
         fs::create_dir_all(dest).map_err(|e| e.to_string())?;
         crate::files::copy_verified(src, &target).map_err(|e| format!("{} : {e}", fname.to_string_lossy()))?;
     }
@@ -469,6 +487,11 @@ pub fn add_to_selection(files: &[String]) -> Result<SelectionReport, String> {
             r.failed.push(format!("{name} : fichier introuvable"));
             continue;
         };
+        // Une retouche n'est pas à retoucher : jamais de 02_SELECTION dans le dossier à part.
+        if let Some(e) = crate::clients::exports_places(src).into_iter().find(|e| src.starts_with(e)) {
+            r.failed.push(format!("{name} : déjà retouchée (dans {}). Choisissez plutôt la photo d'origine", e.file_name().unwrap_or_default().to_string_lossy()));
+            continue;
+        }
         let root = projects::find_root(src);
         // Déjà dans un dossier Sélection (celui du projet, ou plus bas dedans).
         let within = parent.ancestors().take_while(|a| Some(*a) != root.as_deref()).take(if root.is_some() { 8 } else { 1 })
@@ -808,6 +831,34 @@ mod live {
         assert!(Path::new(&a1).exists());
         let again = add_to_selection(&[a1, a2]).unwrap();
         assert_eq!((again.copied, again.already), (0, 2));
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// DSC_1.NEF de la dot et DSC_1.JPG de la fête : deux photos, deux .xmp dans la sélection.
+    #[test]
+    fn two_shots_of_the_same_name_keep_their_own_settings() {
+        let t = std::env::temp_dir().join(format!("s8-sel-memes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let put = |p: &str, d: &str| { let f = t.join(p); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(&f, d).unwrap(); f.to_string_lossy().into_owned() };
+        crate::drives::register({ fs::create_dir_all(&t).unwrap(); &t }, "Baladeur", "baladeur").unwrap();
+        let p = "PHOTOS/MARIAGES/2026/Stella";
+        fs::create_dir_all(t.join(p)).unwrap();
+        projects::save(&t.join(p), &projects::Project { id: "s".into(), shoot_date: "2026-12-12".into(), ..Default::default() }).unwrap();
+        let a = put(&format!("{p}/DOT/DSC_1.NEF"), "dot");
+        put(&format!("{p}/DOT/DSC_1.xmp"), "réglages dot");
+        let a2 = put(&format!("{p}/DOT/DSC_1.JPG"), "dot jpeg");
+        let b = put(&format!("{p}/FETE/DSC_1.JPG"), "fête");
+        put(&format!("{p}/FETE/DSC_1.xmp"), "réglages fête");
+        let files = [a, a2, b];
+        assert_eq!(add_to_selection(&files).unwrap().copied, 3);
+        let sel = |n: &str| fs::read_to_string(t.join(p).join("02_SELECTION").join(n)).unwrap_or_default();
+        assert_eq!((sel("DSC_1.NEF"), sel("DSC_1.JPG"), sel("DSC_1.xmp")), ("dot".into(), "dot jpeg".into(), "réglages dot".into()));
+        assert_eq!((sel("DSC_1-1.JPG"), sel("DSC_1-1.xmp")), ("fête".into(), "réglages fête".into()));
+        assert_eq!(add_to_selection(&files).unwrap().already, 3, "une 2e fois : rien en double");
+        // Une retouche : refusée, aucun 02_SELECTION dans le dossier à part.
+        let r = add_to_selection(&[put("PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/DSC_1.jpg", "fini")]).unwrap();
+        assert!(r.copied == 0 && r.failed[0].contains("déjà retouchée"), "{r:?}");
+        assert!(!t.join("PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/02_SELECTION").exists());
         let _ = fs::remove_dir_all(&t);
     }
 }

@@ -1,7 +1,7 @@
 import { runJob } from "./jobs";
 // Fenêtre « Exporter des JPEG pour le client » : réglages tout prêts, filigrane, aperçu.
 import { api, fileUrl, pickFile, pickFolder, reveal } from "./api";
-import { exportDest, h, isExportFolder, modal, plural, saveSettings, settings, toast } from "./ui";
+import { exportDest, h, isExportFolder, isExportsPlace, modal, plural, saveSettings, settings, toast } from "./ui";
 
 export function openExport(files: string[], baseFolder: string, projectName: string) {
   const m = modal(`Exporter ${plural(files.length, "photo")} en JPEG`, { wide: true });
@@ -48,9 +48,12 @@ export function openExport(files: string[], baseFolder: string, projectName: str
     st.dest = ""; destLabel.textContent = "…"; go.disabled = true; destHint.textContent = "";
     const d = await exportDest(baseFolder, p.folder).catch((e) => { toast("Dossier introuvable : " + e, "err", 7000); return ""; });
     if (st.preset !== p || st.dest) return; // autre réglage ou autre dossier choisi entre-temps
-    setPath(d, isExportFolder(p.folder) && d ? "Dossier à part : il ne part pas quand vous supprimez les photos brutes." : "");
+    setPath(d);
   };
-  const setPath = (d: string, hint = "") => { st.dest = d; destLabel.textContent = d || "Choisissez un dossier avec « Changer… »"; destHint.textContent = hint; go.disabled = !d; };
+  // On ne rassure que si c'est vrai : le dossier à part d'un disque enregistré.
+  const hintFor = (d: string) => (!d ? "" : isExportsPlace(d) ? "Dossier à part : il ne part pas quand vous supprimez les photos brutes."
+    : isExportFolder(st.preset.folder) ? "Attention : ce n'est pas le dossier à part de vos retouches. Regardez où il est avant de supprimer des photos brutes." : "");
+  const setPath = (d: string) => { st.dest = d; destLabel.textContent = d || "Choisissez un dossier avec « Changer… »"; destHint.textContent = hintFor(d); go.disabled = !d; };
   const rename = h("input", { type: "text", placeholder: "Garder les noms d'origine", value: "" }) as HTMLInputElement;
 
   const presetBtns = settings.presets.map((p) => h("button.preset" + (p === st.preset ? ".on" : ""), { onclick: (e: Event) => {

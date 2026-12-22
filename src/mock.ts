@@ -333,7 +333,10 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     };
     case "start_dictation": return true;
     case "delivered_in": return entries(String(args.dir)).slice(0, 5).map((e) => e.name);
-    case "delivery_folder": { const p = projects.find((x) => x.path === args.project); if (!p) throw "Projet introuvable"; return exportDir(p); }
+    case "delivery_folder": { const p = projects.find((x) => x.path === args.project); if (p) return exportDir(p);
+      // Dossier pas suivi : même règle que le moteur (racine du disque, sinon à côté du dossier).
+      const dir = String(args.project), name = dir.split("/").pop()!, v = volumes.find((x) => x.config && dir.startsWith(x.path + "/"));
+      return v ? [v.path, ...exportFolderPath("2026-12-12", name, layout)].join("/") : dir.replace(/[^/]*$/, "") + "PHOTOS RETOUCHEES/" + name; }
     case "create_client": {
       const r = args.req as Req;
       return { photoDir: r.photo ? ensureClient(r, false) : null, videoDir: r.video ? ensureClient(r, true) : null };

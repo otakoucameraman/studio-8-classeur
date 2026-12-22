@@ -332,16 +332,7 @@ async fn list_projects() -> R<Vec<projects::ProjectEntry>> {
 fn update_project(path: String, patch: serde_json::Map<String, serde_json::Value>) -> R<()> {
     // On fusionne seulement les champs modifiés dans la version sur le disque,
     // pour ne pas écraser un changement fait ailleurs avec des données périmées.
-    let dir = Path::new(&path);
-    let cur = projects::load(dir).ok_or("projet introuvable (.planche.json)")?;
-    let mut v = serde_json::to_value(&cur).map_err(|e| e.to_string())?;
-    if let Some(o) = v.as_object_mut() {
-        for (k, x) in patch {
-            o.insert(k, x);
-        }
-    }
-    let p: projects::Project = serde_json::from_value(v).map_err(|e| e.to_string())?;
-    projects::save(dir, &p)
+    projects::update(Path::new(&path), patch)
 }
 
 /// « Ne plus suivre » : enlève la fiche du projet, sans toucher aux fichiers.

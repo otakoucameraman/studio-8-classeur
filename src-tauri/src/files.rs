@@ -269,7 +269,9 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
     }
 }
 
-/// Copie récursive d'une arborescence (archivage), vérifiée.
+/// Copie récursive d'une arborescence (archivage), vérifiée. Une photo ou une vidéo différente déjà là
+/// n'est jamais remplacée ; un réglage (.xmp, session…) l'est seulement par une version plus récente.
+/// La fiche d'une autre séance n'est jamais touchée.
 pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Report) {
     copy_tree_with(app, src, dst, false, rep)
 }
@@ -299,7 +301,20 @@ fn copy_tree_with(app: Option<&AppHandle>, src: &Path, dst: &Path, beside: bool,
         let target = if beside {
             crate::fsops::free_slot(f, target)
         } else {
-            (!target.exists() || !same_file(f, &target)).then_some(target)
+            let ext = target.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let time = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+            if target.file_name().is_some_and(|n| n == crate::projects::FILE) {
+                // Écrite par `projects::archive` après la copie.
+                None
+            } else if !target.exists() {
+                Some(target)
+            } else if same_file(f, &target) {
+                None
+            } else if crate::scan::kind_of(&ext).is_none() && time(f) > time(&target) {
+                Some(target)
+            } else {
+                crate::fsops::free_slot(f, target)
+            }
         };
         let Some(target) = target else {
             rep.skipped += 1;

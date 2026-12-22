@@ -13,8 +13,8 @@ import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./st
 import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools";
 import { askName, contextMenu, MenuItem } from "./menu";
 import { openAssignClient, openNewClient } from "./client-dialog";
-import { guardExports, isExportsPlace, putInSelection, screens } from "./retouches";
-import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, h, modal, plural, saveSettings, settings, toast } from "./ui";
+import { guardExports, putInSelection, screens } from "./retouches";
+import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, h, isExportsPlace, modal, plural, saveSettings, settings, toast } from "./ui";
 
 export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; pair?: Item }
 type Mode = "icons" | "list" | "columns" | "film";

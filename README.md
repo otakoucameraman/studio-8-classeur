@@ -40,7 +40,7 @@ Studio 8 Sélection vérifie au démarrage, puis toutes les 6 heures, s'il exist
    - **Archive** : disque fixe, par exemple Kobayashi.
 
    Studio 8 Sélection écrit un petit fichier caché `.planche/disque.json` à la racine du disque. Le disque sera donc reconnu sur tous les ordinateurs où Studio 8 Sélection est installé.
-2. **Réglages → Disques et dossiers** : noms des dossiers (PHOTOS/VIDEOS, PERSO/CLIENTS/MARIAGES), nombre de dossiers prêts par semaine, sous-dossiers d'un projet (`01_RAW`, `02_SELECTION`, `03_A_RETOUCHER`, `04_LIVRAISON`).
+2. **Réglages → Disques et dossiers** : noms des dossiers (PHOTOS et VIDEOS, PERSO, CLIENTS, EVENEMENTS et MARIAGES), dossiers à part des retouches et des vidéos finales, sous-dossiers d'un projet (`02_SELECTION` en photo, `02_MONTAGE` et `03_ASSETS` en vidéo).
 3. **Réglages → Délais** : délais par défaut (client 7 jours, mariage 30 jours).
 4. **Réglages → Claude** : coller une clé API créée sur console.anthropic.com. L'utilisation est facturée à l'usage par Anthropic.
 
@@ -48,22 +48,27 @@ Arborescence créée sur un baladeur :
 
 ```
 PHOTOS/
-  CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/
-    Shooting studio Awa/01_RAW, 02_SELECTION, 03_A_RETOUCHER, 04_LIVRAISON
-    Client 2/  Client 3/  Client 4/      ← dossiers prêts à renommer
-  MARIAGES/…   PERSO/…
+  CLIENTS/2026/Décembre/Awa - 12 décembre/     ← photos brutes + 02_SELECTION
+  PERSO/2026/Décembre/…
+  MARIAGES/2026/Stella/                        ← un dossier par client
+  EVENEMENTS/2026/…
 VIDEOS/
-  CLIENTS/…/Shooting studio Awa/01_RUSHES, 02_MONTAGE, 03_EXPORT
+  CLIENTS/2026/Décembre/Awa - 12 décembre/     ← rushes + 02_MONTAGE, 03_ASSETS
+  MARIAGES/2026/Stella/                        ← même nom que côté photo
+PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/
+VIDEOS EXPORTEES/2026/Décembre/Stella - 12 décembre/
 ```
 
-Les semaines vont du 1er au 7, du 8 au 14, du 15 au 21, du 22 au 28, puis du 29 à la fin du mois.
+Le dossier d'un projet ne contient que les photos brutes (ou les rushes) et ses dossiers de travail. Les photos retouchées et les vidéos finales vont toujours dans `PHOTOS RETOUCHEES` et `VIDEOS EXPORTEES`, à la racine du disque : elles ne partent pas quand vous supprimez les photos brutes d'un projet terminé.
+
+Les mariages et les événements ne sont jamais rangés tout seuls : créez le client (« Stella ») avec **+ Nouveau client**, puis montrez à l'application les dossiers qui sont à elle.
 
 ## Shooting en connecté (onglet « En connecté »)
 
 1. **Source**
    - **Appareil (câble USB)** : Studio 8 Sélection pilote l'appareil avec gphoto2, livré dans l'application Mac (rien à installer), compatible avec la plupart des Nikon, Canon, Sony, Fuji, Panasonic et Olympus. Fermez les logiciels qui utilisent déjà l'appareil (EOS Utility, Capture One en mode capture…).
    - **Dossier surveillé** : le logiciel gratuit de la marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote) enregistre dans un dossier. Studio 8 Sélection récupère chaque photo dès qu'elle est complète et la range. C'est la solution conseillée sur Windows.
-2. **Destination** : un nouveau projet, rangé comme un import (semaine, client, `01_RAW`), ou un dossier existant (par exemple le dossier « Capture » d'une session Capture One).
+2. **Destination** : un nouveau projet, rangé comme un import (type, client et date), ou un dossier existant (par exemple le dossier « Capture » d'une session Capture One).
 3. **Options** : renommage (`{projet}_{n}`), seconde copie de sécurité sur un autre disque.
 
 Studio 8 Sélection ne traite pas les images pendant le shooting : il se contente de les ranger, pour que l'ordinateur reste fluide.
