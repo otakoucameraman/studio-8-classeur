@@ -17,8 +17,7 @@ import { openAssignClient } from "./client-dialog";
 import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
   $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, finishedHint, hasExportsPlace, isExportsPlace, isUnfinished, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
-  settings, stars, STATUS_LABEL, toast, accessHelp, followPath,
-} from "./ui";
+  settings, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, macRightClick } from "./ui";
 
 type Undo =
   | { t: "meta"; items: { path: string; rating: number; label: Color | null }[] }
@@ -564,7 +563,7 @@ export class Browser {
   // ---------- sélection ----------
 
   onCellClick(ev: MouseEvent, i: number) {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || macRightClick(ev)) return;
     const p = this.view[i].path;
     if (ev.shiftKey && this.anchor >= 0 && this.anchor < this.view.length) {
       const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
@@ -1028,7 +1027,8 @@ export class Browser {
   onKey(e: KeyboardEvent) {
     if (!this.visible || document.querySelector(".backdrop")) return;
     const t = e.target as HTMLElement;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && t && !isTyping(t)) t.blur();
+    else if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) {
       if (e.key === "Escape") t.blur();
       return;
     }

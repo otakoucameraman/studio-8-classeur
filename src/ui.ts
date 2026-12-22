@@ -610,3 +610,9 @@ export function accessHelp(err: unknown): boolean {
   );
   return true;
 }
+
+const MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+/** Sur Mac, Ctrl + clic est un clic droit : il ne doit pas toucher à la sélection. */
+export const macRightClick = (ev: MouseEvent) => MAC && ev.ctrlKey && !ev.metaKey;
+/** Champ où l'on écrit : les raccourcis y sont laissés tranquilles (une case ou une réglette n'en est pas un). */
+export const isTyping = (t: HTMLElement | null) => !!t && (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !["checkbox", "radio", "range", "button", "color"].includes((t as HTMLInputElement).type)));

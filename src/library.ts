@@ -17,7 +17,7 @@ import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools
 import { askName, contextMenu, MenuItem } from "./menu";
 import { openAssignClient, openNewClient } from "./client-dialog";
 import { guardExports, putInSelection, screens } from "./retouches";
-import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast } from "./ui";
+import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, macRightClick } from "./ui";
 
 export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; picked?: boolean; pair?: Item }
 type Mode = "icons" | "list" | "columns" | "film";
@@ -643,7 +643,7 @@ export class Library {
 
   /** Pellicule : une grande image et la bande des vignettes en dessous (Bridge, Lightroom). */
   renderFilm() {
-    if (this.cur < 0) { const i = this.shown.findIndex((x) => !!x.kind); if (i >= 0) { this.cur = i; this.sel = new Set([this.shown[i].path]); } }
+    if (this.cur < 0) { const i = this.shown.findIndex((x) => !!x.kind); if (i >= 0) { this.cur = i; if (!this.sel.size) this.sel = new Set([this.shown[i].path]); } }
     const big = h("div.film-big");
     const strip = h("div.film-strip");
     this.shown.forEach((it, i) => {
@@ -966,6 +966,7 @@ export class Library {
   // ---------- sélection ----------
 
   click(i: number, ev: MouseEvent) {
+    if (macRightClick(ev)) return;
     const p = this.shown[i].path;
     if (ev.shiftKey && this.anchor >= 0) {
       const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
@@ -1411,7 +1412,8 @@ export class Library {
   onKey(e: KeyboardEvent) {
     if (!this.visible || document.querySelector(".backdrop") || document.querySelector(".ctx")) return;
     const t = e.target as HTMLElement;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) { if (e.key === "Escape") t.blur(); return; }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && t && !isTyping(t)) t.blur();
+    else if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) { if (e.key === "Escape") t.blur(); return; }
     const mod = e.metaKey || e.ctrlKey;
     const k = e.key;
     const lk = k.toLowerCase();

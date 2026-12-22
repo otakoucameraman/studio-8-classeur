@@ -208,7 +208,7 @@ export async function sendToClient(folder: string, opts: { files?: string[]; onC
   }
   const [root, proj] = found;
   const p: ProjectEntry = { drivePath: "", driveName: "", lastFileChange: 0, fileCount: 0, ...proj, path: root };
-  const start: Start | undefined = opts.files?.length ? { files: opts.files } : folder !== root ? { dir: folder } : undefined;
+  const start: Start | undefined = opts.files?.length ? { files: opts.files, dir: folder } : folder !== root ? { dir: folder } : undefined;
   if (p.gallery?.id) return statusView(p, onChange, false, start);
   publishForm(p, onChange, false, start);
 }
@@ -263,6 +263,22 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
     st.files = (await Promise.all(dirs.map((d) => api.listFolder(d, false).catch(() => [] as Entry[])))).flat().filter((e) => want.has(e.path));
     recount();
   };
+  /** Photos choisies ou dossier entier : le nombre de chacun est affiché, on passe de l'un à l'autre. */
+  const scope = h("div.seg.scope", { style: "display:none" });
+  const offerAll = async (paths: string[], dir: string) => {
+    const every = (await api.listFolder(dir, false).catch(() => [] as Entry[])).filter((e) => isPhoto(e) && e.rating >= 0);
+    const all = shots(every), one = shots(st.files.filter(isPhoto));
+    if (!m.body.isConnected || all <= one) return;
+    const pick = async (whole: boolean) => {
+      scope.replaceChildren(
+        h("button" + (whole ? "" : ".on"), { onclick: () => void pick(false) }, one > 1 ? `Les ${one} photos choisies` : "La photo choisie"),
+        h("button" + (whole ? ".on" : ""), { onclick: () => void pick(true) }, `Tout le dossier · ${plural(all, "photo")}`));
+      await (whole ? load(dir) : loadFiles(paths));
+    };
+    scope.style.display = "";
+    // Une galerie d'une seule photo n'a rien à faire choisir : on propose d'office tout le dossier.
+    await pick(one === 1 && !adding);
+  };
 
   const seg = <T,>(opts: [T, string][], get: () => T, set: (v: T) => void) => {
     const el = h("div.seg");
@@ -276,8 +292,8 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
     h("p.muted", `Studio 8 Sélection prépare des copies légères avec filigrane et les met en ligne. Le ${w} reçoit un lien, voit `, h("strong", "seulement ses photos"), " et choisit ses préférées depuis son téléphone. Vos originaux ne quittent pas le disque."),
     h("div.grid2",
       h("div",
-        h("div.field", h("span", "Photos proposées"), srcLabel, h("div.row", count), h("div.row",
-          h("button.small", { onclick: async () => { const d = await pickFolder("Dossier des photos à proposer", st.source); if (d) load(d); } }, "Changer de dossier…"),
+        h("div.field", h("span", "Photos proposées"), scope, srcLabel, h("div.row", count), h("div.row",
+          h("button.small", { onclick: async () => { const d = await pickFolder("Dossier des photos à proposer", st.source); if (d) { scope.style.display = "none"; void load(d); } } }, "Changer de dossier…"),
           h("label.check", h("input", { type: "checkbox", onchange: (e: Event) => { st.onlyRated = (e.target as HTMLInputElement).checked; recount(); } }), "Seulement les photos avec ★"))),
         h("label.field", h("span", "Titre de la galerie"), title),
         h("label.field", h("span", `Message pour le ${w}`), message),
@@ -319,7 +335,7 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
     finally { off(); }
   } }, adding ? "Mettre à jour la galerie" : "Mettre en ligne");
   m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
-  if (start?.files?.length) void loadFiles(start.files);
+  if (start?.files?.length) { const f = start.files; void loadFiles(f).then(() => offerAll(f, start.dir ?? dirname(f[0]))); }
   else if (start?.dir) void load(start.dir);
   else defaultSource(p).then(load);
 }
