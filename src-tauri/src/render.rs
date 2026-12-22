@@ -442,7 +442,7 @@ fn video_thumb(path: &Path) -> R<Vec<u8>> {
                 .args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5"]).arg(&jpg)
                 .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             no_window(&mut c);
-            if c.status().map(|st| st.success()).unwrap_or(false) {
+            if finishes(&mut c) {
                 if let Ok(img) = fs::read(&jpg).map_err(s).and_then(|b| image::load_from_memory(&b).map_err(s)) {
                     return encode(&shrink(img, THUMB_EDGE), 82);
                 }
@@ -456,11 +456,10 @@ fn video_thumb(path: &Path) -> R<Vec<u8>> {
         // 4. Mac : Coup d'œil, qui lit tout ce que le système sait lire.
         #[cfg(target_os = "macos")]
         {
-            let ok = std::process::Command::new("/usr/bin/qlmanage")
-                .args(["-t", "-s", "480", "-o"]).arg(&tmp).arg(path)
-                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-                .status().map(|st| st.success()).unwrap_or(false);
-            if ok {
+            let mut c = std::process::Command::new("/usr/bin/qlmanage");
+            c.args(["-t", "-s", "480", "-o"]).arg(&tmp).arg(path)
+                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            if finishes(&mut c) {
                 if let Some(png) = fs::read_dir(&tmp).ok().and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.extension().map(|x| x == "png").unwrap_or(false))) {
                     if let Ok(img) = image::open(&png) {
                         return encode(&shrink(img, THUMB_EDGE), 82);
@@ -472,6 +471,24 @@ fn video_thumb(path: &Path) -> R<Vec<u8>> {
     })();
     let _ = fs::remove_dir_all(&tmp);
     out
+}
+
+/// Lance un outil de vignette et l'attend, 30 s au plus : Coup d'œil reste parfois bloqué sur une vidéo
+/// qu'il ne sait pas lire, et plus aucune vignette ne se faisait.
+fn finishes(c: &mut std::process::Command) -> bool {
+    let Ok(mut p) = c.spawn() else { return false };
+    let start = std::time::Instant::now();
+    loop {
+        match p.try_wait() {
+            Ok(Some(st)) => return st.success(),
+            Ok(None) if start.elapsed() < std::time::Duration::from_secs(30) => std::thread::sleep(std::time::Duration::from_millis(15)),
+            _ => {
+                let _ = p.kill();
+                let _ = p.wait();
+                return false;
+            }
+        }
+    }
 }
 
 #[cfg(windows)]

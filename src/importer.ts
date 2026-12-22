@@ -1,7 +1,7 @@
 // Écran « Importer » : carte ou dossier de capture → choix des jours/heures → type de projet → copie rangée.
 import { dueDate } from "./deadline";
 import { people } from "./suivi";
-import { api, basename, Category, fileUrl, isTauri, join, notify, pickFolder, SourceFile, Volume } from "./api";
+import { api, basename, Category, fileUrl, ImportPlaces, isTauri, join, notify, pickFolder, reveal, SourceDouble, SourceFile, Volume } from "./api";
 import { runJob } from "./jobs";
 import { openExport } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
@@ -72,6 +72,14 @@ export class Importer {
   photoDest = "";
   videoDest = "";
   videoName = "";
+  /** L'arborescence de Studio 8 demandée, alors que ce disque est rangé autrement. */
+  studioLayout = false;
+  places: ImportPlaces | null = null;
+  private placesFor = "";
+  /** Déjà sur un disque (ou deux fois sur la carte) : chemin sur la carte → exemplaire connu. */
+  doubles = new Map<string, SourceDouble>();
+  doublesState: "" | "cherche" | "fait" | "erreur" = "";
+  skipDoubles = true;
   aiReason = "";
   /** Imports en cours (plusieurs possibles en même temps). */
   copies = 0;
@@ -94,6 +102,7 @@ export class Importer {
     this.loading = true;
     this.category = null; this.name = ""; this.nameAuto = true; this.client = ""; this.aiReason = ""; this.deliverCount = null; this.assignee = "";
     this.sameShoot = true; this.videoName = ""; this.photoDest = ""; this.videoDest = "";
+    this.studioLayout = false; this.places = null; this.placesFor = ""; this.doubles = new Map(); this.doublesState = ""; this.skipDoubles = true;
     this.render();
     try {
       const list = await api.scanSource(path);
@@ -110,12 +119,54 @@ export class Importer {
     }
     this.loading = false;
     this.render();
+    void this.findDoubles();
   }
 
-  selected(): Item[] {
+  /** Cherche en arrière-plan les photos de la carte déjà présentes sur les disques branchés. */
+  async findDoubles() {
+    const src = this.source;
+    const roots = app.volumes.filter((v) => v.config).map((v) => v.path);
+    if (!src || !this.items.length || !roots.length) return;
+    this.doublesState = "cherche"; this.render();
+    try {
+      const r = await api.sourceDoubles(src, this.items.map((i) => [i.path, i.size]), roots);
+      if (this.source !== src || !r) return;
+      this.doubles = new Map(r.map((d) => [d.path, d])); this.doublesState = "fait";
+    } catch { if (this.source !== src) return; this.doublesState = "erreur"; }
+    if (this.root.querySelector(".imp-cols")) this.render();
+  }
+
+  /** Demande au moteur où ira la copie ; l'écran se remet à jour quand la réponse change. */
+  async findPlaces(sel: Item[]) {
+    const some = [sel.find((i) => i.kind !== "video"), sel.find((i) => i.kind === "video")].filter((i): i is Item => !!i).map((i) => i.path);
+    const req = this.request(some);
+    const key = JSON.stringify(req);
+    if (key === this.placesFor) return;
+    this.placesFor = key;
+    const p = this.category && some.length && this.drive ? await api.importPlaces(req).catch(() => null) : null;
+    if (key !== this.placesFor) return;
+    this.places = p;
+    this.paintDest?.();
+  }
+  private paintDest: (() => void) | null = null;
+
+  request(files: string[]) {
+    return {
+      files, drive: this.drive, category: this.category ?? "", name: this.name.trim(), client: this.client, date: this.date, deadlineDays: this.deadline, rename: this.rename || null, notes: "",
+      deliverCount: this.deliverCount, assignee: this.assignee, videoName: !this.sameShoot ? this.videoName.trim() || null : null,
+      photoDest: this.photoDest || null, videoDest: this.videoDest || null, studioLayout: this.studioLayout,
+    };
+  }
+
+  /** Photos des jours et types cochés, doublons compris. */
+  chosen(): Item[] {
     const [fh, fm] = this.from.split(":").map(Number), [th, tm] = this.to.split(":").map(Number);
     const a = fh * 60 + fm, b = th * 60 + tm;
     return this.items.filter((i) => this.days.has(i.day) && i.minutes >= a && i.minutes <= b && !this.skipTypes.has(fileType(i.path, i.kind)));
+  }
+
+  selected(): Item[] {
+    return this.chosen().filter((i) => !this.skipDoubles || !this.doubles.has(i.path));
   }
 
   render() {
@@ -162,18 +213,35 @@ export class Importer {
     const auto = (video: boolean) => drive?.config && this.category
       ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...shootFolderPath(this.date, video ? vName : this.name, drive.config.layout, this.category)].join(" › ")
       : "";
+    const destBox = h("div.dest");
+    const HOW = { choisi: "", appris: "Comme la dernière fois sur ce disque", vu: "Comme vos autres dossiers sur ce disque", studio: "" };
     const destLine = (video: boolean) => {
       const custom = video ? this.videoDest : this.photoDest;
-      const shown = custom || auto(video);
-      return h("div.dest-line",
-        h("span.small.muted", video ? "Vidéos" : "Photos"),
-        h("div.path.grow", shown || "Choisissez le type, le nom et le disque, ou un dossier à la main"),
-        h("button.small", { onclick: async () => {
-          const p = await pickFolder(video ? "Dossier où copier les vidéos" : "Dossier où copier les photos");
-          if (p) { if (video) this.videoDest = p; else this.photoDest = p; this.render(); }
-        } }, "Modifier…"),
-        custom ? h("button.small", { title: "Revenir au rangement automatique par date", onclick: () => { if (video) this.videoDest = ""; else this.photoDest = ""; this.render(); } }, "↺ Auto") : null);
+      const place = video ? this.places?.video : this.places?.photo;
+      // Chemin complet : c'est exactement là que la copie ira.
+      const real = place && (this.name.trim() || custom) ? [drive?.config?.name ?? "", ...place.dir.slice(this.drive.length).split(/[\\/]/)].filter(Boolean).join(" › ") : "";
+      const shown = real || custom || auto(video);
+      return h("div",
+        h("div.dest-line",
+          h("span.small.muted", video ? "Vidéos" : "Photos"),
+          h("div.path.grow", shown || "Choisissez le type, le nom et le disque, ou un dossier à la main"),
+          h("button.small", { onclick: async () => {
+            const p = await pickFolder(video ? "Dossier où copier les vidéos" : "Dossier où copier les photos");
+            if (p) { if (video) this.videoDest = p; else this.photoDest = p; this.render(); }
+          } }, "Modifier…"),
+          custom ? h("button.small", { title: "Revenir au rangement automatique", onclick: () => { if (video) this.videoDest = ""; else this.photoDest = ""; this.render(); } }, "↺ Auto") : null),
+        place && HOW[place.how] ? h("div.small.dest-how", "✓ ", HOW[place.how]) : null);
     };
+    const paintDest = () => {
+      const studio = [this.places?.photo, this.places?.video].some((p) => p?.how === "studio");
+      destBox.replaceChildren(h("span.muted.small", "Rangé dans (vous pouvez modifier)"),
+        ...[selPhotos ? destLine(false) : null, nVideos ? destLine(true) : null].filter((x): x is HTMLElement => !!x),
+        ...(this.places?.habit && !this.photoDest && !this.videoDest
+          ? [h("button.small.dest-swap", { onclick: () => { this.studioLayout = !studio; this.render(); } }, studio ? "Ranger comme mes autres dossiers" : "Utiliser plutôt le rangement de Studio 8")] : []));
+    };
+    this.paintDest = paintDest;
+    paintDest();
+    void this.findPlaces(sel);
     const destOk = (!selPhotos || this.photoDest || drive?.config) && (!nVideos || this.videoDest || drive?.config);
 
     const typeBtns = (["mariage", "evenement", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
@@ -199,7 +267,8 @@ export class Importer {
             h("button.small", { onclick: () => { this.from = "00:00"; this.to = "23:59"; this.render(); } }, "Toute la journée")),
           this.typeChooser(),
           h("div.card.soft.sum", h("strong", plural(selPhotos, "photo")), " et ", h("strong", plural(sel.length - selPhotos, "vidéo")), " · ", fmtSize(bytes),
-            !sel.length ? h("div.small.muted", "Cochez au moins un jour.") : null),
+            !sel.length ? h("div.small.muted", this.chosen().length ? "Toutes ces photos sont déjà sur vos disques." : "Cochez au moins un jour.") : null),
+          this.doublesBox(),
           this.unsupported.length ? h("div.card.err.small",
             "Non importés (format non pris en charge) : ", this.unsupported.map(([e, n]) => `${n} ${e}`).join(", "),
             ". Copiez-les à la main avant de formater la carte.") : null),
@@ -217,7 +286,7 @@ export class Importer {
               h("button.small" + (this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = true; this.render(); } }, "Oui, même shooting"),
               h("button.small" + (!this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = false; this.render(); setTimeout(() => (this.root.querySelector("#imp-vname") as HTMLInputElement)?.focus(), 0); } }, "Non, deux projets")),
             this.sameShoot
-              ? h("div.small.muted", "Même nom pour les deux : les photos vont dans le dossier PHOTOS, les vidéos dans le dossier VIDEOS.")
+              ? h("div.small.muted", "Même nom pour les deux, chacun dans son dossier (voir « Rangé dans » plus bas).")
               : h("label.field", h("span", "Nom du projet vidéo"), h("input#imp-vname", { id: "imp-vname", type: "text", value: this.videoName, placeholder: "Clip, making-of…", oninput: (e: Event) => { this.videoName = (e.target as HTMLInputElement).value; this.refreshGo(); } }))) : null,
           this.category !== "perso" ? personField : null,
           h("div.row.wrap",
@@ -234,7 +303,7 @@ export class Importer {
             drive ? rolePicker(drive, () => this.render()) : null,
             drive && !drive.config ? h("span.hint", "Dites d'abord si ce disque est un baladeur (disque de travail) ou une archive.") : null),
           h("label.field", h("span", "Renommer à l'import (facultatif)"), h("input", { type: "text", value: this.rename, placeholder: "Garder DSC_0001…", oninput: (e: Event) => { this.rename = (e.target as HTMLInputElement).value; } }), h("span.hint", "{projet}_{n} · {date}_{projet}_{n} · {nom}")),
-          sel.length ? h("div.dest", h("span.muted.small", "Rangé dans (vous pouvez modifier)"), selPhotos ? destLine(false) : null, nVideos ? destLine(true) : null) : null,
+          sel.length ? destBox : null,
           h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `Copier ${plural(sel.length, "fichier")}` : "Copier")),
       )));
   }
@@ -248,7 +317,31 @@ export class Importer {
     return true;
   }
 
+  /** Photos de la carte déjà copiées : combien, où, et les recopier ou non. */
+  doublesBox(): HTMLElement | null {
+    if (this.doublesState === "cherche") return h("div.card.soft.small.doubles", h("span.muted", "Recherche des photos déjà copiées sur vos disques… Vous pouvez continuer."));
+    if (this.doublesState === "erreur") return h("div.card.soft.small.doubles", h("span.muted", "Impossible de chercher les photos déjà copiées."), h("button.small", { onclick: () => void this.findDoubles() }, "Réessayer"));
+    if (this.doublesState !== "fait") return null;
+    const list = this.chosen().map((i) => this.doubles.get(i.path)).filter((d): d is SourceDouble => !!d);
+    if (!list.length) return this.chosen().length ? h("div.card.soft.small.doubles", h("span.muted", "✓ Aucune de ces photos n'est déjà sur vos disques branchés.")) : null;
+    const places = new Map<string, SourceDouble[]>();
+    for (const d of list) { const k = d.onSource ? "" : d.at.replace(/[\\/][^\\/]*$/, ""); (places.get(k) ?? places.set(k, []).get(k)!).push(d); }
+    const rows = [...places].sort((a, b) => b[1].length - a[1].length);
+    const nice = (dir: string) => { const v = app.volumes.find((x) => dir.startsWith(x.path)); return v ? [v.config?.name ?? v.name, ...dir.slice(v.path.length).split(/[\\/]/)].filter(Boolean).join(" › ") : dir; };
+    return h("div.card.soft.doubles",
+      h("div.strong", `${plural(list.length, "fichier")} déjà ${list.length > 1 ? "copiés" : "copié"}`),
+      ...rows.slice(0, 5).map(([dir, l]) => h("div.dup-row", h("span.dup-n", String(l.length)),
+        h("span.grow", dir ? nice(dir) : "En double sur la carte elle-même"),
+        h("button.mini", { onclick: () => void reveal(l[0].at) }, "Voir"))),
+      rows.length > 5 ? h("div.small.muted", `et ${plural(rows.length - 5, "autre dossier", "autres dossiers")}`) : null,
+      h("label.check", h("input#imp-doubles", { type: "checkbox", checked: this.skipDoubles, onchange: (e: Event) => { this.skipDoubles = (e.target as HTMLInputElement).checked; this.render(); } }), "Ne pas les recopier"));
+  }
+
+  private soon = 0;
   refreshGo() {
+    // Le nom change à chaque lettre : on attend une courte pause avant de redemander la place.
+    clearTimeout(this.soon);
+    this.soon = window.setTimeout(() => void this.findPlaces(this.selected()), 250);
     const b = this.root.querySelector("#imp-go") as HTMLButtonElement | null;
     const sel = this.selected(), both = sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video");
     if (b) b.disabled = !(sel.length && this.category && this.name.trim() && this.destOk() && (!both || this.sameShoot || this.videoName.trim()));
@@ -316,14 +409,10 @@ export class Importer {
     const c = {
       category: this.category, name: this.name.trim(), date: this.date, deadline: this.deadline, drive: this.drive,
       photoDest: this.photoDest, assignee: this.assignee, source: this.source,
+      skipped: this.chosen().length - sel.length,
     };
-    const req = {
-      files: sel.map((i) => i.path), drive: this.drive, category: this.category, name: c.name, client: this.client,
-      date: this.date, deadlineDays: this.deadline, rename: this.rename || null, notes: "",
-      deliverCount: this.deliverCount, assignee: this.assignee,
-      videoName: !this.sameShoot && sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video") ? this.videoName.trim() || null : null,
-      photoDest: this.photoDest || null, videoDest: this.videoDest || null,
-    };
+    const req = this.request(sel.map((i) => i.path));
+    if (!(sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video"))) req.videoName = null;
     this.copies++;
     const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"),
       h("p.muted", "La progression s'affiche en bas à droite. Ne débranchez pas la carte ni le disque."),
@@ -340,7 +429,7 @@ export class Importer {
       const photos = sel.filter((i) => i.kind !== "video");
       // Photos directement dans le dossier du client (rawInRoot), sinon dans le 1er sous-dossier (ancien réglage).
       const sub = rawSubdir(usedCfg?.layout);
-      const rawDir = photoDir ? (sub && !c.photoDest ? join(photoDir, sub) : photoDir) : "";
+      const rawDir = r.rawDir || (photoDir ? (sub && !c.photoDest ? join(photoDir, sub) : photoDir) : "");
       // Les aperçus se préparent pendant qu'on lit le résultat : le tri sera fluide.
       if (rawDir) api.listFolder(rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
       if (rep.failed.length) toast(`Import « ${c.name} » : ${rep.failed.length} fichier(s) en échec`, "err", 9000);
@@ -354,6 +443,7 @@ export class Importer {
       box.replaceChildren(
         h("div.done-ico", rep.failed.length ? "!" : "✓"),
         h("h3", rep.failed.length ? "Copie terminée avec des erreurs" : "Copie terminée et vérifiée"),
+        c.skipped ? h("p.muted", `${plural(c.skipped, "fichier")} déjà sur vos disques ou en double sur la carte : pas ${c.skipped > 1 ? "recopiés" : "recopié"}.`) : null,
         h("p", plural(rep.copied, "fichier copié", "fichiers copiés"), rep.skipped ? ` · ${rep.skipped} déjà présents` : "", " · ", fmtSize(rep.bytes)),
         rep.failed.length ? h("div.card.err.small", ...rep.failed.slice(0, 6).map(([n, e]) => h("div", n, " : ", e))) : null,
         c.deadline ? h("p.muted", `Compte à rebours lancé : ${c.category === "perso" ? "photos au modèle" : "livraison"} le ${fmtDate(dueDate({ shootDate: c.date, created: Date.now(), deadlineDays: c.deadline })!)} (${plural(c.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,

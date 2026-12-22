@@ -170,7 +170,7 @@ export class Studio {
           ? field("Disque", h("select", { disabled: dis, onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.renderSetup(); } }, ...balad.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`))))
           : h("div.card.err.small", "Branchez un disque, ou choisissez « Dossier existant »."),
         driveV ? rolePicker(driveV, () => this.renderSetup()) : null,
-        lay ? h("div.small.muted", "→ ", [driveV!.config!.name, lay.photos, lay.categories.find((c) => c.key === this.category)?.folder ?? "", ...shootFolderPath(this.projDate(), this.projName(), lay, this.category), rawSubdir(lay)].filter(Boolean).join(" › ")) : null);
+        lay ? this.placeLine(driveV!.path, driveV!.config!.name, [driveV!.config!.name, lay.photos, lay.categories.find((c) => c.key === this.category)?.folder ?? "", ...shootFolderPath(this.projDate(), this.projName(), lay, this.category), rawSubdir(lay)].filter(Boolean).join(" › ")) : null);
     } else {
       destBox = h("div",
         h("div.row", h("div.path.grow", this.existing || "Aucun dossier choisi"),
@@ -255,6 +255,15 @@ export class Studio {
   projDate(): string {
     const p = this.prepared;
     return p && p.key === this.projKey() && Date.now() - p.at < 12 * 3600_000 ? p.date : ymd(new Date());
+  }
+
+  /** Où ira la séance : comme le photographe range ce disque, sinon le rangement de Studio 8. */
+  placeLine(root: string, disk: string, usual: string): HTMLElement {
+    const el = h("div.small.muted", "→ ", usual);
+    void api.importPlaces({ files: ["a.nef"], drive: root, category: this.category, name: this.projName(), client: this.client, date: this.projDate(), deadlineDays: null, rename: null }).then((p) => {
+      if (p?.photo && p.photo.how !== "studio") el.replaceChildren("→ ", [disk, ...p.photo.dir.slice(root.length).split(/[\\/]/)].filter(Boolean).join(" › "), " (comme vos autres dossiers)");
+    }).catch(() => {});
+    return el;
   }
 
   /** Crée le projet (ou prend le dossier choisi) et renvoie le dossier des photos. */

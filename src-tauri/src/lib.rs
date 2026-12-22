@@ -1,4 +1,5 @@
 mod ai;
+mod already;
 mod captureone;
 mod clients;
 mod contact;
@@ -7,6 +8,7 @@ mod exifinfo;
 mod export;
 mod files;
 mod fsops;
+mod habits;
 mod agent;
 mod agent_memory;
 mod dictation;
@@ -395,6 +397,22 @@ fn project_of(path: String) -> Option<(String, projects::Project)> {
 #[tauri::command]
 async fn scan_source(path: String) -> R<Vec<projects::SourceFile>> {
     blocking(move || projects::scan_source(&path)).await
+}
+
+/// Photos de la carte déjà présentes sur ces disques. `null` : une recherche plus récente a pris la suite.
+#[tauri::command]
+async fn source_doubles(source: String, files: Vec<(String, u64)>, roots: Vec<String>) -> R<Option<Vec<already::Double>>> {
+    blocking(move || {
+        let roots: Vec<_> = roots.into_iter().map(std::path::PathBuf::from).collect();
+        Ok(already::find(std::path::Path::new(&source), &files, &roots))
+    })
+    .await
+}
+
+/// Où ira la copie, avant de copier : rien n'est créé.
+#[tauri::command]
+async fn import_places(req: projects::ImportReq) -> R<projects::Places> {
+    blocking(move || projects::places(&req)).await
 }
 
 #[tauri::command]
@@ -905,6 +923,8 @@ pub fn run() {
             open_disk_access_settings,
             warm_cache,
             import_shoot,
+            import_places,
+            source_doubles,
             archive_project,
             export_jpeg,
             online_ping,

@@ -265,3 +265,9 @@ L'estimation montre le coût des deux passes (Opus « au plus »). Chaque photo 
 - Si le compte n'a pas accès à Fable, le rangement est refait automatiquement avec Opus 5.5 et une phrase le signale : « Fable indisponible sur votre compte : rangement fait avec Opus 5.5. » Les rangements suivants passent directement par Opus, jusqu'au prochain changement du réglage.
 - Il faut la clé API Anthropic (Réglages → Claude), payée sur votre compte.
 
+## Importer : ranger comme le photographe, et doublons
+
+- **Où va la copie** : si le disque a déjà ses habitudes (`MR KOBAYASHY 2026/CLIENT/decembre/Nom`), la copie les suit, mois et année compris, sans sous-dossier vide. Sinon, rangement de Studio 8. Le chemin exact est affiché avant de copier, et un bouton passe de l'un à l'autre.
+- **Apprentissage** : un dossier de rangement choisi avec « Modifier… » (ou le rangement de Studio 8 préféré) est retenu pour ce disque et ce type de projet. Le shooting en connecté suit la même règle.
+- **Retouches** : si le photographe a déjà son dossier (`PHOTO RETOUCHE/decembre`), celles des nouveaux projets y vont.
+- **Doublons** : les photos de la carte déjà présentes sur les disques branchés (même renommées), ou deux fois sur la carte, sont montrées avec leur dossier. « Ne pas les recopier » est coché d'avance. Rien n'est supprimé.

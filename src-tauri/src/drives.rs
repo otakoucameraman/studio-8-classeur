@@ -246,6 +246,9 @@ pub struct DriveConfig {
     pub layout: Layout,
     #[serde(default)]
     pub created: u64,
+    /// Places montrées par le photographe (habits.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub habits: Vec<crate::habits::Habit>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -401,6 +404,7 @@ pub fn register(root: &Path, name: &str, role: &str) -> Result<DriveConfig, Stri
             role: role.into(),
             layout: Layout::default(),
             created: now,
+            habits: Vec::new(),
         },
     };
     write_config(root, &c)?;

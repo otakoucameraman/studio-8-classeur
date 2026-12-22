@@ -85,7 +85,7 @@ export interface ProjectEntry extends Project {
 export interface RepairSummary { retired: string[]; flagged: string[] }
 export interface SourceFile { path: string; name: string; kind: Kind; size: number; mtime: number; taken: string | null }
 export interface Report { copied: number; skipped: number; failed: [string, string][]; dest: string; bytes: number }
-export interface ImportResult { photoDir: string | null; videoDir: string | null; report: Report }
+export interface ImportResult { rawDir?: string | null; photoDir: string | null; videoDir: string | null; report: Report }
 /** Photo reçue en prise de vue connectée. */
 export interface TetherShot { path: string; name: string; kind: Entry["kind"]; size: number; mtime: number; count: number; backup: boolean | null; error: string | null }
 /** Infos de prise de vue d'une photo (lues dans l'EXIF). */
@@ -118,6 +118,10 @@ async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }
+
+export interface ImportPlace { dir: string; how: "choisi" | "appris" | "vu" | "studio" }
+export interface ImportPlaces { photo: ImportPlace | null; video: ImportPlace | null; habit: boolean }
+export interface SourceDouble { path: string; at: string; onSource: boolean }
 
 export const api = {
   listFolder: (path: string, recursive: boolean) => call<Entry[]>("list_folder", { path, recursive }),
@@ -197,6 +201,10 @@ export const api = {
   projectRepairs: () => call<RepairSummary | null>("project_repairs"),
   scanSource: (path: string) => call<SourceFile[]>("scan_source", { path }),
   sourceUnsupported: (path: string) => call<[string, number][]>("source_unsupported", { path }),
+  /** Où ira la copie (rien n'est créé) : chez Studio 8, ou comme le photographe range ce disque. */
+  importPlaces: (req: Record<string, unknown>) => call<ImportPlaces>("import_places", { req }),
+  /** Photos de la carte déjà sur ces disques ; null : une recherche plus récente a pris la suite. */
+  sourceDoubles: (source: string, files: [string, number][], roots: string[]) => call<SourceDouble[] | null>("source_doubles", { source, files, roots }),
   importShoot: (req: Record<string, unknown>, job?: string) => call<ImportResult>("import_shoot", { req, job }),
   prepareProject: (req: Record<string, unknown>) => call<[string, string]>("prepare_project", { req }),
   tetherInfo: () => call<CameraInfo>("tether_info"),

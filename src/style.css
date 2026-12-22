@@ -1100,3 +1100,11 @@ label.dd-row { cursor: pointer; }
 .exp-ph .ck { position: absolute; top: 7px; right: 7px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,.7); background: rgba(0,0,0,.45); color: transparent; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 .exp-ph.on .ck { background: var(--accent); border-color: var(--accent); color: #1b1300; }
 .exp-count { display: flex; align-items: center; gap: 10px; min-height: 30px; margin-top: 8px; font-size: 12.5px; color: var(--fg2); }
+
+/* ---------- import : place de la copie et photos déjà copiées ---------- */
+.dest-how { color: var(--green, #5fbf7a); margin: 3px 0 2px 52px; }
+.dest-swap { margin-top: 6px; }
+.doubles { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.dup-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.dup-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.dup-n { min-width: 30px; text-align: right; font-weight: 700; color: var(--amber); }

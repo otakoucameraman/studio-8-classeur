@@ -207,6 +207,11 @@ fn month_num(w: &str) -> Option<u32> {
     M.iter().find(|(k, _)| *k == w).or_else(|| M.iter().find(|(k, _)| k.len() >= 5 && near(w, k))).map(|(_, m)| *m)
 }
 
+/// Numéro du mois d'un dossier de mois : « JUIELLET » -> 7, « 12 - Décembre » -> 12.
+pub fn month_of(name: &str) -> Option<u32> {
+    words(name).iter().find_map(|w| month_num(w))
+}
+
 /// Nom d'un dossier du jour, écrit de n'importe quelle façon : « 12 décembre », « 5 déc »,
 /// « 12-décembre », « 12 déc. », « 1er décembre », « 12 décembre 2026 », « 12 - Décembre ».
 /// Rend (jour, mois). Sans contexte, « 12 - Décembre » est un MOIS (ancienne arborescence) :

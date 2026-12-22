@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn registered_drive_uses_its_folders() {
         let r = tmp("reg");
-        let mut c = drives::DriveConfig { id: "x".into(), name: "MRKOBAYASHI".into(), role: "archive".into(), layout: drives::Layout::default(), created: 0 };
+        let mut c = drives::DriveConfig { id: "x".into(), name: "MRKOBAYASHI".into(), role: "archive".into(), layout: drives::Layout::default(), created: 0, habits: Vec::new() };
         c.layout.photos = "PHOTO".into();
         drives::write_config(&r, &c).unwrap();
         touch(&r, "PHOTO/CLIENTS/2026/Juin/Awa - 05 juin/a.NEF");
@@ -448,7 +448,7 @@ mod tests {
     fn chosen_layout_is_not_old() {
         // Disque réglé « par semaine (ancien) », photos dans 01_RAW : sa propre organisation n'est pas à refaire.
         let r = tmp("weekly");
-        let mut c = drives::DriveConfig { id: "w".into(), name: "ARCHIVE".into(), role: "archive".into(), layout: drives::Layout::default(), created: 0 };
+        let mut c = drives::DriveConfig { id: "w".into(), name: "ARCHIVE".into(), role: "archive".into(), layout: drives::Layout::default(), created: 0, habits: Vec::new() };
         c.layout.tree = "semaine".into();
         c.layout.version = drives::LAYOUT_VERSION;
         c.layout.raw_in_root = false;

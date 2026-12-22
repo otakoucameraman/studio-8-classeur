@@ -216,6 +216,14 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       : { photos: 3210, videos: 40, misplacedPhotos: 0, misplacedVideos: 0, videosInPhotos: 0, photosInVideos: 0, loose: 0, mixedProjects: 0, oldFormat: 0, partial: false, registered: true, role: "baladeur", name: "Baladeur 1" };
     case "list_projects": return projects;
     case "scan_source": return source();
+    case "import_places": {
+      const r = args.req as Req & { files: string[]; photoDest?: string; studioLayout?: boolean };
+      const own = r.drive === "/Volumes/Kobayashi" && !r.studioLayout;
+      const one = (video: boolean) => ({ dir: r.photoDest && !video ? `${r.photoDest}/${r.name}` : own ? `${r.drive}/MR KOBAYASHY 2026/${video ? "VIDEO" : "CLIENT/decembre"}/${r.name}` : clientDir(r, video).toString(), how: r.photoDest && !video ? "choisi" : own ? "vu" : "studio" });
+      const vid = (f: string) => /\.(mov|mp4)$/i.test(f);
+      return { photo: r.files.some((f) => !vid(f)) ? one(false) : null, video: r.files.some(vid) ? one(true) : null, habit: r.drive === "/Volumes/Kobayashi" };
+    }
+    case "source_doubles": await new Promise((ok) => setTimeout(ok, 700)); return (args.files as [string, number][]).slice(-60).map(([path], i) => ({ path, at: i < 40 ? `/Volumes/Kobayashi/MR KOBAYASHY 2026/CLIENT/decembre/anya/${path.split("/").pop()}` : i < 55 ? "/Volumes/Baladeur 1/Copie Stella/DOT/DSC_1.NEF" : path, onSource: i >= 55 }));
     case "project_of": {
       // Le projet qui contient ce dossier (comme find_root : on remonte les dossiers parents).
       const p = String(args.path);

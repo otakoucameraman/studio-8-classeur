@@ -3,7 +3,7 @@
 
 use crate::drives::{self, Category, DriveConfig};
 use crate::files::{self, CopyJob, Report};
-use crate::{preview, scan, shoots};
+use crate::{habits, preview, scan, shoots};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -984,12 +984,142 @@ pub struct ImportReq {
     pub photo_dest: Option<String>,
     #[serde(default)]
     pub video_dest: Option<String>,
+    /// L'arborescence de Studio 8, même si le photographe range autrement sur ce disque.
+    #[serde(default)]
+    pub studio_layout: bool,
+}
+
+/// Où va le dossier d'une séance, et pourquoi là.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub dir: PathBuf,
+    /// "choisi" (à la main), "appris" (choisi une autre fois), "vu" (comme le reste du disque) ou "studio".
+    pub how: &'static str,
+}
+
+#[derive(Serialize, Default, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Places {
+    pub photo: Option<Target>,
+    pub video: Option<Target>,
+    /// Le photographe a une habitude ici : la copie peut la suivre ou non.
+    pub habit: bool,
+}
+
+/// Dossier de la séance sous `parent`, qui n'est pas une arborescence de Studio 8 : son nom tel quel,
+/// daté si les autres le sont, ou si ce nom est déjà pris par une autre séance.
+fn named_in(l: &drives::Layout, cat: &str, parent: &Path, base: &str, date: &str, dated: bool) -> PathBuf {
+    let Some((y, m, d)) = parse_date(date) else { return parent.join(files::sanitize(base)) };
+    let full = files::sanitize(&drives::project_folder_name(base, y, m, d));
+    let plain = files::sanitize(base);
+    // « LAPKA  » (espace à la fin), « Lapka » : le même dossier.
+    let at = |n: &str| shoots::subdirs(parent).into_iter().find(|s| shoots::fold(&shoots::label(s)) == shoots::fold(n)).unwrap_or_else(|| parent.join(n));
+    if dated {
+        return at(&full);
+    }
+    let dir = at(&plain);
+    let same = match load(&dir) {
+        Some(p) => p.shoot_date == date,
+        None => !shoots::has_media(&dir, 4) || shoot_day(&dir).as_deref() == Some(date),
+    };
+    // Mariages et événements : un dossier par client, même en plusieurs jours (voir `other_client`).
+    if same || l.by_client(cat) { dir } else { at(&full) }
+}
+
+/// Un dossier qui range plusieurs séances (le disque, un type, un mois) : la séance y a son dossier.
+fn holds_shoots(root: &Path, dir: &Path) -> bool {
+    dir == root || (load(dir).is_none() && (matches!(shoots::role(dir), shoots::Role::Category(_) | shoots::Role::Container)
+        || (shoots::classify(&shoots::label(dir)) == shoots::Kind::Name && shoots::direct_media(dir) == 0
+            && shoots::subdirs(dir).iter().any(|s| matches!(shoots::classify(&shoots::label(s)), shoots::Kind::Category(_) | shoots::Kind::Month | shoots::Kind::Year)))))
+}
+
+fn target(root: &Path, cfg: &DriveConfig, cat: &Category, req: &ImportReq, video: bool) -> Result<Target, String> {
+    let l = &cfg.layout;
+    let base_name = project_name(req);
+    let separate = req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
+    let base = folder_base(req, separate.unwrap_or(&base_name), separate.is_some());
+    let custom = if video { &req.video_dest } else { &req.photo_dest }.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    if let Some(c) = custom {
+        let c = PathBuf::from(c);
+        let dir = if holds_shoots(root, &c) { named_in(l, &cat.key, &c, &base, &req.date, false) } else { c };
+        return Ok(Target { dir, how: "choisi" });
+    }
+    let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
+    if !req.studio_layout {
+        if let Some(p) = habits::place(root, cfg, &cat.key, video, y, m) {
+            return Ok(Target { dir: named_in(l, &cat.key, &p.parent, &base, &req.date, p.dated), how: if p.shown { "appris" } else { "vu" } });
+        }
+    }
+    let folder = l.folder_for(&cat.key, &base, y, m, d);
+    Ok(Target { dir: drives::shoot_parent(root, l, video, cat, y, m, d).join(files::sanitize(&folder)), how: "studio" })
+}
+
+/// Crée le dossier : (projet, dossier des fichiers). Chez le photographe, aucun sous-dossier vide.
+fn make_target(l: &drives::Layout, cat: &Category, t: &Target, video: bool) -> Result<(PathBuf, PathBuf), String> {
+    if t.how != "studio" {
+        fs::create_dir_all(&t.dir).map_err(|e| e.to_string())?;
+        return Ok((t.dir.clone(), t.dir.clone()));
+    }
+    let pdir = drives::project_dir(t.dir.parent().unwrap_or(&t.dir), cat, &shoots::label(&t.dir), l.subdirs(video), l.placeholders > 0)?;
+    let dest = l.media_dir(&pdir, video);
+    Ok((pdir, dest))
+}
+
+/// Ses retouches vont là où il les met déjà (« PHOTO RETOUCHE /decembre »), sous un nom libre.
+fn usual_exports(root: &Path, l: &drives::Layout, dir: &Path, p: &mut Project) {
+    let Some((y, m, d)) = parse_date(&p.shoot_date) else { return };
+    let Some(place) = habits::exports_place(root, l, p.media == "video", y, m) else { return };
+    let name = shoots::label(dir);
+    let dated = files::sanitize(&drives::project_folder_name(&name, y, m, d));
+    let taken = |n: &str| shoots::subdirs(&place).iter().any(|s| shoots::fold(&shoots::label(s)) == shoots::fold(n));
+    let free = [name, dated.clone()].into_iter().chain((2..1000).map(|i| format!("{dated} ({i})"))).find(|n| !taken(n));
+    if let Some(r) = free.and_then(|n| place.join(n).strip_prefix(root).ok().map(Path::to_path_buf)) {
+        p.exports = r.to_string_lossy().replace('\\', "/");
+    }
+}
+
+/// Retient ce que le photographe vient de montrer, pour la prochaine copie du même type.
+fn learn_from(root: &Path, cfg: &DriveConfig, cat: &str, req: &ImportReq, t: &Target, video: bool, when: (i32, u32)) {
+    if t.how == "studio" {
+        // Il avait une habitude et a préféré Studio 8.
+        if req.studio_layout && habits::place(root, cfg, cat, video, when.0, when.1).is_some() {
+            habits::learn(root, cat, video, "", when, false);
+        }
+        return;
+    }
+    if t.how != "choisi" {
+        return;
+    }
+    let Some(parent) = t.dir.parent().filter(|p| *p != root) else { return };
+    // Un dossier au hasard (Bureau, autre disque) n'apprend rien ; un dossier qui range des séances, oui.
+    if let Ok(rel) = parent.strip_prefix(root) {
+        if holds_shoots(root, parent) {
+            habits::learn(root, cat, video, &rel.to_string_lossy(), when, shoots::project_date(&shoots::label(&t.dir)).is_some());
+        }
+    }
+}
+
+/// Où ira la copie, avant de la lancer. Rien n'est créé.
+pub fn places(req: &ImportReq) -> Result<Places, String> {
+    let root = PathBuf::from(&req.drive);
+    let cfg = drives::read_config(&root).ok_or("disque non enregistré")?;
+    let cat = cfg.layout.category(&req.category).ok_or("type de projet inconnu")?;
+    let (y, m, _) = parse_date(&req.date).ok_or("date invalide")?;
+    let has = |video: bool| req.files.iter().any(|f| (scan::kind_of(&Path::new(f).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default()) == Some("video")) == video);
+    let one = |video: bool| if has(video) { target(&root, &cfg, &cat, req, video).map(Some) } else { Ok(None) };
+    // Déjà refusé une fois : le bouton « Ranger comme moi » reste proposé.
+    let free = DriveConfig { habits: cfg.habits.iter().filter(|h| !h.parent.is_empty()).cloned().collect(), ..cfg.clone() };
+    let habit = [false, true].into_iter().any(|v| has(v) && habits::place(&root, &free, &cat.key, v, y, m).is_some());
+    Ok(Places { photo: one(false)?, video: one(true)?, habit })
 }
 
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportResult {
     pub photo_dir: Option<String>,
+    /// Là où sont les photos (le dossier du projet, ou son 01_RAW).
+    pub raw_dir: Option<String>,
     pub video_dir: Option<String>,
     pub report: Report,
 }
@@ -1011,11 +1141,11 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         && (set(&req.video_dest) || !req.files.iter().any(|f| has_video(f)));
     let cfg: DriveConfig = match drives::read_config(&root) {
         Some(c) => c,
-        None if all_custom => DriveConfig { id: String::new(), name: String::new(), role: String::new(), layout: Default::default(), created: 0 },
+        None if all_custom => DriveConfig { id: String::new(), name: String::new(), role: String::new(), layout: Default::default(), created: 0, habits: Vec::new() },
         None => return Err("dites d'abord si ce disque est un baladeur ou une archive, ou choisissez le dossier à la main".into()),
     };
     let cat: Category = cfg.layout.category(&req.category).ok_or("type de projet inconnu")?;
-    let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
+    let (y, m, _) = parse_date(&req.date).ok_or("date invalide")?;
     let (photos, videos): (Vec<String>, Vec<String>) = req.files.iter().cloned().partition(|f| {
         let ext = Path::new(f).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
         scan::kind_of(&ext) != Some("video")
@@ -1028,16 +1158,10 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
     let l = &cfg.layout;
     let own_name = |video: bool| req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
     let custom_dest = |video: bool| if video { &req.video_dest } else { &req.photo_dest }.as_deref().map(str::trim).filter(|c| !c.is_empty());
-    // Dossier de l'année et nom du dossier du projet.
-    let usual = |video: bool| {
-        let separate = own_name(video);
-        (drives::shoot_parent(&root, l, video, &cat, y, m, d), l.folder_for(&cat.key, &folder_base(&req, separate.unwrap_or(&base_name), separate.is_some()), y, m, d))
-    };
     // Un autre client du même nom, côté photo ou vidéo : on le dit avant de copier quoi que ce soit.
     for (video, list) in [(false, &photos), (true, &videos)] {
         if !list.is_empty() && custom_dest(video).is_none() {
-            let (parent, folder) = usual(video);
-            other_client(l, &cat.key, &parent.join(files::sanitize(&folder)), &req.date)?;
+            other_client(l, &cat.key, &target(&root, &cfg, &cat, &req, video)?.dir, &req.date)?;
         }
     }
     for (video, list) in [(false, &photos), (true, &videos)] {
@@ -1047,20 +1171,8 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         let separate = own_name(video);
         let name = separate.unwrap_or(&base_name).to_string();
         let pid = if separate.is_some() { format!("{id}v") } else { id.clone() };
-        let subdirs = l.subdirs(video);
-        let (pdir, dest) = match custom_dest(video) {
-            Some(c) => {
-                let p = PathBuf::from(c);
-                fs::create_dir_all(&p).map_err(|e| e.to_string())?;
-                (p.clone(), p)
-            }
-            None => {
-                let (parent, folder) = usual(video);
-                let pdir = drives::project_dir(&parent, &cat, &folder, subdirs, l.placeholders > 0)?;
-                let dest = l.media_dir(&pdir, video);
-                (pdir, dest)
-            }
-        };
+        let t = target(&root, &cfg, &cat, &req, video)?;
+        let (pdir, dest) = make_target(l, &cat, &t, video)?;
         files::copy_into(
             app,
             CopyJob { files: list, dest: &dest, pattern: req.rename.as_deref(), start: 1, project: &name },
@@ -1089,14 +1201,19 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         p.last_activity = p.last_activity.max(p.created);
         if new {
             own_exports(&pdir, &mut p);
+            if t.how != "studio" {
+                usual_exports(&root, l, &pdir, &mut p);
+            }
         }
         save(&pdir, &p)?;
         remember(&pdir);
+        learn_from(&root, &cfg, &cat.key, &req, &t, video, (y, m));
         let s = Some(pdir.to_string_lossy().into_owned());
         if video {
             res.video_dir = s;
         } else {
             res.photo_dir = s;
+            res.raw_dir = Some(dest.to_string_lossy().into_owned());
         }
     }
     res.report.dest = res.photo_dir.clone().or(res.video_dir.clone()).unwrap_or_default();
@@ -1109,14 +1226,12 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     let root = PathBuf::from(&req.drive);
     let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Studio 8 Sélection")?;
     let cat: Category = cfg.layout.category(&req.category).ok_or("type de projet inconnu")?;
-    let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
     let l = &cfg.layout;
-    let parent = drives::shoot_parent(&root, l, false, &cat, y, m, d);
+    parse_date(&req.date).ok_or("date invalide")?;
     let name = project_name(req);
-    let folder = l.folder_for(&cat.key, &folder_base(req, &name, false), y, m, d);
-    other_client(l, &cat.key, &parent.join(files::sanitize(&folder)), &req.date)?;
-    let pdir = drives::project_dir(&parent, &cat, &folder, &l.photo_subdirs, l.placeholders > 0)?;
-    let dest = l.media_dir(&pdir, false);
+    let t = target(&root, &cfg, &cat, req, false)?;
+    other_client(l, &cat.key, &t.dir, &req.date)?;
+    let (pdir, dest) = make_target(l, &cat, &t, false)?;
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     if load(&pdir).is_none() {
         let n = now();
@@ -1137,7 +1252,12 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
             ..Default::default()
         };
         own_exports(&pdir, &mut p);
+        if t.how != "studio" {
+            usual_exports(&root, l, &pdir, &mut p);
+        }
         save(&pdir, &p)?;
+        // Hors des dossiers PHOTOS / VIDEOS : l'onglet Projets le retrouve par cette liste.
+        remember(&pdir);
     }
     Ok((pdir.to_string_lossy().into_owned(), dest.to_string_lossy().into_owned()))
 }
@@ -1251,6 +1371,7 @@ mod tests {
                 video_name: None,
                 photo_dest: None,
                 video_dest: None,
+                studio_layout: false,
             },
         )
         .unwrap();
@@ -1326,6 +1447,7 @@ mod auto_tests {
             video_name: None,
             photo_dest: None,
             video_dest: None,
+            studio_layout: false,
         };
         let req_clone = req.clone();
         let res = import(None, req).unwrap();
@@ -1381,6 +1503,7 @@ mod auto_tests {
             video_name: None,
             photo_dest: None,
             video_dest: None,
+            studio_layout: false,
         };
         let res = import(None, req.clone()).unwrap();
         // Sans nom ni client : « Mariage - 12 décembre », pas « Mariage du 12-12-2026 - 12 décembre ».
@@ -1475,12 +1598,60 @@ mod auto_tests {
         let req = |name: &str| ImportReq {
             files: ["DSC_0001.NEF", "C0001.MP4"].iter().map(|f| card.join(f).to_string_lossy().into_owned()).collect(),
             drive: drive.to_string_lossy().into_owned(), category: "mariage".into(), name: name.into(), client: name.into(), date: "2026-12-12".into(),
-            deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None,
+            deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None, studio_layout: false,
         };
         let e = import(None, req("Stella")).err().unwrap();
         assert!(e.contains("existe déjà cette année"), "{e}");
         assert!(!drive.join("PHOTOS/MARIAGES/2026/Stella").exists(), "rien n'est copié avant le refus");
         assert_eq!(import(None, req("Lapka")).unwrap().report.copied, 2);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn import_files_like_the_photographer() {
+        let base = std::env::temp_dir().join(format!("s8-comme-moi-{}", now()));
+        let (card, drive) = (base.join("carte"), base.join("disque"));
+        fs::create_dir_all(&card).unwrap();
+        fs::write(card.join("DSC_0001.NEF"), b"photo").unwrap();
+        let month = drive.join("MR K 2026/CLIENT/decembre");
+        for d in ["anya", "JAMANAH"] {
+            fs::create_dir_all(month.join(d)).unwrap();
+            fs::write(month.join(d).join("DSC_0001.NEF"), b"autre").unwrap();
+            let f = fs::File::options().write(true).open(month.join(d).join("DSC_0001.NEF")).unwrap();
+            f.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(day_ms("2026-12-02").unwrap())).unwrap();
+        }
+        for d in ["anya", "stella"] {
+            fs::create_dir_all(drive.join("MR K 2026/PHOTO RETOUCHE /decembre").join(d)).unwrap();
+        }
+        drives::register(&drive, "K", "archive").unwrap();
+        let req = |name: &str, dest: Option<&Path>, studio: bool| ImportReq {
+            files: vec![card.join("DSC_0001.NEF").to_string_lossy().into_owned()], drive: drive.to_string_lossy().into_owned(), category: "client".into(), name: name.into(),
+            client: String::new(), date: "2026-12-22".into(), deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None,
+            photo_dest: dest.map(|d| d.to_string_lossy().into_owned()), video_dest: None, studio_layout: studio,
+        };
+        let goes = |r: ImportReq| { let said = places(&r).unwrap().photo.unwrap(); let done = import(None, r).unwrap(); assert_eq!(done.photo_dir.as_deref(), said.dir.to_str(), "ce qui est annoncé est ce qui est fait"); said };
+        // Comme ses autres clients, sans sous-dossier vide, et la même séance reprend le même dossier.
+        let t = goes(req("Maïga", None, false));
+        assert_eq!((t.dir.clone(), t.how), (month.join("Maïga"), "vu"));
+        assert!(shoots::subdirs(&t.dir).is_empty());
+        assert_eq!(goes(req("Maïga", None, false)).dir, month.join("Maïga"));
+        assert_eq!(export_dir(&t.dir), drive.join("MR K 2026/PHOTO RETOUCHE /decembre/Maïga"));
+        assert!(!drive.join("PHOTOS").exists());
+        // Une autre « anya » : les photos ne se mélangent pas.
+        assert_eq!(goes(req("Anya", None, false)).dir, month.join("Anya - 22 décembre"));
+        // Un dossier de rangement choisi à la main : la séance y a son dossier, et c'est retenu.
+        let mine = drive.join("Mes clients/decembre");
+        for d in ["a", "b"] {
+            fs::create_dir_all(mine.join(d)).unwrap();
+            fs::write(mine.join(d).join("x.jpg"), b"x").unwrap();
+        }
+        assert_eq!(goes(req("Lyne", Some(&mine), false)).dir, mine.join("Lyne"));
+        let t = goes(req("Trecy", None, false));
+        assert_eq!((t.dir, t.how), (mine.join("Trecy"), "appris"));
+        // Il préfère Studio 8 : retenu aussi, et réversible.
+        assert_eq!(goes(req("Nika", None, true)).how, "studio");
+        assert_eq!(places(&req("Zoé", None, false)).unwrap().photo.unwrap().how, "studio");
+        assert!(places(&req("Zoé", None, false)).unwrap().habit);
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -1823,7 +1994,7 @@ mod auto_tests {
         put(f.clone(), data);
         let req = ImportReq {
             files: vec![f.to_string_lossy().into_owned()], drive: drive.to_string_lossy().into_owned(), category: category.into(), name: name.into(), client: String::new(),
-            date: date.into(), deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None,
+            date: date.into(), deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None, studio_layout: false,
         };
         let r = import(None, req.clone());
         if r.is_err() {
