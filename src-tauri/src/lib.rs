@@ -14,6 +14,7 @@ mod agent_memory;
 mod dictation;
 mod diskcheck;
 mod dedupe;
+mod develop;
 mod diskorg;
 mod online;
 mod organize;
@@ -782,6 +783,61 @@ async fn contact_sheet(app: AppHandle, paths: Vec<String>, dest: String, opts: c
     .await
 }
 
+// ---------- développer ----------
+
+#[tauri::command]
+async fn develop_open(path: String, edge: usize) -> R<tauri::ipc::Response> {
+    blocking(move || develop::open(&path, edge)).await.map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn develop_region(path: String, x: usize, y: usize, w: usize, h: usize, heals: Value) -> R<tauri::ipc::Response> {
+    blocking(move || develop::region(&path, x, y, w, h, &heals)).await.map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn develop_load(path: String) -> R<Option<Value>> {
+    blocking(move || Ok(develop::load(&path))).await
+}
+
+#[tauri::command]
+async fn develop_save(path: String, value: Option<Value>) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        develop::save(&path, value.as_ref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn develop_sheet(w: usize, h: usize, deep: bool) -> R<u32> {
+    develop::sheet(w, h, deep)
+}
+
+/// Morceau rendu : octets bruts, position dans l'en-tête « pos » (feuille,x,y,l,h).
+#[tauri::command]
+async fn develop_put(request: tauri::ipc::Request<'_>) -> R<()> {
+    let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("morceau vide".into()) };
+    let pos: Vec<usize> = request.headers().get("pos").and_then(|v| v.to_str().ok()).unwrap_or("").split(',').filter_map(|n| n.parse().ok()).collect();
+    let [id, x, y, w, h] = pos[..] else { return Err("position manquante".into()) };
+    develop::put(id as u32, x, y, w, h, b)
+}
+
+#[tauri::command]
+async fn develop_finish(id: u32, opts: develop::Finish) -> R<String> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&opts.dest])?;
+        develop::finish(id, &opts)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn develop_model(app: AppHandle, name: String) -> R<tauri::ipc::Response> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("reconnaissance");
+    blocking(move || develop::model(&dir, &name)).await.map(tauri::ipc::Response::new)
+}
+
 // ---------- Claude ----------
 
 #[tauri::command]
@@ -981,6 +1037,14 @@ pub fn run() {
             models::set_ai_prefs,
             rotate_files,
             contact_sheet,
+            develop_open,
+            develop_region,
+            develop_load,
+            develop_save,
+            develop_sheet,
+            develop_put,
+            develop_finish,
+            develop_model,
             organize::organize_propose,
             organize::organize_apply,
             diskorg::diskorg_scan,

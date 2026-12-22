@@ -1121,3 +1121,59 @@ label.dd-row { cursor: pointer; }
 .notes-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; max-height: 260px; overflow: auto; }
 .note-row { display: flex; gap: 10px; align-items: center; overflow-wrap: anywhere; }
 .note-row img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; flex: none; }
+
+/* ---------- Développer ---------- */
+main.view.dev.active { display: grid; grid-template-columns: 44px minmax(0, 1fr) 300px; overflow: hidden; }
+.dv-tools { background: var(--bg2); border-right: 1px solid var(--line); padding: 6px 4px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+.dv-tool { background: none; border-color: transparent; padding: 6px; width: 35px; height: 35px; color: var(--fg2); flex: none; }
+.dv-tool.on { background: var(--accent); color: var(--accent-fg); }
+.dv-ic, .dv-ic svg { display: block; width: 100%; height: 100%; }
+.dv-sep { height: 1px; background: var(--line); margin: 5px 4px; flex: none; }
+.dv-mid { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.dv-opts { display: flex; align-items: center; gap: 10px; padding: 5px 10px; min-height: 38px; background: var(--bg2); border-bottom: 1px solid var(--line); white-space: nowrap; overflow-x: auto; overflow-y: hidden; }
+.dv-opts input[type=range] { width: 84px; } .dv-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg2); } .dv-opt output { min-width: 24px; color: var(--fg); font-variant-numeric: tabular-nums; }
+.dv-name { overflow: hidden; text-overflow: ellipsis; }
+.dv-stage { flex: 1; position: relative; min-height: 0; overflow: hidden; background: #131315; touch-action: none; cursor: grab; }
+.dv-stage.grab { cursor: grabbing; } .dv-stage.paint { cursor: none; }
+.dv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.dv-over { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.dv-h { position: absolute; pointer-events: auto; transform: translate(-50%, -50%); }
+.dv-ring { position: absolute; pointer-events: none; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #0006; transform: translate(-50%, -50%); }
+.dv-trail { position: absolute; inset: 0; opacity: .45; } .dv-trail i { position: absolute; border-radius: 50%; background: #ff3b30; transform: translate(-50%, -50%); }
+.dv-grip { width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #000a; cursor: move; } .dv-grip.end { background: #131315; box-shadow: inset 0 0 0 2px #fff, 0 0 0 1px #000a; } .dv-grip.mid { background: var(--accent); } .dv-grip.soft { width: 9px; height: 9px; opacity: .85; } .dv-grip.rot { border-radius: 3px; width: 10px; height: 10px; }
+.dv-grip::after, .dv-dot::after { content: ""; position: absolute; inset: -9px; }
+.dv-bar { position: absolute; width: 4000px; height: 0; border-top: 1.5px solid #fffc; filter: drop-shadow(0 0 1px #000); } .dv-bar.dash { border-top-style: dashed; opacity: .6; }
+.dv-ell { position: absolute; border: 1.5px solid #fffc; border-radius: 50%; filter: drop-shadow(0 0 1px #000); } .dv-ell.dash { border-style: dashed; opacity: .6; }
+.dv-dot { width: 11px; height: 11px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #000a; cursor: pointer; } .dv-dot.on { background: var(--accent); }
+.dv-src { border-radius: 50%; border: 1.5px dashed #fff; box-shadow: 0 0 0 1px #0007; cursor: move; } .dv-line { position: absolute; height: 1px; background: #fffa; transform-origin: 0 0; }
+.dv-crop { transform: none; border: 1px solid #fff; box-shadow: 0 0 0 4000px #000a; cursor: move; } .dv-crop i { position: absolute; background: #fff5; } .dv-crop i:nth-child(1) { left: 33.33%; top: 0; bottom: 0; width: 1px; } .dv-crop i:nth-child(2) { left: 66.66%; top: 0; bottom: 0; width: 1px; } .dv-crop i:nth-child(3) { top: 33.33%; left: 0; right: 0; height: 1px; } .dv-crop i:nth-child(4) { top: 66.66%; left: 0; right: 0; height: 1px; }
+.dv-crop b { position: absolute; width: 12px; height: 12px; background: #fff; border-radius: 2px; transform: translate(-50%, -50%); box-shadow: 0 0 0 1px #0007; } .dv-crop b::after { content: ""; position: absolute; inset: -8px; }
+.dv-wait { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: none; align-items: center; gap: 9px; background: #000c; color: #fff; padding: 9px 16px; border-radius: 20px; z-index: 5; } .dv-wait.on { display: flex; }
+.dv-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff4; border-top-color: #fff; animation: dvspin .8s linear infinite; } @keyframes dvspin { to { transform: rotate(1turn); } }
+.dv-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; cursor: default; }
+.dv-strip { display: flex; gap: 5px; padding: 6px 8px; background: var(--bg2); border-top: 1px solid var(--line); overflow-x: auto; height: 92px; flex: none; }
+.dv-strip:empty { display: none; }
+.dv-th { position: relative; padding: 2px; width: 92px; flex: none; border: 2px solid transparent; background: var(--bg3); display: flex; flex-direction: column; gap: 1px; } .dv-th img { width: 100%; height: 52px; object-fit: contain; display: block; } .dv-th span { font-size: 10px; color: var(--fg3); overflow: hidden; text-overflow: ellipsis; }
+.dv-th.sel { border-color: var(--line2); background: var(--bg4); } .dv-th.cur { border-color: var(--accent); } .dv-th.done::after { content: ""; position: absolute; right: 5px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px #000a; }
+.dv-panel { background: var(--bg2); border-left: 1px solid var(--line); overflow-y: auto; overflow-x: hidden; padding-bottom: 30px; }
+.dv-hist { display: block; width: calc(100% - 20px); height: 72px; margin: 10px; background: #131315; border-radius: 5px; }
+.dv-actions { display: flex; gap: 5px; padding: 0 10px 10px; } .dv-actions button { padding: 3px 7px; }
+.dv-sec { border-top: 1px solid var(--line); } .dv-sec > header { display: flex; align-items: center; gap: 7px; padding: 8px 10px; cursor: pointer; font-weight: 600; min-height: 36px; } .dv-sec > header:hover { background: var(--bg3); } .dv-sec .chev { color: var(--fg3); transition: transform .12s; display: inline-block; } .dv-sec.open .chev { transform: rotate(90deg); }
+.dv-body { padding: 2px 10px 12px; display: flex; flex-direction: column; gap: 5px; } .dv-body .row + .row, .dv-body .row { margin-top: 0; } .dv-smart { flex-wrap: wrap; gap: 5px; }
+.dv-where { margin: 0; padding: 7px 10px; font-size: 12px; background: color-mix(in srgb, var(--accent) 16%, var(--bg2)); border-top: 1px solid var(--line); }
+.dv-sl { display: grid; grid-template-columns: 92px 1fr 42px; align-items: center; gap: 7px; font-size: 12px; color: var(--fg2); min-height: 23px; } .dv-sl > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dv-sl input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 16px; background: none; margin: 0; }
+.dv-sl input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--line2) var(--a, 0%), var(--accent) var(--a, 0%) var(--b, 0%), var(--line2) var(--b, 0%)); }
+.dv-sl input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; margin-top: -5px; border-radius: 50%; background: #dcdce0; border: 0; box-shadow: 0 0 0 1px #0007; }
+.dv-sl.temp input[type=range]::-webkit-slider-runnable-track { background: linear-gradient(90deg, #4a7fd6, #8b8b90, #e2a23c); } .dv-sl.tint input[type=range]::-webkit-slider-runnable-track { background: linear-gradient(90deg, #55a85a, #8b8b90, #c65bb5); }
+.dv-sl input.dv-num { padding: 1px 4px; text-align: right; font-size: 12px; background: none; border-color: transparent; width: 42px; font-variant-numeric: tabular-nums; } .dv-sl input.dv-num:hover, .dv-sl input.dv-num:focus { border-color: var(--line2); background: var(--bg3); }
+.dv-layers { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; max-height: 230px; overflow-y: auto; }
+.dv-layer { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 8px; min-height: 32px; cursor: pointer; border-bottom: 1px solid var(--line); } .dv-layer > .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dv-layer:last-child { border: 0; } .dv-layer:hover { background: var(--bg3); } .dv-layer.on { background: color-mix(in srgb, var(--accent) 24%, var(--bg2)); } .dv-layer.base { padding-left: 29px; } .dv-layer button.icon { padding: 2px 6px; font-size: 11px; }
+.dv-mini { width: 34px; height: 24px; border-radius: 3px; border: 1px solid var(--line2); flex: none; } .dv-mini.full { background: #fff; }
+.dv-people { display: flex; flex-direction: column; gap: 8px; min-width: 190px; padding: 6px 4px; } .dv-people hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
+.dv-curve { width: 100%; aspect-ratio: 1; background: #131315; border-radius: 5px; touch-action: none; cursor: crosshair; }
+.dv-bands { display: flex; gap: 6px; } .dv-bands button { flex: 1; aspect-ratio: 1; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid transparent; opacity: .8; } .dv-bands button.on { border-color: #fff; opacity: 1; } .dv-bands button.set { box-shadow: 0 0 0 2px var(--accent); }
+.dv-grade { display: flex; gap: 10px; align-items: center; } .dv-grade .dv-sl { grid-template-columns: 46px 1fr 36px; } .dv-grade .dv-sl input.dv-num { width: 36px; }
+.dv-wheel { position: relative; width: 74px; height: 74px; border-radius: 50%; flex: none; cursor: crosshair; touch-action: none; background: radial-gradient(circle, #77777b 0, transparent 72%), conic-gradient(from 90deg, #d8484f, #c94fc0, #5661d8, #42aede, #46b36a, #c8c04a, #dd8240, #d8484f); } .dv-wheel i { position: absolute; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #000a; transform: translate(-50%, -50%); pointer-events: none; }
+.dv-cropp { padding-top: 12px; gap: 12px; }
+.backdrop.dv-clear { background: none; align-items: flex-end; justify-content: flex-end; padding: 0 316px 20px 0; pointer-events: none; } .backdrop.dv-clear .modal { pointer-events: auto; max-width: 380px; }

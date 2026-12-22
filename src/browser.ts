@@ -822,6 +822,7 @@ export class Browser {
     const paths = list.map((x) => x.path);
     const n = list.length;
     const items = [
+      list.some((x) => x.kind === "raw" || x.kind === "image") ? { label: "Développer", key: "D", action: () => this.develop(list) } : null,
       { label: n > 1 ? `Ouvrir (${n})` : "Ouvrir en grand", key: "Espace", action: () => this.openViewer(i) },
       "-",
       { row: this.starsRow(list) },
@@ -1080,6 +1081,7 @@ export class Browser {
     if (digit !== null && colorKey[digit]) { e.preventDefault(); this.label(list, colorKey[digit]); return; }
     if (k === "v" || k === "V") { e.preventDefault(); this.label(list, "purple"); return; }
     if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
+    if (k === "d" || k === "D") { e.preventDefault(); this.develop(list); return; }
     if (k === "s" || k === "S") { e.preventDefault(); this.toSelection(this.viewer ? list : undefined); return; }
     if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); return; }
     if (this.viewer) { this.viewer.onKey(e); return; }
@@ -1222,6 +1224,13 @@ export class Browser {
   }
 
   // ---------- visionneuse ----------
+
+  /** Ouvre l'onglet Développer sur ces photos (ou sur tout le dossier si une seule est choisie). */
+  develop(list: Entry[]) {
+    const ok = (e: Entry) => e.kind === "raw" || e.kind === "image", p = list.filter(ok); if (!p.length) return;
+    this.viewer?.close();
+    window.dispatchEvent(new CustomEvent("planche:develop", { detail: { list: p.length > 1 ? p : this.view.filter(ok), path: p[0].path } }));
+  }
 
   openViewer(i: number) {
     if (!this.view[i]) return;

@@ -1,11 +1,12 @@
 import "./dom-patch";
 import "./style.css";
-import { api, dirname, focusWindow, isTauri, listen, notify } from "./api";
+import { api, dirname, type Entry, focusWindow, isTauri, listen, notify } from "./api";
 import { Browser } from "./browser";
 import { Library } from "./library";
 import { Importer } from "./importer";
 import { Projects } from "./projects";
 import { Studio } from "./studio";
+import { Develop } from "./develop/view";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
 import { afterUpdate, setBusyCheck, setTabCheck, startUpdateChecks, updateButton } from "./updates";
@@ -18,11 +19,11 @@ import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, 
 import { contextMenu } from "./menu";
 import { app, h, loadSettings, saveSettings, settings, toast } from "./ui";
 
-type Tab = "projets" | "bibliotheque" | "trier" | "importer" | "studio" | "equipe" | "assistant";
+type Tab = "projets" | "bibliotheque" | "trier" | "developper" | "importer" | "studio" | "equipe" | "assistant";
 
 async function main() {
   await loadSettings();
-  const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
+  const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), developper: h("main.view.dev"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
     (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
@@ -30,6 +31,7 @@ async function main() {
     if (t !== "assistant") lastTab = t;
     if (t === "projets") projects.refresh();
     if (t === "bibliotheque") library.show();
+    if (t === "developper") void develop.show(browser.view, browser.view[browser.cur]?.path ?? null); else develop.hide();
     if (t === "studio") studio.show(); else studio.hide();
     if (t === "equipe") team.show();
     if (t === "assistant") assistant.show();
@@ -38,18 +40,19 @@ async function main() {
   const drivesBox = h("div.drives");
   const top = h("header.top",
     h("div.brand", h("span.logo"), "Studio 8 Sélection"),
-    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["developper", "Développer", "Lumière, couleurs, calques, masques et retouche"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
     updateButton(),
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
-  document.body.append(top, views.projets, views.bibliotheque, views.trier, views.importer, views.studio, views.equipe, views.assistant);
+  document.body.append(top, views.projets, views.bibliotheque, views.trier, views.developper, views.importer, views.studio, views.equipe, views.assistant);
 
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const library = new Library(views.bibliotheque, browser);
   let lastTab: Tab = "projets";
+  const develop = new Develop(views.developper);
   const importer = new Importer(views.importer);
   const studio = new Studio(views.studio);
   const team = new Team(views.equipe);
@@ -86,6 +89,7 @@ async function main() {
 
   window.addEventListener("focus", () => { void browser.refreshMarks(); void library.refreshMarks(); });
   window.addEventListener("planche:show-picked", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); void browser.showPicked(p); });
+  window.addEventListener("planche:develop", (e) => { const d = (e as CustomEvent<{ list: Entry[]; path: string }>).detail; develop.choose(d.list, d.path); show("developper"); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 
   // Après la mise à jour (rangement Année › Mois › Jour › Client) : on propose UNE fois par disque
@@ -188,7 +192,7 @@ async function main() {
   // La sélection d'un client arrive dans les 5 minutes qui suivent sa validation.
   setInterval(() => void projects.pollSelections(), 5 * 60_000);
   // Un import préparé mais pas lancé compte aussi : ses réponses seraient perdues.
-  setBusyCheck(() => importer.busy || !importer.idle() || studio.running || runningJobs > 0 || claudeWorking());
+  setBusyCheck(() => importer.busy || !importer.idle() || develop.busy || studio.running || runningJobs > 0 || claudeWorking());
   setTabCheck(() => (Object.keys(views) as Tab[]).find((k) => views[k].classList.contains("active")) ?? "projets");
   startUpdateChecks();
 

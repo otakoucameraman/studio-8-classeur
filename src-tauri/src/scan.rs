@@ -291,7 +291,7 @@ pub fn unsupported(root: &str) -> Vec<(String, usize)> {
         // Capture One : réglages, aperçus et caches (pas des photos).
         "cos", "cof", "cot", "cop", "comask", "cosessiondb", "cocatalogdb", "codb", "cop2", "cos2",
         // Lightroom / Photoshop / Bridge : aperçus et réglages.
-        "lrcat", "lrdata", "acr", "pp3", "dop", "on1",
+        "lrcat", "lrdata", "acr", "pp3", "dop", "on1", "s8dev",
     ];
     fn go(dir: &Path, depth: u32, acc: &mut HashMap<String, usize>) {
         let Ok(rd) = fs::read_dir(dir) else { return };

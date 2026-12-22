@@ -1,0 +1,117 @@
+// Développer : ce qu'on garde pour une photo (fichier « DSC_1.NEF.s8dev », à côté d'elle).
+
+/** Réglages communs à l'image et aux calques : -100 à 100 (exposition : en diaphragmes). */
+export const KEYS = ["ev", "con", "hi", "sh", "wh", "bl", "temp", "tint", "sat", "vib", "hue", "clar", "tex", "haze", "sharp", "nr", "soft"] as const;
+export type Key = (typeof KEYS)[number];
+export type Adj = Record<Key, number>;
+export const noAdj = (): Adj => Object.fromEntries(KEYS.map((k) => [k, 0])) as Adj;
+
+export const BANDS = ["Rouges", "Oranges", "Jaunes", "Verts", "Turquoises", "Bleus", "Violets", "Magentas"];
+export type Pt = [number, number];
+
+/** Retouche : trait (fractions de l'image), rayon (fraction du grand côté), décalage de la source. */
+export interface Heal { pts: Pt[]; r: number; dx: number; dy: number; soft: number; op: number; clone: boolean; rim: number[][] }
+
+export type Shape =
+  | { t: "linear"; a: Pt; b: Pt }
+  | { t: "radial"; c: Pt; rx: number; ry: number; ang: number; feather: number; out: boolean };
+
+export interface Layer {
+  id: number; name: string; on: boolean; op: number; adj: Adj;
+  /** Dégradé encore modifiable ; dès qu'on peint dessus, il devient un masque ordinaire. */
+  shape?: Shape;
+  /** Plage de luminosité : le calque n'agit qu'entre ces deux valeurs (0 à 1). */
+  lum?: [number, number];
+  /** Masque en niveaux de gris, à la taille maskSize() ; partagé entre les étapes d'annulation, jamais modifié sur place une fois enregistré. */
+  mask: Uint8Array;
+}
+
+export interface Grade { h: number; s: number; l: number }
+export interface Crop { cx: number; cy: number; w: number; h: number; angle: number }
+
+export interface Dev {
+  adj: Adj;
+  curve: Pt[];
+  hsl: [number, number, number][];
+  grade: [Grade, Grade, Grade];
+  vig: number; grain: number; bw: boolean;
+  /** Centre et taille en fraction de l'image (avant rotation), angle en degrés. null : image entière. */
+  crop: Crop | null;
+  heals: Heal[];
+  layers: Layer[];
+}
+
+export const newDev = (): Dev => ({
+  adj: noAdj(), curve: [[0, 0], [1, 1]], hsl: BANDS.map(() => [0, 0, 0]),
+  grade: [{ h: 220, s: 0, l: 0 }, { h: 30, s: 0, l: 0 }, { h: 45, s: 0, l: 0 }],
+  vig: 0, grain: 0, bw: false, crop: null, heals: [], layers: [],
+});
+
+export const MAX_LAYERS = 16;
+
+/** Taille des masques : 2048 points sur le grand côté. */
+export function maskSize(fullW: number, fullH: number): [number, number] {
+  const k = 2048 / Math.max(fullW, fullH);
+  return [Math.max(8, Math.round(fullW * k)), Math.max(8, Math.round(fullH * k))];
+}
+
+/** Copie pour l'annulation : les masques sont partagés, tout le reste est recopié. */
+export function cloneDev(d: Dev): Dev {
+  const layers = d.layers.map((l) => ({ ...l, adj: { ...l.adj }, shape: l.shape ? structuredClone(l.shape) : undefined, lum: l.lum ? ([...l.lum] as [number, number]) : undefined }));
+  return { ...structuredClone({ ...d, layers: [] }), layers };
+}
+
+const isNeutral = (a: Adj) => KEYS.every((k) => !a[k]);
+/** Rien n'a été touché : pas besoin de garder un fichier. */
+export function untouched(d: Dev): boolean {
+  return isNeutral(d.adj) && !d.layers.length && !d.heals.length && !d.crop && !d.vig && !d.grain && !d.bw
+    && d.hsl.every((b) => b.every((v) => !v)) && d.grade.every((g) => !g.s && !g.l) && d.curve.length === 2 && d.curve[0][1] === 0 && d.curve[1][1] === 1
+    && d.curve[0][0] === 0 && d.curve[1][0] === 1;
+}
+
+// ---------- masques <-> texte (PNG en niveaux de gris) ----------
+
+async function maskToText(m: Uint8Array, w: number, h: number): Promise<string> {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d")!, d = x.createImageData(w, h), p = new Uint32Array(d.data.buffer);
+  for (let i = 0; i < m.length; i++) p[i] = 0xff000000 | (m[i] * 0x010101);
+  x.putImageData(d, 0, 0);
+  return c.toDataURL("image/png");
+}
+
+async function textToMask(s: string, w: number, h: number): Promise<Uint8Array> {
+  const im = new Image(); im.src = s; await im.decode();
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true })!; x.drawImage(im, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, m = new Uint8Array(w * h);
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4];
+  return m;
+}
+
+const textCache = new WeakMap<Uint8Array, string>();
+export async function toFile(d: Dev, w: number, h: number): Promise<unknown> {
+  const layers = [];
+  for (const l of d.layers) {
+    let t = l.shape ? "" : textCache.get(l.mask);
+    if (t === undefined) { t = await maskToText(l.mask, w, h); textCache.set(l.mask, t); }
+    layers.push({ ...l, mask: t });
+  }
+  return { v: 1, app: "Studio 8", ...d, layers };
+}
+
+export async function fromFile(o: unknown, w: number, h: number, raster: (s: Shape) => Uint8Array): Promise<Dev> {
+  const d = newDev();
+  if (!o || typeof o !== "object") return d;
+  const s = o as Partial<Dev> & { layers?: (Omit<Layer, "mask"> & { mask: string })[] };
+  Object.assign(d.adj, s.adj);
+  if (Array.isArray(s.curve) && s.curve.length >= 2) d.curve = s.curve;
+  if (Array.isArray(s.hsl) && s.hsl.length === 8) d.hsl = s.hsl;
+  if (Array.isArray(s.grade) && s.grade.length === 3) d.grade = s.grade;
+  d.vig = +(s.vig ?? 0) || 0; d.grain = +(s.grain ?? 0) || 0; d.bw = !!s.bw; d.crop = s.crop ?? null;
+  d.heals = Array.isArray(s.heals) ? s.heals : [];
+  for (const l of s.layers ?? []) {
+    const mask = l.shape ? raster(l.shape) : await textToMask(l.mask, w, h);
+    d.layers.push({ ...l, adj: { ...noAdj(), ...l.adj }, mask });
+  }
+  return d;
+}

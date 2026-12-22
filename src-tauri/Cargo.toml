@@ -37,6 +37,11 @@ getrandom = "0.3"
 fast_image_resize = { version = "5", features = ["image"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 unicode-normalization = "0.1.26"
+# Développer : décodage des RAW (LGPL-2.1), calcul en parallèle, demi-précision, contrôle des téléchargements.
+rawler = "0.8"
+rayon = "1"
+half = "2"
+sha2 = "0.10"
 
 [profile.dev.package."*"]
 opt-level = 2

@@ -489,8 +489,11 @@ fn copy_to_selection(src: &Path, dest: &Path) -> Result<bool, String> {
     // Le .xmp suit l'original, sans écraser celui (peut-être retouché) déjà dans Sélection.
     let sc = crate::xmp::sidecar(src);
     let st = crate::xmp::sidecar(&target);
-    if sc.exists() && !st.exists() {
-        let _ = fs::copy(&sc, &st);
+    // Le développement fait dans Studio 8 aussi.
+    for (sc, st) in [(sc, st), (crate::develop::sidecar(src), crate::develop::sidecar(&target))] {
+        if sc.exists() && !st.exists() {
+            let _ = fs::copy(&sc, &st);
+        }
     }
     Ok(!found)
 }

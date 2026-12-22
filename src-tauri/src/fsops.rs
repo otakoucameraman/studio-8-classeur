@@ -315,8 +315,10 @@ fn with_sidecars(items: &[String]) -> Vec<PathBuf> {
     for p in items.iter().map(PathBuf::from) {
         if p.is_file() && p.extension().map(|e| !e.eq_ignore_ascii_case("xmp")).unwrap_or(true) {
             let sc = xmp::sidecar(&p);
-            if sc.exists() && !set.contains(&sc) && !out.contains(&sc) {
-                out.push(sc);
+            for sc in [sc, crate::develop::sidecar(&p)] {
+                if sc.exists() && !set.contains(&sc) && !out.contains(&sc) {
+                    out.push(sc);
+                }
             }
         }
     }
@@ -454,6 +456,10 @@ pub fn rename(path: &str, new_name: &str) -> Result<String, String> {
         if !nsc.exists() {
             let _ = fs::rename(&sc, nsc);
         }
+    }
+    let (dev, ndev) = (crate::develop::sidecar(src), crate::develop::sidecar(&dst));
+    if dev.exists() && !ndev.exists() {
+        let _ = fs::rename(&dev, ndev);
     }
     Ok(dst.to_string_lossy().into_owned())
 }

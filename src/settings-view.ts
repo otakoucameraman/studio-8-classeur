@@ -307,7 +307,7 @@ function organizeModelField(): HTMLElement {
 
 function raccourcis(): HTMLElement {
   const rows: [string, string][] = [
-    ["0 à 5", "Étoiles (0 = aucune)"], ["6 7 8 9 / V", "Rouge, jaune, vert, bleu / violet"], ["X", "Rejeter / annuler le rejet"], ["S", "Mettre dans Sélection (à ouvrir dans Capture One)"],
+    ["0 à 5", "Étoiles (0 = aucune)"], ["6 7 8 9 / V", "Rouge, jaune, vert, bleu / violet"], ["X", "Rejeter / annuler le rejet"], ["S", "Mettre dans Sélection (à ouvrir dans Capture One)"], ["D", "Développer la photo (lumière, couleurs, masques)"],
     ["Espace ou Entrée", "Visionneuse plein écran"], ["Z", "Zoom 100 % (visionneuse)"], ["C", "Comparer 2 à 4 photos sélectionnées"],
     ["Flèches, Maj+flèches", "Se déplacer, étendre la sélection"], ["Ctrl/Cmd + A, D", "Tout sélectionner, désélectionner"],
     ["Ctrl/Cmd + Z", "Annuler"], ["Ctrl/Cmd + Maj + C", "Copier vers…"], ["Ctrl/Cmd + E", "Exporter en JPEG"], ["Ctrl/Cmd + F", "Rechercher"],

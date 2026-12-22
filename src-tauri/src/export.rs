@@ -204,7 +204,7 @@ pub fn apply_watermark(img: &mut RgbImage, wm: &Watermark) {
     }
 }
 
-fn unique(p: PathBuf) -> PathBuf {
+pub fn unique(p: PathBuf) -> PathBuf {
     if !p.exists() {
         return p;
     }
