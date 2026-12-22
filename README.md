@@ -73,6 +73,12 @@ Les mariages et les événements ne sont jamais rangés tout seuls : créez le c
 
 Studio 8 Sélection ne traite pas les images pendant le shooting : il se contente de les ranger, pour que l'ordinateur reste fluide.
 
+## Développer et Looks
+
+- **Développer** (touche `D` dans Trier) : lumière, couleurs, détails, peau, courbe, recadrage, réparation et clonage. Calques avec masques : Sujet, Fond, Personnes (peau, yeux, sourcils, lèvres, cheveux, vêtements), pinceau, pinceau magique, pinceau IA, dégradés, gommes. Tout se calcule sur l'ordinateur ; l'outil de reconnaissance est téléchargé une seule fois, à la première utilisation.
+- Les réglages sont gardés à côté de la photo dans un petit fichier `.s8dev` qui la suit partout. L'original n'est jamais modifié.
+- **Looks** : l'application Studio 8 (pellicules, tirages, objectifs, grain, montage vidéo). Depuis Développer, le bouton « Looks » crée un TIFF 16 bits et l'ouvre ; « ↩ Renvoyer » l'enregistre avec son rendu. Depuis Trier : clic droit, « Ouvrir dans Looks ».
+
 ## Raccourcis (onglet Trier)
 
 | Touche | Action |
@@ -102,6 +108,10 @@ Studio 8 Sélection ne traite pas les images pendant le shooting : il se content
 - La clé Claude est enregistrée en clair dans le fichier de réglages de l'ordinateur.
 
 ## Développement
+
+L'onglet Looks vient du dépôt `studio-8-vision-app`. Pour prendre sa dernière version : `node scripts/sync-studio8.mjs <dossier de studio-8-vision-app>` (le script s'arrête si la page a trop changé).
+
+Composants tiers : rawler (LGPL-2.1, lecture des RAW), MediaPipe (Apache-2.0, reconnaissance des personnes et du sujet), mp4-muxer (MIT, dans Looks).
 
 Prérequis : Node 20 et Rust stable. Sous Linux, il faut aussi les dépendances de Tauri (webkit2gtk 4.1).
 

@@ -1,4 +1,5 @@
 // Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
+import { forLooks } from "./looks";
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, contextMenu, MenuItem } from "./menu";
 import { runJob } from "./jobs";
@@ -823,6 +824,7 @@ export class Browser {
     const n = list.length;
     const items = [
       list.some((x) => x.kind === "raw" || x.kind === "image") ? { label: "Développer", key: "D", action: () => this.develop(list) } : null,
+      list.some((x) => forLooks(x.path)) ? { label: "Ouvrir dans Looks (Studio 8)", action: () => { this.viewer?.close(); window.dispatchEvent(new CustomEvent("planche:looks", { detail: { paths: paths.filter(forLooks) } })); } } : null,
       { label: n > 1 ? `Ouvrir (${n})` : "Ouvrir en grand", key: "Espace", action: () => this.openViewer(i) },
       "-",
       { row: this.starsRow(list) },

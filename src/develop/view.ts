@@ -510,8 +510,8 @@ export class Develop {
   private actions() {
     return h("div.dv-actions", h("button.small", { title: "Copier les réglages (Cmd/Ctrl + C)", onclick: () => this.copy() }, "Copier"),
       h("button.small", { title: "Coller sur les photos choisies en bas (Cmd/Ctrl + V)", disabled: !this.clip, onclick: () => void this.paste() }, this.picked.size > 1 ? `Coller sur ${this.picked.size}` : "Coller"),
-      h("button.small", { title: "Revenir à la photo d'origine", onclick: () => { this.mark(); this.dev = newDev(); this.act = -1; this.engine!.setHeals([]); this.changed(true); this.layout(); } }, "Tout remettre"),
-      h("div.grow"), h("button.small.primary", { title: "Exporter les photos choisies (Cmd/Ctrl + E)", onclick: () => this.exportBox() }, this.picked.size > 1 ? `Exporter ${this.picked.size}` : "Exporter"));
+      h("button.small", { title: "Revenir à la photo d'origine", onclick: () => { this.mark(); this.dev = newDev(); this.act = -1; this.engine!.setHeals([]); this.changed(true); this.layout(); } }, "↺"),
+      h("div.grow"), h("button.small", { title: "Continuer dans Looks : pellicules, tirages, objectifs, grain (un TIFF 16 bits est créé)", onclick: () => void this.toLooks() }, "Looks"), h("button.small.primary", { title: "Exporter les photos choisies (Cmd/Ctrl + E)", onclick: () => this.exportBox() }, this.picked.size > 1 ? `Exporter ${this.picked.size}` : "Exporter"));
   }
 
   private masks(): (HTMLElement | null)[] {
@@ -629,6 +629,28 @@ export class Develop {
     if (bad) toast(`${bad} photo(s) sans les réglages (disque plein ou protégé ?)`, "err", 7000); else if (others.length) toast(`Réglages appliqués à ${others.length + 1} photos.`, "ok");
   }
 
+  /** Rend une photo avec ses réglages enregistrés et l'écrit ; renvoie son chemin. */
+  private async bake(eng: Engine, e: Entry, deep: boolean, progress: (k: number) => void, finish: Record<string, unknown>): Promise<string> {
+    const [p, saved] = await Promise.all([io.open(e.path, PREVIEW), io.load(e.path)]), [mw, mh] = maskSize(p.head.fullW, p.head.fullH); eng.setPhoto(p.head, p.px, mw, mh);
+    return eng.export(e.path, await fromFile(saved, mw, mh, (s) => rasterShape(s, mw, mh)), { deep, progress, finish });
+  }
+
+  /** « Looks » : développe les photos choisies en TIFF 16 bits et les ouvre dans l'onglet Looks. */
+  private async toLooks() {
+    if (!this.ready || this.exporting) return; await this.flush(); const list = this.list.filter((e) => this.picked.has(e.path)); this.exporting = true;
+    const eng = new Engine(document.createElement("canvas")), out: string[] = [], fails: string[] = [];
+    try {
+      const pr = await api.projectOf(list[0].path).catch(() => null), dest = pr ? await api.deliveryFolder(pr[0]) : dirname(list[0].path);
+      for (const [i, e] of list.entries()) {
+        const say = (k: number) => this.setWait(`Préparation pour Looks${list.length > 1 ? ` (${i + 1}/${list.length})` : ""}… ${Math.round(k * 100)} %`); say(0);
+        try { out.push(await this.bake(eng, e, true, say, { source: e.path, dest, name: e.name.replace(/\.[^.]+$/, ""), format: "tiff", quality: 100, maxEdge: null, watermark: null })); } catch (err) { fails.push(`${e.name} : ${String(err).replace(/^Error: /, "")}`); }
+      }
+    } catch (err) { fails.push(String(err)); }
+    eng.gl.getExtension("WEBGL_lose_context")?.loseContext(); this.exporting = false; this.setWait("");
+    if (fails.length) toast("Non préparé : " + fails.slice(0, 3).join(" · "), "err", 10000);
+    if (out.length) window.dispatchEvent(new CustomEvent("planche:looks", { detail: { paths: out, back: true } }));
+  }
+
   private async exportBox() {
     if (!this.ready || this.exporting) return; await this.flush(); const list = this.list.filter((e) => this.picked.has(e.path)), wm = settings.watermark, dir = dirname(list[0].path);
     const pr = await api.projectOf(list[0].path).catch(() => null); let dest = "";
@@ -644,8 +666,7 @@ export class Develop {
         for (const e of list) {
           if (stop) break; bar.set(done, list.length, e.name);
           try {
-            const [p, saved] = await Promise.all([io.open(e.path, PREVIEW), io.load(e.path)]), [mw, mh] = maskSize(p.head.fullW, p.head.fullH); eng.setPhoto(p.head, p.px, mw, mh); const d = await fromFile(saved, mw, mh, (s) => rasterShape(s, mw, mh));
-            last = await eng.export(e.path, d, { deep: fmt.value === "tiff", progress: (k) => bar.set(Math.round((done + k) * 100) / 100, list.length, e.name), finish: { source: e.path, dest, name: e.name.replace(/\.[^.]+$/, ""), format: fmt.value, quality: +q.value, maxEdge: edge.value ? +edge.value : null, watermark: mark.checked ? { text: wm.text, logo: wm.logo, position: wm.position, opacity: wm.opacity, scale: wm.scale } : null } });
+            last = await this.bake(eng, e, fmt.value === "tiff", (k) => bar.set(Math.round((done + k) * 100) / 100, list.length, e.name), { source: e.path, dest, name: e.name.replace(/\.[^.]+$/, ""), format: fmt.value, quality: +q.value, maxEdge: edge.value ? +edge.value : null, watermark: mark.checked ? { text: wm.text, logo: wm.logo, position: wm.position, opacity: wm.opacity, scale: wm.scale } : null });
           } catch (err) { fails.push(`${e.name} : ${String(err).replace(/^Error: /, "")}`); }
           done++;
         }

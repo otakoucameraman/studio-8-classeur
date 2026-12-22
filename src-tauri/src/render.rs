@@ -540,7 +540,7 @@ fn no_window(_c: &mut std::process::Command) {
     }
 }
 
-fn ffmpeg() -> Option<PathBuf> {
+pub fn ffmpeg() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     if let Some(p) = RESOURCES.get().map(|r| r.join("ffmpeg").join(exe)).filter(|p| p.is_file()) {
         return Some(p);

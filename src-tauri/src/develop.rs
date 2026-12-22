@@ -789,6 +789,11 @@ mod tests {
             });
             img.save(p.with_extension("essai.jpg")).unwrap();
             fs::write(p.with_extension("essai.bin"), &b).unwrap();
+            let id = sheet(w as usize, hh as usize, true).unwrap();
+            let px: Vec<u8> = img.as_raw().iter().flat_map(|v| (*v as u16 * 257).to_le_bytes()).collect();
+            put(id, 0, 0, w as usize, hh as usize, &px).unwrap();
+            let f = Finish { source: p.to_string_lossy().into_owned(), dest: format!("{dir}/tif"), name: e.file_name().to_string_lossy().into_owned(), format: "tiff".into(), quality: 90, max_edge: None, watermark: None };
+            finish(id, &f).unwrap();
         }
     }
 }

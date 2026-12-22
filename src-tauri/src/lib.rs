@@ -17,6 +17,7 @@ mod dedupe;
 mod develop;
 mod diskorg;
 mod online;
+mod looks;
 mod organize;
 mod pool;
 mod preview;
@@ -838,6 +839,40 @@ async fn develop_model(app: AppHandle, name: String) -> R<tauri::ipc::Response> 
     blocking(move || develop::model(&dir, &name)).await.map(tauri::ipc::Response::new)
 }
 
+// ---------- Looks (Studio 8) ----------
+
+#[tauri::command]
+async fn looks_read(path: String, start: Option<u64>, len: Option<u64>) -> R<tauri::ipc::Response> {
+    blocking(move || looks::read(&path, start.zip(len))).await.map(tauri::ipc::Response::new)
+}
+
+/// Octets bruts ; chemin (encodé) et ajout à la suite dans l'en-tête.
+#[tauri::command]
+async fn looks_write(request: tauri::ipc::Request<'_>) -> R<()> {
+    let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("rien à écrire".into()) };
+    let head = |n: &str| request.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let path = looks::full(&percent_encoding::percent_decode_str(&head("path")).decode_utf8_lossy())?;
+    let _use = diskorg::use_guard(&[&path])?;
+    looks::write(&path, head("append") == "1", b)
+}
+
+#[tauri::command]
+async fn looks_fs(op: String, a: String, b: Option<String>) -> R<serde_json::Value> {
+    blocking(move || {
+        let _use = match (op.as_str(), &b) {
+            ("rename", Some(b)) => Some(diskorg::use_guard(&[&a, b])?),
+            _ => None,
+        };
+        looks::fs_op(&op, &a, b.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn looks_run(args: Vec<String>) -> R<serde_json::Value> {
+    blocking(move || looks::run(&args)).await
+}
+
 // ---------- Claude ----------
 
 #[tauri::command]
@@ -1045,6 +1080,10 @@ pub fn run() {
             develop_put,
             develop_finish,
             develop_model,
+            looks_read,
+            looks_write,
+            looks_fs,
+            looks_run,
             organize::organize_propose,
             organize::organize_apply,
             diskorg::diskorg_scan,
