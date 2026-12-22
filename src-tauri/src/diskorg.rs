@@ -1114,6 +1114,10 @@ fn fallback_name(u: &Unit) -> String {
 
 static CANCELS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Dossiers où une action du photographe écrit en ce moment (note, copie, import, shooting en
+/// direct, envoi à un client). Elles peuvent être plusieurs ; le rangement du disque, lui, attend.
+/// Toujours verrouillé après BUSY.
+static USES: Mutex<Vec<(u64, PathBuf)>> = Mutex::new(Vec::new());
 /// Disques où une analyse, un classement, un rangement ou une annulation tourne (un seul à la fois).
 /// Contrairement à BUSY, n'empêche pas les imports : rien ne bouge pendant l'analyse et le classement.
 static WORK: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -1187,6 +1191,8 @@ pub fn busy_guard(path: &Path) -> Result<BusyGuard, String> {
     Ok(BusyGuard(p))
 }
 
+const ORGANIZING: &str = "Ce disque est en cours de rangement. Attendez la fin (ou mettez le rangement en pause), puis recommencez.";
+
 /// Refuse (sans rien réserver) si un rangement de disque travaille sur ce chemin.
 /// Pour les imports, copies et déplacements : plusieurs peuvent tourner ensemble,
 /// mais pas pendant le rangement du même disque.
@@ -1198,10 +1204,83 @@ pub fn ensure_free<P: AsRef<Path>>(paths: &[P]) -> Result<(), String> {
             continue;
         }
         if b.iter().any(|x| p.starts_with(x) || Path::new(x).starts_with(p)) {
-            return Err("Ce disque est en cours de rangement. Attendez la fin (ou mettez le rangement en pause), puis recommencez.".into());
+            return Err(ORGANIZING.into());
         }
     }
     Ok(())
+}
+
+fn overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+/// Une action écrit sur ces chemins tant que ce garde existe.
+pub struct UseGuard(u64);
+
+impl Drop for UseGuard {
+    fn drop(&mut self) {
+        USES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// À prendre autour de toute action qui écrit : refusée pendant le rangement de ce disque, et le
+/// rangement ne peut pas commencer avant qu'elle soit finie. La fenêtre de rangement se met en
+/// arrière-plan : le photographe peut cliquer partout pendant que des dossiers changent de place.
+pub fn use_guard<P: AsRef<Path>>(paths: &[P]) -> Result<UseGuard, String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    let paths: Vec<&Path> = paths.iter().map(|p| p.as_ref()).filter(|p| !p.as_os_str().is_empty()).collect();
+    if paths.iter().any(|p| busy.iter().any(|b| overlap(p, Path::new(b)))) {
+        return Err(ORGANIZING.into());
+    }
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    USES.lock().unwrap_or_else(|e| e.into_inner()).extend(paths.iter().map(|p| (id, p.to_path_buf())));
+    Ok(UseGuard(id))
+}
+
+/// Disque de l'ordinateur, dossiers du système ou dossier personnel entier : jamais rangés (Claude
+/// n'y trouverait que des logiciels, et les déplacer empêcherait l'ordinateur de démarrer).
+pub fn refuse_system(root: &Path) -> Result<(), String> {
+    let r = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let text = r.to_string_lossy().replace('\\', "/").trim_start_matches("//?/").trim_end_matches('/').to_lowercase();
+    let comps: Vec<&str> = text.split('/').filter(|c| !c.is_empty()).collect();
+    let windows = comps.first().is_some_and(|c| c.ends_with(':'));
+    let system = match comps.as_slice() {
+        [] => true,
+        ["volumes"] | ["users"] | ["users", _] => true,
+        [first, ..] if !windows => ["system", "library", "applications", "bin", "sbin", "usr", "etc", "opt", "cores", "dev"].contains(first),
+        ["c:"] | ["c:", "users"] | ["c:", "users", _] => true,
+        ["c:", second, ..] => second.starts_with("windows") || second.starts_with("program") || second.starts_with('$'),
+        _ => false,
+    };
+    if system {
+        return Err("C'est le disque de l'ordinateur lui-même : Studio 8 n'y range rien. Choisissez un disque ou un dossier de photos.".into());
+    }
+    Ok(())
+}
+
+/// Un rangement déplace des dossiers sur ce disque en ce moment.
+pub fn organizing(path: &Path) -> bool {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|b| overlap(path, Path::new(b)))
+}
+
+/// Réserve le disque pour tout ranger (ou tout annuler) : seul, sans aucune autre action dessus.
+/// Une note en train de s'écrire se termine d'abord (`wait` au plus).
+pub fn exclusive_guard(root: &Path, wait: Duration) -> Result<BusyGuard, String> {
+    let end = Instant::now() + wait;
+    loop {
+        // D'abord réservé (plus aucune action ne commence), puis on regarde celles déjà en cours.
+        let g = busy_guard(root)?;
+        let used = USES.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(_, d)| overlap(d, root));
+        if !used {
+            return Ok(g);
+        }
+        if Instant::now() >= end {
+            return Err("Ce disque sert en ce moment (import, copie, envoi à un client ou shooting en direct). Attendez la fin, puis recommencez.".into());
+        }
+        drop(g);
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -5238,6 +5317,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 /// Analyse le disque (étape 1). `incremental` : seulement ce qui n'est pas encore rangé.
 #[tauri::command]
 pub async fn diskorg_scan(app: AppHandle, root: String, job: String, incremental: Option<bool>) -> Result<ScanSummary, String> {
+    refuse_system(Path::new(&root))?;
     let s = store(&app)?;
     blocking(move || {
         let r = PathBuf::from(&root);
@@ -5374,7 +5454,7 @@ pub async fn diskorg_apply(app: AppHandle, root: String, job: String) -> Result<
     blocking(move || {
         let r = PathBuf::from(&root);
         let _w = work_guard(&r)?;
-        let _g = busy_guard(&r)?;
+        let _g = exclusive_guard(&r, Duration::from_secs(5))?;
         clear_cancel(&job);
         let res = apply(Some(&app), &s, &r, &job);
         clear_cancel(&job);
@@ -5392,7 +5472,7 @@ pub async fn diskorg_undo(app: AppHandle, root: String, job: Option<String>, all
     blocking(move || {
         let r = PathBuf::from(&root);
         let _w = work_guard(&r)?;
-        let _g = busy_guard(&r)?;
+        let _g = exclusive_guard(&r, Duration::from_secs(5))?;
         let job = job.unwrap_or_default();
         let res = if all.unwrap_or(false) { undo_all(Some(&app), &s, &r, &job) } else { undo(Some(&app), &s, &r, &job) };
         if res.is_ok() {
@@ -5429,7 +5509,11 @@ pub async fn diskorg_empty_dirs(app: AppHandle, root: String) -> Result<Vec<Stri
 
 #[tauri::command]
 pub async fn diskorg_remove_empty(root: String, dirs: Vec<String>) -> Result<usize, String> {
-    blocking(move || Ok(remove_empty(Path::new(&root), &dirs))).await
+    blocking(move || {
+        let _use = use_guard(&[&root])?;
+        Ok(remove_empty(Path::new(&root), &dirs))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -5841,6 +5925,42 @@ mod tests {
         assert!(busy_guard(&p.join("sous")).is_err());
         drop(g);
         assert!(busy_guard(&p).is_ok());
+    }
+
+    #[test]
+    fn the_computer_itself_is_never_organized() {
+        for p in ["/", "/Volumes", "/System/Library", "/Applications", "/Users", "/Users/elvis", "C:\\", "C:\\Users\\elvis", "C:\\Program Files\\x"] {
+            assert!(refuse_system(Path::new(p)).is_err(), "{p}");
+        }
+        for p in ["/Volumes/MRKOBAYASHI", "/Volumes/MRKOBAYASHI/PHOTOS", "/Users/elvis/Pictures/Awa", "D:\\", "E:\\PHOTOS", "C:\\Users\\elvis\\Pictures"] {
+            assert!(refuse_system(Path::new(p)).is_ok(), "{p}");
+        }
+    }
+
+    #[test]
+    fn organizing_and_other_actions_never_overlap() {
+        let p = std::env::temp_dir().join("s8-use-test");
+        let (a, b) = (p.join("PHOTOS/Awa/DSC_1.NEF"), p.join("PHOTOS/Stella/DSC_2.NEF"));
+        let soon = Duration::from_millis(1);
+        // Deux actions ensemble : oui. Le rangement attend la fin des deux.
+        let (u1, u2) = (use_guard(&[&a]).unwrap(), use_guard(&[&a, &b]).unwrap());
+        assert!(exclusive_guard(&p, soon).is_err());
+        drop(u1);
+        assert!(exclusive_guard(&p, soon).is_err());
+        assert!(!organizing(&p), "un refus ne laisse pas le disque réservé");
+        drop(u2);
+        let g = exclusive_guard(&p, soon).unwrap();
+        assert!(organizing(&a) && use_guard(&[&b]).is_err());
+        let _elsewhere = use_guard(&[std::env::temp_dir().join("s8-use-ailleurs/x")]).unwrap();
+        drop(g);
+        // Un import à la racine d'un disque ne gêne pas le disque d'à côté.
+        let _next = use_guard(&[p.with_file_name("s8-use-test-2")]).unwrap();
+        assert!(exclusive_guard(&p, soon).is_ok());
+        // Une note qui finit de s'écrire pendant qu'on lance le rangement : il l'attend.
+        let u = use_guard(&[&a]).unwrap();
+        let t = std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(250)); drop(u) });
+        assert!(exclusive_guard(&p, Duration::from_secs(5)).is_ok());
+        t.join().unwrap();
     }
 
     #[test]

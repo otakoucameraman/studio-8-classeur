@@ -16,7 +16,7 @@ import { openAssignClient } from "./client-dialog";
 import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
   $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, finishedHint, hasExportsPlace, isExportsPlace, isUnfinished, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
-  settings, stars, STATUS_LABEL, toast, accessHelp,
+  settings, stars, STATUS_LABEL, toast, accessHelp, followPath,
 } from "./ui";
 
 type Undo =
@@ -75,6 +75,13 @@ export class Browser {
     this.root = root;
     this.grid.append(this.sizer);
     this.grid.addEventListener("contextmenu", (ev) => this.areaMenu(ev));
+    // Un rangement en arrière-plan a déplacé le dossier affiché : on le suit à sa nouvelle place.
+    window.addEventListener("planche:moved", (e) => {
+      const to = this.folder && followPath(this.folder, (e as CustomEvent<[string, string][]>).detail);
+      if (!to || to === this.folder) return;
+      this.viewer?.close();
+      void this.open(to);
+    });
     window.addEventListener("planche:refresh-tree", () => this.reload([...this.tree.querySelectorAll<HTMLElement>("[data-path]")].map((e) => e.dataset.path!)));
     this.folders.addEventListener("contextmenu", (ev) => { if (ev.target === this.folders) this.areaMenu(ev); });
     root.append(
@@ -546,8 +553,10 @@ export class Browser {
     // Un RAW et son JPEG partagent le même XMP : on met les deux à jour.
     const twinKey = (e: Entry) => e.dir + "/" + e.name.replace(/\.[^.]*$/, "").toLowerCase();
     const keys = new Set(list.map(twinKey));
+    const before: [Entry, Entry["rating"], Entry["label"]][] = [];
     for (const e of this.all) {
       if (!keys.has(twinKey(e))) continue;
+      before.push([e, e.rating, e.label]);
       if (change.rating !== undefined) e.rating = change.rating;
       if (change.label !== undefined) e.label = change.label;
     }
@@ -561,7 +570,15 @@ export class Browser {
       await api.setMeta(list.map((e) => e.path), change.rating ?? null, change.label === undefined ? null : change.label ?? "");
     } catch (err) {
       if (!record) throw err;
-      toast("Échec de l'écriture XMP : " + err, "err");
+      // Rien n'est enregistré (disque en cours de rangement, protégé…) : l'écran ne doit pas dire le contraire.
+      if (list.length === 1 || String(err).includes("en cours de rangement")) {
+        for (const [e, rating, label] of before) {
+          if (change.rating !== undefined && e.rating === change.rating) e.rating = rating;
+          if (change.label !== undefined && e.label === change.label) e.label = label;
+        }
+        this.repaint(); this.renderBaskets(); this.scheduleInfo(); this.viewer?.refresh();
+      }
+      toast("Note pas enregistrée : " + err, "err", 7000);
     }
   }
 

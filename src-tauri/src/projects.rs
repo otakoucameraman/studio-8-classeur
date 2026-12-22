@@ -622,7 +622,10 @@ pub fn list_all() -> Vec<ProjectEntry> {
             }
         }
         let mut flagged = Vec::new();
-        auto_projects(&root, &mut dirs, &mut flagged);
+        // Pendant un rangement, des dossiers changent de place : on lit, on n'écrit aucune fiche.
+        if !crate::diskorg::organizing(&root) {
+            auto_projects(&root, &mut dirs, &mut flagged);
+        }
         let drive_name = v.config.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| v.name.clone());
         for d in dirs {
             if !seen.insert(d.clone()) {
@@ -665,7 +668,7 @@ pub fn list_all() -> Vec<ProjectEntry> {
         let Some(p) = load(&d) else { continue };
         seen.insert(d.clone());
         // Suivi à la main sur un dossier de rangement ou de travail : réparé aussi.
-        let misplaced = if matches!(shoots::role(&d), shoots::Role::Shoot) { None } else {
+        let misplaced = if matches!(shoots::role(&d), shoots::Role::Shoot) || crate::diskorg::organizing(&d) { None } else {
             match repair(&d) {
                 None => continue,
                 some => some,

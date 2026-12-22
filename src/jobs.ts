@@ -9,7 +9,7 @@ let dock: HTMLElement | null = null;
 let listening: Promise<unknown> | null = null;
 export let runningJobs = 0;
 
-function ensureDock(): HTMLElement {
+export function ensureDock(): HTMLElement {
   if (!dock) { dock = h("div.jobs-dock"); document.body.append(dock); }
   if (!listening) listening = listen<Prog>("copy-progress", (p) => { if (p.job) cards.get(p.job)?.(p); });
   return dock;
@@ -17,15 +17,16 @@ function ensureDock(): HTMLElement {
 
 const fmtLeft = (s: number) => (s >= 3600 ? `≈ ${Math.floor(s / 3600)} h ${Math.ceil((s % 3600) / 60)} min` : s >= 60 ? `≈ ${Math.ceil(s / 60)} min` : `≈ ${Math.max(1, Math.ceil(s))} s`);
 
-/** Lance une tâche longue et affiche sa progression. `fn` reçoit l'identifiant à passer au moteur. */
-export async function runJob<T>(title: string, fn: (job: string) => Promise<T>, summary?: (r: T) => string): Promise<T> {
+/** Lance une tâche longue et affiche sa progression. `fn` reçoit l'identifiant à passer au moteur.
+ *  `quiet` : sans carte (la fenêtre qui l'a lancée montre déjà l'avancement). */
+export async function runJob<T>(title: string, fn: (job: string) => Promise<T>, summary?: (r: T) => string, quiet = false): Promise<T> {
   const d = ensureDock();
   await listening;
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const prog = progressBar();
   const state = h("span.small.muted", "démarrage…");
   const card = h("div.job", h("div.row", h("strong.grow", title), state), prog.el);
-  d.append(card);
+  if (!quiet) d.append(card);
   runningJobs++;
   const t0 = Date.now();
   cards.set(id, (p) => {

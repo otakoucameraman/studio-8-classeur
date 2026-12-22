@@ -11,6 +11,7 @@ import { Assistant } from "./assistant";
 import { appVersion, checkForUpdate, setBusyCheck, startUpdateChecks } from "./updates";
 import { askDrive, cleanUnused, legacyEmptyDirs, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
+import { claudeWorking } from "./background";
 import { runningJobs } from "./jobs";
 import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, diskWindowOpen, isSystemDisk, queueDiskExam } from "./diskorg";
 import { contextMenu } from "./menu";
@@ -181,7 +182,7 @@ async function main() {
   void examineThenCleanup(app.volumes.map((v) => v.path), false);
   // Rappels : toutes les heures. Aucun dossier n'est créé d'avance : seulement à l'import.
   setInterval(() => projects.refresh(), 3600_000);
-  setBusyCheck(() => importer.busy || studio.running || runningJobs > 0);
+  setBusyCheck(() => importer.busy || studio.running || runningJobs > 0 || claudeWorking());
   startUpdateChecks();
 
   const card = app.volumes.find((v) => v.isCard && !v.config);

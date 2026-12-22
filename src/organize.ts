@@ -4,6 +4,8 @@
 import { api, isTauri, Color } from "./api";
 import { h, modal, toast, confirmBox, plural, settings, saveSettings } from "./ui";
 import { TONES, folderIcon, setFolderColor } from "./icons";
+import { background } from "./background";
+import { chooseDisk, isSystemPlace } from "./diskorg";
 
 export type OrganizeAction = "createFolder" | "move" | "rename" | "colorFolder" | "labelFiles";
 export interface OrganizeStep {
@@ -146,6 +148,7 @@ function rekeyColors(moves: [string, string][]) {
 // ---------- fenêtre ----------
 
 export async function openOrganizer(root: string, deps0: { refresh(): void }) {
+  if (isSystemPlace(root)) return chooseDisk();
   if (!settings.claudeKey && isTauri) return toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000);
   let busy = false;
   const m = modal(`✦ Ranger avec Claude · ${base(root)}`, { wide: true });
@@ -165,12 +168,21 @@ export async function openOrganizer(root: string, deps0: { refresh(): void }) {
   const guardMouse = (e: MouseEvent) => { if (busy && e.target === backdrop) e.stopPropagation(); };
   window.addEventListener("keydown", guardKey, true);
   document.body.addEventListener("mousedown", guardMouse, true);
-  const close = m.close;
-  m.close = () => { if (busy) return; window.removeEventListener("keydown", guardKey, true); document.body.removeEventListener("mousedown", guardMouse, true); close(); };
-  if (xBtn) xBtn.onclick = () => m.close();
+  // Pendant que Claude réfléchit, fermer la fenêtre la met en arrière-plan.
+  const bg = background(m, `Ranger avec Claude · ${base(root)}`);
+  const hideOrClose = m.beforeClose!;
+  m.beforeClose = () => {
+    if (busy || !hideOrClose()) return false;
+    window.removeEventListener("keydown", guardKey, true); document.body.removeEventListener("mousedown", guardMouse, true);
+    return true;
+  };
 
   async function run() {
     ask.disabled = true;
+    const [cancel0] = [...m.foot.childNodes];
+    const hideBtn = bg.button();
+    cancel0.replaceWith(hideBtn);
+    bg.start("Claude regarde le dossier et prépare un plan…");
     const t0 = Date.now();
     const msg = h("span", "Claude parcourt le dossier…");
     const tick = setInterval(() => {
@@ -181,7 +193,10 @@ export async function openOrganizer(root: string, deps0: { refresh(): void }) {
     try {
       const plan = await organizePropose(settings.claudeKey, root, brief.value);
       showPlan(plan);
+      bg.end(plan.steps.length ? "Le plan est prêt : relisez-le avant d'appliquer." : "Claude ne propose aucun déplacement.");
     } catch (e) {
+      hideBtn.replaceWith(cancel0);
+      bg.end("Claude n'a pas pu préparer le plan.", true);
       out.replaceChildren(h("div.card.err", String(e)));
       ask.disabled = false;
     } finally { clearInterval(tick); }
@@ -255,16 +270,17 @@ export async function openOrganizer(root: string, deps0: { refresh(): void }) {
         h("div", { style: "display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:4px" }, ...plan.legend.map((l) =>
           h("span", { style: "display:inline-flex;gap:6px;align-items:center" }, dot(l.tone), h("b", toneName(l.tone)), "= " + l.meaning)))) : null,
       sections.length ? h("div", { style: "margin-top:12px" }, h("b", "Étapes"), h("span.muted.small", " — décochez ce que vous ne voulez pas"), ...sections)
-        : h("p.muted", "Claude ne propose aucune modification : le dossier est déjà bien rangé."),
+        : h("p.muted", "Claude ne propose aucun déplacement ici. Il n'y a rien à appliquer."),
     );
     const apply = h("button.primary", { onclick: () => doApply() }, "Appliquer la sélection") as HTMLButtonElement;
     const again = h("button", { onclick: () => { m.foot.replaceChildren(h("button", { onclick: () => m.close() }, "Annuler"), ask); run(); } }, "Redemander");
     const cancel = h("button", { onclick: () => m.close() }, "Annuler") as HTMLButtonElement;
-    m.foot.replaceChildren(cancel, again, apply);
+    // Rien à appliquer : pas de bouton qui répond « aucune étape cochée ».
+    m.foot.replaceChildren(...(sections.length ? [cancel, again, apply] : [again, h("button.primary", { onclick: () => m.close() }, "Fermer")]));
 
     async function doApply() {
       const todo = ordered.filter((s) => checks.get(s)?.checked && !s.problem);
-      if (!todo.length) return toast("Aucune étape cochée");
+      if (!todo.length) return toast("Cochez d'abord au moins une ligne dans la liste « Étapes ».", "info", 6000);
       const n = (a: OrganizeAction) => todo.filter((s) => s.action === a).length;
       const parts = [
         n("createFolder") && plural(n("createFolder"), "dossier") + " à créer",

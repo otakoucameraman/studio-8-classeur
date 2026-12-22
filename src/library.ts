@@ -14,7 +14,7 @@ import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools
 import { askName, contextMenu, MenuItem } from "./menu";
 import { openAssignClient, openNewClient } from "./client-dialog";
 import { guardExports, putInSelection, screens } from "./retouches";
-import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, h, isExportsPlace, modal, plural, saveSettings, settings, toast } from "./ui";
+import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast } from "./ui";
 
 export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; pair?: Item }
 type Mode = "icons" | "list" | "columns" | "film";
@@ -178,6 +178,15 @@ export class Library {
     this.main.addEventListener("contextmenu", (ev) => { if (ev.target === this.main || (ev.target as HTMLElement).classList.contains("lib-grid")) void this.bgMenu(ev); });
     this.main.addEventListener("click", (ev) => { if (ev.target === this.main || (ev.target as HTMLElement).matches(".lib-grid, .lib-list")) { this.sel.clear(); this.cur = -1; this.paint(); } });
     // Ce qui est déplacé, renommé ou supprimé ailleurs (Trier, Claude) se voit ici aussi.
+    window.addEventListener("planche:moved", (e) => {
+      const moves = (e as CustomEvent<[string, string][]>).detail;
+      this.cache.clear();
+      if (this.cwd) this.cwd = followPath(this.cwd, moves);
+      if (this.colRoot) this.colRoot = followPath(this.colRoot, moves);
+      this.hist = this.hist.map((p) => followPath(p, moves));
+      if (settings.libLast) settings.libLast = followPath(settings.libLast, moves);
+      saveSettings();
+    });
     window.addEventListener("planche:fs-changed", () => { if (this.visible) this.refresh(); else this.cache.clear(); });
     this.togglePanel(settings.libInfo !== false);
   }

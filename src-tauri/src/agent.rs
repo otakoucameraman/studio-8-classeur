@@ -400,6 +400,8 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
             }
         };
     }
+    // Rien ne s'écrit sur un disque pendant son rangement (demandé après l'accord du photographe).
+    use crate::diskorg::use_guard as free;
     let declined = |what: &str| call.error_result(format!("Elvis a refusé : {what}. Ne recommence pas sans lui demander."));
     let res: Result<String, String> = match call.name.as_str() {
         "list_folder" => {
@@ -441,25 +443,25 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
         }
         "create_folder" => {
             let a = input!(CreateFolder);
-            fsops::new_folder(&a.parent, &a.name).map(|p| format!("Dossier créé : {p}"))
+            free(&[&a.parent]).and_then(|_use| fsops::new_folder(&a.parent, &a.name)).map(|p| format!("Dossier créé : {p}"))
         }
         "copy_files" => {
             let a = input!(Transfer);
-            fsops::copy_paths(Some(app), &a.items, &a.dest).map(|r| report(&r, "copié(s)"))
+            free(&with(&a.items, &a.dest)).and_then(|_use| fsops::copy_paths(Some(app), &a.items, &a.dest)).map(|r| report(&r, "copié(s)"))
         }
         "move_files" => {
             let a = input!(Transfer);
             if !confirm(app, format!("Déplacer {} élément(s) ?", a.items.len()), format!("Vers : {}", a.dest), &names(&a.items)) {
                 return declined("le déplacement");
             }
-            fsops::move_paths(Some(app), &a.items, &a.dest).map(|r| report(&r, "déplacé(s)"))
+            free(&with(&a.items, &a.dest)).and_then(|_use| fsops::move_paths(Some(app), &a.items, &a.dest)).map(|r| report(&r, "déplacé(s)"))
         }
         "rename" => {
             let a = input!(Rename);
             if !confirm(app, "Renommer ?".into(), format!("{} → {}", names(std::slice::from_ref(&a.path))[0], a.new_name), &[]) {
                 return declined("le renommage");
             }
-            fsops::rename(&a.path, &a.new_name).map(|p| format!("Renommé : {p}"))
+            free(&[&a.path]).and_then(|_use| fsops::rename(&a.path, &a.new_name)).map(|p| format!("Renommé : {p}"))
         }
         "set_rating" => {
             let a = input!(SetRating);
@@ -474,6 +476,10 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
             if !confirm(app, format!("{what} sur {} photo(s) ?", a.paths.len()), "Claude propose cette note ; vous gardez le dernier mot.".into(), &names(&a.paths)) {
                 return declined("la note");
             }
+            let _use = match free(&a.paths) {
+                Ok(g) => g,
+                Err(e) => return call.error_result(e),
+            };
             let lab = a.label.as_deref().map(|l| if l.is_empty() { None } else { Some(l) });
             let mut failed = Vec::new();
             for p in &a.paths {
@@ -525,6 +531,10 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
             if !confirm(app, format!("Mettre {} élément(s) à la corbeille ?", a.paths.len()), detail, &names(&a.paths)) {
                 return declined("la suppression");
             }
+            let _use = match free(&a.paths) {
+                Ok(g) => g,
+                Err(e) => return call.error_result(e),
+            };
             let (dirs, files): (Vec<String>, Vec<String>) = a.paths.iter().cloned().partition(|p| Path::new(p).is_dir());
             let mut msg = Vec::new();
             if !files.is_empty() {
@@ -541,6 +551,10 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
         Ok(text) => call.result(text),
         Err(e) => call.error_result(e),
     }
+}
+
+fn with<'a>(items: &'a [String], dest: &'a String) -> Vec<&'a String> {
+    items.iter().chain([dest]).collect()
 }
 
 fn describe(call: &BetaToolUseBlock) -> String {

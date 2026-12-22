@@ -96,6 +96,7 @@ struct Running {
     _watcher: Option<notify::RecommendedWatcher>,
     /// Mode camera : de quoi ranger les dernières photos du dossier de réception à l'arrêt.
     flush: Option<Flush>,
+    _in_use: crate::diskorg::UseGuard,
 }
 
 /// Dernier passage à l'arrêt : le scrutateur s'arrête (`watch_stop`), puis tout fichier média resté
@@ -1987,6 +1988,8 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
         return Err("Une récupération des photos de l'appareil est en cours : attendez qu'elle se termine (ou arrêtez-la) avant de lancer le shooting.".into());
     }
     stop_session();
+    // Tant que le shooting tourne, ses disques ne peuvent pas être rangés.
+    let in_use = crate::diskorg::use_guard(&[req.dest.as_str(), req.backup.as_deref().unwrap_or("")])?;
     let dest = PathBuf::from(&req.dest);
     fs::create_dir_all(&dest).map_err(|e| format!("dossier de destination : {e}"))?;
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -2051,7 +2054,7 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                     }
                 }
             });
-            *lock(&RUN) = Some(Running { stop: stop_flag, engine: None, _watcher: Some(watcher), flush: None });
+            *lock(&RUN) = Some(Running { stop: stop_flag, engine: None, _watcher: Some(watcher), flush: None, _in_use: in_use });
         }
         "camera" => {
             let g = gphoto_path().ok_or("gphoto2 n'est pas installé sur cet ordinateur")?;
@@ -2101,6 +2104,7 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                 engine: Some(EngineHandle { tx, slot, done: done_rx }),
                 _watcher: None,
                 flush: Some(flush),
+                _in_use: in_use,
             });
         }
         _ => return Err("source inconnue".into()),

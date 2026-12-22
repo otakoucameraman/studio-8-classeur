@@ -45,18 +45,39 @@ export function toast(msg: string, kind: "ok" | "err" | "info" = "info", ms = 38
   setTimeout(() => t.remove(), ms + 400);
 }
 
-export interface ModalHandle { el: HTMLElement; close: () => void; body: HTMLElement; foot: HTMLElement }
+/** Où se trouve maintenant ce dossier, après des déplacements [ancien, nouveau] faits dans cet ordre. */
+export function followPath(path: string, moves: [string, string][]): string {
+  let p = path;
+  for (const [from, to] of moves) {
+    if (p === from || p.startsWith(from + (from.includes("\\") ? "\\" : "/"))) p = to + p.slice(from.length);
+  }
+  return p;
+}
+
+export interface ModalHandle {
+  el: HTMLElement; close: () => void; body: HTMLElement; foot: HTMLElement;
+  /** Retire la fenêtre de l'écran sans la fermer, puis la remet telle quelle. */
+  hide: () => void; show: () => void;
+  /** Rend faux pour refuser la fermeture (✕, Échap, clic à côté, close()). */
+  beforeClose?: () => boolean;
+}
 export function modal(title: string, opts: { wide?: boolean; onClose?: () => void } = {}): ModalHandle {
   const body = h("div.modal-body");
   const foot = h("div.modal-foot");
   const box = h("div.modal" + (opts.wide ? ".wide" : ""), h("div.modal-head", h("h2", title), h("button.icon", { title: "Fermer (Échap)", onclick: () => close() }, "✕")), body, foot);
   const back = h("div.backdrop", box);
-  const close = () => { back.remove(); document.removeEventListener("keydown", esc, true); opts.onClose?.(); };
-  const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
-  document.addEventListener("keydown", esc, true);
+  const hide = () => { back.remove(); document.removeEventListener("keydown", esc, true); };
+  const show = () => { document.body.append(back); document.addEventListener("keydown", esc, true); };
+  const close = () => { if (m.beforeClose && !m.beforeClose()) return; hide(); opts.onClose?.(); };
+  // Échap ne ferme que la fenêtre du dessus.
+  const esc = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || [...document.querySelectorAll(".backdrop")].pop() !== back) return;
+    e.stopImmediatePropagation(); close();
+  };
   back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
-  document.body.append(back);
-  return { el: box, close, body, foot };
+  const m: ModalHandle = { el: box, close, body, foot, hide, show };
+  show();
+  return m;
 }
 
 export function confirmBox(title: string, text: string, ok = "Confirmer", danger = false): Promise<boolean> {

@@ -926,12 +926,19 @@ pub fn apply(app: Option<&AppHandle>, root: &str, steps: &[Step]) -> Vec<StepRes
 
 #[tauri::command]
 pub async fn organize_propose(key: String, root: String, brief: String) -> Result<Plan, String> {
+    crate::diskorg::refuse_system(Path::new(&root))?;
     propose(&key, &root, &brief).await
 }
 
 #[tauri::command]
 pub async fn organize_apply(app: AppHandle, root: String, steps: Vec<Step>) -> Result<Vec<StepResult>, String> {
-    tauri::async_runtime::spawn_blocking(move || apply(Some(&app), &root, &steps)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::diskorg::refuse_system(Path::new(&root))?;
+        let _use = crate::diskorg::use_guard(&[&root])?;
+        Ok(apply(Some(&app), &root, &steps))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

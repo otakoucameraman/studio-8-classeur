@@ -81,6 +81,7 @@ fn home_dirs(app: AppHandle) -> Vec<scan::Dir> {
 
 #[tauri::command]
 fn make_dir(path: String) -> R<()> {
+    let _use = diskorg::use_guard(&[&path])?;
     std::fs::create_dir_all(path).map_err(|e| e.to_string())
 }
 
@@ -89,6 +90,7 @@ fn make_dir(path: String) -> R<()> {
 #[tauri::command]
 async fn set_meta(paths: Vec<String>, rating: Option<i8>, label: Option<String>) -> R<()> {
     blocking(move || {
+        let _use = diskorg::use_guard(&paths)?;
         let lab = label.as_deref().map(|l| if l.is_empty() { None } else { Some(l) });
         for p in &paths {
             xmp::update(Path::new(p), rating, lab).map_err(|e| format!("{p} : {e}"))?;
@@ -171,6 +173,7 @@ async fn read_iptc(path: String) -> R<xmp::Iptc> {
 #[tauri::command]
 async fn write_iptc(paths: Vec<String>, patch: xmp::IptcPatch) -> R<Vec<(String, String)>> {
     blocking(move || {
+        let _use = diskorg::use_guard(&paths)?;
         let fails = paths
             .iter()
             .filter_map(|p| xmp::update_iptc(Path::new(p), &patch).err().map(|e| (p.clone(), e.to_string())))
@@ -185,8 +188,8 @@ async fn write_iptc(paths: Vec<String>, patch: xmp::IptcPatch) -> R<Vec<(String,
 
 #[tauri::command]
 async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: Option<String>, start: Option<u32>, project: Option<String>, job: Option<String>) -> R<files::Report> {
-    diskorg::ensure_free(&[&dest])?;
     blocking(move || {
+        let _use = diskorg::use_guard(&[&dest])?;
         files::set_job(job.as_deref().unwrap_or(""));
         let mut rep = files::Report::default();
         let dest_p = PathBuf::from(&dest);
@@ -213,7 +216,11 @@ async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: O
 
 #[tauri::command]
 async fn trash_files(files: Vec<String>) -> R<usize> {
-    blocking(move || files::trash(&files)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&files)?;
+        files::trash(&files)
+    })
+    .await
 }
 
 /// Tableau d'équipe : chaque poste écrit l'état de ses projets dans un dossier
@@ -265,7 +272,11 @@ async fn c1_summary(path: String) -> R<captureone::Summary> {
 
 #[tauri::command]
 async fn delete_files(files: Vec<String>) -> R<Vec<(String, String)>> {
-    blocking(move || Ok(files::delete_permanently(&files))).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&files)?;
+        Ok(files::delete_permanently(&files))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -297,6 +308,7 @@ fn register_drive(path: String, name: String, role: String) -> R<drives::DriveCo
 
 #[tauri::command]
 fn save_drive_config(path: String, config: drives::DriveConfig) -> R<()> {
+    let _use = diskorg::use_guard(&[&path])?;
     drives::write_config(Path::new(&path), &config)
 }
 
@@ -313,12 +325,20 @@ async fn disk_quick_check(path: String) -> R<diskcheck::QuickCheck> {
 
 #[tauri::command]
 async fn remove_unused_dirs(path: String, dirs: Vec<String>) -> R<usize> {
-    blocking(move || drives::remove_unused(Path::new(&path), &dirs)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        drives::remove_unused(Path::new(&path), &dirs)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn ensure_tree(path: String, year: i32, month: u32, day: u32) -> R<u32> {
-    blocking(move || drives::ensure_tree(Path::new(&path), year, month, day)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        drives::ensure_tree(Path::new(&path), year, month, day)
+    })
+    .await
 }
 
 // ---------- projets ----------
@@ -330,6 +350,7 @@ async fn list_projects() -> R<Vec<projects::ProjectEntry>> {
 
 #[tauri::command]
 fn update_project(path: String, patch: serde_json::Map<String, serde_json::Value>) -> R<()> {
+    let _use = diskorg::use_guard(&[&path])?;
     // On fusionne seulement les champs modifiés dans la version sur le disque,
     // pour ne pas écraser un changement fait ailleurs avec des données périmées.
     projects::update(Path::new(&path), patch)
@@ -338,6 +359,7 @@ fn update_project(path: String, patch: serde_json::Map<String, serde_json::Value
 /// « Ne plus suivre » : enlève la fiche du projet, sans toucher aux fichiers.
 #[tauri::command]
 fn untrack_project(path: String) -> R<()> {
+    let _use = diskorg::use_guard(&[&path])?;
     projects::untrack(Path::new(&path))
 }
 
@@ -345,6 +367,7 @@ fn untrack_project(path: String) -> R<()> {
 /// choisie (`target`), ou fiche simplement mise de côté.
 #[tauri::command]
 fn fix_misplaced_project(path: String, target: Option<String>) -> R<()> {
+    let _use = diskorg::use_guard(&[&path])?;
     projects::fix_misplaced(Path::new(&path), target.as_deref().map(Path::new))
 }
 
@@ -356,6 +379,7 @@ fn project_repairs() -> projects::RepairSummary {
 
 #[tauri::command]
 fn track_project(path: String, category: String, media: String) -> R<projects::Project> {
+    let _use = diskorg::use_guard(&[&path])?;
     projects::track(Path::new(&path), &category, &media, None)
 }
 
@@ -373,7 +397,11 @@ async fn scan_source(path: String) -> R<Vec<projects::SourceFile>> {
 
 #[tauri::command]
 async fn prepare_project(req: projects::ImportReq) -> R<(String, String)> {
-    blocking(move || projects::prepare(&req)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&req.drive])?;
+        projects::prepare(&req)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -436,7 +464,11 @@ async fn tether_set(key: String, value: String) -> R<()> {
 
 #[tauri::command]
 async fn tether_download(app: AppHandle, dest: String, only_new: bool) -> R<u32> {
-    blocking(move || tether::download(app, dest, only_new)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&dest])?;
+        tether::download(app, dest, only_new)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -446,47 +478,69 @@ async fn source_unsupported(path: String) -> R<Vec<(String, usize)>> {
 
 #[tauri::command]
 async fn import_shoot(app: AppHandle, req: projects::ImportReq, job: Option<String>) -> R<projects::ImportResult> {
-    diskorg::ensure_free(&[&req.drive])?;
-    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); projects::import(Some(&app), req) }).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&req.drive])?;
+        files::set_job(job.as_deref().unwrap_or("")); projects::import(Some(&app), req)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn archive_project(app: AppHandle, path: String, archive: String, job: Option<String>) -> R<files::Report> {
-    diskorg::ensure_free(&[&path, &archive])?;
-    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); projects::archive(Some(&app), Path::new(&path), Path::new(&archive)) }).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path, &archive])?;
+        files::set_job(job.as_deref().unwrap_or("")); projects::archive(Some(&app), Path::new(&path), Path::new(&archive))
+    })
+    .await
 }
 
 #[tauri::command]
 async fn export_jpeg(app: AppHandle, req: export::ExportReq, job: Option<String>) -> R<export::ExportReport> {
-    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); export::export(Some(&app), req) }).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&req.dest])?;
+        files::set_job(job.as_deref().unwrap_or("")); export::export(Some(&app), req)
+    })
+    .await
 }
 
 // ---------- dossiers : déplacer, copier, renommer, supprimer, livraison ----------
 
 #[tauri::command]
 async fn move_paths(app: AppHandle, items: Vec<String>, dest: String, job: Option<String>) -> R<fsops::OpReport> {
-    diskorg::ensure_free(&[&dest])?;
-    diskorg::ensure_free(items.as_slice())?;
-    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); fsops::move_paths(Some(&app), &items, &dest) }).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&items.iter().chain([&dest]).collect::<Vec<_>>())?;
+        files::set_job(job.as_deref().unwrap_or("")); fsops::move_paths(Some(&app), &items, &dest)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn copy_paths(app: AppHandle, items: Vec<String>, dest: String, job: Option<String>) -> R<fsops::OpReport> {
-    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); fsops::copy_paths(Some(&app), &items, &dest) }).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&items.iter().chain([&dest]).collect::<Vec<_>>())?;
+        files::set_job(job.as_deref().unwrap_or("")); fsops::copy_paths(Some(&app), &items, &dest)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn undo_moves(moves: Vec<(String, String)>) -> R<usize> {
-    blocking(move || fsops::undo_moves(&moves)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&moves.iter().flat_map(|(a, b)| [a, b]).collect::<Vec<_>>())?;
+        fsops::undo_moves(&moves)
+    })
+    .await
 }
 
 #[tauri::command]
 fn rename_path(path: String, name: String) -> R<String> {
+    let _use = diskorg::use_guard(&[&path])?;
     fsops::rename(&path, &name)
 }
 
 #[tauri::command]
 fn new_folder(parent: String, name: String) -> R<String> {
+    let _use = diskorg::use_guard(&[&parent])?;
     fsops::new_folder(&parent, &name)
 }
 
@@ -497,14 +551,21 @@ async fn dir_stats(path: String) -> R<fsops::DirStats> {
 
 #[tauri::command]
 async fn delete_dir(path: String, permanent: bool) -> R<()> {
-    blocking(move || fsops::delete_dir(&path, permanent)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        fsops::delete_dir(&path, permanent)
+    })
+    .await
 }
 
 /// « + Nouveau client » : dossiers photo et / ou vidéo d'un client (créés ou retrouvés).
 #[tauri::command]
 async fn create_client(req: clients::ClientReq) -> R<clients::Dirs> {
-    diskorg::ensure_free(&[&req.drive])?;
-    blocking(move || clients::create(&req)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&req.drive])?;
+        clients::create(&req)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -528,8 +589,11 @@ async fn assign_to_client(app: AppHandle, req: clients::ClientReq, job: Option<S
 /// Copie des photos (et leur .xmp) dans la sélection de leur projet, pour Capture One.
 #[tauri::command]
 async fn add_to_selection(files: Vec<String>) -> R<online::SelectionReport> {
-    diskorg::ensure_free(files.as_slice())?;
-    blocking(move || online::add_to_selection(&files)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&files)?;
+        online::add_to_selection(&files)
+    })
+    .await
 }
 
 /// Retouches ou exports restés dans un dossier, à vérifier avant de le supprimer.
@@ -541,14 +605,21 @@ async fn exports_inside(dir: String) -> R<clients::Inside> {
 /// Met ces retouches à l'abri dans le dossier à part.
 #[tauri::command]
 async fn rescue_exports(dir: String) -> R<clients::Rescued> {
-    diskorg::ensure_free(&[&dir])?;
-    blocking(move || clients::rescue_exports(&dir)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&dir])?;
+        clients::rescue_exports(&dir)
+    })
+    .await
 }
 
 /// Dossier à part des photos retouchées (ou vidéos finales) d'un projet, créé s'il manque.
 #[tauri::command]
 async fn delivery_folder(project: String) -> R<String> {
-    blocking(move || fsops::delivery_folder(&project)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&project])?;
+        fsops::delivery_folder(&project)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -607,7 +678,11 @@ async fn online_ping(cfg: online::Cfg) -> R<()> {
 
 #[tauri::command]
 async fn gallery_publish(app: AppHandle, cfg: online::Cfg, req: online::PublishReq, job: Option<String>) -> R<online::PublishReport> {
-    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); online::publish(Some(&app), &cfg, req) }).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&req.project])?;
+        files::set_job(job.as_deref().unwrap_or("")); online::publish(Some(&app), &cfg, req)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -617,7 +692,11 @@ async fn gallery_selection(cfg: online::Cfg, project: String) -> R<online::Selec
 
 #[tauri::command]
 async fn gallery_apply(project: String, picked: Vec<String>) -> R<online::ApplyReport> {
-    blocking(move || online::apply(&project, &picked)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&project])?;
+        online::apply(&project, &picked)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -627,7 +706,11 @@ async fn gallery_reopen(cfg: online::Cfg, project: String) -> R<()> {
 
 #[tauri::command]
 async fn gallery_remove(cfg: online::Cfg, project: String) -> R<()> {
-    blocking(move || online::remove(&cfg, &project)).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&project])?;
+        online::remove(&cfg, &project)
+    })
+    .await
 }
 
 // ---------- rotation, planche contact ----------
@@ -636,13 +719,18 @@ async fn gallery_remove(cfg: online::Cfg, project: String) -> R<()> {
 /// Renvoie les fichiers en échec : [chemin, message].
 #[tauri::command]
 async fn rotate_files(paths: Vec<String>, turns: i32) -> R<Vec<(String, String)>> {
-    blocking(move || Ok(rotate::rotate(&paths, turns))).await
+    blocking(move || {
+        let _use = diskorg::use_guard(&paths)?;
+        Ok(rotate::rotate(&paths, turns))
+    })
+    .await
 }
 
 /// Planche contact PDF : renvoie le chemin du PDF écrit (jamais par-dessus un fichier existant).
 #[tauri::command]
 async fn contact_sheet(app: AppHandle, paths: Vec<String>, dest: String, opts: contact::ContactOpts, job: Option<String>) -> R<String> {
     blocking(move || {
+        let _use = diskorg::use_guard(&[&dest])?;
         files::set_job(job.as_deref().unwrap_or(""));
         contact::contact_sheet(&paths, &dest, &opts, |i, n| {
             let _ = app.emit("copy-progress", files::Progress::new(i, n, ""));

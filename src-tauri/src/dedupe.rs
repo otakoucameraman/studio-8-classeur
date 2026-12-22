@@ -1117,7 +1117,7 @@ pub fn apply(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
         return Err(format!("Disque introuvable : {}", root.display()));
     }
     let _work = diskorg::work_guard(root)?;
-    let _busy = diskorg::busy_guard(root)?;
+    let _busy = diskorg::exclusive_guard(root, std::time::Duration::from_secs(5))?;
     // La liste ne sert qu'une fois : après, le disque a changé.
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let (sf, sb): (HashSet<u32>, HashSet<u32>) = (skip_folders.iter().copied().collect(), skip_batches.iter().copied().collect());

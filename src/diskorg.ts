@@ -10,6 +10,7 @@
 // le rangement peut être annulé, mis en pause et repris, même après avoir quitté l'application.
 import { api, isTauri, listen, Volume } from "./api";
 import { folderIcon } from "./icons";
+import { background } from "./background";
 import { runJob, runningJobs } from "./jobs";
 import type { MenuItem } from "./menu";
 import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast, exportFolderPath, shootFolderPath } from "./ui";
@@ -422,6 +423,18 @@ function put(el: Element, ...kids: (Node | string | null | undefined | false)[])
   el.replaceChildren(...kids.filter((k): k is Node | string => k !== null && k !== undefined && k !== false));
 }
 const fsChanged = () => window.dispatchEvent(new Event("planche:fs-changed"));
+/** Des dossiers ont changé de place : leurs couleurs les suivent, et les écrans ouverts dessus aussi
+ *  (le photographe a pu continuer à travailler ailleurs pendant le rangement). */
+function followMoves(moves: [string, string][]) {
+  if (!moves.length) return;
+  rekeyColors(moves);
+  window.dispatchEvent(new CustomEvent("planche:moved", { detail: moves }));
+}
+/** Rend la main à la fenêtre de rangement déjà ouverte (ou réduite) de ce disque. */
+function showOpened(root: string): boolean {
+  opened.get(root)?.();
+  return opened.has(root);
+}
 
 function volumeOf(root: string): Volume | undefined { return app.volumes.find((v) => v.path === root); }
 function driveName(root: string): string { const v = volumeOf(root); return v?.config?.name ?? v?.name ?? base(root); }
@@ -437,7 +450,7 @@ export function diskOrganizerMenuItems(root: string, news?: DkNews | null): Menu
   return [
     { label: "✨ Ranger tout le disque avec Claude…", disabled: !!card, action: () => void openDiskOrganizer(root) },
     { label: news?.count ? `Ranger les nouveautés (${fmtN(news.count)})…` : "Ranger les nouveautés…", disabled: !!card || !news?.harmonized, action: () => void openDiskOrganizer(root, { incremental: true }) },
-    { label: "🧹 Supprimer les doublons…", disabled: !!card, action: () => { if (opened.has(root)) toast("Fermez d'abord la fenêtre de rangement de ce disque."); else openDedupe(root); } },
+    { label: "🧹 Supprimer les doublons…", disabled: !!card, action: () => { if (showOpened(root)) toast("Fermez d'abord la fenêtre de rangement de ce disque."); else openDedupe(root); } },
     ...(news?.canUndo ? [{ label: "↩ Revenir au disque d'origine…", action: () => void undoLastDiskRun(root, true) }] : []),
     ...(news?.canUndo && (news.runs ?? 1) > 1 ? [{ label: "Annuler seulement le dernier rangement…", action: () => void undoLastDiskRun(root) }] : []),
     ...(news?.hasPlan ? [{ label: "Abandonner le plan de rangement…", action: () => void forgetDiskPlan(root) }] : []),
@@ -446,7 +459,7 @@ export function diskOrganizerMenuItems(root: string, news?: DkNews | null): Menu
 
 /** « Abandonner ce plan » : le plan préparé est oublié, rien ne bouge sur le disque. */
 async function forgetDiskPlan(root: string, after?: () => void): Promise<void> {
-  if (opened.has(root) && !after) { toast("Le rangement de ce disque est ouvert : utilisez le bouton dans sa fenêtre."); return; }
+  if (!after && showOpened(root)) { toast("Le rangement de ce disque est ouvert : utilisez le bouton dans sa fenêtre."); return; }
   if (!(await confirmBox("Abandonner ce plan ?", `Le plan de rangement préparé pour « ${driveName(root)} » est oublié. Rien ne bouge sur le disque. Ce qui a déjà été rangé reste rangé (et peut toujours être annulé).`, "Abandonner le plan", true))) return;
   try { await diskForget(root); toast("Plan abandonné. Rien n'a bougé.", "ok"); after?.(); }
   catch (e) { toast("Impossible d'abandonner le plan : " + e, "err", 8000); }
@@ -456,22 +469,23 @@ const undoAsk = (drive: string, all: boolean): [string, string, string] => all
   ? ["Revenir au disque d'origine ?", `Tout ce que Studio 8 a rangé sur « ${drive} » retourne à sa toute première place, comme avant le premier rangement. Les dossiers d'origine qui n'existent plus sont recréés. Aucune photo ni vidéo n'est supprimée.`, "Revenir à l'origine"]
   : ["Annuler le dernier rangement ?", `Tous les dossiers déplacés lors du dernier passage sur « ${drive} » retournent où ils étaient juste avant. Les dossiers créés par le rangement sont retirés s'ils sont vides. Aucun fichier n'est supprimé.`, "Annuler le rangement"];
 
-/** Demande l'accord, puis annule. Rend vrai si l'annulation a eu lieu. */
-async function undoRuns(root: string, all: boolean, busy?: (b: boolean) => void): Promise<boolean> {
+/** Demande l'accord, puis annule. Rend vrai si l'annulation a eu lieu. `ui` : la fenêtre de rangement
+ *  montre elle-même l'avancement. */
+async function undoRuns(root: string, all: boolean, ui?: { start: () => void; prog: (p: DkProgress) => void; end: (text: string, failed: boolean) => void }): Promise<boolean> {
   const wait = () => { if (runningJobs > 0) toast("Une copie ou un import est en cours : attendez la fin.", "err", 7000); return runningJobs > 0; };
   const drive = driveName(root);
   const [title, text, ok] = undoAsk(drive, all);
   if (wait() || !(await confirmBox(title, text, ok, true)) || wait()) return false;
-  busy?.(true);
+  ui?.start();
   try {
-    const u = await runJob(`${all ? "Retour au disque d'origine" : "Annulation du rangement"} · ${drive}`, () => diskUndo(root, all), (u) => `${plural(u.restored, "élément")} remis en place`);
-    rekeyColors(u.moves);
+    const u = await runJob(`${all ? "Retour au disque d'origine" : "Annulation du rangement"} · ${drive}`, () => diskUndo(root, all, ui?.prog), (u) => `${plural(u.restored, "élément")} remis en place`, !!ui);
+    ui?.end(undoText(u), u.failed.length > 0);
+    followMoves(u.moves);
     fsChanged();
     toast(undoText(u), u.failed.length ? "err" : "ok", 10000);
     if (u.missing?.length) showMissing(u.missing);
     return true;
-  } catch (e) { toast("Annulation incomplète : " + e, "err", 8000); return false; }
-  finally { busy?.(false); }
+  } catch (e) { ui?.end("Annulation incomplète : " + e, true); toast("Annulation incomplète : " + e, "err", 8000); return false; }
 }
 
 /** Ce qui n'a pas pu revenir parce qu'il n'est plus sur le disque. */
@@ -486,7 +500,7 @@ function showMissing(list: string[]) {
 
 /** Depuis le menu : `all` = « Revenir au disque d'origine », sinon seulement le dernier passage. */
 export async function undoLastDiskRun(root: string, all = false): Promise<void> {
-  if (opened.has(root)) { toast("Le rangement de ce disque est ouvert : utilisez le bouton dans sa fenêtre."); return; }
+  if (showOpened(root)) { toast("Le rangement de ce disque est ouvert : utilisez le bouton dans sa fenêtre."); return; }
   await undoRuns(root, all);
 }
 
@@ -535,6 +549,27 @@ export const quickNeedsWork = (q: DkQuick) => q.misplacedPhotos + q.misplacedVid
 
 /** Disque système (jamais examiné) : « / » sur Mac, « C:\ » sur Windows. */
 export const isSystemDisk = (path: string) => path === "/" || /^[cC]:[\\/]?$/.test(path);
+
+/** Le disque de l'ordinateur, ses dossiers système ou le dossier personnel entier : jamais rangés
+ *  (le moteur le refuse aussi, voir refuse_system). */
+export function isSystemPlace(path: string): boolean {
+  const c = path.replace(/\\/g, "/").toLowerCase().split("/").filter(Boolean);
+  if (c[0] === "c:") return c.length === 1 || /^(windows|program|\$)/.test(c[1]) || (c[1] === "users" && c.length <= 3);
+  if (!c.length || (c[0] === "volumes" && c.length === 1) || (c[0] === "users" && c.length <= 2)) return true;
+  return ["system", "library", "applications", "bin", "sbin", "usr", "etc", "opt", "cores", "dev"].includes(c[0]);
+}
+
+/** Demandé sur le disque de l'ordinateur : on propose les vrais disques, branchés en ce moment. */
+export function chooseDisk(): void {
+  const m = modal("Quel disque ranger ?");
+  const disks = app.volumes.filter((v) => !v.isCard && !isSystemPlace(v.path));
+  m.body.append(
+    h("p", "Ici, c'est l'ordinateur lui-même (ses logiciels), pas un disque de photos. Studio 8 n'y range rien."),
+    disks.length ? h("p.muted", "Choisissez le disque à ranger :") : h("p.muted", "Aucun disque de photos n'est branché. Branchez-le, puis recommencez."),
+    h("div", { style: "display:flex;flex-direction:column;gap:8px" }, ...disks.map((v) =>
+      h("button.primary", { onclick: () => { m.close(); void openDiskOrganizer(v.path); } }, `✨ Ranger ${v.config?.name ?? v.name}`))));
+  m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"));
+}
 
 /** Clés « Ne plus demander » d'un disque : l'id de sa fiche, ou avant l'enregistrement son nom ET son
  *  chemin (« Untitled|/Volumes/Untitled ») : deux disques neufs du même nom ne sont pas confondus. Les
@@ -648,7 +683,8 @@ function showExam(v: Volume, q: DkQuick, onRegistered?: () => void): Promise<voi
   });
 }
 
-const opened = new Set<string>();
+/** Fenêtres de rangement ouvertes ou en arrière-plan : disque -> la remettre à l'écran. */
+const opened = new Map<string, () => void>();
 
 // ---------- fenêtre ----------
 
@@ -658,12 +694,12 @@ const STEPS = ["Analyse du disque", "Vos explications", "Classement avec Claude"
  *  tout de suite, sans la page d'explication (un plan ou une analyse déjà faits sont toujours proposés). */
 export async function openDiskOrganizer(root: string, opts: { incremental?: boolean; autostart?: boolean } = {}): Promise<void> {
   if (isTauri && !settings.claudeKey) { toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000); return; }
-  if (opened.has(root)) { toast("Le rangement de ce disque est déjà ouvert."); return; }
+  if (showOpened(root)) return;
+  if (isSystemPlace(root)) { chooseDisk(); return; }
   if (volumeOf(root)?.isCard) { toast("C'est une carte mémoire : importez-la plutôt.", "err"); return; }
-  opened.add(root);
+  opened.set(root, () => bg.show());
   const incremental = !!opts.incremental;
   const drive = driveName(root);
-  let busy = false;
   let pendingEdits = new Map<string, DkEdit>();
   let editTimer = 0;
 
@@ -675,17 +711,26 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
   const setStep = (n: number) => put(stepper, ...STEPS.map((s, i) =>
     h("div.dk-step" + (i + 1 === n ? ".on" : i + 1 < n ? ".past" : ""), h("span.dk-num", i + 1 < n ? "✓" : String(i + 1)), h("span", s))));
 
-  // Pendant un travail, la fenêtre ne se ferme pas (Échap, clic à côté, ✕).
-  const xBtn = m.el.querySelector(".modal-head button") as HTMLButtonElement | null;
-  const backdrop = m.el.parentElement!;
-  const guardKey = (e: KeyboardEvent) => { if (busy && e.key === "Escape") { e.stopPropagation(); toast("Travail en cours : mettez en pause ou attendez la fin."); } };
-  const guardMouse = (e: MouseEvent) => { if (busy && e.target === backdrop) e.stopPropagation(); };
-  window.addEventListener("keydown", guardKey, true);
-  document.body.addEventListener("mousedown", guardMouse, true);
-  const close0 = m.close;
-  m.close = () => { if (busy) return; window.removeEventListener("keydown", guardKey, true); document.body.removeEventListener("mousedown", guardMouse, true); close0(); };
-  if (xBtn) xBtn.onclick = () => m.close();
-  const setBusy = (b: boolean) => { busy = b; if (xBtn) xBtn.disabled = b; };
+  // Pendant un travail, fermer la fenêtre la met en arrière-plan : l'application reste utilisable.
+  const bg = background(m, `Rangement · ${drive}`);
+  /** Annulation depuis cette fenêtre : l'avancement s'affiche à la place, puis tout revient en cas d'échec. */
+  async function undoHere(all: boolean) {
+    const [b0, f0] = [[...body.childNodes], [...m.foot.childNodes]] as Node[][];
+    let started = false;
+    const prog = progressBar();
+    const ok = await undoRuns(root, all, {
+      start: () => {
+        started = true;
+        bg.start(all ? "Retour au disque d'origine…" : "Annulation du rangement…");
+        put(body, h("div.card.dk-big", h("b", all ? "Retour au disque d'origine…" : "Annulation du rangement…"), prog.el));
+        put(m.foot, bg.button());
+      },
+      prog: (p) => { prog.set(p.done, p.total, p.name ? base(p.name) : undefined); bg.progress(p.done, p.total); },
+      end: (t, failed) => bg.end(t, failed),
+    });
+    if (ok) await afterUndo();
+    else if (started) { body.replaceChildren(...b0); m.foot.replaceChildren(...f0); }
+  }
   const closeBtn = (label = "Fermer") => h("button", { onclick: () => m.close() }, label);
 
   // Les enregistrements passent l'un après l'autre : un second n'écrase pas le premier.
@@ -722,7 +767,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     const plan = existing;
     put(m.foot, closeBtn(),
       h("button", { onclick: () => void forgetDiskPlan(root, () => step1()) }, "Abandonner ce plan"),
-      doneN ? h("button", { onclick: async () => { if (await undoRuns(root, true, setBusy)) await afterUndo(); } }, "↩ Revenir au disque d'origine") : null,
+      doneN ? h("button", { onclick: () => void undoHere(true) }, "↩ Revenir au disque d'origine") : null,
       h("button", { onclick: () => step1() }, "Tout réanalyser"),
       left && !doneN ? h("button", { onclick: () => void stepAsk() }, "Expliquer mes dossiers à Claude") : null,
       h("button.primary.dk-cta", { onclick: () => step3(plan) }, left ? "Reprendre le rangement" : "Voir le plan"));
@@ -793,19 +838,20 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     const note = h("p.small.muted", "Lecture des dossiers… Sur un gros disque, cela peut prendre plusieurs minutes.");
     put(body, h("div.card.dk-big", h("b", incremental ? "Recherche des nouveautés…" : "Analyse du disque…"), prog.el, note));
     const stop = h("button", { onclick: () => { stop.setAttribute("disabled", ""); void diskCancel(root); } }, "Arrêter l'analyse");
-    put(m.foot, stop);
-    setBusy(true);
+    put(m.foot, stop, bg.button());
+    bg.start(incremental ? "Recherche des nouveautés…" : "Analyse du disque…", { label: "Arrêter", run: () => void diskCancel(root) });
     try {
       const inv = await diskScan(root, incremental, (p) => {
         prog.set(p.done, p.total, p.name ? base(p.name) : undefined);
+        bg.progress(p.done, p.total);
         const s = Math.round((Date.now() - t0) / 1000);
         if (s > 5) note.textContent = `${fmtN(p.done)} dossiers lus en ${s} s. Vous pouvez arrêter : rien n'a bougé.`;
       });
-      setBusy(false);
+      bg.end("L'analyse est finie : à vous de continuer.");
       if (inv.units.some((u) => !u.placed)) void stepAsk(inv); else void step2(inv);
     } catch (e) {
-      setBusy(false);
       const cancelled = /annul|cancel|arrêt/i.test(String(e));
+      bg.end(cancelled ? "Analyse arrêtée. Rien n'a bougé." : "L'analyse a échoué.", !cancelled);
       put(body, h("div.card" + (cancelled ? ".soft" : ".err"), cancelled ? "Analyse arrêtée. Rien n'a bougé sur le disque." : "L'analyse a échoué : " + String(e)));
       put(m.foot, closeBtn(), h("button.primary", { onclick: () => runScan() }, "Recommencer"));
     }
@@ -837,7 +883,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       const text = free.value.trim();
       await diskAnswer(root, text !== old ? [{ folder: "", question: FREE, answer: text }] : [], aboutIn.value.trim() !== about ? aboutIn.value : undefined);
     };
-    const run = (f: () => Promise<void>) => async () => { if (busy) return; try { await save(); await f(); } catch (e) { toast(String(e), "err", 8000); } };
+    const run = (f: () => Promise<void>) => async () => { if (bg.busy) return; try { await save(); await f(); } catch (e) { toast(String(e), "err", 8000); } };
     put(body,
       h("div.card.soft.dk-big", h("b", "Avant de ranger, expliquez vos dossiers à Claude."),
         h("p.small.muted", { style: "margin:6px 0 0" }, "Il ne devine plus tout seul : ce que vous dites passe avant les noms de dossiers. C'est gardé pour les prochaines fois. Chaque série de questions est une petite demande payée sur votre compte Anthropic.")),
@@ -857,17 +903,17 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
   async function askRound(next: () => Promise<void>) {
     put(body, h("div.card.dk-big", h("div.loading", h("div.spinner"), "Claude lit vos dossiers et prépare ses questions…")));
     const stop = h("button", { onclick: () => { stop.setAttribute("disabled", ""); void diskCancel(root); } }, "Arrêter");
-    put(m.foot, stop);
-    setBusy(true);
+    put(m.foot, stop, bg.button());
+    bg.start("Claude prépare ses questions…", { label: "Arrêter", run: () => void diskCancel(root) });
     let r: DkInterview;
     try { r = await diskInterview(settings.claudeKey, root); }
     catch (e) {
-      setBusy(false);
+      bg.end(/arrêtées/.test(String(e)) ? "Questions arrêtées." : "Claude n'a pas pu poser ses questions.", !/arrêtées/.test(String(e)));
       put(body, h("div.card" + (/arrêtées/.test(String(e)) ? ".soft" : ".err"), String(e)));
       put(m.foot, closeBtn(), h("button", { onclick: () => void next() }, "Continuer sans questions"), h("button.primary", { onclick: () => void askRound(next) }, "Réessayer"));
       return;
     }
-    setBusy(false);
+    bg.end(r.questions.length ? "Claude a besoin de vos réponses." : "Claude a compris vos dossiers.");
     const aboutIn = h("textarea", { rows: 3 }, r.about) as HTMLTextAreaElement;
     const inputs: [DkQuestion, HTMLTextAreaElement][] = [];
     const card = (q: DkQuestion) => {
@@ -884,7 +930,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       r.about ? h("div", h("h3", "Ce que Claude a compris de vous"), h("div.dk-tell", aboutIn), h("p.small.muted", "Vous pouvez corriger ce texte.")) : null);
     body.scrollTop = 0;
     const send = (f: () => Promise<void>) => async () => {
-      if (busy) return;
+      if (bg.busy) return;
       try {
         await diskAnswer(root, inputs.filter(([, i]) => i.value.trim()).map(([q, i]) => ({ folder: q.folder, question: q.question, answer: i.value })), aboutIn.value.trim() !== r.about ? aboutIn.value : undefined);
         await f();
@@ -942,22 +988,23 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     const note = h("p.small.muted", "Claude regarde les groupes, par paquets…");
     put(body, h("div.card.dk-big", h("b", "Classement en cours…"), prog.el, note));
     const stop = h("button", { onclick: () => { stop.setAttribute("disabled", ""); void diskCancel(root); } }, "Arrêter");
-    put(m.foot, stop);
-    setBusy(true);
+    put(m.foot, stop, bg.button());
+    bg.start("Claude classe vos dossiers…", { label: "Arrêter", run: () => void diskCancel(root) });
     try {
       const r = await diskClassify(settings.claudeKey, root, (p) => {
         prog.set(p.done, p.total);
+        bg.progress(p.done, p.total);
         const s = Math.round((Date.now() - t0) / 1000);
         if (p.done > 0 && p.total > p.done) note.textContent = `Paquet ${p.done} sur ${p.total} · encore ≈ ${Math.max(1, Math.ceil(((Date.now() - t0) / p.done) * (p.total - p.done) / 60000))} min (${s} s écoulées)`;
       });
       const plan = await diskPlan(root);
-      setBusy(false);
       if (!plan) throw new Error("plan introuvable");
       if (r.failed) toast(`${plural(r.failed, "groupe")} non classé${r.failed > 1 ? "s" : ""} par Claude : ${r.failed > 1 ? "ils restent" : "il reste"} en place.`, "err", 8000);
+      bg.end("Le plan est prêt : relisez-le avant de ranger.");
       step3(plan);
     } catch (err) {
-      setBusy(false);
       const cancelled = /annul|cancel|arrêt/i.test(String(err));
+      bg.end(cancelled ? "Classement arrêté. Rien n'a bougé." : "Le classement a échoué.", !cancelled);
       put(body, h("div.card" + (cancelled ? ".soft" : ".err"), cancelled ? "Classement arrêté. Rien n'a bougé sur le disque." : "Le classement a échoué : " + String(err)));
       put(m.foot, closeBtn(), h("button.primary", { onclick: () => void runClassify(e) }, "Recommencer"));
     }
@@ -997,16 +1044,16 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       const say = (...kids: (HTMLElement | string)[]) => { answer.hidden = false; put(answer, ...kids); };
       async function send() {
         const text = input.value.trim();
-        if (!text || busy) return;
+        if (!text || bg.busy) return;
         if (isTauri && !settings.claudeKey) { toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000); return; }
         merge(await flushEdits());
         // Une recherche ou un filtre est actif : Claude ne touche qu'aux lignes affichées.
         const shown = filtered();
         const part = shown.length < items.length;
         if (part && !shown.length) { toast("Aucune ligne affichée : enlevez le filtre."); return; }
-        setBusy(true); btn.disabled = input.disabled = go.disabled = true; pane.inert = true;
+        bg.start("Claude corrige le plan…", { label: "Arrêter", run: () => void diskCancel(root) }); btn.disabled = input.disabled = go.disabled = true; pane.inert = true;
         say(h("div.loading", h("div.spinner"), part ? `Claude regarde les ${fmtN(shown.length)} lignes affichées…` : "Claude regarde votre plan…"),
-          h("button.mini", { onclick: () => void diskCancel(root) }, "Arrêter"));
+          h("button.mini", { onclick: () => void diskCancel(root) }, "Arrêter"), " ", h("button.mini", { onclick: () => bg.hide() }, "Continuer en arrière-plan"));
         try {
           const r = await diskInstruct(settings.claudeKey, root, text, part ? shown.map((i) => i.id) : undefined);
           merge(r.items);
@@ -1016,10 +1063,10 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
             n ? h("div.small.muted", `${plural(n, "ligne")} changée${n > 1 ? "s" : ""}, affichée${n > 1 ? "s" : ""} ci-dessous. Vérifiez, puis cliquez sur « Ranger ».`) : "");
           if (n) { input.value = ""; input.style.height = "auto"; showOnly(r.items); }
         } catch (e) { say(/arrêtée/.test(String(e)) ? "Demande arrêtée : rien n'a changé." : h("span", { style: "color:var(--red)" }, String(e))); }
-        finally { setBusy(false); btn.disabled = input.disabled = false; pane.inert = false; redraw(); }
+        finally { bg.end("Claude a répondu : le plan est à relire."); btn.disabled = input.disabled = false; pane.inert = false; redraw(); }
       }
       return h("div.dk-ask", h("div.dk-ask-row", h("span.dk-ask-t", "✨ Dites à Claude ce qui est mal classé"), input, btn),
-        h("div.dk-ask-row.small", h("button.mini", { style: "margin-top:6px", onclick: async () => { if (busy) return; merge(await flushEdits()); void stepAsk(); } }, "Expliquer mes dossiers, avec ses questions…")), answer);
+        h("div.dk-ask-row.small", h("button.mini", { style: "margin-top:6px", onclick: async () => { if (bg.busy) return; merge(await flushEdits()); void stepAsk(); } }, "Expliquer mes dossiers, avec ses questions…")), answer);
     }
     const merge = (back: DkItem[]) => { for (const u of back) { const i = byId.get(u.id); if (i) Object.assign(i, u); } };
     /** Montre seulement les lignes que Claude vient de changer. */
@@ -1333,7 +1380,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       return h("div",
         h("div.card.soft", h("b", "Doublons possibles"), h("p.small.muted", { style: "margin:4px 0 0" },
           "Ces fichiers existent en plusieurs exemplaires (même nom, même taille). Le rangement ne supprime rien. Pour les enlever, utilisez « Supprimer les doublons » : chaque fichier est comparé à son double, puis l'exemplaire en trop part à la corbeille."),
-          h("button", { style: "margin-top:8px", disabled: busy, onclick: () => { if (busy) return; m.close(); openDedupe(root); } }, "🧹 Supprimer les doublons…")),
+          h("button", { style: "margin-top:8px", disabled: bg.busy, onclick: () => { if (bg.busy) return; m.close(); openDedupe(root); } }, "🧹 Supprimer les doublons…")),
         !list.length ? h("p.muted", "Aucun doublon trouvé.")
           : h("div.dk-dups", ...list.slice(0, MAX).map((d) => h("div.dk-dup",
             h("div", h("b", d.name), h("span.muted.small", `  ${fmtSize(d.size || 1)} · ${d.paths.length} exemplaires`)),
@@ -1352,7 +1399,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
 
     // ----- 5. Ranger -----
     async function doApply() {
-      if (busy) return;
+      if (bg.busy) return;
       if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin avant de ranger le disque.", "err", 7000); return; }
       const back = await flushEdits();
       merge(back);
@@ -1368,14 +1415,15 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         (low ? `${plural(low, "groupe")} ont une confiance faible : vous pouvez encore les décocher. ` : "") +
         "Rien n'est copié, écrasé ni supprimé. Vous pourrez mettre en pause et annuler.", "Ranger maintenant"))) return;
       setStep(5);
-      setBusy(true);
       let paused = false;
       const prog = progressBar();
       const note = h("p.small.muted", "Les dossiers changent de place sur le même disque : c'est rapide.");
       put(body, h("div.card.dk-big", h("b", `Rangement de « ${drive} »…`), prog.el, note,
-        h("p.small.muted", { style: "margin:8px 0 0" }, "Si l'ordinateur s'éteint ou si vous fermez l'application, le rangement reprendra là où il s'est arrêté.")));
-      const pause = h("button", { onclick: () => { paused = true; pause.setAttribute("disabled", ""); pause.textContent = "Pause en cours…"; void diskCancel(root); } }, "Mettre en pause");
-      put(m.foot, pause);
+        h("p.small.muted", { style: "margin:8px 0 0" }, "Vous pouvez continuer en arrière-plan : tout reste visible, et vos autres disques marchent normalement. Sur ce disque, rien ne peut être noté, copié ni supprimé avant la fin (ou la pause). Si l'ordinateur s'éteint ou si vous fermez l'application, le rangement reprendra là où il s'est arrêté.")));
+      const doPause = () => { paused = true; pause.setAttribute("disabled", ""); pause.textContent = "Pause en cours…"; void diskCancel(root); };
+      const pause = h("button", { onclick: doPause }, "Mettre en pause");
+      put(m.foot, pause, bg.button());
+      bg.start("Rangement en cours… Ce disque est en lecture seule jusqu'à la fin.", { label: "Mettre en pause", run: doPause });
       let allMoves: [string, string][] = [];
       let unused: string[] = [];
       let projects = 0, ok = 0, bad = 0;
@@ -1383,21 +1431,22 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       prog.set(0, todo.length);
       try {
         await runJob(`Rangement du disque ${drive}`, async (job) => {
-          const r = await diskApply(root, job, (p) => prog.set(p.done, p.total || todo.length, p.name ? base(p.name) : undefined));
+          const r = await diskApply(root, job, (p) => { prog.set(p.done, p.total || todo.length, p.name ? base(p.name) : undefined); bg.progress(p.done, p.total || todo.length); });
           for (const u of r.items) {
             const i = byId.get(u.id);
             if (i) Object.assign(i, { status: u.status, message: u.message, to: u.to ?? i.to, toVideo: u.toVideo ?? i.toVideo });
           }
           ok = r.done; bad = r.failed; projects = r.projects; paused = paused || r.cancelled;
           allMoves = r.moves; unused = r.unused;
-          if (r.moves.length) rekeyColors(r.moves);
+          followMoves(r.moves);
           prog.set(todo.length, todo.length);
           return ok;
-        }, (n) => `${plural(n, "groupe")} rangé${n > 1 ? "s" : ""}`);
+        }, undefined, true);
       } catch (e) { error = String(e); }
-      setBusy(false);
+      const half = paused && ok + bad < todo.length;
+      bg.end(error || (half ? `Rangement en pause : ${plural(ok, "groupe")} rangé${ok > 1 ? "s" : ""}.` : `Disque rangé : ${plural(ok, "groupe")}${bad ? `, ${plural(bad, "échec")}` : ""}.`), !!error || bad > 0);
       fsChanged();
-      showResult({ todo: todo.length, ok, bad, projects, paused: paused && ok + bad < todo.length, error, unused: unused.filter((d) => !items.some((i) => i.to && isInside(i.to, d))), moved: allMoves.length });
+      showResult({ todo: todo.length, ok, bad, projects, paused: half, error, unused: unused.filter((d) => !items.some((i) => i.to && isInside(i.to, d))), moved: allMoves.length });
     }
 
     function showResult(r: { todo: number; ok: number; bad: number; projects: number; paused: boolean; error: string; unused: string[]; moved: number }) {
@@ -1434,7 +1483,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         unusedBox);
       const foot: HTMLElement[] = [];
       if (isTauri || r.moved) {
-        const undo = h("button", { onclick: async () => { if (await undoRuns(root, false, setBusy)) await afterUndo(); } }, "Annuler le rangement");
+        const undo = h("button", { onclick: () => void undoHere(false) }, "Annuler le rangement");
         foot.push(undo);
       }
       foot.push(h("button", { onclick: () => step3(plan) }, "Revoir le plan"));
