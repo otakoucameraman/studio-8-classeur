@@ -262,13 +262,26 @@ export async function diskPlan(root: string): Promise<DkPlan | null> {
   const at = info?.scannedAt || Date.now();
   return { root, drive: base(root), created: at, updated: at, items: units.map(itemOf), dups, incremental: false, harmonized: !!info?.convention };
 }
-/** Enregistre les corrections et renvoie les lignes à jour (le moteur recalcule les destinations). */
+/** Enregistre les corrections et renvoie les lignes à jour (le moteur recalcule les destinations).
+ *  Une ligne déjà rangée peut être corrigée : elle redevient « à ranger », depuis sa place actuelle. */
 export async function diskUpdate(root: string, edits: DkEdit[]): Promise<DkItem[]> {
   if (!isTauri) return later(() => mockUpdate(root, edits), 80);
   const rs = edits.map((e) => ({ id: Number(e.id), checked: e.selected, name: e.name, category: e.category, date: e.date || undefined }));
-  await invoke<unknown>("diskorg_update", { root, edits: rs });
+  const s = await invoke<{ notFound?: string[] }>("diskorg_update", { root, edits: rs });
+  if (s.notFound?.length) toast(missingText(s.notFound), "err", 10000);
   const ids = rs.map((e) => e.id);
   return (await allUnits(root, { ids })).map(itemOf);
+}
+const missingText = (l: string[]) => `Pas corrigé, dossier introuvable à sa place (déplacé ou renommé depuis ?) : ${l.slice(0, 4).join(", ")}${l.length > 4 ? ` et ${l.length - 4} autres` : ""}.`;
+/** Ce que Claude a changé d'après une phrase du photographe. */
+export interface DkInstructReport { reply: string; items: DkItem[]; missing: string[] }
+/** « Ça, c'est plutôt perso » : Claude traduit la phrase en corrections du plan (rien ne bouge).
+ *  `ids` : seulement ces lignes (celles affichées). */
+export async function diskInstruct(key: string, root: string, text: string, ids?: string[]): Promise<DkInstructReport> {
+  if (!isTauri) return later(() => mockInstruct(root, text, ids), 900);
+  const job = newJob(root);
+  const r = await follow(root, job, undefined, () => invoke<{ reply: string; changed: number[]; notFound: string[] }>("diskorg_instruct", { key, root, job, text, ids: ids?.map(Number) }));
+  return { reply: r.reply, missing: r.notFound, items: r.changed.length ? (await allUnits(root, { ids: r.changed })).map(itemOf) : [] };
 }
 /** Range tous les groupes cochés (reprend un rangement interrompu). `job` sert à le mettre en pause. */
 export async function diskApply(root: string, job: string, onProg?: (p: DkProgress) => void): Promise<DkApplyReport> {
@@ -418,7 +431,7 @@ async function forgetDiskPlan(root: string, after?: () => void): Promise<void> {
 export async function undoLastDiskRun(root: string): Promise<void> {
   if (opened.has(root)) { toast("Le rangement de ce disque est ouvert : utilisez le bouton dans sa fenêtre."); return; }
   if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin.", "err", 7000); return; }
-  if (!(await confirmBox("Annuler le dernier rangement ?", `Tous les dossiers rangés lors du dernier passage sur « ${driveName(root)} » retournent à leur place d'origine. Les dossiers créés par le rangement sont retirés s'ils sont vides. Aucun fichier n'est supprimé.`, "Annuler le rangement", true))) return;
+  if (!(await confirmBox("Annuler le dernier rangement ?", `Tous les dossiers déplacés lors du dernier passage sur « ${driveName(root)} » retournent où ils étaient juste avant. Les dossiers créés par le rangement sont retirés s'ils sont vides. Aucun fichier n'est supprimé.`, "Annuler le rangement", true))) return;
   try {
     const u = await runJob(`Annulation du rangement · ${driveName(root)}`, () => diskUndo(root), (u) => `${plural(u.restored, "élément")} remis en place`);
     rekeyColors(u.moves);
@@ -811,19 +824,61 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     const items = plan.items;
     const byId = new Map(items.map((i) => [i.id, i]));
     let view: "tree" | "list" | "dups" = items.length > 400 ? "tree" : "list";
-    const f = { q: "", cat: "" as "" | DkCategory, year: "", low: false, placed: false, c1: false, video: false, dups: false, failed: false, sort: "path" };
+    const f = { q: "", cat: "" as "" | DkCategory, year: "", low: false, placed: false, c1: false, video: false, dups: false, failed: false, mine: false, sort: "path" };
 
     const summary = h("div.dk-summary");
     const tabs = h("div.seg.dk-tabs");
     const pane = h("div.dk-pane");
     const footInfo = h("span.small.muted.grow");
     put(body,
-      h("p.small.muted", { style: "margin:0 0 8px" }, "Relisez le plan. Corrigez un nom, un type ou une date si besoin, décochez ce que vous ne voulez pas ranger. ",
-        h("b", "Rien n'a encore bougé."), " Vous pouvez fermer : le plan est gardé."),
-      summary, tabs, pane);
+      h("p.small.muted", { style: "margin:0 0 8px" }, "Mal classé ? Changez le type, le nom ou la date, même sur une ligne déjà rangée, ou dites-le à Claude. Décochez ce que vous ne voulez pas ranger. ",
+        h("b", "Rien ne bouge avant « Ranger »."), " Vous pouvez fermer : le plan est gardé."),
+      askBox(), summary, tabs, pane);
 
     const go = h("button.primary.dk-cta", { onclick: () => void doApply() }, "Ranger →") as HTMLButtonElement;
     put(m.foot, footInfo, closeBtn(), go);
+
+    // --- dire à Claude ce qui est mal classé ---
+    function askBox(): HTMLElement {
+      const input = h("textarea", { rows: 1, placeholder: "Ex. : « bodaise c'est un mariage, et tout le dossier Mr Kobayashy c'est perso »",
+        oninput: () => { input.style.height = "auto"; input.style.height = Math.min(120, input.scrollHeight + 2) + "px"; },
+        onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } } }) as HTMLTextAreaElement;
+      const btn = h("button.primary", { onclick: () => void send() }, "Corriger") as HTMLButtonElement;
+      const answer = h("div.dk-answer", { hidden: true });
+      const say = (...kids: (HTMLElement | string)[]) => { answer.hidden = false; put(answer, ...kids); };
+      async function send() {
+        const text = input.value.trim();
+        if (!text || busy) return;
+        if (isTauri && !settings.claudeKey) { toast("Ajoutez votre clé API Anthropic dans Réglages → Claude", "err", 6000); return; }
+        merge(await flushEdits());
+        // Une recherche ou un filtre est actif : Claude ne touche qu'aux lignes affichées.
+        const shown = filtered();
+        const part = shown.length < items.length;
+        if (part && !shown.length) { toast("Aucune ligne affichée : enlevez le filtre."); return; }
+        setBusy(true); btn.disabled = input.disabled = go.disabled = true; pane.inert = true;
+        say(h("div.loading", h("div.spinner"), part ? `Claude regarde les ${fmtN(shown.length)} lignes affichées…` : "Claude regarde votre plan…"),
+          h("button.mini", { onclick: () => void diskCancel(root) }, "Arrêter"));
+        try {
+          const r = await diskInstruct(settings.claudeKey, root, text, part ? shown.map((i) => i.id) : undefined);
+          merge(r.items);
+          const n = r.items.length;
+          say(h("div", h("b", "Claude : "), r.reply || (n ? "C'est corrigé." : "Je n'ai rien trouvé à changer. Pouvez-vous préciser ?")),
+            r.missing.length ? h("div.small", { style: "color:var(--red)" }, missingText(r.missing)) : "",
+            n ? h("div.small.muted", `${plural(n, "ligne")} changée${n > 1 ? "s" : ""}, affichée${n > 1 ? "s" : ""} ci-dessous. Vérifiez, puis cliquez sur « Ranger ».`) : "");
+          if (n) { input.value = ""; input.style.height = "auto"; showOnly(r.items); }
+        } catch (e) { say(/arrêtée/.test(String(e)) ? "Demande arrêtée : rien n'a changé." : h("span", { style: "color:var(--red)" }, String(e))); }
+        finally { setBusy(false); btn.disabled = input.disabled = false; pane.inert = false; redraw(); }
+      }
+      return h("div.dk-ask", h("div.dk-ask-row", h("span.dk-ask-t", "✨ Dites à Claude ce qui est mal classé"), input, btn), answer);
+    }
+    const merge = (back: DkItem[]) => { for (const u of back) { const i = byId.get(u.id); if (i) Object.assign(i, u); } };
+    /** Montre seulement les lignes que Claude vient de changer. */
+    let only: Set<string> | null = null;
+    function showOnly(list: DkItem[]) {
+      only = new Set(list.map((i) => i.id));
+      Object.assign(f, { q: "", cat: "", year: "", low: false, placed: false, c1: false, video: false, dups: false, failed: false, mine: false });
+      view = "list";
+    }
 
     // --- résumé ---
     function drawSummary() {
@@ -863,6 +918,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     function filtered(): DkItem[] {
       const q = f.q.trim().toLowerCase();
       const out = items.filter((i) =>
+        (!only || only.has(i.id)) && (!f.mine || (i.by === "vous" && i.status !== "done")) &&
         (!f.cat || i.category === f.cat) && (!f.year || yearOf(i) === f.year) &&
         (!f.low || (isLow(i) && !i.placed)) && (!f.placed || i.placed) && (!f.c1 || i.kind === "captureone" || i.kind === "lightroom") &&
         (!f.video || i.counts.video > 0) && (!f.dups || i.dupes > 0) && (!f.failed || i.status === "failed") &&
@@ -897,13 +953,14 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       clearTimeout(editTimer);
       editTimer = window.setTimeout(async () => {
         const back = await flushEdits();
-        for (const u of back) { const i = byId.get(u.id); if (i) Object.assign(i, u); }
+        merge(back);
         if (back.length) { if (view === "list") drawRows(); else if (view === "tree") drawTree(); drawSummary(); drawFoot(); }
       }, 450);
     }
 
     function row(i: DkItem): HTMLElement {
       const done = i.status === "done";
+      const locked = i.kind === "logiciel";
       const can = moves(i) && !done;
       const cb = h("input", { type: "checkbox", checked: can && i.selected, disabled: !can, title: can ? "Ranger ce groupe" : i.placed ? "Déjà rangé" : done ? "Déjà fait" : "Reste en place",
         onchange: () => { i.selected = cb.checked; queue({ id: i.id, selected: i.selected }); drawFoot(); } }) as HTMLInputElement;
@@ -917,13 +974,13 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         i.dupes ? h("span.dk-badge.warn", { title: "Même nom et même taille ailleurs sur le disque" }, `${fmtN(i.dupes)} doublon${i.dupes > 1 ? "s" : ""}`) : null,
         i.status === "failed" ? h("span.dk-badge.err", { title: i.message }, "Échec") : null,
       ];
-      const name = h("input", { type: "text", value: i.name, disabled: done || i.placed, title: "Nom du projet",
+      const name = h("input", { type: "text", value: i.name, disabled: locked, title: "Nom du projet",
         onchange: () => { const v = cleanName(name.value); name.value = v; if (!v || v === i.name) { name.value = i.name; return; } i.name = v; i.by = "vous"; queue({ id: i.id, name: v }); } }) as HTMLInputElement;
-      const cat = h("select", { disabled: done || i.placed, title: "Type",
+      const cat = h("select", { disabled: locked, title: "Type",
         onchange: () => { i.category = cat.value as DkCategory; i.by = "vous"; queue({ id: i.id, category: i.category }); } },
         ...CATS.map((c) => h("option", { value: c, selected: c === i.category }, `${CAT_ICON[c]} ${CAT_ONE[c]}`))) as HTMLSelectElement;
-      const date = h("input", { type: "date", value: i.date ?? "", disabled: done || i.placed, title: "Date de la séance (année, mois, jour)",
-        onchange: () => { i.date = date.value || null; i.by = "vous"; queue({ id: i.id, date: i.date }); } }) as HTMLInputElement;
+      const date = h("input", { type: "date", value: i.date ?? "", disabled: locked, title: "Date de la séance (année, mois, jour)",
+        onchange: () => { if (!date.value) { date.value = i.date ?? ""; return; } i.date = date.value; i.by = "vous"; queue({ id: i.id, date: i.date }); } }) as HTMLInputElement;
       const pct = Math.round(i.confidence * 100);
       const conf = i.placed ? h("span.dk-conf.muted", "—")
         : h("span.dk-conf" + (i.by === "vous" ? ".me" : isLow(i) ? ".low" : ""), { title: (i.by === "vous" ? "Corrigé par vous. " : i.by === "regle" ? "Reconnu automatiquement. " : "Proposé par Claude. ") + i.reason },
@@ -940,7 +997,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     function listView(): HTMLElement {
       const search = h("input", { type: "search", placeholder: "Chercher un nom, un dossier…", value: f.q, style: "width:220px",
         oninput: () => { f.q = search.value; setRows(); } }) as HTMLInputElement;
-      const chip = (k: "low" | "placed" | "c1" | "video" | "dups" | "failed", label: string) =>
+      const chip = (k: "low" | "placed" | "c1" | "video" | "dups" | "failed" | "mine", label: string) =>
         h("button.mini.dk-chip" + (f[k] ? ".on" : ""), { onclick: (ev: Event) => { f[k] = !f[k]; (ev.currentTarget as HTMLElement).classList.toggle("on", f[k]); setRows(); } }, label);
       const sort = h("select", { onchange: () => { f.sort = sort.value; setRows(); } },
         ...[["path", "Trier : dossier actuel"], ["date", "Trier : date"], ["conf", "Trier : confiance faible d'abord"], ["size", "Trier : taille"]]
@@ -956,13 +1013,24 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         edits.forEach(queue); drawRows(); drawFoot();
         toast(edits.length ? `${plural(edits.length, "groupe")} modifié${edits.length > 1 ? "s" : ""}` : "Rien à changer");
       } }, label);
-      const filtersOn = f.cat || f.year;
+      // Changer le type de toutes les lignes affichées (après une recherche, par exemple).
+      const retype = h("select", { title: "Change le type de toutes les lignes affichées", onchange: async () => {
+        const c = retype.value as DkCategory;
+        retype.value = "";
+        const list = rows.filter((i) => i.kind !== "logiciel" && i.category !== c);
+        if (!list.length) { toast("Rien à changer"); return; }
+        if (list.length > 1 && !(await confirmBox("Changer le type ?", `${plural(list.length, "ligne")} affichée${list.length > 1 ? "s" : ""} : le type devient « ${CAT_ONE[c]} ». Rien ne bouge avant « Ranger ».`, "Changer le type"))) return;
+        for (const i of list) { i.category = c; i.by = "vous"; queue({ id: i.id, category: c }); }
+        drawRows();
+        toast(`${plural(list.length, "ligne")} changée${list.length > 1 ? "s" : ""}`, "ok");
+      } }, h("option", { value: "" }, "Mettre tout en…"), ...CATS.map((c) => h("option", { value: c }, `${CAT_ICON[c]} ${CAT_ONE[c]}`))) as HTMLSelectElement;
+      const filtersOn = only || f.cat || f.year;
       return h("div",
         h("div.dk-tools", search, chip("low", "Confiance faible"), chip("placed", "Déjà rangés"), chip("c1", "Capture One / Lightroom"),
-          chip("video", "Avec vidéos"), chip("dups", "Doublons"), items.some((i) => i.status === "failed") ? chip("failed", "Échecs") : null, sort),
+          chip("video", "Avec vidéos"), chip("dups", "Doublons"), chip("mine", "Corrigés"), items.some((i) => i.status === "failed") ? chip("failed", "Échecs") : null, sort),
         h("div.dk-tools",
-          bulk("Tout cocher", () => true), bulk("Tout décocher", () => false), bulk("Décocher la confiance faible", (i) => (isLow(i) ? false : null)),
-          h("span.grow"), filtersOn ? h("button.mini", { onclick: () => { f.cat = ""; f.year = ""; redraw(); } }, "✕ " + [f.cat && CAT_LABEL[f.cat], f.year].filter(Boolean).join(" · ")) : null, countEl),
+          bulk("Tout cocher", () => true), bulk("Tout décocher", () => false), bulk("Décocher la confiance faible", (i) => (isLow(i) ? false : null)), retype,
+          h("span.grow"), filtersOn ? h("button.mini", { onclick: () => { f.cat = ""; f.year = ""; only = null; redraw(); } }, "✕ " + [only && "Changées par Claude", f.cat && CAT_LABEL[f.cat], f.year].filter(Boolean).join(" · ")) : null, countEl),
         h("div.dk-head", h("span"), h("span", "Dossier actuel → nouvelle place"), h("span", "Nom du projet"), h("span", "Type"), h("span", "Date"), h("span", "Sûr ?")),
         vbox);
     }
@@ -1069,7 +1137,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       if (busy) return;
       if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin avant de ranger le disque.", "err", 7000); return; }
       const back = await flushEdits();
-      for (const u of back) { const i = byId.get(u.id); if (i) Object.assign(i, u); }
+      merge(back);
       const todo = items.filter((i) => i.selected && moves(i) && i.status !== "done");
       if (!todo.length) { toast("Rien de coché"); return; }
       const files = todo.reduce((s, i) => s + filesOf(i.counts), 0);
@@ -1149,7 +1217,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       if (isTauri || r.moved) {
         const undo = h("button", { onclick: async () => {
           if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin.", "err", 7000); return; }
-          if (!(await confirmBox("Annuler le rangement ?", "Tous les groupes rangés retournent à leur place d'origine. Les dossiers créés par le rangement sont retirés s'ils sont vides. Aucun fichier n'est supprimé.", "Annuler le rangement", true))) return;
+          if (!(await confirmBox("Annuler le rangement ?", "Les groupes déplacés lors de ce passage retournent où ils étaient juste avant. Les dossiers créés par le rangement sont retirés s'ils sont vides. Aucun fichier n'est supprimé.", "Annuler le rangement", true))) return;
           if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin.", "err", 7000); return; }
           undo.setAttribute("disabled", "");
           setBusy(true);
@@ -1332,7 +1400,12 @@ function mockUpdate(root: string, edits: DkEdit[]): DkItem[] {
   const out: DkItem[] = [];
   for (const e of edits) {
     const i = by.get(e.id);
-    if (!i || i.status === "done") continue;
+    if (!i) continue;
+    if (i.status === "done" || i.placed) {
+      if (e.name === undefined && e.category === undefined && e.date === undefined) continue;
+      if (i.status === "done") i.from = i.to ?? i.toVideo ?? i.from;
+      Object.assign(i, { status: "todo", placed: false, selected: true });
+    }
     if (e.name !== undefined) i.name = cleanName(e.name) || i.name;
     if (e.category !== undefined) i.category = e.category;
     if (e.date !== undefined) i.date = e.date;
@@ -1342,6 +1415,16 @@ function mockUpdate(root: string, edits: DkEdit[]): DkItem[] {
   }
   p.updated = Date.now();
   return out;
+}
+/** Faux Claude : le type cité dans la phrase, pour les lignes dont le nom ou le dossier contient un mot de la phrase. */
+function mockInstruct(root: string, text: string, ids?: string[]): DkInstructReport {
+  const flat = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const words = flat(text).split(/[^a-z0-9]+/).filter(Boolean);
+  const cat = CATS.find((c) => words.some((w) => w.startsWith(flat(c).slice(0, 5))));
+  const who = words.filter((w) => w.length > 3 && !CATS.some((c) => w.startsWith(flat(c).slice(0, 5))) && !["tout", "dossier", "plutot", "sont", "cest"].includes(w));
+  const hit = (mock.plans.get(root)?.items ?? []).filter((i) => (!ids || ids.includes(i.id)) && i.category !== cat && who.some((w) => flat(i.name + " " + relOf(root, i.from)).includes(w)));
+  if (!cat || !hit.length) return { reply: "Je n'ai pas trouvé de quel dossier vous parlez. Pouvez-vous donner son nom ?", items: [], missing: [] };
+  return { reply: `J'ai mis ${plural(hit.length, "dossier")} en « ${CAT_ONE[cat]} ».`, items: mockUpdate(root, hit.map((i) => ({ id: i.id, category: cat }))), missing: [] };
 }
 async function mockApply(root: string, _job: string, onProg?: (p: DkProgress) => void): Promise<DkApplyReport> {
   const p = mock.plans.get(root);

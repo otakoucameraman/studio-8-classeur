@@ -946,6 +946,12 @@ button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-wei
 .dk-cat-h { font-weight: 650; display: flex; gap: 6px; align-items: center; }
 .dk-cat-i { color: var(--tone); }
 .dk-cat-n { font-size: 19px; font-weight: 700; }
+.dk-ask { margin: 0 0 10px; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 10px; background: var(--bg2); }
+.dk-ask-row { display: flex; gap: 10px; align-items: center; }
+.dk-ask-t { flex: none; font-weight: 650; }
+.dk-ask textarea { flex: 1; min-width: 0; resize: none; min-height: 34px; padding: 7px 10px; line-height: 1.35; }
+.dk-answer { margin-top: 8px; display: grid; gap: 3px; justify-items: start; }
+.dk-answer[hidden] { display: none; }
 .dk-years { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .dk-modal button.mini { margin-left: 0; padding: 3px 9px; font-size: 12px; border-radius: 12px; }
 .dk-chip.on { background: var(--accent); color: var(--accent-fg, #1b1b1f); border-color: transparent; }
@@ -956,7 +962,7 @@ button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-wei
 .dk-vlist { position: relative; height: 46vh; min-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .dk-vlayer { position: absolute; top: 0; left: 0; right: 0; }
 .dk-row { height: 64px; padding: 0 8px; border-bottom: 1px solid var(--line); }
-.dk-row.done { opacity: .65; }
+.dk-row.done .dk-paths { opacity: .7; }
 .dk-row.failed { background: color-mix(in srgb, var(--red) 8%, transparent); }
 .dk-row input[type=text], .dk-row select, .dk-row input[type=date] { width: 100%; padding: 4px 6px; min-width: 0; }
 .dk-paths { min-width: 0; display: grid; gap: 2px; }
@@ -983,7 +989,7 @@ button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-wei
 .dk-dups { max-height: 46vh; overflow: auto; }
 .dk-dup { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .dk-unused { max-height: 160px; overflow: auto; }
-@media (max-width: 900px) { .dk-cats { grid-template-columns: repeat(3, 1fr); } .dk-cols { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .dk-ask-row { flex-wrap: wrap; } .dk-cats { grid-template-columns: repeat(3, 1fr); } .dk-cols { grid-template-columns: 1fr; } }
 .card.warn-card { border: 1px solid color-mix(in srgb, var(--orange, #f0a030) 55%, transparent); background: color-mix(in srgb, var(--orange, #f0a030) 8%, var(--bg2)); }
 
 /* Supprimer les doublons */

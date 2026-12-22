@@ -811,6 +811,7 @@ pub fn run() {
             diskorg::diskorg_plan,
             diskorg::diskorg_summary,
             diskorg::diskorg_update,
+            diskorg::diskorg_instruct,
             diskorg::diskorg_apply,
             diskorg::diskorg_undo,
             diskorg::diskorg_pending,
