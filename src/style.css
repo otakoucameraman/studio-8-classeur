@@ -952,6 +952,14 @@ button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-wei
 .dk-ask textarea { flex: 1; min-width: 0; resize: none; min-height: 34px; padding: 7px 10px; line-height: 1.35; }
 .dk-answer { margin-top: 8px; display: grid; gap: 3px; justify-items: start; }
 .dk-answer[hidden] { display: none; }
+.dk-tell textarea, .dk-q textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; line-height: 1.4; }
+.dk-tell textarea, .dk-q textarea, .dk-ask textarea { background: var(--bg3); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.dk-known { display: grid; gap: 4px; max-height: 22vh; overflow: auto; margin-bottom: 8px; }
+.dk-q { display: grid; gap: 8px; margin: 10px 0; }
+.dk-q-f { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--fg2); min-width: 0; }
+.dk-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.dk-opt { border-radius: 14px; padding: 5px 12px; }
+.dk-opt.on { background: var(--accent); color: var(--accent-fg, #1b1b1f); border-color: transparent; }
 .dk-years { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .dk-modal button.mini { margin-left: 0; padding: 3px 9px; font-size: 12px; border-radius: 12px; }
 .dk-chip.on { background: var(--accent); color: var(--accent-fg, #1b1b1f); border-color: transparent; }

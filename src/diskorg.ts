@@ -138,7 +138,13 @@ export interface DkUndoReport {
   restored: number; failed: [string, string][]; moves: [string, string][];
   /** Fiches projet gardées : elles ont servi depuis le rangement (galerie, notes…). */
   kept?: string[];
+  /** Fichiers supprimés ou emportés depuis : place d'origine, relative au disque. */
+  missing?: string[];
 }
+/** Une réponse du photographe (dossier relatif au disque, vide = question générale). */
+export interface DkAnswer { folder: string; question: string; answer: string }
+export interface DkQuestion { folder: string; question: string; options: string[] }
+export interface DkInterview { about: string; questions: DkQuestion[] }
 
 export interface DkProgress { root: string; phase: DkPhase; done: number; total: number; name?: string }
 
@@ -146,7 +152,7 @@ export interface DkProgress { root: string; phase: DkPhase; done: number; total:
 export interface DkPending { root: string; drive: string; todo: number; done: number; failed: number; updated: number }
 
 /** Nouveautés hors convention sur un disque déjà rangé. */
-export interface DkNews { harmonized: boolean; lastRun: number | null; count: number; canUndo?: boolean; hasPlan?: boolean; phase?: string }
+export interface DkNews { harmonized: boolean; lastRun: number | null; count: number; canUndo?: boolean; runs?: number; hasPlan?: boolean; phase?: string }
 
 // ---------- accès au moteur ----------
 // Le moteur Rust (src-tauri/src/diskorg.rs) a ses propres formes de réponse : on les traduit
@@ -170,7 +176,7 @@ interface RsPage { total: number; items: RsUnit[] }
 interface RsScan { key: string; units: number; files: number; bytes: number; toClassify: number; duplicates: number; leftFiles: number; warnings: string[] }
 interface RsEstimate { units: number; byRules: number; toClassify: number; calls: number; inputTokens: number; outputTokens: number; approxUsd: number; model?: string }
 interface RsApply { run: number; done: number; failed: number; skipped: number; files: number; projects: number; cancelled: boolean; moves: [string, string][]; errors: [string, string][] }
-interface RsInfo { key: string; phase: string; scannedAt: number; convention: boolean; lastRun: number; canUndo: boolean }
+interface RsInfo { key: string; phase: string; scannedAt: number; convention: boolean; lastRun: number; canUndo: boolean; runs: number }
 interface RsPending { root: string; name: string; key: string; phase: string; todo: number; done: number; failed: number }
 interface RsProgress { job: string; phase: string; done: number; total: number; current: string }
 
@@ -292,11 +298,31 @@ export async function diskApply(root: string, job: string, onProg?: (p: DkProgre
   const unused = await invoke<string[]>("diskorg_empty_dirs", { root }).catch(() => [] as string[]);
   return { items: items.map((i) => ({ id: i.id, status: i.status, message: i.message, to: i.to, toVideo: i.toVideo })), moves: r.moves, projects: r.projects, unused, done: r.done, failed: r.failed, cancelled: r.cancelled };
 }
-/** Annule le dernier rangement : tout revient à sa place d'origine. */
-export async function diskUndo(root: string, onProg?: (p: DkProgress) => void): Promise<DkUndoReport> {
+/** Annule le dernier rangement, ou tous (`all`) : le disque redevient comme avant le tout premier. */
+export async function diskUndo(root: string, all = false, onProg?: (p: DkProgress) => void): Promise<DkUndoReport> {
   if (!isTauri) return mockUndo(root);
   const job = newJob(root);
-  return follow(root, job, onProg, () => invoke<DkUndoReport>("diskorg_undo", { root, job }));
+  return follow(root, job, onProg, () => invoke<DkUndoReport>("diskorg_undo", { root, job, all }));
+}
+/** Claude lit les dossiers et pose ses questions (aucune : tout est clair pour lui). */
+export async function diskInterview(key: string, root: string): Promise<DkInterview> {
+  if (!isTauri) return later(() => mockInterview(root), 900);
+  const job = newJob(root);
+  return follow(root, job, undefined, () => invoke<DkInterview>("diskorg_interview", { key, root, job }));
+}
+/** Garde les réponses ; renvoie le nombre de groupes que Claude doit classer de nouveau. */
+export async function diskAnswer(root: string, answers: DkAnswer[], about?: string): Promise<number> {
+  if (!isTauri) return later(() => mockAnswer(root, answers, about), 150);
+  return invoke<number>("diskorg_answer", { root, answers, about });
+}
+/** Ce que Claude sait déjà : [ce qu'il a compris du photographe, réponses pour ce disque]. */
+export async function diskProfile(root: string): Promise<[string, DkAnswer[]]> {
+  if (!isTauri) return later(() => [mock.about, mock.answers.get(root) ?? []] as [string, DkAnswer[]], 50);
+  return invoke<[string, DkAnswer[]]>("diskorg_profile", { root });
+}
+export async function diskForgetAnswers(root: string): Promise<void> {
+  if (!isTauri) { mock.answers.delete(root); return; }
+  await invoke<void>("diskorg_forget_answers", { root });
 }
 export async function diskPending(): Promise<DkPending[]> {
   if (!isTauri) return later(() => mockPending(), 50);
@@ -305,9 +331,9 @@ export async function diskPending(): Promise<DkPending[]> {
 }
 /** État du disque pour le menu (rapide : ne relit pas le disque). */
 export async function diskNews(root: string): Promise<DkNews> {
-  if (!isTauri) return later(() => ({ harmonized: mock.harmonized.has(root), lastRun: mock.harmonized.get(root) ?? null, count: 0, canUndo: mock.journal.has(root), hasPlan: mock.plans.has(root) || mock.data.has(root) }), 50);
+  if (!isTauri) return later(() => ({ harmonized: mock.harmonized.has(root), lastRun: mock.harmonized.get(root) ?? null, count: 0, canUndo: mock.journal.has(root), runs: mock.journal.has(root) ? 1 : 0, hasPlan: mock.plans.has(root) || mock.data.has(root) }), 50);
   const i = await invoke<RsInfo>("diskorg_info", { root });
-  return { harmonized: i.convention, lastRun: i.lastRun || null, count: 0, canUndo: i.canUndo, hasPlan: !!i.phase, phase: i.phase };
+  return { harmonized: i.convention, lastRun: i.lastRun || null, count: 0, canUndo: i.canUndo, runs: i.runs, hasPlan: !!i.phase, phase: i.phase };
 }
 /** Abandonne le plan du disque (rien ne bouge ; l'annulation des rangements déjà faits reste possible). */
 export async function diskForget(root: string): Promise<void> {
@@ -414,7 +440,8 @@ export function diskOrganizerMenuItems(root: string, news?: DkNews | null): Menu
     { label: "✨ Ranger tout le disque avec Claude…", disabled: !!card, action: () => void openDiskOrganizer(root) },
     { label: news?.count ? `Ranger les nouveautés (${fmtN(news.count)})…` : "Ranger les nouveautés…", disabled: !!card || !news?.harmonized, action: () => void openDiskOrganizer(root, { incremental: true }) },
     { label: "🧹 Supprimer les doublons…", disabled: !!card, action: () => { if (opened.has(root)) toast("Fermez d'abord la fenêtre de rangement de ce disque."); else openDedupe(root); } },
-    ...(news?.canUndo ? [{ label: "Annuler le dernier rangement…", action: () => void undoLastDiskRun(root) }] : []),
+    ...(news?.canUndo ? [{ label: "↩ Revenir au disque d'origine…", action: () => void undoLastDiskRun(root, true) }] : []),
+    ...(news?.canUndo && (news.runs ?? 1) > 1 ? [{ label: "Annuler seulement le dernier rangement…", action: () => void undoLastDiskRun(root) }] : []),
     ...(news?.hasPlan ? [{ label: "Abandonner le plan de rangement…", action: () => void forgetDiskPlan(root) }] : []),
   ];
 }
@@ -427,23 +454,48 @@ async function forgetDiskPlan(root: string, after?: () => void): Promise<void> {
   catch (e) { toast("Impossible d'abandonner le plan : " + e, "err", 8000); }
 }
 
-/** « Annuler le dernier rangement » depuis le menu : tout revient à sa place d'origine. */
-export async function undoLastDiskRun(root: string): Promise<void> {
-  if (opened.has(root)) { toast("Le rangement de ce disque est ouvert : utilisez le bouton dans sa fenêtre."); return; }
-  if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin.", "err", 7000); return; }
-  if (!(await confirmBox("Annuler le dernier rangement ?", `Tous les dossiers déplacés lors du dernier passage sur « ${driveName(root)} » retournent où ils étaient juste avant. Les dossiers créés par le rangement sont retirés s'ils sont vides. Aucun fichier n'est supprimé.`, "Annuler le rangement", true))) return;
+const undoAsk = (drive: string, all: boolean): [string, string, string] => all
+  ? ["Revenir au disque d'origine ?", `Tout ce que Studio 8 a rangé sur « ${drive} » retourne à sa toute première place, comme avant le premier rangement. Les dossiers d'origine qui n'existent plus sont recréés. Aucune photo ni vidéo n'est supprimée.`, "Revenir à l'origine"]
+  : ["Annuler le dernier rangement ?", `Tous les dossiers déplacés lors du dernier passage sur « ${drive} » retournent où ils étaient juste avant. Les dossiers créés par le rangement sont retirés s'ils sont vides. Aucun fichier n'est supprimé.`, "Annuler le rangement"];
+
+/** Demande l'accord, puis annule. Rend vrai si l'annulation a eu lieu. */
+async function undoRuns(root: string, all: boolean, busy?: (b: boolean) => void): Promise<boolean> {
+  const wait = () => { if (runningJobs > 0) toast("Une copie ou un import est en cours : attendez la fin.", "err", 7000); return runningJobs > 0; };
+  const drive = driveName(root);
+  const [title, text, ok] = undoAsk(drive, all);
+  if (wait() || !(await confirmBox(title, text, ok, true)) || wait()) return false;
+  busy?.(true);
   try {
-    const u = await runJob(`Annulation du rangement · ${driveName(root)}`, () => diskUndo(root), (u) => `${plural(u.restored, "élément")} remis en place`);
+    const u = await runJob(`${all ? "Retour au disque d'origine" : "Annulation du rangement"} · ${drive}`, () => diskUndo(root, all), (u) => `${plural(u.restored, "élément")} remis en place`);
     rekeyColors(u.moves);
     fsChanged();
     toast(undoText(u), u.failed.length ? "err" : "ok", 10000);
-  } catch (e) { toast("Annulation impossible : " + e, "err", 8000); }
+    if (u.missing?.length) showMissing(u.missing);
+    return true;
+  } catch (e) { toast("Annulation incomplète : " + e, "err", 8000); return false; }
+  finally { busy?.(false); }
+}
+
+/** Ce qui n'a pas pu revenir parce qu'il n'est plus sur le disque. */
+function showMissing(list: string[]) {
+  const m = modal("Des fichiers ne sont plus sur le disque");
+  m.body.append(
+    h("p", `${plural(list.length, "élément")} n'${list.length > 1 ? "ont" : "a"} pas pu revenir : supprimé${list.length > 1 ? "s" : ""} ou déplacé${list.length > 1 ? "s" : ""} ailleurs depuis le rangement. Regardez dans la corbeille. Voici leur place d'origine :`),
+    h("div.dk-unused", ...list.slice(0, 300).map((p) => h("div.small.dk-ellip", p))),
+    ...(list.length > 300 ? [h("p.small.muted", `… et ${fmtN(list.length - 300)} autres`)] : []));
+  m.foot.append(h("button.primary", { onclick: () => m.close() }, "J'ai compris"));
+}
+
+/** Depuis le menu : `all` = « Revenir au disque d'origine », sinon seulement le dernier passage. */
+export async function undoLastDiskRun(root: string, all = false): Promise<void> {
+  if (opened.has(root)) { toast("Le rangement de ce disque est ouvert : utilisez le bouton dans sa fenêtre."); return; }
+  await undoRuns(root, all);
 }
 
 /** Message après une annulation (ce qui n'a pas pu revenir peut être réessayé). */
 function undoText(u: DkUndoReport): string {
-  return `Annulé : ${plural(u.restored, "élément")} remis à sa place` +
-    (u.failed.length ? `. ${u.failed.length} impossible(s) (place d'origine occupée ?) : libérez-la, puis relancez « Annuler le dernier rangement »` : "") +
+  return `Annulé : ${plural(u.restored, "élément")} remis à ${u.restored > 1 ? "leur" : "sa"} place` +
+    (u.failed.length ? `. ${u.failed.length} impossible(s) (place d'origine occupée ?) : libérez-la, puis relancez` : "") +
     (u.kept?.length ? `. ${plural(u.kept.length, "fiche projet")} gardée${u.kept.length > 1 ? "s" : ""} (galerie, notes…)` : "") + ".";
 }
 
@@ -602,7 +654,7 @@ const opened = new Set<string>();
 
 // ---------- fenêtre ----------
 
-const STEPS = ["Analyse du disque", "Classement avec Claude", "Vérifier le plan", "Ranger"];
+const STEPS = ["Analyse du disque", "Vos explications", "Classement avec Claude", "Vérifier le plan", "Ranger"];
 
 /** `autostart` : l'utilisateur a déjà dit oui (fenêtre de l'examen au branchement) : l'analyse démarre
  *  tout de suite, sans la page d'explication (un plan ou une analyse déjà faits sont toujours proposés). */
@@ -661,7 +713,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
   const left = existing?.items.filter((i) => i.selected && moves(i) && i.status !== "done").length ?? 0;
   const doneN = existing?.items.filter((i) => i.status === "done").length ?? 0;
   if (existing && (left || doneN)) {
-    setStep(3);
+    setStep(4);
     put(body,
       h("div.card.soft.dk-big",
         h("b", doneN && left ? "Un rangement de ce disque est en cours." : doneN ? "Ce disque a déjà été rangé avec Studio 8." : "Un plan de rangement est prêt pour ce disque."),
@@ -672,19 +724,22 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     const plan = existing;
     put(m.foot, closeBtn(),
       h("button", { onclick: () => void forgetDiskPlan(root, () => step1()) }, "Abandonner ce plan"),
+      doneN ? h("button", { onclick: async () => { if (await undoRuns(root, true, setBusy)) await afterUndo(); } }, "↩ Revenir au disque d'origine") : null,
       h("button", { onclick: () => step1() }, "Tout réanalyser"),
+      left && !doneN ? h("button", { onclick: () => void stepAsk() }, "Expliquer mes dossiers à Claude") : null,
       h("button.primary.dk-cta", { onclick: () => step3(plan) }, left ? "Reprendre le rangement" : "Voir le plan"));
   } else {
     // Analyse déjà faite (fenêtre fermée à l'estimation, classement arrêté) : pas besoin de tout relire.
     const scanned = incremental ? null : await diskScanned(root).catch(() => null);
     if (scanned) {
-      setStep(2);
+      setStep(3);
       put(body,
         h("div.card.soft.dk-big", h("b", "L'analyse de ce disque est déjà faite."),
           h("p.small.muted", { style: "margin:6px 0 0" }, `${plural(scanned.units.length, "groupe")} trouvé${scanned.units.length > 1 ? "s" : ""} le ${new Date(scanned.scannedAt).toLocaleDateString("fr-FR")}. Ce que Claude a déjà classé est gardé : rien n'est payé deux fois.`)),
         h("p.muted", "Continuez vers l'estimation du coût, ou réanalysez tout si vous avez ajouté beaucoup de fichiers depuis."));
       put(m.foot, closeBtn(),
         h("button", { onclick: () => step1() }, "Tout réanalyser"),
+        h("button", { onclick: () => void stepAsk(scanned) }, "Expliquer mes dossiers à Claude"),
         h("button.primary.dk-cta", { onclick: () => void step2(scanned) }, "Continuer : estimation du coût"));
     } else if (opts.autostart) void runScan();
     else step1();
@@ -703,7 +758,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         h("div",
           h("h3", "Ce qui est sûr"),
           h("ul.dk-safe",
-            h("li", h("b", "Rien ne bouge"), " avant votre clic sur « Ranger » (étape 4). Vous relisez tout avant."),
+            h("li", h("b", "Rien ne bouge"), " avant votre clic sur « Ranger » (étape 5). Vous relisez tout avant."),
             h("li", "Aucun fichier n'est ", h("b", "supprimé"), " ni ", h("b", "écrasé"), ". Les doublons s'enlèvent à part, avec « Supprimer les doublons »."),
             h("li", "Les sessions ", h("b", "Capture One"), " et catalogues ", h("b", "Lightroom"), " bougent en entier : ils continuent de marcher."),
             h("li", "Tout reste sur le même disque : c'est ", h("b", "instantané"), ", rien n'est copié."),
@@ -740,7 +795,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         if (s > 5) note.textContent = `${fmtN(p.done)} dossiers lus en ${s} s. Vous pouvez arrêter : rien n'a bougé.`;
       });
       setBusy(false);
-      step2(inv);
+      if (inv.units.some((u) => !u.placed)) void stepAsk(inv); else void step2(inv);
     } catch (e) {
       setBusy(false);
       const cancelled = /annul|cancel|arrêt/i.test(String(e));
@@ -749,9 +804,92 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     }
   }
 
-  // ----- 2. Classement -----
-  async function step2(inv: DkInventory) {
+  /** Après une annulation : le plan (rien n'est perdu), ou la fenêtre se ferme. */
+  async function afterUndo() {
+    const p = await diskPlan(root);
+    if (p) step3(p); else m.close();
+  }
+
+  // ----- 2. Vos explications -----
+  /** Le photographe explique ses dossiers, puis répond aux questions de Claude. Tout est gardé. */
+  async function stepAsk(inv?: DkInventory) {
     setStep(2);
+    const next = async () => {
+      const i = inv ?? (await diskScanned(root).catch(() => null));
+      if (i) return void step2(i);
+      const p = await diskPlan(root);
+      if (p) step3(p); else step1();
+    };
+    const FREE = "Explications du photographe";
+    let [about, known] = await diskProfile(root).catch(() => ["", []] as [string, DkAnswer[]]);
+    const old = known.find((a) => a.question === FREE)?.answer ?? "";
+    const free = h("textarea", { rows: 5, placeholder: "Ex. : « Je suis photographe. Dans PROJET PERSO, ce sont mes shootings à moi. Dans CLIENT, les gens qui m'ont payé. SEDJRAU, c'est une marque, laisse ce dossier où il est. »" }, old) as HTMLTextAreaElement;
+    const aboutIn = h("textarea", { rows: 3 }, about) as HTMLTextAreaElement;
+    const others = known.filter((a) => a.question !== FREE);
+    const save = async () => {
+      const text = free.value.trim();
+      await diskAnswer(root, text !== old ? [{ folder: "", question: FREE, answer: text }] : [], aboutIn.value.trim() !== about ? aboutIn.value : undefined);
+    };
+    const run = (f: () => Promise<void>) => async () => { if (busy) return; try { await save(); await f(); } catch (e) { toast(String(e), "err", 8000); } };
+    put(body,
+      h("div.card.soft.dk-big", h("b", "Avant de ranger, expliquez vos dossiers à Claude."),
+        h("p.small.muted", { style: "margin:6px 0 0" }, "Il ne devine plus tout seul : ce que vous dites passe avant les noms de dossiers. C'est gardé pour les prochaines fois. Chaque série de questions est une petite demande payée sur votre compte Anthropic.")),
+      h("h3", "Avec vos mots"), h("div.dk-tell", free),
+      about ? h("div", h("h3", "Ce que Claude a compris de vous"), h("div.dk-tell", aboutIn), h("p.small.muted", "Vous pouvez corriger ce texte.")) : null,
+      others.length ? h("div", h("h3", "Ce que vous avez déjà répondu"),
+        h("div.dk-known", ...others.map((a) => h("div.small", a.folder ? h("b", a.folder + " : ") : null, h("span.muted", a.question + " "), a.answer))),
+        h("button.mini", { onclick: async () => {
+          if (!(await confirmBox("Oublier vos réponses ?", `Claude oublie tout ce que vous avez expliqué pour « ${drive} ».`, "Oublier", true))) return;
+          try { await diskForgetAnswers(root); void stepAsk(inv); } catch (e) { toast(String(e), "err", 8000); }
+        } }, "Tout oublier")) : null);
+    put(m.foot, closeBtn(),
+      h("button", { onclick: run(next) }, "Passer les questions"),
+      h("button.primary.dk-cta", { onclick: run(() => askRound(next)) }, "Claude, posez vos questions"));
+  }
+
+  async function askRound(next: () => Promise<void>) {
+    put(body, h("div.card.dk-big", h("div.loading", h("div.spinner"), "Claude lit vos dossiers et prépare ses questions…")));
+    const stop = h("button", { onclick: () => { stop.setAttribute("disabled", ""); void diskCancel(root); } }, "Arrêter");
+    put(m.foot, stop);
+    setBusy(true);
+    let r: DkInterview;
+    try { r = await diskInterview(settings.claudeKey, root); }
+    catch (e) {
+      setBusy(false);
+      put(body, h("div.card" + (/arrêtées/.test(String(e)) ? ".soft" : ".err"), String(e)));
+      put(m.foot, closeBtn(), h("button", { onclick: () => void next() }, "Continuer sans questions"), h("button.primary", { onclick: () => void askRound(next) }, "Réessayer"));
+      return;
+    }
+    setBusy(false);
+    const aboutIn = h("textarea", { rows: 3 }, r.about) as HTMLTextAreaElement;
+    const inputs: [DkQuestion, HTMLTextAreaElement][] = [];
+    const card = (q: DkQuestion) => {
+      const input = h("textarea", { rows: 1, placeholder: "Ou répondez avec vos mots…", oninput: () => mark() }) as HTMLTextAreaElement;
+      const opts = q.options.map((o) => h("button.dk-opt", { onclick: () => { input.value = input.value === o ? "" : o; mark(); } }, o));
+      const mark = () => opts.forEach((b, k) => b.classList.toggle("on", input.value === q.options[k]));
+      inputs.push([q, input]);
+      return h("div.card.dk-q", q.folder ? h("div.dk-q-f", folderIcon(base(q.folder), "s"), h("span.dk-ellip", q.folder)) : null, h("b", q.question), h("div.dk-opts", ...opts), input);
+    };
+    put(body,
+      h("div.card.soft.dk-big", h("b", r.questions.length ? "Claude a besoin de vos réponses." : "✓ Claude a compris vos dossiers."),
+        h("p.small.muted", { style: "margin:6px 0 0" }, r.questions.length ? "Cliquez sur une réponse ou écrivez la vôtre. Laissez vide ce que vous ne savez pas." : "Il n'a plus de question. Rien n'a encore bougé.")),
+      ...r.questions.map(card),
+      r.about ? h("div", h("h3", "Ce que Claude a compris de vous"), h("div.dk-tell", aboutIn), h("p.small.muted", "Vous pouvez corriger ce texte.")) : null);
+    body.scrollTop = 0;
+    const send = (f: () => Promise<void>) => async () => {
+      if (busy) return;
+      try {
+        await diskAnswer(root, inputs.filter(([, i]) => i.value.trim()).map(([q, i]) => ({ folder: q.folder, question: q.question, answer: i.value })), aboutIn.value.trim() !== r.about ? aboutIn.value : undefined);
+        await f();
+      } catch (e) { toast(String(e), "err", 8000); }
+    };
+    if (r.questions.length) put(m.foot, closeBtn(), h("button", { onclick: send(next) }, "Ça suffit, passer au classement"), h("button.primary.dk-cta", { onclick: send(() => askRound(next)) }, "Envoyer mes réponses"));
+    else put(m.foot, closeBtn(), h("button.primary.dk-cta", { onclick: send(next) }, "Continuer"));
+  }
+
+  // ----- 3. Classement -----
+  async function step2(inv: DkInventory) {
+    setStep(3);
     if (!inv.units.length || (incremental && inv.units.every((u) => u.placed))) {
       put(body, h("div.card.soft.dk-big", h("b", "✓ Tout est déjà rangé."), h("p.small.muted", { style: "margin:6px 0 0" },
         incremental ? "Aucun nouveau fichier hors de l'arborescence depuis le dernier rangement." : "Aucune photo ni vidéo à ranger sur ce disque.")));
@@ -818,9 +956,9 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     }
   }
 
-  // ----- 3. Vérifier -----
+  // ----- 4. Vérifier -----
   function step3(plan: DkPlan) {
-    setStep(3);
+    setStep(4);
     const items = plan.items;
     const byId = new Map(items.map((i) => [i.id, i]));
     let view: "tree" | "list" | "dups" = items.length > 400 ? "tree" : "list";
@@ -869,7 +1007,8 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         } catch (e) { say(/arrêtée/.test(String(e)) ? "Demande arrêtée : rien n'a changé." : h("span", { style: "color:var(--red)" }, String(e))); }
         finally { setBusy(false); btn.disabled = input.disabled = false; pane.inert = false; redraw(); }
       }
-      return h("div.dk-ask", h("div.dk-ask-row", h("span.dk-ask-t", "✨ Dites à Claude ce qui est mal classé"), input, btn), answer);
+      return h("div.dk-ask", h("div.dk-ask-row", h("span.dk-ask-t", "✨ Dites à Claude ce qui est mal classé"), input, btn),
+        h("div.dk-ask-row.small", h("button.mini", { style: "margin-top:6px", onclick: async () => { if (busy) return; merge(await flushEdits()); void stepAsk(); } }, "Expliquer mes dossiers, avec ses questions…")), answer);
     }
     const merge = (back: DkItem[]) => { for (const u of back) { const i = byId.get(u.id); if (i) Object.assign(i, u); } };
     /** Montre seulement les lignes que Claude vient de changer. */
@@ -1132,7 +1271,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     }
     redraw();
 
-    // ----- 4. Ranger -----
+    // ----- 5. Ranger -----
     async function doApply() {
       if (busy) return;
       if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin avant de ranger le disque.", "err", 7000); return; }
@@ -1148,7 +1287,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         `${plural(todo.length, "groupe")} (${fmtN(files)} fichiers, ${fmtSize(size || 1)}) vont être déplacés sur « ${drive} »${toSort ? `, dont ${fmtN(toSort)} dans « À TRIER »` : ""}. ` +
         (low ? `${plural(low, "groupe")} ont une confiance faible : vous pouvez encore les décocher. ` : "") +
         "Rien n'est copié, écrasé ni supprimé. Vous pourrez mettre en pause et annuler.", "Ranger maintenant"))) return;
-      setStep(4);
+      setStep(5);
       setBusy(true);
       let paused = false;
       const prog = progressBar();
@@ -1182,7 +1321,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     }
 
     function showResult(r: { todo: number; ok: number; bad: number; projects: number; paused: boolean; error: string; unused: string[]; moved: number }) {
-      setStep(4);
+      setStep(5);
       const failed = items.filter((i) => i.status === "failed");
       const left = items.filter((i) => i.selected && moves(i) && i.status !== "done").length;
       const title = r.error ? "Le rangement s'est arrêté." : r.paused ? "Rangement en pause." : r.bad ? "Rangement terminé, avec quelques échecs." : "✓ Disque rangé !";
@@ -1215,22 +1354,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         unusedBox);
       const foot: HTMLElement[] = [];
       if (isTauri || r.moved) {
-        const undo = h("button", { onclick: async () => {
-          if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin.", "err", 7000); return; }
-          if (!(await confirmBox("Annuler le rangement ?", "Les groupes déplacés lors de ce passage retournent où ils étaient juste avant. Les dossiers créés par le rangement sont retirés s'ils sont vides. Aucun fichier n'est supprimé.", "Annuler le rangement", true))) return;
-          if (runningJobs > 0) { toast("Une copie ou un import est en cours : attendez la fin.", "err", 7000); return; }
-          undo.setAttribute("disabled", "");
-          setBusy(true);
-          try {
-            const u = await runJob(`Annulation du rangement · ${drive}`, () => diskUndo(root), (u) => `${plural(u.restored, "élément")} remis en place`);
-            rekeyColors(u.moves);
-            toast(undoText(u), u.failed.length ? "err" : "ok", 10000);
-            fsChanged();
-            setBusy(false);
-            const p2 = await diskPlan(root);
-            if (p2) step3(p2); else m.close();
-          } catch (e) { setBusy(false); undo.removeAttribute("disabled"); toast("Annulation incomplète : " + e, "err", 8000); }
-        } }, "Annuler le rangement");
+        const undo = h("button", { onclick: async () => { if (await undoRuns(root, false, setBusy)) await afterUndo(); } }, "Annuler le rangement");
         foot.push(undo);
       }
       foot.push(h("button", { onclick: () => step3(plan) }, "Revoir le plan"));
@@ -1354,7 +1478,7 @@ export function diskorgMock(root = "/Volumes/Baladeur 1", extra = 0): { inventor
 export const DISKORG_MOCK = diskorgMock();
 
 // État de la démo (navigateur seul).
-const mock = { cancel: false, data: new Map<string, ReturnType<typeof diskorgMock>>(), plans: new Map<string, DkPlan>(), harmonized: new Map<string, number>(), journal: new Map<string, [string, string][]>() };
+const mock = { cancel: false, data: new Map<string, ReturnType<typeof diskorgMock>>(), plans: new Map<string, DkPlan>(), harmonized: new Map<string, number>(), journal: new Map<string, [string, string][]>(), about: "", answers: new Map<string, DkAnswer[]>() };
 /** Dans la démo, un disque dont le nom contient « Archive » ou « Kobayashi » a 6000 groupes (essai de rapidité). */
 const demoSize = (root: string) => (/archive|kobayashi/i.test(root) ? 6000 : 0);
 
@@ -1425,6 +1549,24 @@ function mockInstruct(root: string, text: string, ids?: string[]): DkInstructRep
   const hit = (mock.plans.get(root)?.items ?? []).filter((i) => (!ids || ids.includes(i.id)) && i.category !== cat && who.some((w) => flat(i.name + " " + relOf(root, i.from)).includes(w)));
   if (!cat || !hit.length) return { reply: "Je n'ai pas trouvé de quel dossier vous parlez. Pouvez-vous donner son nom ?", items: [], missing: [] };
   return { reply: `J'ai mis ${plural(hit.length, "dossier")} en « ${CAT_ONE[cat]} ».`, items: mockUpdate(root, hit.map((i) => ({ id: i.id, category: cat }))), missing: [] };
+}
+/** Fausses questions : une seule série, puis tout est clair. */
+function mockInterview(root: string): DkInterview {
+  const asked = (mock.answers.get(root) ?? []).some((a) => a.folder);
+  if (asked) mock.about = "Photographe et vidéaste à Abidjan : clients, mariages et projets personnels avec des modèles.";
+  return { about: mock.about, questions: asked ? [] : [
+    { folder: "MR KOBAYASHY 2026/PROJET PERSO", question: "Que mettez-vous dans ce dossier ?", options: ["Mes projets à moi", "Des clients", "Les deux"] },
+    { folder: "MR KOBAYASHY 2026/SEDJRAU", question: "SEDJRAU, c'est qui ?", options: ["Un client", "Une marque", "Un modèle"] },
+    { folder: "", question: "Quels shootings faites-vous le plus souvent ?", options: ["Portraits", "Mariages", "Événements"] },
+  ] };
+}
+function mockAnswer(root: string, answers: DkAnswer[], about?: string): number {
+  if (about !== undefined) mock.about = about;
+  if (!answers.length) return 0;
+  const key = (a: DkAnswer) => a.folder + "|" + a.question;
+  mock.answers.set(root, [...(mock.answers.get(root) ?? []).filter((x) => !answers.some((a) => key(a) === key(x))), ...answers].filter((a) => a.answer.trim()));
+  mock.plans.delete(root);
+  return mock.data.get(root)?.estimate.forClaude ?? 0;
 }
 async function mockApply(root: string, _job: string, onProg?: (p: DkProgress) => void): Promise<DkApplyReport> {
   const p = mock.plans.get(root);
