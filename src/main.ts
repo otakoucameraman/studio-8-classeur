@@ -83,6 +83,7 @@ async function main() {
         v.isCard && !v.config ? "▣ " : v.config?.role === "archive" ? "⛁ " : "⛀ ", v.config?.name ?? v.name)));
   });
 
+  window.addEventListener("focus", () => { void browser.refreshMarks(); void library.refreshMarks(); });
   window.addEventListener("planche:show-picked", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); void browser.showPicked(p); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 

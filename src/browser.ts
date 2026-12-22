@@ -309,6 +309,23 @@ export class Browser {
     this.markPicked(); this.buildFilters(); this.repaint();
   }
 
+  marksAt = 0;
+  /** De retour dans l'application : les étoiles et couleurs posées entre-temps dans Capture One apparaissent. */
+  async refreshMarks() {
+    const f = this.folder;
+    if (!f || this.loading || Date.now() - this.marksAt < 4000 || !(this.recursive || this.subdirs.some((d) => d.name === "CaptureOne"))) return;
+    this.marksAt = Date.now();
+    const list = await api.listFolder(f, this.recursive).catch(() => null);
+    if (!list || this.folder !== f || this.loading) return;
+    const now = new Map(list.map((e) => [e.path, e]));
+    let changed = false;
+    for (const e of this.all) {
+      const n = now.get(e.path);
+      if (n && (n.rating !== e.rating || n.label !== e.label)) { e.rating = n.rating; e.label = n.label; changed = true; }
+    }
+    if (changed) this.refilter();
+  }
+
   /** Ouvre un dossier sur les seules photos choisies par le client. */
   async showPicked(path: string) {
     this.filter = { minRating: 0, labels: new Set(), rejected: "all", c1: "all", kind: "all", picked: true, text: "" };

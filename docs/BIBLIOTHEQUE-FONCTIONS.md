@@ -142,6 +142,7 @@ Il faut la clé API Anthropic (Réglages → Claude) et que le disque soit enreg
 - Pas de rangement pendant un import ou une copie, et pas d'import vers un disque en cours de rangement.
 - Si l'application se ferme, le rangement reprend là où il s'est arrêté : au prochain démarrage (ou quand le disque est rebranché), Studio 8 propose « Reprendre ».
 - **Sélection du client** : quand il valide, ses photos sont copiées toutes seules dans le dossier Sélection et portent la marque « ♥ Client » dans leur dossier d'origine.
+- **Étoiles et couleurs de Capture One** : lues directement dans la séance (dossier « CaptureOne » à côté des photos), sans réglage à activer. Le geste le plus récent compte. Rien n'est écrit chez Capture One. Orange et rose n'ont pas d'équivalent ici.
 - **♥ Récupérer la sélection** (clic droit sur le dossier) : crée le dossier Sélection et y met les RAW des photos choisies par le client.
 - **Revenir au disque d'origine** : « ↩ Remettre comme avant » sous le disque à gauche, clic droit sur le disque, ou bouton à l'ouverture de la fenêtre. Studio 8 garde en mémoire la place d'origine de chaque fichier : tous les rangements sont annulés, jusqu'à l'état d'avant le tout premier, et les dossiers d'origine disparus sont recréés. Ce qui a été supprimé depuis est listé, avec sa place d'origine.
 - **Annuler le rangement** : dans la fenêtre à la fin, seulement le dernier passage.

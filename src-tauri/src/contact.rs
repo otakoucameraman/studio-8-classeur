@@ -2,7 +2,7 @@
 //! une grille de vignettes avec nom, étoiles, titre, date et pied de page.
 //! PDF 1.4 écrit à la main : polices standard Helvetica, images JPEG (/DCTDecode).
 
-use crate::{render, scan, xmp};
+use crate::{render, scan};
 use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use image::{ColorType, ImageDecoder};
 use serde::Deserialize;
@@ -432,7 +432,7 @@ pub fn contact_sheet(paths: &[String], dest: &str, opts: &ContactOpts, progress:
                     ly -= 4.0;
                 }
                 if opts.show_rating {
-                    let rating = xmp::read(p).rating;
+                    let rating = crate::captureone::meta(p).rating;
                     if rating < 0 {
                         let b = winansi("Rejetée");
                         text(&mut c, "F1", 7.0, cx + (box_w - width(&b, 7.0, false)) / 2.0, ly - 7.0, &b);

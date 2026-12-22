@@ -283,11 +283,9 @@ fn walk(inv: &mut Inventory, root: &Path) {
             if n.names.len() < 3 { n.names.push(name.clone()); }
             if matches!(kind, Some("raw") | Some("image")) {
                 if n.sample.is_none() { n.sample = Some(e.path()); }
-                if xmp::sidecar(&e.path()).exists() {
-                    let m = xmp::read(&e.path());
-                    if m.rating != 0 { n.rated += 1; }
-                    if m.label.is_some() { n.labelled += 1; }
-                }
+                let m = crate::captureone::meta(&e.path());
+                if m.rating != 0 { n.rated += 1; }
+                if m.label.is_some() { n.labelled += 1; }
             }
             if kind.is_some() && size > 0 {
                 let v = inv.dups.entry((name.to_lowercase(), size)).or_default();

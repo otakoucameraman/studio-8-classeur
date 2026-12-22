@@ -1,6 +1,6 @@
 //! Lecture des dossiers : fichiers médias avec leurs étoiles et couleurs.
 
-use crate::xmp;
+use crate::{captureone, xmp};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -57,6 +57,15 @@ pub fn ms(t: std::io::Result<std::time::SystemTime>) -> u64 {
         .unwrap_or(0)
 }
 
+/// Étoiles et couleur : le XMP et, s'il y en a, ce qui est noté dans Capture One.
+fn meta_of(p: &Path, has_xmp: bool, c1: Option<&captureone::Mark>) -> xmp::Meta {
+    match c1 {
+        Some(c) => xmp::read_with(p, c),
+        None if has_xmp => xmp::read(p),
+        None => Default::default(),
+    }
+}
+
 pub fn list(root: &str, recursive: bool) -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
     walk(Path::new(root), recursive, 0, &mut out).map_err(|e| e.to_string())?;
@@ -91,11 +100,12 @@ fn walk(dir: &Path, rec: bool, depth: u32, out: &mut Vec<Entry>) -> std::io::Res
         }
     }
     let dir_s = dir.to_string_lossy().into_owned();
+    let c1 = if subdirs.iter().any(|d| d.file_name().is_some_and(|n| n == "CaptureOne")) && !files.is_empty() { captureone::marks_in(dir) } else { HashMap::new() };
     for (e, name, ext, kind) in files {
         let p = e.path();
         let md = e.metadata().ok();
         let stem = p.file_stem().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let meta = if xmps.contains_key(&stem) { xmp::read(&p) } else { Default::default() };
+        let meta = meta_of(&p, xmps.contains_key(&stem), c1.get(&name.to_lowercase()));
         out.push(Entry {
             path: p.to_string_lossy().into_owned(),
             name,
@@ -155,13 +165,14 @@ pub fn list_all(path: &str) -> Result<Vec<Item>, String> {
         }
         raw.push((e, name, p, ext, is_dir));
     }
+    let c1 = if raw.iter().any(|(_, n, _, _, d)| *d && n == "CaptureOne") { captureone::marks_in(dir) } else { HashMap::new() };
     let mut out: Vec<Item> = raw
         .into_iter()
         .map(|(e, name, p, ext, is_dir)| {
             let md = e.metadata().ok();
             let kind = if is_dir { None } else { kind_of(&ext) };
             let stem = p.file_stem().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-            let meta = if kind.is_some() && xmps.contains(&stem) { xmp::read(&p) } else { Default::default() };
+            let meta = if kind.is_some() { meta_of(&p, xmps.contains(&stem), c1.get(&name.to_lowercase())) } else { Default::default() };
             Item {
                 path: p.to_string_lossy().into_owned(),
                 name,

@@ -7,6 +7,8 @@
 //! - Exportée : un JPEG/TIFF/PSD du même nom existe dans un autre dossier du
 //!   projet ou de la session (Output, Export…), ou dans le dossier à part du projet
 //!   (PHOTOS RETOUCHEES).
+//! - Étoiles et couleurs posées dans Capture One : lues dans les mêmes fichiers `.cos`,
+//!   sans que le photographe ait à activer la synchronisation XMP.
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -82,6 +84,122 @@ fn edited_in(dir: &Path) -> HashSet<String> {
         }
     }
     out
+}
+
+/// Étoiles et couleur posées dans Capture One.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mark {
+    pub rating: i8,
+    pub label: Option<String>,
+    /// Dernière modification notée par Capture One (ms).
+    pub at: u64,
+}
+
+impl Mark {
+    /// Plusieurs variantes d'une même photo : la mieux notée compte.
+    fn join(&mut self, o: Mark) {
+        self.rating = self.rating.max(o.rating);
+        self.label = self.label.take().or(o.label);
+        self.at = self.at.max(o.at);
+    }
+}
+
+fn cos_mark(text: &str) -> Mark {
+    let vals = |key: &str| {
+        let pat = format!("K=\"{key}\" V=\"");
+        text.match_indices(&pat).filter_map(|(i, _)| text[i + pat.len()..].split('"').next()).map(str::to_string).collect::<Vec<_>>()
+    };
+    Mark {
+        rating: vals("Basic_Rating").iter().filter_map(|v| v.parse::<i8>().ok()).max().unwrap_or(0).clamp(0, 5),
+        // Orange (2) et rose (6) n'ont pas d'équivalent parmi nos cinq couleurs.
+        label: vals("Color_Tag_Index")
+            .iter()
+            .find_map(|v| match v.as_str() {
+                "1" => Some("red"),
+                "3" => Some("yellow"),
+                "4" => Some("green"),
+                "5" => Some("blue"),
+                "7" => Some("purple"),
+                _ => None,
+            })
+            .map(str::to_string),
+        at: vals("LastMetadataModificationDate").iter().filter_map(|v| v.parse::<f64>().ok()).fold(0.0, f64::max).max(0.0) as u64 * 1000,
+    }
+}
+
+/// Dossiers de réglages d'un dossier de photos, celui de la version la plus récente d'abord.
+fn settings_dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir.join("CaptureOne"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("Settings"))
+        .map(|e| e.path())
+        .collect();
+    v.sort();
+    v.reverse();
+    v
+}
+
+/// Un `.cos` n'est relu que s'il a changé.
+fn read_mark(p: &Path) -> Mark {
+    type Seen = HashMap<PathBuf, ((u64, u64), Mark)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let Ok(md) = fs::metadata(p) else { return Mark::default() };
+    let sig = (crate::scan::ms(md.modified()), md.len());
+    if let Some((s, m)) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(p) {
+        if *s == sig {
+            return m.clone();
+        }
+    }
+    let Ok(b) = fs::read(p) else { return Mark::default() };
+    let m = cos_mark(&String::from_utf8_lossy(&b));
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(p.to_path_buf(), (sig, m.clone()));
+    m
+}
+
+/// Étoiles et couleurs de Capture One pour les photos d'un dossier (nom en minuscules).
+pub fn marks_in(dir: &Path) -> HashMap<String, Mark> {
+    let mut out: HashMap<String, Mark> = HashMap::new();
+    for s in settings_dirs(dir) {
+        let files: Vec<(String, PathBuf)> = fs::read_dir(&s)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|f| {
+                let n = f.file_name().to_string_lossy().into_owned();
+                let base = n.strip_suffix(".cos").filter(|_| !n.starts_with('.'))?;
+                let base = match base.rsplit_once('.') {
+                    Some((b, v)) if v.chars().all(|c| c.is_ascii_digit()) => b,
+                    _ => base,
+                };
+                Some((base.to_lowercase(), f.path()))
+            })
+            // Déjà lu dans les réglages d'une version plus récente.
+            .filter(|(n, _)| !out.contains_key(n))
+            .collect();
+        let part = files.len().div_ceil(8).max(1);
+        let read: Vec<(String, Mark)> = std::thread::scope(|sc| {
+            let jobs: Vec<_> = files.chunks(part).map(|c| sc.spawn(move || c.iter().map(|(n, p)| (n.clone(), read_mark(p))).collect::<Vec<_>>())).collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
+        });
+        for (n, m) in read {
+            out.entry(n).or_default().join(m);
+        }
+    }
+    out
+}
+
+/// Étoiles et couleur de Capture One pour une seule photo.
+pub fn mark_of(path: &Path) -> Mark {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Mark::default() };
+    let cos = format!("{}.cos", name.to_string_lossy());
+    settings_dirs(dir).into_iter().map(|s| s.join(&cos)).find(|p| p.is_file()).map(|p| read_mark(&p)).unwrap_or_default()
+}
+
+/// Étoiles et couleur d'une photo, qu'elles viennent de Studio 8 (ou de Lightroom, par le XMP) ou de Capture One.
+pub fn meta(path: &Path) -> crate::xmp::Meta {
+    crate::xmp::read_with(path, &mark_of(path))
 }
 
 fn stem(name: &str) -> String {
@@ -326,6 +444,52 @@ mod tests {
         let s = summary(d.to_str().unwrap());
         assert_eq!((s.total, s.edited, s.exported), (4, 2, 1));
         assert_eq!((s.selected, s.sel_edited, s.sel_exported), (3, 2, 1));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stars_and_colors_from_capture_one() {
+        use crate::xmp;
+        let d = std::env::temp_dir().join(format!("planche-c1-etoiles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (old, new) = (d.join("CaptureOne/Settings1670"), d.join("CaptureOne/Settings1680"));
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        // Comme dans un vrai fichier : une première note à 0 (réglages par défaut), puis la vraie.
+        let cos = |r: u8, c: u8, at: &str| format!("<IMG><VAR><E K=\"LastMetadataModificationDate\" V=\"{at}\" /><E K=\"Color_Tag_Index\" V=\"{c}\" /><DL><E K=\"Basic_Rating\" V=\"0\" /></DL><E K=\"Basic_Rating\" V=\"{r}\" /></VAR></IMG>");
+        for n in ["A.NEF", "B.NEF", "C.NEF", "D.NEF"] {
+            fs::write(d.join(n), b"x").unwrap();
+        }
+        fs::write(old.join("A.NEF.cos"), cos(1, 0, "1784190340.27")).unwrap();
+        fs::write(new.join("A.NEF.cos"), cos(4, 4, "1784190340.27")).unwrap();
+        fs::write(new.join("._A.NEF.cos"), b"double").unwrap();
+        fs::write(old.join("B.NEF.cos"), cos(2, 1, "1784190340.27")).unwrap();
+        fs::write(new.join("C.NEF.cos"), cos(3, 0, "99999999999.5")).unwrap();
+        let see = || -> HashMap<String, (i8, Option<String>)> {
+            let l = crate::scan::list(d.to_str().unwrap(), false).unwrap();
+            let all = crate::scan::list_all(d.to_str().unwrap()).unwrap();
+            for e in &l {
+                let i = all.iter().find(|i| i.name == e.name).unwrap();
+                assert_eq!((i.rating, &i.label), (e.rating, &e.label), "Trier et Bibliothèque d'accord");
+                let m = meta(Path::new(&e.path));
+                assert_eq!((m.rating, &m.label), (e.rating, &e.label));
+            }
+            l.into_iter().map(|e| (e.name, (e.rating, e.label))).collect()
+        };
+        let s = see();
+        assert_eq!(s["A.NEF"], (4, Some("green".into())));
+        assert_eq!(s["B.NEF"], (2, Some("red".into())));
+        assert_eq!((&s["C.NEF"], &s["D.NEF"]), (&(3, None), &(0, None)));
+        // Changé dans Studio 8 après Capture One : c'est le dernier geste qui compte.
+        xmp::update(&d.join("A.NEF"), Some(5), None).unwrap();
+        assert_eq!(see()["A.NEF"], (5, Some("green".into())), "la couleur de Capture One reste");
+        xmp::update(&d.join("A.NEF"), Some(0), Some(None)).unwrap();
+        assert_eq!(see()["A.NEF"], (0, None), "retirées ici, elles ne reviennent pas");
+        // Changé dans Capture One après Studio 8.
+        xmp::update(&d.join("C.NEF"), Some(1), Some(Some("blue"))).unwrap();
+        assert_eq!(see()["C.NEF"], (3, Some("blue".into())));
+        // Rien n'est écrit chez Capture One.
+        assert_eq!(fs::read_to_string(new.join("A.NEF.cos")).unwrap(), cos(4, 4, "1784190340.27"));
         let _ = fs::remove_dir_all(&d);
     }
 

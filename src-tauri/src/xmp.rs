@@ -110,6 +110,25 @@ pub fn read(path: &Path) -> Meta {
         .unwrap_or_default()
 }
 
+/// Le XMP, complété par ce que Capture One a noté. Le geste le plus récent l'emporte ; une photo sans
+/// note dans Capture One n'efface jamais celle du XMP.
+pub fn read_with(path: &Path, c1: &crate::captureone::Mark) -> Meta {
+    let sc = sidecar(path);
+    let s = fs::read_to_string(&sc).unwrap_or_default();
+    let mut m = parse(&s);
+    if c1.rating == 0 && c1.label.is_none() {
+        return m;
+    }
+    let newer = c1.at > crate::scan::ms(fs::metadata(&sc).and_then(|x| x.modified()));
+    if c1.rating > 0 && (newer || find_val(&s, "xmp:Rating").is_none()) {
+        m.rating = c1.rating;
+    }
+    if c1.label.is_some() && (newer || find_val(&s, "xmp:Label").is_none()) {
+        m.label = c1.label.clone();
+    }
+    m
+}
+
 const TEMPLATE: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>
 <x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Studio 8 Sélection\">
  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">
@@ -200,7 +219,9 @@ pub fn update(path: &Path, rating: Option<i8>, label: Option<Option<&str>>) -> i
         }
         if let Some(l) = label {
             let name = l.and_then(|c| COLORS.iter().find(|(k, _)| *k == c).map(|(_, n)| *n));
-            s = set_prop(&s, "xmp:Label", name);
+            // Couleur retirée ici mais encore dans Capture One : on note « aucune », sinon elle reviendrait.
+            let none = (name.is_none() && crate::captureone::mark_of(path).label.is_some()).then_some("");
+            s = set_prop(&s, "xmp:Label", name.or(none));
         }
         s
     })?;

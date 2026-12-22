@@ -423,6 +423,14 @@ export class Library {
     this.paint(false);
   }
 
+  marksAt = 0;
+  /** De retour dans l'application : étoiles et couleurs posées entre-temps dans Capture One. */
+  async refreshMarks() {
+    if (!this.visible || Date.now() - this.marksAt < 4000 || !this.items.some((x) => x.isDir && x.name === "CaptureOne")) return;
+    this.marksAt = Date.now();
+    await this.refresh();
+  }
+
   async refresh() {
     if (!this.cwd) return;
     this.cache.clear();
