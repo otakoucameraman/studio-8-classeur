@@ -57,7 +57,7 @@ const STATE_FILE: &str = "etat.json";
 const JOURNAL_FILE: &str = "journal.jsonl";
 /// Version du plan gardé : en dessous, il suit l'ancienne organisation (retouches dans le projet,
 /// mariages devinés) et ne peut plus être appliqué sans une nouvelle analyse.
-const STATE_VERSION: u32 = 2;
+const STATE_VERSION: u32 = 3;
 /// Type d'un bloc fait seulement de photos retouchées ou d'exports : rangé dans le dossier à part.
 const RETOUCHE: &str = "retouche";
 /// Fiche posée sur le disque une fois rangé (suit la convention, même pour les nouveaux fichiers).
@@ -374,6 +374,8 @@ pub struct Info {
     pub can_undo: bool,
     /// Nombre de rangements qu'on peut annuler.
     pub runs: usize,
+    /// Plan préparé avec d'anciennes règles : à réanalyser, il n'est plus proposé.
+    pub outdated: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -4812,6 +4814,11 @@ fn add_work_dirs(cx: &mut Ctx, unit: u32, l: &drives::Layout, dest: &str, video:
     Ok(())
 }
 
+/// Passages qui ont vraiment changé quelque chose sur le disque (« dest » : une place choisie, rien de fait).
+fn effective(journal: &[JEntry]) -> HashSet<u64> {
+    journal.iter().filter(|e| e.op != "dest").map(|e| e.run).collect()
+}
+
 /// Range les blocs cochés. Reprend là où un rangement interrompu s'était arrêté.
 pub fn apply(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Result<ApplyReport, String> {
     let lock = state_lock(root);
@@ -4918,12 +4925,22 @@ pub fn apply(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> R
             rep.skipped += 1;
         }
         st.phase = "applied".into();
+        // Un passage où rien n'a bougé (dossiers déjà en place ou disparus) ne compte pas : sinon
+        // « Annuler le dernier rangement » n'annulerait que lui, et le vrai rangement resterait.
+        // Ses blocs suivent le vrai rangement d'avant : ils s'annulent avec lui.
+        if !effective(&read_journal(store, root)).contains(&run) {
+            st.runs.retain(|r| r.id != run);
+            let before = st.runs.iter().rev().find(|r| !r.undone).map_or(0, |r| r.id);
+            for u in st.units.iter_mut().filter(|u| u.run == run) {
+                u.run = before;
+            }
+        }
     }
     if let Some(r) = st.runs.iter_mut().find(|r| r.id == run) {
         r.units = st.units.iter().filter(|u| u.run == run && u.status == "done").count();
     }
     save_state(store, root, &st)?;
-    if rep.done > 0 {
+    if rep.done > 0 && st.runs.iter().any(|r| r.id == run) {
         write_sidecar(root, &Sidecar { convention: true, last_run: run, version: 1 });
     }
     prog.emit("rangement", total, total, "", true);
@@ -4973,9 +4990,15 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
     let lock = state_lock(root);
     let _l = lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut st = load_state(store, root).ok_or("Aucun rangement à annuler sur ce disque.")?;
-    let Some(run) = st.runs.iter().rev().find(|r| !r.undone).map(|r| r.id) else {
+    // Les passages vides (rien n'a bougé) sont sautés : on annule le dernier vrai rangement.
+    let written = effective(&read_journal(store, root));
+    let last = |full: bool| st.runs.iter().rev().find(|r| !r.undone && (!full || written.contains(&r.id))).map(|r| r.id);
+    let Some(run) = last(true).or_else(|| last(false)) else {
         return Err("Aucun rangement à annuler sur ce disque.".into());
     };
+    for r in st.runs.iter_mut().filter(|r| !r.undone && r.id != run && !written.contains(&r.id)) {
+        r.undone = true;
+    }
     let live: HashSet<u64> = st.runs.iter().filter(|r| !r.undone).map(|r| r.id).collect();
     let (entries, earlier): (Vec<JEntry>, Vec<JEntry>) = read_journal(store, root).into_iter().filter(|e| live.contains(&e.run)).partition(|e| e.run == run);
     let mut rep = UndoReport { run, ..Default::default() };
@@ -5187,6 +5210,7 @@ pub fn info(store: &Path, root: &Path) -> Info {
         key: drive_key(root),
         phase: st.as_ref().map(|s| s.phase.clone()).unwrap_or_default(),
         scanned_at: st.as_ref().map(|s| s.scanned_at).unwrap_or(0),
+        outdated: st.as_ref().is_some_and(|s| s.version < STATE_VERSION && s.phase != "applying"),
         convention: follows_convention(root),
         last_run: sc.map(|s| s.last_run).unwrap_or(0),
         can_undo: st.as_ref().is_some_and(|s| s.runs.iter().any(|r| !r.undone)),
@@ -6668,6 +6692,36 @@ mod tests {
         fs::remove_dir_all(root.parent().unwrap()).ok();
     }
 
+    /// Arrivé pour de vrai : après un rangement, des essais où rien n'a bougé cachaient le vrai
+    /// rangement, et « Annuler le dernier rangement » n'annulait qu'un essai vide.
+    #[test]
+    fn runs_that_moved_nothing_never_hide_the_real_one() {
+        let (root, store) = ranged_drive("essais-vides");
+        let before = info(&store, &root).runs;
+        // Un bloc dont le dossier a disparu : le nouvel essai ne déplace rien.
+        let mut st = load_state(&store, &root).unwrap();
+        let mut u = st.units[0].clone();
+        u.id = st.units.len() as u32;
+        (u.rel, u.files, u.status, u.run, u.checked, u.fixed) = ("Dossier disparu".into(), vec![], "todo".into(), 0, true, false);
+        st.units.push(u);
+        save_state(&store, &root, &st).unwrap();
+        let r = apply(None, &store, &root, "").unwrap();
+        assert_eq!((r.done + r.failed, r.files), (1, 0), "{r:?}");
+        assert_eq!(info(&store, &root).runs, before, "l'essai vide ne compte pas");
+        // Essais vides laissés par une ancienne version : sautés.
+        let mut st = load_state(&store, &root).unwrap();
+        for id in [u64::MAX - 1, u64::MAX] {
+            st.runs.push(Run { id, at: 1, units: 0, undone: false });
+        }
+        save_state(&store, &root, &st).unwrap();
+        let r = undo(None, &store, &root, "").unwrap();
+        assert!(r.restored > 0 && r.failed.is_empty(), "{r:?}");
+        assert!(root.join("Mariage Kouamé/DSC_20.NEF").is_file());
+        assert!(!info(&store, &root).can_undo);
+        assert!(load_state(&store, &root).unwrap().units.iter().all(|u| u.status != "done"), "plus rien n'est noté comme rangé");
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
     #[test]
     fn back_to_the_original_disk_after_several_runs() {
         let (root, store) = ranged_drive("origine");
@@ -7031,6 +7085,7 @@ mod tests {
         let mut st = load_state(&store, &root).unwrap();
         st.version = 1;
         save_state(&store, &root, &st).unwrap();
+        assert!(info(&store, &root).outdated);
         assert!(apply(None, &store, &root, "").unwrap_err().contains("analysez de nouveau"));
         assert!(root.join("CLIENT/Awa/DSC_1.ARW").is_file());
         // L'annulation, elle, marche toujours.

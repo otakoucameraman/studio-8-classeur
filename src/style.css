@@ -1037,3 +1037,9 @@ label.dd-row { cursor: pointer; }
 .pcat-mini.evenement { color: #f6b955; background: color-mix(in srgb, #f2a93b 16%, transparent); }
 .choices.two .choice .muted { margin-left: 0; }
 .pside > .row { flex-wrap: wrap; justify-content: flex-end; max-width: 520px; }
+
+/* Photo choisie par le client dans sa galerie en ligne */
+.pick { position: absolute; bottom: 10px; right: 12px; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 10px; background: #e0486b; color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+.badges .pickb { background: #e0486b; color: #fff; border-radius: 4px; padding: 0 5px; font-weight: 700; font-size: 10.5px; }
+.filters button.small.on { background: #e0486b; color: #fff; }
+.disk-back { padding-left: 24px; font-size: 12px; }

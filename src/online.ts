@@ -1,6 +1,6 @@
 // Sélection client en ligne : Studio 8 Sélection met des JPEG légers sur le serveur du studio,
 // le client choisit depuis un lien, et Studio 8 Sélection récupère les originaux choisis.
-import { api, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFolder, Project, ProjectEntry, reveal, Selection } from "./api";
+import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFolder, Project, ProjectEntry, reveal, Selection } from "./api";
 import { CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, h, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
 /** « client » ou « modèle » (shooting perso), en minuscules pour les phrases. */
@@ -21,6 +21,47 @@ export async function fetchSelection(p: ProjectEntry): Promise<Selection | null>
   return s;
 }
 
+// ---------- la sélection du client arrive toute seule ----------
+
+/** Une photo en ligne = un RAW et son JPEG : on compare le dossier et le nom sans extension. */
+export const pickKey = (path: string) => path.replace(/\\/g, "/").replace(/\.[^./]+$/, "").toLowerCase();
+
+/** Photos d'origine choisies par le client, pour les signaler dans leur dossier. */
+export function clientPicks(proj: [string, Project] | null): Set<string> {
+  const g = proj?.[1].gallery;
+  if (!proj || !g?.picked?.length) return new Set();
+  return new Set(g.picked.map((n) => g.files[n]).filter(Boolean).map((r) => pickKey(/^([A-Za-z]:|\/|\\\\)/.test(r) ? r : join(proj[0], r))));
+}
+
+const applying = new Set<string>();
+
+/** Le client a validé : ses photos sont copiées dans le dossier Sélection et signalées dans leur
+ *  dossier d'origine, sans rien demander. Rend le résultat, ou null s'il n'y avait rien à faire. */
+export async function applyValidated(p: ProjectEntry, s: Selection | null): Promise<ApplyReport | null> {
+  const g = p.gallery;
+  if (!g?.id || !s?.validated || !s.picked.length || applying.has(p.path)) return null;
+  const known = g.picked ?? [];
+  const same = known.length === s.picked.length && known.every((n) => s.picked.includes(n));
+  if (g.appliedAt && same) return null;
+  applying.add(p.path);
+  try {
+    // Déjà récupérée par une ancienne version : on signale les photos, sans les recopier.
+    if (g.appliedAt && !known.length && (s.validatedAt ?? 0) <= g.appliedAt) {
+      await api.galleryMark(p.path, s.picked);
+      p.gallery = { ...g, picked: s.picked };
+      window.dispatchEvent(new CustomEvent("planche:picked"));
+      return null;
+    }
+    const r = await api.galleryApply(p.path, s.picked);
+    p.gallery = { ...g, picked: s.picked, appliedAt: Date.now(), appliedCount: r.copied + r.already };
+    window.dispatchEvent(new CustomEvent("planche:picked"));
+    return r;
+  } finally { applying.delete(p.path); }
+}
+
+const appliedText = (r: ApplyReport) =>
+  `${plural(r.copied + r.already, "photo choisie", "photos choisies")} dans « ${basename(r.dest)} »${r.missing.length ? `, ${r.missing.length} introuvable${r.missing.length > 1 ? "s" : ""}` : ""}`;
+
 /** Petite pastille dans la liste des projets. */
 export function galleryChip(p: ProjectEntry, s: Selection | null | undefined): HTMLElement | null {
   const c = chip(p, s);
@@ -31,9 +72,10 @@ function chip(p: ProjectEntry, s: Selection | null | undefined): HTMLElement | n
   const g = p.gallery;
   if (!g?.id) return null;
   const P = personLabel(p.category);
-  if (g.appliedAt) return h("span.fchip.ok", `🌐 Sélection ${qui(p.category)} récupérée (${g.appliedCount})`);
+  if (g.appliedAt && !s) return h("span.fchip.ok", `🌐 Sélection ${qui(p.category)} reçue (${g.appliedCount})`);
   if (!s) return h("span.fchip", "🌐 En ligne · " + plural(g.count, "photo"));
-  if (s.validated) return h("span.fchip.ok", `🌐 ${P} : ${s.picked.length} choisies ✓ à récupérer`);
+  if (g.appliedAt && (s.validated || !s.picked.length)) return h("span.fchip.ok", `🌐 Sélection ${qui(p.category)} reçue (${g.appliedCount})`);
+  if (s.validated) return h("span.fchip.ok", `🌐 ${P} : ${s.picked.length} choisies ✓`);
   if (s.picked.length) return h("span.fchip.warn", `🌐 ${P} en train de choisir · ${s.picked.length}${p.deliverCount ? "/" + p.deliverCount : ""}`);
   if (s.opened) return h("span.fchip.warn", `🌐 Lien ouvert par le ${qui(p.category)}`);
   return h("span.fchip", "🌐 Lien envoyé · pas encore ouvert");
@@ -283,6 +325,8 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false, 
   m.foot.append(h("button", { onclick: () => m.close() }, "Fermer"));
 
   const s = await fetchSelection(p);
+  let late = "";
+  const got = await applyValidated(p, s).catch((e) => { late = String(e); return null; });
   onChange();
   const picked = s?.picked ?? [];
   const n = p.deliverCount ?? 0;
@@ -296,20 +340,29 @@ async function statusView(p: ProjectEntry, onChange: () => void, fresh = false, 
         : picked.length ? h("div", h("div.strong.warn-text", `Le ${w} est en train de choisir`), h("div", `${picked.length}${n ? " / " + n : ""} photos choisies pour l'instant · ${fmtDateTime(s.updated)}`))
           : s.opened ? h("div", h("div.strong", `Le ${w} a ouvert le lien`), h("div.muted", "le " + fmtDateTime(s.opened) + " · aucune photo choisie pour l'instant"))
             : h("div", h("div.strong", `Pas encore ouvert par le ${w}`), h("div.muted", "Envoyez-lui le lien ci-dessus.")),
-    g.appliedAt ? h("div.small.muted", `Dernière récupération : ${plural(g.appliedCount, "photo")} le ${fmtDateTime(g.appliedAt)}`) : null,
+    got ? h("div.strong.ok-text", { style: "margin-top:8px" }, "✓ Copiées toutes seules : " + appliedText(got)) : null,
+    late ? h("div.warn-text", { style: "margin-top:8px" }, "Copie automatique impossible pour le moment : " + late) : null,
+    p.gallery?.appliedAt ? h("div.small.muted", `Dernière récupération : ${plural(p.gallery.appliedCount, "photo")} le ${fmtDateTime(p.gallery.appliedAt)}. Dans le dossier d'origine, elles portent la marque « ♥ ${personLabel(p.category)} ».`) : null,
   );
 
   actions.replaceChildren(
-    picked.length ? h("button" + (s?.validated ? ".primary" : ""), { onclick: async () => {
+    p.gallery?.picked?.length ? h("button.primary", { onclick: async () => {
+      const first = p.gallery!.files[p.gallery!.picked!.find((n) => p.gallery!.files[n]) ?? ""];
+      const full = first ? (/^([A-Za-z]:|\/|\\\\)/.test(first) ? first : join(p.path, first)) : "";
+      m.close();
+      window.dispatchEvent(new CustomEvent("planche:show-picked", { detail: full ? dirname(full) : p.path }));
+    } }, `♥ Voir les photos choisies`) : null,
+    picked.length ? h("button" + (s?.validated && !p.gallery?.appliedAt ? ".primary" : ""), { onclick: async () => {
       if (!s!.validated && !(await confirmBox("Récupérer maintenant ?", `Le ${w} n'a pas encore validé : sa sélection peut encore changer. Copier quand même les photos choisies pour l'instant ?`, "Copier"))) return;
       try {
         const r = await api.galleryApply(p.path, picked);
-        p.gallery = { ...g, appliedAt: Date.now(), appliedCount: r.copied + r.already };
+        p.gallery = { ...p.gallery!, picked, appliedAt: Date.now(), appliedCount: r.copied + r.already };
+        window.dispatchEvent(new CustomEvent("planche:picked"));
         toast(`${plural(r.copied, "original copié", "originaux copiés")} dans ${basename(r.dest)}${r.already ? ` (${r.already} déjà présents)` : ""}${r.missing.length ? ` · ${r.missing.length} introuvable(s)` : ""}`, r.missing.length ? "err" : "ok", 8000);
         reveal(r.dest);
         m.close(); onChange();
       } catch (e) { toast("Copie impossible : " + e, "err", 8000); }
-    } }, `Récupérer la sélection (${picked.length}) dans le dossier Sélection`) : null,
+    } }, p.gallery?.appliedAt ? "Recopier dans le dossier Sélection" : `Récupérer la sélection (${picked.length}) dans le dossier Sélection`) : null,
     h("button" + (start ? ".primary" : ""), { onclick: () => { m.close(); publishForm(p, onChange, true, start); } }, "Ajouter des photos…"),
     s?.validated ? h("button", { onclick: async () => {
       try { await api.galleryReopen(cfg(), p.path); toast(`Le ${w} peut à nouveau modifier sa sélection`, "ok"); m.close(); statusView(p, onChange); } catch (e) { toast(String(e), "err"); }

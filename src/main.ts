@@ -83,6 +83,7 @@ async function main() {
         v.isCard && !v.config ? "▣ " : v.config?.role === "archive" ? "⛁ " : "⛀ ", v.config?.name ?? v.name)));
   });
 
+  window.addEventListener("planche:show-picked", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); void browser.showPicked(p); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 
   // Après la mise à jour (rangement Année › Mois › Jour › Client) : on propose UNE fois par disque
@@ -182,6 +183,8 @@ async function main() {
   void examineThenCleanup(app.volumes.map((v) => v.path), false);
   // Rappels : toutes les heures. Aucun dossier n'est créé d'avance : seulement à l'import.
   setInterval(() => projects.refresh(), 3600_000);
+  // La sélection d'un client arrive dans les 5 minutes qui suivent sa validation.
+  setInterval(() => void projects.pollSelections(), 5 * 60_000);
   setBusyCheck(() => importer.busy || studio.running || runningJobs > 0 || claudeWorking());
   startUpdateChecks();
 

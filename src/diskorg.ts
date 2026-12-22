@@ -122,6 +122,8 @@ export interface DkPlan {
   incremental: boolean;
   /** Le disque suit la convention (au moins un rangement terminé). */
   harmonized: boolean;
+  /** Préparé avec d'anciennes règles : à réanalyser. */
+  outdated?: boolean;
 }
 
 /** Modification d'une ligne (seuls les champs donnés changent ; le moteur recalcule la destination). */
@@ -182,7 +184,7 @@ interface RsPage { total: number; items: RsUnit[] }
 interface RsScan { key: string; units: number; files: number; bytes: number; toClassify: number; duplicates: number; leftFiles: number; warnings: string[] }
 interface RsEstimate { units: number; byRules: number; toClassify: number; calls: number; inputTokens: number; outputTokens: number; approxUsd: number; model?: string }
 interface RsApply { run: number; done: number; failed: number; skipped: number; files: number; projects: number; cancelled: boolean; moves: [string, string][]; errors: [string, string][] }
-interface RsInfo { key: string; phase: string; scannedAt: number; convention: boolean; lastRun: number; canUndo: boolean; runs: number }
+interface RsInfo { key: string; phase: string; scannedAt: number; convention: boolean; lastRun: number; canUndo: boolean; runs: number; outdated: boolean }
 interface RsPending { root: string; name: string; key: string; phase: string; todo: number; done: number; failed: number }
 interface RsProgress { job: string; phase: string; done: number; total: number; current: string }
 
@@ -273,7 +275,7 @@ export async function diskPlan(root: string): Promise<DkPlan | null> {
   ]);
   if (!units.length || info?.phase === "scanned" || !info?.phase) return null;
   const at = info?.scannedAt || Date.now();
-  return { root, drive: base(root), created: at, updated: at, items: units.map(itemOf), dups, incremental: false, harmonized: !!info?.convention };
+  return { root, drive: base(root), created: at, updated: at, items: units.map(itemOf), dups, incremental: false, harmonized: !!info?.convention, outdated: !!info?.outdated };
 }
 /** Enregistre les corrections et renvoie les lignes à jour (le moteur recalcule les destinations).
  *  Une ligne déjà rangée peut être corrigée : elle redevient « à ranger », depuis sa place actuelle. */
@@ -728,7 +730,9 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       prog: (p) => { prog.set(p.done, p.total, p.name ? base(p.name) : undefined); bg.progress(p.done, p.total); },
       end: (t, failed) => bg.end(t, failed),
     });
-    if (ok) await afterUndo();
+    // Retour à l'origine : on n'enchaîne pas sur le plan qu'on vient d'annuler.
+    if (ok && all) m.close();
+    else if (ok) await afterUndo();
     else if (started) { body.replaceChildren(...b0); m.foot.replaceChildren(...f0); }
   }
   const closeBtn = (label = "Fermer") => h("button", { onclick: () => m.close() }, label);
@@ -763,14 +767,16 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
         h("p.small.muted", { style: "margin:6px 0 0" },
           [doneN && `${plural(doneN, "groupe")} déjà rangé${doneN > 1 ? "s" : ""}`, left && `${plural(left, "groupe")} encore à ranger`].filter(Boolean).join(" · "),
           `. Plan préparé le ${new Date(existing.created).toLocaleDateString("fr-FR")}.`)),
-      h("p.muted", "Vous pouvez reprendre ce plan là où il s'est arrêté, ou tout réanalyser (utile si vous avez ajouté beaucoup de fichiers depuis)."));
+      h("p.muted", existing.outdated
+        ? "Ce plan a été préparé par une ancienne version de l'application, avec d'autres règles : il ne peut plus être lancé. Réanalysez le disque pour avoir un plan à jour."
+        : "Vous pouvez reprendre ce plan là où il s'est arrêté, ou tout réanalyser (utile si vous avez ajouté beaucoup de fichiers depuis)."));
     const plan = existing;
     put(m.foot, closeBtn(),
       h("button", { onclick: () => void forgetDiskPlan(root, () => step1()) }, "Abandonner ce plan"),
       doneN ? h("button", { onclick: () => void undoHere(true) }, "↩ Revenir au disque d'origine") : null,
-      h("button", { onclick: () => step1() }, "Tout réanalyser"),
-      left && !doneN ? h("button", { onclick: () => void stepAsk() }, "Expliquer mes dossiers à Claude") : null,
-      h("button.primary.dk-cta", { onclick: () => step3(plan) }, left ? "Reprendre le rangement" : "Voir le plan"));
+      h("button" + (plan.outdated ? ".primary.dk-cta" : ""), { onclick: () => step1() }, "Tout réanalyser"),
+      left && !doneN && !plan.outdated ? h("button", { onclick: () => void stepAsk() }, "Expliquer mes dossiers à Claude") : null,
+      plan.outdated ? null : h("button.primary.dk-cta", { onclick: () => step3(plan) }, left ? "Reprendre le rangement" : "Voir le plan"));
   } else {
     // Analyse déjà faite (fenêtre fermée à l'estimation, classement arrêté) : pas besoin de tout relire.
     const scanned = incremental ? null : await diskScanned(root).catch(() => null);

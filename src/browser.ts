@@ -10,7 +10,7 @@ import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, file
 import { openExport } from "./export-dialog";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
-import { sendToClient } from "./online";
+import { clientPicks, pickKey, sendToClient } from "./online";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
 import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
@@ -43,7 +43,7 @@ export class Browser {
   sel = new Set<string>();
   cur = -1;
   anchor = -1;
-  filter = { minRating: 0, labels: new Set<Color>(), rejected: "all" as "all" | "hide" | "only", c1: "all" as "all" | "todo" | "edited" | "exported", kind: "all" as "all" | "photo" | "video", text: "" };
+  filter = { minRating: 0, labels: new Set<Color>(), rejected: "all" as "all" | "hide" | "only", c1: "all" as "all" | "todo" | "edited" | "exported", kind: "all" as "all" | "photo" | "video", picked: false, text: "" };
   sort: "name" | "date" | "rating" | "type" = "name";
   project: [string, Project] | null = null;
   undo: Undo[] = [];
@@ -51,6 +51,7 @@ export class Browser {
   cells = new Map<number, HTMLElement>();
   videoFailed = new Set<string>();
   hasC1 = false;
+  hasPicked = false;
   followCache = new Map<string, { t: number; c: C1Summary }>();
   videoQueue: Entry[] = [];
   videoBusy = 0;
@@ -76,6 +77,7 @@ export class Browser {
     this.grid.append(this.sizer);
     this.grid.addEventListener("contextmenu", (ev) => this.areaMenu(ev));
     // Un rangement en arrière-plan a déplacé le dossier affiché : on le suit à sa nouvelle place.
+    window.addEventListener("planche:picked", () => void this.refreshPicked());
     window.addEventListener("planche:moved", (e) => {
       const to = this.folder && followPath(this.folder, (e as CustomEvent<[string, string][]>).detail);
       if (!to || to === this.folder) return;
@@ -190,6 +192,8 @@ export class Browser {
       ...[["all", "Avec les rejetées"], ["hide", "Sans les rejetées"], ["only", "Seulement les rejetées"]].map(([v, t]) => h("option", { value: v, selected: this.filter.rejected === v }, t)));
     const c1 = this.hasC1 || this.filter.c1 !== "all" ? h("select", { title: "Retouche dans Capture One", onchange: (e: Event) => { this.filter.c1 = (e.target as HTMLSelectElement).value as never; this.refilter(); } },
       ...[["all", "✎ Retouche : toutes"], ["todo", "✎ Pas encore retouchées"], ["edited", "Retouchées"], ["exported", "Exportées"]].map(([v, t]) => h("option", { value: v, selected: this.filter.c1 === v }, t))) : null;
+    const picked = this.hasPicked ? h("button.small" + (this.filter.picked ? ".on" : ""), { title: "Montrer seulement les photos choisies en ligne", onclick: () => { this.filter.picked = !this.filter.picked; this.buildFilters(); this.refilter(); } },
+      `♥ Choisies par le ${personLabel(this.project?.[1].category).toLowerCase()} (${this.all.filter((e) => e.picked).length})`) : null;
     const sort = h("select", { title: "Trier par", onchange: (e: Event) => { this.sort = (e.target as HTMLSelectElement).value as never; this.refilter(); } },
       ...[["name", "Nom"], ["date", "Date"], ["rating", "Étoiles"], ["type", "Type"]].map(([v, t]) => h("option", { value: v, selected: this.sort === v }, "Tri : " + t)));
     const search = h("input.search", { type: "search", placeholder: "Rechercher (Ctrl+F)", value: this.filter.text, oninput: (e: Event) => { this.filter.text = (e.target as HTMLInputElement).value; this.refilter(false); } });
@@ -202,7 +206,7 @@ export class Browser {
         h("label.field", h("span", "Ordre"), sort), rec));
     this.filterBar.style.display = this.folder ? "" : "none";
     this.filterBar.replaceChildren(
-      h("div.grp", ...starBtns), h("div.grp", ...dots), kind, c1, more, search, h("div.grow"), size,
+      h("div.grp", ...starBtns), h("div.grp", ...dots), kind, picked, c1, more, search, h("div.grow"), size,
       h("div.actions",
         h("button", { title: "Copier la sélection vers… (Ctrl+Maj+C)", onclick: () => this.copyDialog(this.targets()) }, "Copier vers…"),
         h("button", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "Mettre dans Sélection"),
@@ -247,6 +251,9 @@ export class Browser {
       this.subdirs = dirs;
       this.all = list;
       this.project = proj;
+      this.markPicked();
+      if (!this.hasPicked) this.filter.picked = false;
+      this.buildFilters();
       settings.lastFolder = path;
       settings.recent = [path, ...settings.recent.filter((r) => r !== path)].slice(0, 12);
       saveSettings();
@@ -283,6 +290,29 @@ export class Browser {
       return t;
     }));
     requestAnimationFrame(() => { this.layout(); this.render(true); });
+  }
+
+  /** Photos choisies par le client dans sa galerie : marque « ♥ Client » sur l'original. */
+  markPicked() {
+    const set = clientPicks(this.project);
+    this.hasPicked = false;
+    for (const e of this.all) { e.picked = set.size > 0 && set.has(pickKey(e.path)); this.hasPicked ||= !!e.picked; }
+  }
+
+  /** Une sélection vient d'arriver : le dossier ouvert la montre tout de suite. */
+  async refreshPicked() {
+    const f = this.folder;
+    if (!f) return;
+    const proj = await api.projectOf(f).catch(() => null);
+    if (this.folder !== f || !proj) return;
+    this.project = proj;
+    this.markPicked(); this.buildFilters(); this.repaint();
+  }
+
+  /** Ouvre un dossier sur les seules photos choisies par le client. */
+  async showPicked(path: string) {
+    this.filter = { minRating: 0, labels: new Set(), rejected: "all", c1: "all", kind: "all", picked: true, text: "" };
+    await this.open(path);
   }
 
   /** Capture One : quelles photos sont retouchées / exportées (lu après coup, sans ralentir). */
@@ -327,6 +357,7 @@ export class Browser {
       (!f.labels.size || (e.label !== null && f.labels.has(e.label))) &&
       (f.rejected === "all" || (f.rejected === "hide" ? e.rating >= 0 : e.rating < 0)) &&
       (f.c1 === "all" || (f.c1 === "todo" ? !e.c1 && e.kind !== "video" : f.c1 === "edited" ? !!e.c1 : e.c1 === "exported")) &&
+      (!f.picked || !!e.picked) &&
       (f.kind === "all" || (f.kind === "video" ? e.kind === "video" : e.kind !== "video")) &&
       (!t || e.name.toLowerCase().includes(t)));
     const coll = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
@@ -355,7 +386,7 @@ export class Browser {
     this.empty.replaceChildren(
       !this.folder ? this.welcome()
         : this.loading ? h("p.muted", "Lecture…")
-          : this.all.length ? h("div", h("p", "Aucun fichier ne correspond aux filtres."), h("button", { onclick: () => { this.filter = { minRating: 0, labels: new Set(), rejected: "all", c1: "all", kind: "all", text: "" }; this.refilter(); } }, "Retirer les filtres"))
+          : this.all.length ? h("div", h("p", "Aucun fichier ne correspond aux filtres."), h("button", { onclick: () => { this.filter = { minRating: 0, labels: new Set(), rejected: "all", c1: "all", kind: "all", picked: false, text: "" }; this.refilter(); } }, "Retirer les filtres"))
             : h("p.muted", "Ce dossier est vide."),
     );
   }
@@ -458,6 +489,9 @@ export class Browser {
       b.className = "c1 " + e.c1;
       b.textContent = e.c1 === "exported" ? "✓ Exportée" : "✎ Retouchée";
     } else b?.remove();
+    const pk = el.querySelector(".pick");
+    if (e.picked && !pk) el.querySelector(".thumb")?.append(h("span.pick", { title: "Choisie en ligne" }, "♥ " + personLabel(this.project?.[1].category)));
+    else if (!e.picked) pk?.remove();
     let d = el.querySelector(".dlv") as HTMLElement | null;
     if (e.delivered && !d) el.querySelector(".thumb")?.append(h("span.dlv", { title: "Déjà dans le dossier de livraison" }, "Livrée"));
     else if (!e.delivered) d?.remove();

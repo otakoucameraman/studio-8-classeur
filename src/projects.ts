@@ -7,7 +7,7 @@ import { openNewClient } from "./client-dialog";
 import { exportsHint, exportsLabel, openExports } from "./retouches";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
-import { fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
+import { applyValidated, fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, defaultDeadline, defaultProjectName, fmtDate, h, modal, personLabel, personPlaceholder, plural, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
 const DAY = 86_400_000;
@@ -59,19 +59,35 @@ export class Projects {
     if (settings.team.dir && settings.team.name) publishTeam(this.list, this.c1Cache);
   }
 
-  /** Sélections en ligne : relues en arrière-plan, notification quand le client valide. */
+  polling = false;
+  /** Sélections en ligne : relues en arrière-plan. Quand le client valide, ses photos vont toutes
+   *  seules dans le dossier Sélection, et une notification le dit. */
   async pollSelections() {
-    if (!onlineReady()) return;
+    if (!onlineReady() || this.polling) return;
+    this.polling = true;
+    try { if (await this.readSelections()) this.render(); } finally { this.polling = false; }
+  }
+
+  private async readSelections(): Promise<boolean> {
     const today = ymd(new Date());
-    for (const p of this.list.filter((x) => x.gallery?.id && !x.gallery.appliedAt && x.status !== "livre")) {
+    let changed = false;
+    for (const p of this.list.filter((x) => x.gallery?.id && x.status !== "livre")) {
+      const before = JSON.stringify(selCache.get(p.path) ?? null);
       const s = await fetchSelection(p);
+      changed ||= before !== JSON.stringify(s);
+      let late = false;
+      const got = await applyValidated(p, s).catch(() => { late = true; return null; });
+      changed ||= !!got;
+      if (got) toast(`${p.client || p.name} a choisi ses photos : ${plural(got.copied + got.already, "photo")} dans « ${basename(got.dest)} »${got.missing.length ? ` (${got.missing.length} introuvable(s))` : ""}.`, got.missing.length ? "err" : "ok", 10000);
+      // Disque occupé (rangement en cours…) : on réessaie au prochain passage.
+      if (late) continue;
       const key = "sel:" + p.id;
       if (s?.validated && settings.notify && !settings.notified[key]) {
         settings.notified[key] = today; saveSettings();
-        notify("Studio 8 Sélection · sélection reçue", `${p.client || p.name} a choisi ${plural(s.picked.length, "photo")}. Ouvrez Projets → En ligne pour la récupérer.`);
+        notify("Studio 8 Sélection · sélection reçue", `${p.client || p.name} a choisi ${plural(s.picked.length, "photo")}. ${p.gallery?.appliedAt ? "Elles sont déjà dans le dossier Sélection." : "Ouvrez Projets → En ligne."}`);
       }
     }
-    this.render();
+    return changed;
   }
 
   groups(): Group[] {

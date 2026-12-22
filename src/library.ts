@@ -6,7 +6,8 @@ import { makeVideoThumb } from "./browser";
 import { folderIcon } from "./icons";
 import { runJob } from "./jobs";
 import { openOrganizer } from "./organize";
-import { diskNews, diskOrganizerMenuItems, isDriveRoot } from "./diskorg";
+import { diskNews, diskOrganizerMenuItems, isDriveRoot, undoLastDiskRun } from "./diskorg";
+import { clientPicks, pickKey } from "./online";
 import { openReview } from "./review";
 import { sendToClient } from "./online";
 import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./stacks";
@@ -187,6 +188,7 @@ export class Library {
       if (settings.libLast) settings.libLast = followPath(settings.libLast, moves);
       saveSettings();
     });
+    window.addEventListener("planche:picked", () => { if (this.visible) void this.refresh(); });
     window.addEventListener("planche:fs-changed", () => { if (this.visible) this.refresh(); else this.cache.clear(); });
     this.togglePanel(settings.libInfo !== false);
   }
@@ -273,8 +275,13 @@ export class Library {
         const el = node(v.isCard ? "▣" : v.config?.role === "archive" ? "⛁" : "⛀", v.config?.name ?? v.name, v.path,
           v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : null);
         // Clic droit sur un disque : le ranger en entier avec Claude.
-        if (!v.isCard) el.addEventListener("contextmenu", (ev) => void this.driveMenu(ev, v.path));
-        return el;
+        if (v.isCard) return el;
+        el.addEventListener("contextmenu", (ev) => void this.driveMenu(ev, v.path));
+        // Déjà rangé par Studio 8 : le retour à l'état d'origine reste sous les yeux.
+        const back = h("div.node.disk-back", { style: "display:none", title: "Tout ce que Studio 8 a rangé sur ce disque retourne à sa première place. Rien n'est supprimé.", onclick: async () => { await undoLastDiskRun(v.path, true); void this.buildSide(); } },
+          h("span.ico", "↩"), h("span.grow", "Remettre comme avant"));
+        void diskNews(v.path).then((n) => { if (n.canUndo) back.style.display = ""; }, () => {});
+        return h("div", el, back);
       }) : h("div.muted.small", "Aucun disque externe")),
       h("div.side-sec", h("h3", "Cet ordinateur"), homes.map((d) => node("⌂", d.name, d.path))),
       h("div.side-sec", h("h3", "Favoris", this.cwd ? h("button.mini", { title: "Ajouter / retirer le dossier ouvert", onclick: () => this.toggleFav() }, settings.favorites.includes(this.cwd) ? "★" : "☆") : null),
@@ -340,6 +347,8 @@ export class Library {
     return v;
   }
 
+  /** Photos choisies par le client (galerie en ligne) dans le projet du dossier ouvert. */
+  picks = new Set<string>();
   async load() {
     if (!this.cwd) return;
     const tok = ++this.loadToken;
@@ -351,7 +360,9 @@ export class Library {
         const here = new Set(items.map((x) => x.path));
         items = [...items, ...deep.filter((e) => !here.has(e.path)).map(fromEntry)];
       }
+      const picks = clientPicks(await api.projectOf(this.cwd).catch(() => null));
       if (tok !== this.loadToken) return;
+      this.picks = picks;
       this.items = items;
       for (const x of items) { const sh = this.carryShots.get(x.path); if (sh && !this.shots.has(this.shotKey(x))) this.shots.set(this.shotKey(x), sh); }
       this.carryShots.clear();
@@ -642,13 +653,14 @@ export class Library {
 
   badges(it: Item): HTMLElement | null {
     if (it.isDir || !it.kind) return null;
+    const pk = this.picks.size > 0 && this.picks.has(pickKey(it.path));
     const stk = this.stackOf.get(it.path);
     const open = !!stk && this.expanded.has(stk.id);
     const sb = stk && (open ? stk.members[0] === it : stk.top === it)
       ? h("span.stackb" + (open ? ".open" : ""), { title: open ? "Réduire la pile (G)" : `Pile de ${stk.members.length} vues prises en rafale · cliquer pour l'ouvrir (G)`,
         onmousedown: (e: Event) => e.stopPropagation(), onclick: (e: Event) => { e.stopPropagation(); this.toggleStack(stk); } }, (open ? "▾ " : "▤ ") + stk.members.length)
       : null;
-    return h("span.badges", sb, it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
+    return h("span.badges", sb, pk ? h("span.pickb", { title: "Choisie par le client dans sa galerie en ligne" }, "♥ Client") : null, it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
   }
 
   wire(el: HTMLElement, it: Item, i: number) {

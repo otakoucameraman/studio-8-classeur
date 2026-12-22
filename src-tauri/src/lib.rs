@@ -700,6 +700,15 @@ async fn gallery_apply(project: String, picked: Vec<String>) -> R<online::ApplyR
 }
 
 #[tauri::command]
+async fn gallery_mark(project: String, picked: Vec<String>) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&project])?;
+        online::mark(&project, &picked)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn gallery_reopen(cfg: online::Cfg, project: String) -> R<()> {
     blocking(move || online::reopen(&cfg, &project)).await
 }
@@ -924,6 +933,7 @@ pub fn run() {
             gallery_publish,
             gallery_selection,
             gallery_apply,
+            gallery_mark,
             gallery_reopen,
             gallery_remove,
             ai_suggest_import,

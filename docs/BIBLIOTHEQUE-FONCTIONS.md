@@ -141,7 +141,8 @@ Il faut la clé API Anthropic (Réglages → Claude) et que le disque soit enreg
 - Les sessions Capture One et catalogues Lightroom bougent en entier ; les XMP et réglages Capture One restent avec leurs RAW. Les catalogues sont décochés par défaut (ils peuvent pointer vers des photos ailleurs).
 - Pas de rangement pendant un import ou une copie, et pas d'import vers un disque en cours de rangement.
 - Si l'application se ferme, le rangement reprend là où il s'est arrêté : au prochain démarrage (ou quand le disque est rebranché), Studio 8 propose « Reprendre ».
-- **Revenir au disque d'origine** : clic droit sur le disque, ou bouton à l'ouverture de la fenêtre. Studio 8 garde en mémoire la place d'origine de chaque fichier : tous les rangements sont annulés, jusqu'à l'état d'avant le tout premier, et les dossiers d'origine disparus sont recréés. Ce qui a été supprimé depuis est listé, avec sa place d'origine.
+- **Sélection du client** : quand il valide, ses photos sont copiées toutes seules dans le dossier Sélection et portent la marque « ♥ Client » dans leur dossier d'origine.
+- **Revenir au disque d'origine** : « ↩ Remettre comme avant » sous le disque à gauche, clic droit sur le disque, ou bouton à l'ouverture de la fenêtre. Studio 8 garde en mémoire la place d'origine de chaque fichier : tous les rangements sont annulés, jusqu'à l'état d'avant le tout premier, et les dossiers d'origine disparus sont recréés. Ce qui a été supprimé depuis est listé, avec sa place d'origine.
 - **Annuler le rangement** : dans la fenêtre à la fin, seulement le dernier passage.
 - À la fin, les dossiers devenus vides sont proposés à la corbeille (récupérables), seulement après votre accord.
 

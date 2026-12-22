@@ -16,6 +16,8 @@ export interface Entry {
   c1?: "edited" | "exported";
   /** Déjà copiée dans le dossier Livraison du projet. */
   delivered?: boolean;
+  /** Choisie par le client dans sa galerie en ligne. */
+  picked?: boolean;
   /** Mots-clés IPTC (dc:subject) lus dans le XMP. */
   keywords?: string[];
 }
@@ -66,7 +68,9 @@ export interface Project {
   /** Galerie de sélection en ligne envoyée au client. */
   gallery?: Gallery | null;
 }
-export interface Gallery { id: string; url: string; published: number; count: number; pin: string; expires: number; files: Record<string, string>; appliedAt: number | null; appliedCount: number }
+export interface Gallery { id: string; url: string; published: number; count: number; pin: string; expires: number; files: Record<string, string>; appliedAt: number | null; appliedCount: number;
+  /** Noms en ligne choisis par le client à la dernière récupération. */
+  picked?: string[] }
 export interface Selection { picked: string[]; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null }
 export interface OnlineCfg { url: string; token: string }
 export interface PublishReport { gallery: Gallery; uploaded: number; failed: [string, string][] }
@@ -212,6 +216,7 @@ export const api = {
   galleryPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job?: string) => call<PublishReport>("gallery_publish", { cfg, req, job }),
   gallerySelection: (cfg: OnlineCfg, project: string) => call<Selection>("gallery_selection", { cfg, project }),
   galleryApply: (project: string, picked: string[]) => call<ApplyReport>("gallery_apply", { project, picked }),
+  galleryMark: (project: string, picked: string[]) => call<null>("gallery_mark", { project, picked }),
   galleryReopen: (cfg: OnlineCfg, project: string) => call<void>("gallery_reopen", { cfg, project }),
   galleryRemove: (cfg: OnlineCfg, project: string) => call<void>("gallery_remove", { cfg, project }),
   aiSuggestImport: (key: string, files: string[], hint: string) => call<ImportSuggestion>("ai_suggest_import", { key, files, hint }),

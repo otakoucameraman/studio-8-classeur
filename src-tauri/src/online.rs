@@ -47,6 +47,9 @@ pub struct Gallery {
     pub files: BTreeMap<String, String>,
     pub applied_at: Option<u64>,
     pub applied_count: u32,
+    /// Photos choisies par le client à la dernière récupération (noms en ligne) : signalées dans
+    /// leur dossier d'origine.
+    pub picked: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -542,11 +545,21 @@ pub fn apply(project: &str, picked: &[String]) -> Result<ApplyReport, String> {
         if let Some(gg) = p.gallery.as_mut() {
             gg.applied_at = Some(projects::now());
             gg.applied_count = (copied + already) as u32;
+            gg.picked = picked.to_vec();
         }
         p.last_activity = projects::now();
         projects::save(&root, &p)?;
     }
     Ok(ApplyReport { copied, already, missing, dest: dest.to_string_lossy().into_owned() })
+}
+
+/// Retient les photos choisies par le client sans rien copier (sélection déjà récupérée par une
+/// ancienne version : une photo retirée exprès du dossier Sélection n'y revient pas).
+pub fn mark(project: &str, picked: &[String]) -> Result<(), String> {
+    let (root, mut p, mut g) = gallery_of(project)?;
+    g.picked = picked.to_vec();
+    p.gallery = Some(g);
+    projects::save(&root, &p)
 }
 
 fn urlencode(s: &str) -> String {
@@ -587,7 +600,13 @@ mod tests {
         assert!(!t.join("02_SELECTION/DSC_0001.NEF").exists());
         let again = apply(t.to_str().unwrap(), &["DSC_0002.jpg".into()]).unwrap();
         assert_eq!((again.copied, again.already), (0, 1));
-        assert_eq!(projects::load(&t).unwrap().gallery.unwrap().applied_count, 1);
+        let g = projects::load(&t).unwrap().gallery.unwrap();
+        assert_eq!((g.applied_count, g.picked), (1, vec!["DSC_0002.jpg".to_string()]));
+        // Seulement retenir : rien n'est copié.
+        mark(t.to_str().unwrap(), &["DSC_0001.jpg".into()]).unwrap();
+        let g = projects::load(&t).unwrap().gallery.unwrap();
+        assert_eq!((g.applied_count, g.picked, g.files.len()), (1, vec!["DSC_0001.jpg".to_string()], 2));
+        assert!(!t.join("02_SELECTION/DSC_0001.NEF").exists());
         let _ = fs::remove_dir_all(&t);
     }
 }
