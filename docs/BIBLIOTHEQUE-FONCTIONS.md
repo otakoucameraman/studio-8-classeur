@@ -279,6 +279,6 @@ L'estimation montre le coût des deux passes (Opus « au plus »). Chaque photo 
 
 ## Page du client : tri, coups de cœur et notes
 
-- **Trois onglets** : Toutes, Mes choix, Non retenues (ce qu'il écarte ou retire ; il peut reprendre). « Trier » fait passer les photos une par une : Garder ou Retirer, avec « Revenir ».
+- **Quatre onglets** : Toutes, Mes choix, Coups de cœur (appui long sur une photo, ou « + Ajouter des photos »), Non retenues (ce qu'il écarte ou retire ; il peut reprendre). « Trier » fait passer les photos une par une : Garder ou Retirer, avec « Revenir ».
 - **★ Coup de cœur et ✎ note** (300 caractères) sur chaque photo choisie. Aide à la première ouverture, puis avec « ? ».
 - **Dans l'application** : liste des notes dans la fenêtre « Sélection en ligne » (même avant la validation) ; après la validation, marques sur les photos dans Trier et la Bibliothèque (dossier d'origine et dossier Sélection), texte dans le panneau d'infos, filtres « Coup de cœur du client » et « Note du client ».

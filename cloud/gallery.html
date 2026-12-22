@@ -46,7 +46,7 @@ main{max-width:1300px;margin:0 auto;padding:10px 8px 140px}
 .no-b{position:absolute;left:6px;bottom:6px;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.45);backdrop-filter:blur(4px);font-size:17px;color:#fff}
 .tile.no .no-b{background:#5a5d68}
 .t-act{position:absolute;left:5px;right:5px;bottom:5px;padding:9px 4px;border-radius:9px;background:rgba(0,0,0,.66);backdrop-filter:blur(4px);font-weight:700;font-size:13px;color:#fff}
-.help{width:34px;height:34px;flex:none;border-radius:50%;background:var(--card);color:var(--text);font-weight:750}
+.help{width:36px;height:36px;border-radius:50%;background:var(--card);color:var(--text);font-weight:750}
 .guide{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:4px 0 10px}
 .guide p{margin:0;flex:1;min-width:190px;font-size:14px;color:var(--muted)}.guide p b{color:var(--text)}
 .guide .btn{padding:11px 16px}
@@ -62,7 +62,7 @@ main{max-width:1300px;margin:0 auto;padding:10px 8px 140px}
 .steps .ic{width:42px;height:42px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--line);font-size:18px;font-weight:750}
 .steps .ic.p{background:var(--pink)}.steps .ic.g{background:var(--gold);color:#111}.steps .ic svg{width:22px;height:22px;fill:#fff}
 .steps b{display:block}.steps small{color:var(--muted);font-size:14px}
-@media (max-width:520px){.tabs-in{gap:5px;padding:9px 8px}.tab{padding:8px 10px;font-size:13px;white-space:nowrap}.saved{display:none}.help{margin-left:auto}.bar .btn{padding:13px 14px}}
+@media (max-width:520px){.tabs-in{gap:5px;padding:9px 8px}.tab{padding:8px 10px;font-size:13px;white-space:nowrap}.saved{display:none}.bar .btn{padding:13px 14px}}
 .marks{position:absolute;right:5px;top:5px;display:flex;gap:4px}
 .mk{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.5);backdrop-filter:blur(4px);font-size:16px;color:#fff}
 span.mk{width:26px;height:26px;font-size:13px}.mk.on{background:var(--gold);color:#111}
@@ -71,6 +71,14 @@ span.mk{width:26px;height:26px;font-size:13px}.mk.on{background:var(--gold);colo
 .big .tile{aspect-ratio:auto;outline:0;display:flex;flex-direction:column}.big .tile img{aspect-ratio:4/5;height:auto;filter:none}
 .acts{display:flex;gap:6px;padding:7px}.acts .mk{width:40px;height:40px;flex:none;border-radius:10px;background:var(--line);font-size:18px}.acts .mk.on{background:var(--gold)}
 .acts .t-act{position:static;flex:1;background:var(--line);border-radius:10px;padding:0 4px;min-height:40px}
+/* onglets avec leur nombre, coups de cœur */
+.tab b{margin-left:6px;font-weight:750}
+@media (max-width:640px){.tabs-in{gap:4px;padding:8px 5px}.tab{flex:1 1 auto;min-width:0;padding:6px 3px;border-radius:12px;display:flex;flex-direction:column-reverse;align-items:center;line-height:1.2;font-size:clamp(9.5px,2.95vw,13px);white-space:nowrap}.tab b{margin:0;font-size:16px}}
+header{position:relative}.help{position:absolute;right:16px;top:20px}
+.tile img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.tile.pop{animation:pop .3s}@keyframes pop{50%{transform:scale(.94)}}
+.adding .tile{cursor:pointer}.adding .tile.star{outline:3px solid var(--gold);outline-offset:-3px}.adding .marks{pointer-events:none}
+.sec{color:var(--muted);font-size:13px;font-weight:700;margin:16px 6px 8px}
 .v-note{color:#eee;text-align:center;padding:10px 16px 0;font-size:15px;overflow-wrap:anywhere}.v-note:empty{display:none}
 .v-extra{display:flex;gap:10px;justify-content:center;padding:12px 14px 0}
 .chip{padding:10px 15px;border-radius:99px;background:rgba(255,255,255,.13);font-weight:650;font-size:14px}.chip.on{background:var(--gold);color:#111}
@@ -119,7 +127,7 @@ textarea{min-height:80px;resize:vertical}
   const app = document.getElementById("app");
   const HEART = '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 3 5 6.5 5c2 0 3.6 1.1 4.5 2.6C11.9 6.1 13.5 5 15.5 5 19 5 21 8.6 19.6 11.8 17.5 16.4 12 21 12 21z"/></svg>';
   let pin = localStorage.getItem("pin:" + id) || "";
-  let G = null, picked = new Set(), rejected = new Set(), notes = {}, validated = false, filter = "all", saveT = 0, viewer = null, dirty = false;
+  let G = null, picked = new Set(), rejected = new Set(), notes = {}, validated = false, filter = "all", adding = false, saveT = 0, viewer = null, dirty = false;
   // Ouvert depuis Planche (« Voir comme le client ») : ne compte pas comme une ouverture par le client.
   const preview = new URLSearchParams(location.search).has("apercu");
 
@@ -148,7 +156,7 @@ textarea{min-height:80px;resize:vertical}
     document.title = (G.title || "Sélection") + (G.studio ? " · " + G.studio : "");
     render();
     let seen = true;
-    try { seen = !!localStorage.getItem("aide:" + id); } catch {}
+    try { seen = !!localStorage.getItem("aide2:" + id); } catch {}
     if (!validated && !seen) help();
   }
 
@@ -171,30 +179,57 @@ textarea{min-height:80px;resize:vertical}
     app.className = "";
     const target = G.target || 0;
     const head = el("header", {},
+      validated ? null : el("button", { class: "help", "aria-label": "Aide", onclick: help }, "?"),
       G.studio ? el("div", { class: "studio" }, G.studio) : null,
       el("h1", {}, G.title || "Vos photos"),
       G.message ? el("p", { class: "msg" }, G.message) : null,
       validated
         ? el("div", { class: "done" }, el("b", {}, "Merci ! Votre sélection a bien été envoyée au studio."), el("div", { class: "hint" }, plural(picked.size, "photo choisie", "photos choisies") + ". Pour la modifier, contactez le studio."))
-        : el("p", { class: "how" }, `Touchez ♥ pour garder une photo${target ? ` (${plural(target, "photo prévue", "photos prévues")}, vous pouvez en prendre plus)` : ""}, ✕ pour l'écarter. Rien n'est supprimé, et tout est enregistré : vous pouvez revenir plus tard.`));
+        : el("p", { class: "how" }, `Touchez ♥ pour garder une photo${target ? ` (${plural(target, "photo prévue", "photos prévues")}, vous pouvez en prendre plus)` : ""}, ✕ pour l'écarter. Appuyez longtemps sur une photo pour en faire un coup de cœur ★. Tout est enregistré, vous pouvez revenir plus tard.`));
     const saved = el("span", { class: "saved", id: "saved" });
     const tabs = el("div", { class: "tabs" }, el("div", { class: "tabs-in" },
-      el("button", { class: "tab" + (filter === "all" ? " on" : ""), onclick: () => { filter = "all"; render(); } }, `Toutes (${G.photos.length})`),
-      el("button", { class: "tab" + (filter === "mine" ? " on" : ""), onclick: () => { filter = "mine"; render(); } }, `Mes choix (${picked.size})`),
-      el("button", { class: "tab" + (filter === "no" ? " on" : ""), onclick: () => { filter = "no"; render(); } }, `Non retenues (${rejected.size})`),
-      saved, validated ? null : el("button", { class: "help", "aria-label": "Aide", onclick: help }, "?")));
+      TABS.map(([key, name, count]) => el("button", { class: "tab" + (filter === key ? " on" : ""), onclick: () => { filter = key; adding = false; render(); } }, name, el("b", {}, String(count())))),
+      saved));
+    document.querySelector(".undo")?.remove();
+    if (adding) return void app.replaceChildren(head, tabs, addPage(), bottom());
     const list = shown();
     const grid = el("div", { class: "grid" + (filter !== "all" && !validated ? " big" : "") }, list.map((p) => tile(p)));
-    const main = el("main", {}, guide(), list.length ? grid : el("div", { class: "empty" }, filter === "no" ? "Aucune photo écartée. Celles que vous retirez arrivent ici, et vous pouvez les reprendre." : "Aucune photo choisie pour l'instant. Touchez le cœur ♥ sur vos photos préférées."));
+    const main = el("main", {}, guide(), list.length ? grid : el("div", { class: "empty" }, filter === "no" ? "Aucune photo écartée. Celles que vous retirez arrivent ici, et vous pouvez les reprendre." : filter === "love" ? (validated ? "Aucun coup de cœur." : "Vous hésitez ? Mettez ici les photos que vous aimez le plus : le studio saura lesquelles garder.") : "Aucune photo choisie pour l'instant. Touchez le cœur ♥ sur vos photos préférées."));
     app.replaceChildren(head, tabs, main, bottom());
   }
 
-  const shown = () => G.photos.filter((p) => filter === "all" || (filter === "no" ? rejected : picked).has(p.n));
+  /** Un coup de cœur est toujours une photo choisie ; écartée, elle n'en est plus un (mais le redevient si on la reprend). */
+  const loved = (n) => !!notes[n]?.love && picked.has(n);
+  const TABS = [
+    ["all", "Toutes", () => G.photos.length],
+    ["mine", "Mes choix", () => picked.size],
+    ["love", "Coups de cœur", () => G.photos.filter((p) => loved(p.n)).length],
+    ["no", "Non retenues", () => rejected.size],
+  ];
+  const shown = () => G.photos.filter((p) => filter === "all" || (filter === "love" ? loved(p.n) : (filter === "no" ? rejected : picked).has(p.n)));
+
+  /** Ajouter des coups de cœur : un appui sur une photo l'ajoute, un autre l'enlève. */
+  function addPage() {
+    const mine = G.photos.filter((p) => picked.has(p.n)), rest = G.photos.filter((p) => !picked.has(p.n));
+    const cell = (p) => {
+      const t = el("div", { onclick: () => { love(p.n); paint(); refreshBar(); } }, el("img", { src: imgUrl(p.n), loading: "lazy", alt: "" }), el("span", { class: "num" }, String(indexOf(p.n) + 1)));
+      const paint = () => { t.className = "tile" + (loved(p.n) ? " star" : ""); t.querySelector(".marks")?.remove(); if (loved(p.n)) t.append(el("div", { class: "marks" }, el("span", { class: "mk on" }, "★"))); };
+      paint();
+      return t;
+    };
+    const part = (title, list) => list.length ? [title ? el("div", { class: "sec" }, title) : null, el("div", { class: "grid" }, list.map(cell))] : [];
+    return el("main", { class: "adding" },
+      el("div", { class: "guide" }, el("p", {}, el("b", {}, "Touchez vos photos préférées. "), "Un deuxième appui enlève l'étoile.")),
+      part(mine.length ? "Dans mes choix" : "", mine), part(mine.length ? "Les autres photos" : "", rest));
+  }
   const indexOf = (n) => G.photos.findIndex((p) => p.n === n);
 
   /** Encadré en haut de la grille : le tri photo par photo. */
   function guide() {
     if (validated) return null;
+    if (filter === "love") return el("div", { class: "guide" },
+      el("p", {}, "Vos photos préférées. Le studio les verra en premier."),
+      el("button", { class: "btn", onclick: () => { adding = true; render(); window.scrollTo(0, 0); } }, "+ Ajouter des photos"));
     const t = G.target || 0, n = picked.size;
     if (filter === "mine" && n > 1) return el("div", { class: "guide" },
       el("p", {}, t && n > t ? el("b", {}, `${plural(n - t, "photo")} en plus des ${t} prévues. `) : null, "Revoyez vos choix un par un : vous gardez ou vous retirez."),
@@ -210,21 +245,32 @@ textarea{min-height:80px;resize:vertical}
     const act = (f) => (e) => { e.stopPropagation(); f(); };
     const cls = () => "tile" + (picked.has(p.n) ? " on" : rejected.has(p.n) && filter !== "no" ? " no" : "");
     const t = el("div", { class: cls() },
-      el("img", { src: imgUrl(p.n), loading: "lazy", alt: "", onclick: () => { const l = shown(); openViewer(l, l.indexOf(p)); } }),
+      el("img", { src: imgUrl(p.n), loading: "lazy", alt: "", onclick: () => { if (held) { held = false; return; } const l = shown(); openViewer(l, l.indexOf(p)); } }),
       el("span", { class: "num" }, String(indexOf(p.n) + 1)));
     const mine = notes[p.n] || {};
+    let held = false;
+    const badge = () => { t.querySelector(".marks")?.remove(); const m = notes[p.n] || {}; if (picked.has(p.n) && (m.love || m.text)) t.append(el("div", { class: "marks" }, m.love ? el("span", { class: "mk on" }, "★") : null, m.text ? el("span", { class: "mk on" }, "✎") : null)); };
+    if (!validated) longPress(t, () => {
+      held = true;
+      const was = picked.has(p.n) ? "yes" : rejected.has(p.n) ? "no" : "", on = love(p.n);
+      if (filter === "all") { t.className = cls() + " pop"; badge(); refreshBar(); } else render();
+      undoBar(on ? "★ Ajoutée aux coups de cœur" : "Enlevée des coups de cœur", () => { love(p.n); mark(p.n, was); });
+    }, () => { held = false; });
     // Les boutons sont sous la photo : rien ne cache les visages.
     const acts = el("div", { class: "acts" });
     if (filter !== "all" && !validated) t.append(acts);
     if (filter === "mine" && !validated) acts.append(
       el("button", { class: "mk" + (mine.love ? " on" : ""), "aria-label": "Coup de cœur", onclick: act(() => { love(p.n); render(); }) }, "★"),
       el("button", { class: "mk" + (mine.text ? " on" : ""), "aria-label": "Écrire une note", onclick: act(() => noteSheet(p.n, render)) }, "✎"));
-    else if (picked.has(p.n) && (mine.love || mine.text)) t.append(el("div", { class: "marks" }, mine.love ? el("span", { class: "mk on" }, "★") : null, mine.text ? el("span", { class: "mk on" }, "✎") : null));
+    else if (filter === "love" && !validated) acts.append(
+      el("button", { class: "mk" + (mine.text ? " on" : ""), "aria-label": "Écrire une note", onclick: act(() => noteSheet(p.n, render)) }, "✎"),
+      el("button", { class: "t-act", onclick: act(() => { love(p.n); render(); undoBar("Elle reste dans « Mes choix »", () => love(p.n)); }) }, "★ Enlever"));
+    else badge();
     if (validated) { if (picked.has(p.n)) t.append(el("span", { class: "heart", html: HEART })); return t; }
-    if (filter === "mine") acts.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "no"); render(); undoBar(p.n, "yes", "Photo mise dans « Non retenues »"); }) }, "✕ Retirer"));
-    else if (filter === "no") acts.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "yes"); render(); undoBar(p.n, "no", "Photo remise dans vos choix"); }) }, "♥ Reprendre"));
-    else {
-      const paint = () => { t.className = cls(); refreshBar(); };
+    if (filter === "mine") acts.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "no"); render(); undoBar("Photo mise dans « Non retenues »", () => mark(p.n, "yes")); }) }, "✕ Retirer"));
+    else if (filter === "no") acts.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "yes"); render(); undoBar("Photo remise dans vos choix", () => mark(p.n, "no")); }) }, "♥ Reprendre"));
+    else if (filter === "all") {
+      const paint = () => { t.className = cls(); badge(); refreshBar(); };
       t.append(
         el("button", { class: "no-b", "aria-label": "Écarter", onclick: act(() => { mark(p.n, rejected.has(p.n) ? "" : "no"); paint(); }) }, "✕"),
         // Retirer une photo choisie l'envoie dans « Non retenues » : elle reste facile à retrouver.
@@ -233,29 +279,50 @@ textarea{min-height:80px;resize:vertical}
     return t;
   }
 
-  /** Coup de cœur : la photo est forcément choisie. */
+  /** Appui long, au doigt ou à la souris ; faire défiler la page l'annule. `down` : nouvel appui. */
+  function longPress(t, f, down) {
+    let timer = 0, x = 0, y = 0, touch = false;
+    const stop = () => clearTimeout(timer);
+    t.addEventListener("pointerdown", (e) => {
+      down(); stop(); touch = e.pointerType !== "mouse";
+      if (e.button || !e.isPrimary || e.target.closest("button")) return;
+      x = e.clientX; y = e.clientY;
+      timer = setTimeout(() => { try { navigator.vibrate?.(30); } catch {} f(); }, 450);
+    });
+    t.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) stop(); });
+    for (const k of ["pointerup", "pointercancel", "pointerleave"]) t.addEventListener(k, stop);
+    // Le menu du téléphone (« Enregistrer l'image ») s'ouvrirait par-dessus.
+    t.addEventListener("contextmenu", (e) => { if (touch) e.preventDefault(); });
+  }
+
+  /** Ajoute ou enlève un coup de cœur (la photo est alors forcément choisie). Dit si c'en est un. */
   function love(n) {
-    if (validated) return;
-    const on = !notes[n]?.love;
+    if (validated) return loved(n);
+    const on = !loved(n);
     setNote(n, on, notes[n]?.text || "");
     if (on && !picked.has(n)) mark(n, "yes");
+    return on;
   }
-  function setNote(n, loved, text) {
-    if (loved || text) notes[n] = { love: loved, text }; else delete notes[n];
+  function setNote(n, heart, text) {
+    if (heart || text) notes[n] = { love: heart, text }; else delete notes[n];
     later();
   }
   /** Petite note sur une photo. Fermer la fenêtre garde ce qui est écrit. */
   function noteSheet(n, done) {
     const txt = el("textarea", { maxlength: "300", placeholder: "Ex. : enlever le bouton sur la joue, recadrer plus serré…" });
     txt.value = notes[n]?.text || "";
-    let loved = !!notes[n]?.love;
-    const chip = el("button", { class: "chip", onclick: () => { loved = !loved; paint(); } }, "★ Mon coup de cœur");
-    const paint = () => { chip.className = "chip" + (loved ? " on" : ""); };
+    let heart = loved(n);
+    const was = heart, before = txt.value;
+    const chip = el("button", { class: "chip", onclick: () => { heart = !heart; paint(); } }, "★ Mon coup de cœur");
+    const paint = () => { chip.className = "chip" + (heart ? " on" : ""); };
     const save = () => {
       back.remove();
       const text = txt.value.trim();
-      setNote(n, loved, text);
-      if ((loved || text) && !picked.has(n)) mark(n, "yes");
+      // Ouvrir puis fermer sans rien écrire ne change rien.
+      if (heart !== was || text !== before) {
+        setNote(n, heart, text);
+        if ((heart || text) && !picked.has(n)) mark(n, "yes");
+      }
       done();
     };
     const back = el("div", { class: "sheet-back", onclick: (e) => e.target === back && save() }, el("div", { class: "sheet" },
@@ -266,9 +333,9 @@ textarea{min-height:80px;resize:vertical}
   }
 
   let undoT = 0;
-  function undoBar(n, back, text) {
+  function undoBar(text, back) {
     document.querySelector(".undo")?.remove(); clearTimeout(undoT);
-    const u = el("div", { class: "undo", role: "status" }, text, el("button", { onclick: () => { u.remove(); mark(n, back); render(); } }, "Annuler"));
+    const u = el("div", { class: "undo", role: "status" }, text, el("button", { onclick: () => { u.remove(); back(); render(); } }, "Annuler"));
     u.style.bottom = (document.getElementById("bar")?.offsetHeight || 100) + 12 + "px";
     document.body.append(u);
     undoT = setTimeout(() => u.remove(), 5000);
@@ -276,14 +343,15 @@ textarea{min-height:80px;resize:vertical}
 
   function help() {
     const t = G.target || 0;
-    const close = () => { back.remove(); try { localStorage.setItem("aide:" + id, "1"); } catch {} };
+    const close = () => { back.remove(); try { localStorage.setItem("aide2:" + id, "1"); } catch {} };
     const step = (cls, icon, title, text) => el("li", {}, el("span", { class: "ic " + cls, html: icon }), el("span", {}, el("b", {}, title), el("small", {}, text)));
     const back = el("div", { class: "sheet-back", onclick: (e) => e.target === back && close() }, el("div", { class: "sheet" },
       el("h2", {}, "Comment choisir vos photos"),
       el("ul", { class: "steps" },
         step("p", HEART, "Gardez vos préférées", t ? `Touchez le cœur. ${plural(t, "photo est prévue", "photos sont prévues")}, vous pouvez en prendre plus.` : "Touchez le cœur."),
         step("", "✕", "Écartez les autres", "Elles vont dans « Non retenues ». Rien n'est supprimé, vous pouvez les reprendre."),
-        step("g", "★", "Un coup de cœur, une remarque ?", "Dans « Mes choix », touchez ★ ou ✎ pour écrire une petite note au studio."),
+        step("g", "★", "Vos coups de cœur", "Vous hésitez ? Appuyez longtemps sur vos photos préférées : le studio saura lesquelles garder."),
+        step("", "✎", "Une remarque ?", "Dans « Mes choix », touchez ✎ pour écrire une petite note au studio."),
         step("", "⇄", "Trop de photos ?", "Ouvrez « Mes choix », puis « Trier mes choix »."),
         step("g", "✓", "Validez à la fin", "Le studio reçoit votre sélection.")),
       el("div", { class: "row" }, el("button", { class: "btn", onclick: close }, "J'ai compris"))));
@@ -298,11 +366,13 @@ textarea{min-height:80px;resize:vertical}
   function refreshBar() {
     const b = document.getElementById("bar"); if (b) fillBar(b);
     const tabs = document.querySelectorAll(".tab");
-    if (tabs[1]) tabs[1].textContent = `Mes choix (${picked.size})`;
-    if (tabs[2]) tabs[2].textContent = `Non retenues (${rejected.size})`;
+    TABS.forEach(([, , count], i) => { const b = tabs[i]?.querySelector("b"); if (b) b.textContent = String(count()); });
   }
   function fillBar(b) {
     const n = picked.size, t = G.target || 0;
+    if (adding) return void b.replaceChildren(el("div", { class: "bar-in" },
+      el("div", { class: "count" }, el("b", {}, "★ " + TABS[2][2]()), TABS[2][2]() > 1 ? " coups de cœur" : " coup de cœur", el("div", { class: "hint" }, "Ils sont aussi dans « Mes choix ».")),
+      el("button", { class: "btn", onclick: () => { adding = false; render(); window.scrollTo(0, 0); } }, "Terminé")));
     const pct = t ? Math.min(100, (n / t) * 100) : (n ? 100 : 0);
     const prog = el("div", { class: "prog" + (t && n > t ? " over" : t && n === t ? " full" : "") }, el("i", { style: `width:${pct}%` }));
     let hint = "";
@@ -362,12 +432,12 @@ textarea{min-height:80px;resize:vertical}
   }
 
   function confirmValidate() {
-    const n = picked.size, t = G.target || 0;
+    const n = picked.size, t = G.target || 0, hearts = TABS[2][2]();
     const note = el("textarea", { placeholder: "Un message pour le studio ? (facultatif)" });
     const back = el("div", { class: "sheet-back", onclick: (e) => e.target === back && back.remove() });
     const sheet = el("div", { class: "sheet" },
       el("h2", {}, "Envoyer ma sélection ?"),
-      el("p", {}, `Vous avez choisi ${plural(n, "photo")}${t ? ` sur ${t} prévues` : ""}. Après l'envoi, vous ne pourrez plus la modifier vous-même.`),
+      el("p", {}, `Vous avez choisi ${plural(n, "photo")}${t ? ` sur ${t} prévues` : ""}${hearts ? `, dont ${plural(hearts, "coup de cœur", "coups de cœur")}` : ""}. Après l'envoi, vous ne pourrez plus la modifier vous-même.`),
       note,
       el("div", { class: "row" },
         t && n > t ? el("button", { class: "btn ghost", onclick: () => { back.remove(); sortMine(); } }, "Trier mes choix") : el("button", { class: "btn ghost", onclick: () => back.remove() }, "Revoir"),
@@ -400,7 +470,7 @@ textarea{min-height:80px;resize:vertical}
       if (undo) undo.disabled = !past.length;
       const mine = notes[p.n] || {};
       note.textContent = mine.text ? `« ${mine.text} »` : "";
-      heartB.className = "chip" + (mine.love ? " on" : "");
+      heartB.className = "chip" + (loved(p.n) ? " on" : "");
       noteB.className = "chip" + (mine.text ? " on" : ""); noteB.textContent = mine.text ? "✎ Modifier la note" : "✎ Ajouter une note";
       [list[cur + 1], list[cur - 1]].forEach((q) => q && (new Image().src = imgUrl(q.n)));
     };
