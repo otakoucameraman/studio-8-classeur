@@ -41,6 +41,28 @@ main{max-width:1300px;margin:0 auto;padding:10px 8px 140px}
 .prog{height:6px;border-radius:6px;background:var(--line);margin-top:6px;overflow:hidden}
 .prog i{display:block;height:100%;background:var(--pink);width:0;transition:width .25s}
 .prog.full i{background:var(--ok)}.prog.over i{background:var(--ok)}
+/* non retenues, tri, aide */
+.tile.no img{filter:grayscale(1) brightness(.45)}
+.no-b{position:absolute;left:6px;bottom:6px;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.45);backdrop-filter:blur(4px);font-size:17px;color:#fff}
+.tile.no .no-b{background:#5a5d68}
+.t-act{position:absolute;left:5px;right:5px;bottom:5px;padding:9px 4px;border-radius:9px;background:rgba(0,0,0,.66);backdrop-filter:blur(4px);font-weight:700;font-size:13px;color:#fff}
+.help{width:34px;height:34px;flex:none;border-radius:50%;background:var(--card);color:var(--text);font-weight:750}
+.guide{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:4px 0 10px}
+.guide p{margin:0;flex:1;min-width:190px;font-size:14px;color:var(--muted)}.guide p b{color:var(--text)}
+.guide .btn{padding:11px 16px}
+.undo{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(112px + env(safe-area-inset-bottom));z-index:30;display:flex;gap:14px;align-items:center;background:#f4f1ea;color:#111;border-radius:12px;padding:11px 16px;font-size:14px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.5);white-space:nowrap}
+.undo button{color:#a8335a;font-weight:800;padding:4px}
+.v-two{display:flex;gap:10px;width:100%;max-width:520px}
+.v-b{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;padding:15px 10px;border-radius:14px;background:rgba(255,255,255,.13);font-weight:750;font-size:16px}
+.v-b svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:2}
+.v-b.yes.on{background:var(--pink)}.v-b.yes.on svg{fill:#fff}.v-b.nope.on{background:#5a5d68}
+.v-count{margin-left:auto;font-weight:700;font-size:14px}.v-count.full{color:var(--ok)}
+.v-back{padding:8px 12px;border-radius:99px;background:rgba(255,255,255,.1);font-size:14px;font-weight:600}.v-back:disabled{opacity:.3}
+.steps{list-style:none;margin:0 0 4px;padding:0}.steps li{display:flex;gap:14px;align-items:center;padding:9px 0}
+.steps .ic{width:42px;height:42px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--line);font-size:18px;font-weight:750}
+.steps .ic.p{background:var(--pink)}.steps .ic.g{background:var(--gold);color:#111}.steps .ic svg{width:22px;height:22px;fill:#fff}
+.steps b{display:block}.steps small{color:var(--muted);font-size:14px}
+@media (max-width:520px){.tabs-in{gap:5px;padding:9px 8px}.tab{padding:8px 10px;font-size:13px;white-space:nowrap}.saved{display:none}.help{margin-left:auto}.bar .btn{padding:13px 14px}}
 .hint{font-size:13px;color:var(--muted);margin-top:3px}
 .btn{padding:14px 20px;border-radius:12px;background:var(--gold);color:#111;font-weight:750;white-space:nowrap}
 .btn:disabled{opacity:.4;cursor:default}
@@ -84,7 +106,7 @@ textarea{min-height:80px;resize:vertical}
   const app = document.getElementById("app");
   const HEART = '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 3 5 6.5 5c2 0 3.6 1.1 4.5 2.6C11.9 6.1 13.5 5 15.5 5 19 5 21 8.6 19.6 11.8 17.5 16.4 12 21 12 21z"/></svg>';
   let pin = localStorage.getItem("pin:" + id) || "";
-  let G = null, picked = new Set(), validated = false, filter = "all", saveT = 0, viewer = null, dirty = false;
+  let G = null, picked = new Set(), rejected = new Set(), validated = false, filter = "all", saveT = 0, viewer = null, dirty = false;
   // Ouvert depuis Planche (« Voir comme le client ») : ne compte pas comme une ouverture par le client.
   const preview = new URLSearchParams(location.search).has("apercu");
 
@@ -108,8 +130,12 @@ textarea{min-height:80px;resize:vertical}
     if (r.status === 401 && d.pin) return askPin(pin ? "Code incorrect, réessayez." : "");
     if (!r.ok) return fatal(d.error || "Galerie indisponible.");
     G = d; picked = new Set(d.selection.picked || []); validated = !!d.selection.validated;
+    rejected = new Set((d.selection.rejected || []).filter((n) => !picked.has(n)));
     document.title = (G.title || "Sélection") + (G.studio ? " · " + G.studio : "");
     render();
+    let seen = true;
+    try { seen = !!localStorage.getItem("aide:" + id); } catch {}
+    if (!validated && !seen) help();
   }
 
   function fatal(msg, retry = false) {
@@ -136,28 +162,77 @@ textarea{min-height:80px;resize:vertical}
       G.message ? el("p", { class: "msg" }, G.message) : null,
       validated
         ? el("div", { class: "done" }, el("b", {}, "Merci ! Votre sélection a bien été envoyée au studio."), el("div", { class: "hint" }, plural(picked.size, "photo choisie", "photos choisies") + ". Pour la modifier, contactez le studio."))
-        : el("p", { class: "how" }, `Touchez le cœur des photos que vous voulez garder${target ? ` (${plural(target, "photo prévue", "photos prévues")}, vous pouvez en prendre plus)` : ""}. Touchez une photo pour la voir en grand. Vos choix sont enregistrés automatiquement : vous pouvez revenir plus tard.`));
+        : el("p", { class: "how" }, `Touchez ♥ pour garder une photo${target ? ` (${plural(target, "photo prévue", "photos prévues")}, vous pouvez en prendre plus)` : ""}, ✕ pour l'écarter. Rien n'est supprimé, et tout est enregistré : vous pouvez revenir plus tard.`));
     const saved = el("span", { class: "saved", id: "saved" });
     const tabs = el("div", { class: "tabs" }, el("div", { class: "tabs-in" },
       el("button", { class: "tab" + (filter === "all" ? " on" : ""), onclick: () => { filter = "all"; render(); } }, `Toutes (${G.photos.length})`),
       el("button", { class: "tab" + (filter === "mine" ? " on" : ""), onclick: () => { filter = "mine"; render(); } }, `Mes choix (${picked.size})`),
-      saved));
+      el("button", { class: "tab" + (filter === "no" ? " on" : ""), onclick: () => { filter = "no"; render(); } }, `Non retenues (${rejected.size})`),
+      saved, validated ? null : el("button", { class: "help", "aria-label": "Aide", onclick: help }, "?")));
     const list = shown();
     const grid = el("div", { class: "grid" }, list.map((p) => tile(p)));
-    const main = el("main", {}, list.length ? grid : el("div", { class: "empty" }, "Aucune photo choisie pour l'instant. Touchez le cœur ♥ sur vos photos préférées."));
+    const main = el("main", {}, guide(), list.length ? grid : el("div", { class: "empty" }, filter === "no" ? "Aucune photo écartée. Celles que vous retirez arrivent ici, et vous pouvez les reprendre." : "Aucune photo choisie pour l'instant. Touchez le cœur ♥ sur vos photos préférées."));
     app.replaceChildren(head, tabs, main, bottom());
   }
 
-  const shown = () => G.photos.filter((p) => filter === "all" || picked.has(p.n));
+  const shown = () => G.photos.filter((p) => filter === "all" || (filter === "no" ? rejected : picked).has(p.n));
   const indexOf = (n) => G.photos.findIndex((p) => p.n === n);
 
+  /** Encadré en haut de la grille : le tri photo par photo. */
+  function guide() {
+    if (validated) return null;
+    const t = G.target || 0, n = picked.size;
+    if (filter === "mine" && n > 1) return el("div", { class: "guide" },
+      el("p", {}, t && n > t ? el("b", {}, `${plural(n - t, "photo")} en plus des ${t} prévues. `) : null, "Revoyez vos choix un par un : vous gardez ou vous retirez."),
+      el("button", { class: "btn", onclick: () => openViewer(shown(), 0, true) }, "Trier mes choix"));
+    const left = G.photos.filter((p) => !picked.has(p.n) && !rejected.has(p.n));
+    if (filter === "all" && left.length > 1) return el("div", { class: "guide" },
+      el("p", {}, "Plus simple : regardez les photos une par une, en grand."),
+      el("button", { class: "btn ghost", style: "background:var(--line)", onclick: () => openViewer(left, 0, true) }, picked.size + rejected.size ? "Continuer le tri" : "Commencer le tri"));
+    return null;
+  }
+
   function tile(p) {
-    const t = el("div", { class: "tile" + (picked.has(p.n) ? " on" : "") },
-      el("img", { src: imgUrl(p.n), loading: "lazy", alt: "", onclick: () => openViewer(indexOf(p.n)) }),
-      el("span", { class: "num" }, String(indexOf(p.n) + 1)),
-      validated ? null : el("button", { class: "heart", "aria-label": "Choisir", html: HEART, onclick: (e) => { e.stopPropagation(); toggle(p.n); t.classList.toggle("on", picked.has(p.n)); refreshBar(); } }));
-    if (validated && picked.has(p.n)) t.append(el("span", { class: "heart", html: HEART }));
+    const act = (f) => (e) => { e.stopPropagation(); f(); };
+    const cls = () => "tile" + (picked.has(p.n) ? " on" : rejected.has(p.n) && filter !== "no" ? " no" : "");
+    const t = el("div", { class: cls() },
+      el("img", { src: imgUrl(p.n), loading: "lazy", alt: "", onclick: () => { const l = shown(); openViewer(l, l.indexOf(p)); } }),
+      el("span", { class: "num" }, String(indexOf(p.n) + 1)));
+    if (validated) { if (picked.has(p.n)) t.append(el("span", { class: "heart", html: HEART })); return t; }
+    if (filter === "mine") t.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "no"); render(); undoBar(p.n, "yes", "Photo mise dans « Non retenues »"); }) }, "✕ Retirer"));
+    else if (filter === "no") t.append(el("button", { class: "t-act", onclick: act(() => { mark(p.n, "yes"); render(); undoBar(p.n, "no", "Photo remise dans vos choix"); }) }, "♥ Reprendre"));
+    else {
+      const paint = () => { t.className = cls(); refreshBar(); };
+      t.append(
+        el("button", { class: "no-b", "aria-label": "Écarter", onclick: act(() => { mark(p.n, rejected.has(p.n) ? "" : "no"); paint(); }) }, "✕"),
+        // Retirer une photo choisie l'envoie dans « Non retenues » : elle reste facile à retrouver.
+        el("button", { class: "heart", "aria-label": "Choisir", html: HEART, onclick: act(() => { mark(p.n, picked.has(p.n) ? "no" : "yes"); paint(); }) }));
+    }
     return t;
+  }
+
+  let undoT = 0;
+  function undoBar(n, back, text) {
+    document.querySelector(".undo")?.remove(); clearTimeout(undoT);
+    const u = el("div", { class: "undo", role: "status" }, text, el("button", { onclick: () => { u.remove(); mark(n, back); render(); } }, "Annuler"));
+    u.style.bottom = (document.getElementById("bar")?.offsetHeight || 100) + 12 + "px";
+    document.body.append(u);
+    undoT = setTimeout(() => u.remove(), 5000);
+  }
+
+  function help() {
+    const t = G.target || 0;
+    const close = () => { back.remove(); try { localStorage.setItem("aide:" + id, "1"); } catch {} };
+    const step = (cls, icon, title, text) => el("li", {}, el("span", { class: "ic " + cls, html: icon }), el("span", {}, el("b", {}, title), el("small", {}, text)));
+    const back = el("div", { class: "sheet-back", onclick: (e) => e.target === back && close() }, el("div", { class: "sheet" },
+      el("h2", {}, "Comment choisir vos photos"),
+      el("ul", { class: "steps" },
+        step("p", HEART, "Gardez vos préférées", t ? `Touchez le cœur. ${plural(t, "photo est prévue", "photos sont prévues")}, vous pouvez en prendre plus.` : "Touchez le cœur."),
+        step("", "✕", "Écartez les autres", "Elles vont dans « Non retenues ». Rien n'est supprimé, vous pouvez les reprendre."),
+        step("", "⇄", "Trop de photos ?", "Ouvrez « Mes choix », puis « Trier mes choix »."),
+        step("g", "✓", "Validez à la fin", "Le studio reçoit votre sélection.")),
+      el("div", { class: "row" }, el("button", { class: "btn", onclick: close }, "J'ai compris"))));
+    document.body.append(back);
   }
 
   function bottom() {
@@ -167,7 +242,9 @@ textarea{min-height:80px;resize:vertical}
   }
   function refreshBar() {
     const b = document.getElementById("bar"); if (b) fillBar(b);
-    document.querySelectorAll(".tab")[1] && (document.querySelectorAll(".tab")[1].textContent = `Mes choix (${picked.size})`);
+    const tabs = document.querySelectorAll(".tab");
+    if (tabs[1]) tabs[1].textContent = `Mes choix (${picked.size})`;
+    if (tabs[2]) tabs[2].textContent = `Non retenues (${rejected.size})`;
   }
   function fillBar(b) {
     const n = picked.size, t = G.target || 0;
@@ -178,15 +255,21 @@ textarea{min-height:80px;resize:vertical}
     else if (!t) hint = n ? "Validez quand vous avez fini." : "Choisissez vos photos préférées.";
     else if (n < t) hint = `Encore ${plural(t - n, "photo")} à choisir.`;
     else if (n === t) hint = "C'est parfait ! Vous pouvez valider.";
-    else hint = `${plural(n - t, "photo")} en plus ${t > 1 ? `des ${t} prévues` : "de celle prévue"}. Pas de souci, vous pouvez valider : le studio vous dira le supplément éventuel.`;
+    else hint = `${n - t} en plus. C'est possible, avec un supplément éventuel.`;
     b.replaceChildren(el("div", { class: "bar-in" },
       el("div", { class: "count" }, el("b", {}, String(n)), t ? ` / ${t} photos choisies` : ` ${n > 1 ? "photos choisies" : "photo choisie"}`, prog, el("div", { class: "hint" }, hint)),
+      validated || !t || n <= t ? null : el("button", { class: "btn ghost", onclick: sortMine }, "Trier"),
       validated ? null : el("button", { class: "btn", disabled: n === 0, onclick: confirmValidate }, "Valider")));
   }
 
-  function toggle(n) {
+  /** Ouvre « Mes choix » et les fait passer un par un. */
+  function sortMine() { filter = "mine"; render(); openViewer(shown(), 0, true); }
+
+  /** Range une photo : "yes" (choisie), "no" (non retenue) ou "" (pas encore décidée). */
+  function mark(n, state) {
     if (validated) return;
-    picked.has(n) ? picked.delete(n) : picked.add(n);
+    picked.delete(n); rejected.delete(n);
+    if (state === "yes") picked.add(n); else if (state === "no") rejected.add(n);
     clearTimeout(saveT); dirty = true;
     const s = document.getElementById("saved"); if (s) s.textContent = "…";
     saveT = setTimeout(() => save(false), 700);
@@ -195,7 +278,7 @@ textarea{min-height:80px;resize:vertical}
   const flush = () => {
     if (!dirty || validated) return;
     clearTimeout(saveT); dirty = false;
-    fetch(`/api/g/${id}/selection`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-pin": pin }, body: JSON.stringify({ picked: [...picked], validate: false }) }).catch(() => {});
+    fetch(`/api/g/${id}/selection`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-pin": pin }, body: JSON.stringify({ picked: [...picked], rejected: [...rejected], validate: false }) }).catch(() => {});
   };
   addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush());
@@ -204,7 +287,7 @@ textarea{min-height:80px;resize:vertical}
     dirty = false;
     const r = await fetch(`/api/g/${id}/selection`, {
       method: "POST", headers: { "content-type": "application/json", "x-pin": pin },
-      body: JSON.stringify({ picked: [...picked], validate, comment }),
+      body: JSON.stringify({ picked: [...picked], rejected: [...rejected], validate, comment }),
     }).catch(() => null);
     const s = document.getElementById("saved");
     if (!r || !r.ok) {
@@ -228,38 +311,70 @@ textarea{min-height:80px;resize:vertical}
       el("p", {}, `Vous avez choisi ${plural(n, "photo")}${t ? ` sur ${t} prévues` : ""}. Après l'envoi, vous ne pourrez plus la modifier vous-même.`),
       note,
       el("div", { class: "row" },
-        el("button", { class: "btn ghost", onclick: () => back.remove() }, "Revoir"),
+        t && n > t ? el("button", { class: "btn ghost", onclick: () => { back.remove(); sortMine(); } }, "Trier mes choix") : el("button", { class: "btn ghost", onclick: () => back.remove() }, "Revoir"),
         el("button", { class: "btn", onclick: async (e) => { e.target.disabled = true; clearTimeout(saveT); if (await save(true, note.value)) { validated = true; back.remove(); window.scrollTo(0, 0); render(); } else e.target.disabled = false; } }, "Envoyer")));
     back.append(sheet);
     document.body.append(back);
   }
 
-  function openViewer(i) {
-    const list = G.photos;
-    let cur = i;
+  /** Photos en grand. `sort` : le tri, chaque réponse passe à la photo suivante. */
+  function openViewer(list, i, sort = false) {
+    let cur = Math.max(0, i);
+    const past = [];
     const img = el("img", { alt: "" });
-    const counter = el("span", {});
-    const heart = el("button", { class: "v-heart" });
+    const counter = el("span", {}), total = el("span", { class: "v-count" });
+    const no = el("button", { class: "v-b nope" }), yes = el("button", { class: "v-b yes" });
+    const undo = sort ? el("button", { class: "v-back", onclick: () => { const [k, was] = past.pop(); mark(list[k].n, was); cur = k; paint(); } }, "↶ Revenir") : null;
+    const state = (n) => (picked.has(n) ? "yes" : rejected.has(n) ? "no" : "");
     const paint = () => {
-      const p = list[cur];
+      const p = list[cur], s = state(p.n), t = G.target || 0;
       img.src = imgUrl(p.n);
       counter.textContent = `${cur + 1} / ${list.length}`;
-      heart.className = "v-heart" + (picked.has(p.n) ? " on" : "");
-      heart.innerHTML = HEART + (validated ? (picked.has(p.n) ? "Choisie" : "Non choisie") : picked.has(p.n) ? "Choisie" : "Choisir");
+      total.textContent = `♥ ${picked.size}${t ? ` / ${t}` : ""}`;
+      total.className = "v-count" + (t && picked.size === t ? " full" : "");
+      yes.className = "v-b yes" + (s === "yes" ? " on" : ""); no.className = "v-b nope" + (s === "no" ? " on" : "");
+      yes.innerHTML = HEART + (validated ? (s === "yes" ? "Choisie" : "Non choisie") : sort ? "Garder" : s === "yes" ? "Choisie" : "Choisir");
+      no.textContent = sort ? "✕ Retirer" : s === "no" ? "✕ Non retenue" : "✕ Écarter";
+      if (undo) undo.disabled = !past.length;
       [list[cur + 1], list[cur - 1]].forEach((q) => q && (new Image().src = imgUrl(q.n)));
     };
     const go = (d) => { cur = Math.max(0, Math.min(list.length - 1, cur + d)); paint(); };
-    heart.addEventListener("click", () => { if (validated) return; toggle(list[cur].n); paint(); });
+    const answer = (want) => {
+      if (validated) return;
+      const n = list[cur].n, was = state(n);
+      if (sort) {
+        past.push([cur, was]); mark(n, want);
+        if (cur === list.length - 1) return finished();
+        return go(1);
+      }
+      // Sans tri : un deuxième appui sur ♥ retire la photo, un deuxième sur ✕ annule.
+      mark(n, want === was ? (want === "yes" ? "no" : "") : want);
+      paint();
+    };
+    yes.addEventListener("click", () => answer("yes")); no.addEventListener("click", () => answer("no"));
+    const finished = () => {
+      close(); filter = "mine"; render(); window.scrollTo(0, 0);
+      const n = picked.size, t = G.target || 0;
+      const back = el("div", { class: "sheet-back", onclick: (e) => e.target === back && back.remove() }, el("div", { class: "sheet" },
+        el("h2", {}, "Tri terminé"),
+        el("p", {}, `Vous gardez ${plural(n, "photo")}${t ? ` sur ${t} prévues` : ""}. ${t && n > t ? `Il y en a ${n - t} en plus : refaites un tour, ou validez ainsi, le studio vous dira le supplément éventuel.` : t && n < t ? `Vous pouvez encore en choisir ${t - n}.` : n ? "Vous pouvez valider." : ""}`),
+        el("div", { class: "row" },
+          t && n > t ? el("button", { class: "btn ghost", onclick: () => { back.remove(); sortMine(); } }, "Refaire un tour")
+            : t && n < t ? el("button", { class: "btn ghost", onclick: () => { back.remove(); filter = "all"; render(); } }, "Voir toutes les photos") : null,
+          el("button", { class: "btn", onclick: () => back.remove() }, "Voir mes choix"))));
+      document.body.append(back);
+    };
     const close = () => { viewer.remove(); viewer = null; document.removeEventListener("keydown", key); render(); };
-    const key = (e) => { if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); else if (e.key === " ") { e.preventDefault(); heart.click(); } };
+    const key = (e) => { if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); else if (e.key === "Escape") close(); else if (e.key === " ") { e.preventDefault(); answer("yes"); } else if (e.key === "x" || e.key === "Delete" || e.key === "Backspace") answer("no"); };
     document.addEventListener("keydown", key);
     const area = el("div", { class: "v-img" }, img, el("button", { class: "v-nav l", onclick: () => go(-1) }, "‹"), el("button", { class: "v-nav r", onclick: () => go(1) }, "›"));
     let sx = 0, sy = 0;
     area.addEventListener("touchstart", (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
     area.addEventListener("touchend", (e) => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1); });
     let lastTap = 0;
-    img.addEventListener("click", () => { const now = Date.now(); if (now - lastTap < 300) heart.click(); lastTap = now; });
-    viewer = el("div", { class: "viewer" }, el("div", { class: "v-top" }, el("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕"), counter), area, el("div", { class: "v-bot" }, heart));
+    if (!sort) img.addEventListener("click", () => { const now = Date.now(); if (now - lastTap < 300) answer("yes"); lastTap = now; });
+    viewer = el("div", { class: "viewer" }, el("div", { class: "v-top" }, el("button", { class: "x", "aria-label": "Fermer", onclick: close }, "✕"), counter, undo, total), area,
+      el("div", { class: "v-bot" }, el("div", { class: "v-two" }, validated ? null : no, yes)));
     document.body.append(viewer);
     paint();
   }

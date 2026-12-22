@@ -135,7 +135,11 @@ async function client(req, env, parts, url) {
     const b = await req.json().catch(() => ({}));
     const names = new Set(m.photos.map((p) => p.n));
     const picked = [...new Set((Array.isArray(b.picked) ? b.picked : []).filter((n) => names.has(n)))];
-    const out = { ...s, picked, comment: String(b.comment || "").slice(0, 2000), validated: !!b.validate, updated: Date.now() };
+    // Photos vues et écartées par le client : gardées à part, il peut les reprendre. Une page ouverte avant
+    // cette nouveauté ne les envoie pas : on garde alors celles déjà connues.
+    const inPicked = new Set(picked);
+    const rejected = [...new Set((Array.isArray(b.rejected) ? b.rejected : s.rejected || []).filter((n) => names.has(n) && !inPicked.has(n)))];
+    const out = { ...s, picked, rejected, comment: String(b.comment || "").slice(0, 2000), validated: !!b.validate, updated: Date.now() };
     if (out.validated) out.validatedAt = Date.now();
     await env.BUCKET.put(key, JSON.stringify(out));
     return json({ ok: true, selection: out });
