@@ -40,7 +40,7 @@ main{max-width:1300px;margin:0 auto;padding:10px 8px 140px}
 .count b{font-size:20px}
 .prog{height:6px;border-radius:6px;background:var(--line);margin-top:6px;overflow:hidden}
 .prog i{display:block;height:100%;background:var(--pink);width:0;transition:width .25s}
-.prog.full i{background:var(--ok)}.prog.over i{background:var(--warn)}
+.prog.full i{background:var(--ok)}.prog.over i{background:var(--ok)}
 .hint{font-size:13px;color:var(--muted);margin-top:3px}
 .btn{padding:14px 20px;border-radius:12px;background:var(--gold);color:#111;font-weight:750;white-space:nowrap}
 .btn:disabled{opacity:.4;cursor:default}
@@ -136,7 +136,7 @@ textarea{min-height:80px;resize:vertical}
       G.message ? el("p", { class: "msg" }, G.message) : null,
       validated
         ? el("div", { class: "done" }, el("b", {}, "Merci ! Votre sélection a bien été envoyée au studio."), el("div", { class: "hint" }, plural(picked.size, "photo choisie", "photos choisies") + ". Pour la modifier, contactez le studio."))
-        : el("p", { class: "how" }, `Touchez le cœur des photos que vous voulez garder${target ? ` (${plural(target, "photo")} à choisir)` : ""}. Touchez une photo pour la voir en grand. Vos choix sont enregistrés automatiquement : vous pouvez revenir plus tard.`));
+        : el("p", { class: "how" }, `Touchez le cœur des photos que vous voulez garder${target ? ` (${plural(target, "photo prévue", "photos prévues")}, vous pouvez en prendre plus)` : ""}. Touchez une photo pour la voir en grand. Vos choix sont enregistrés automatiquement : vous pouvez revenir plus tard.`));
     const saved = el("span", { class: "saved", id: "saved" });
     const tabs = el("div", { class: "tabs" }, el("div", { class: "tabs-in" },
       el("button", { class: "tab" + (filter === "all" ? " on" : ""), onclick: () => { filter = "all"; render(); } }, `Toutes (${G.photos.length})`),
@@ -178,7 +178,7 @@ textarea{min-height:80px;resize:vertical}
     else if (!t) hint = n ? "Validez quand vous avez fini." : "Choisissez vos photos préférées.";
     else if (n < t) hint = `Encore ${plural(t - n, "photo")} à choisir.`;
     else if (n === t) hint = "C'est parfait ! Vous pouvez valider.";
-    else hint = `${plural(n - t, "photo")} de plus que prévu : retirez-en ou le studio vous recontactera.`;
+    else hint = `${plural(n - t, "photo")} en plus ${t > 1 ? `des ${t} prévues` : "de celle prévue"}. Pas de souci, vous pouvez valider : le studio vous dira le supplément éventuel.`;
     b.replaceChildren(el("div", { class: "bar-in" },
       el("div", { class: "count" }, el("b", {}, String(n)), t ? ` / ${t} photos choisies` : ` ${n > 1 ? "photos choisies" : "photo choisie"}`, prog, el("div", { class: "hint" }, hint)),
       validated ? null : el("button", { class: "btn", disabled: n === 0, onclick: confirmValidate }, "Valider")));
