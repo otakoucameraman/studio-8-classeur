@@ -197,6 +197,36 @@ thread_local! {
     static SPOIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Écrit un fichier pour de bon sur le disque. Un disque partagé en réseau ne sait pas toujours le
+/// faire à la demande : ce n'est pas un échec, la copie est relue juste après. Une vraie erreur, si.
+pub(crate) fn flush(f: &fs::File) -> io::Result<()> {
+    let e = match f.sync_all() {
+        Err(e) if cannot_flush(&e) => e,
+        r => return r,
+    };
+    // Mac : l'écriture complète (F_FULLFSYNC) est refusée, la simple passe.
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        if unsafe { libc::fsync(f.as_raw_fd()) } != 0 {
+            let e = io::Error::last_os_error();
+            return if cannot_flush(&e) { Ok(()) } else { Err(e) };
+        }
+    }
+    let _ = e;
+    Ok(())
+}
+
+/// « Ce disque ne sait pas faire ça », et non « l'écriture a échoué ».
+fn cannot_flush(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    let codes = [libc::ENOTSUP, libc::EOPNOTSUPP, libc::EINVAL, libc::ENOTTY, libc::ENOSYS];
+    // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED
+    #[cfg(not(unix))]
+    let codes = [1, 50];
+    e.kind() == io::ErrorKind::Unsupported || e.raw_os_error().is_some_and(|c| codes.contains(&c))
+}
+
 /// Copie un fichier ou un dossier entier. Chaque fichier copié est écrit pour de bon sur le disque,
 /// puis relu et comparé à l'original : un déplacement supprime l'original juste après.
 fn copy_any(src: &Path, dst: &Path) -> io::Result<u64> {
@@ -225,7 +255,7 @@ fn copy_any(src: &Path, dst: &Path) -> io::Result<u64> {
                 to.rewind()?;
                 to.write_all(b"?")?;
             }
-            to.sync_all()?;
+            flush(&to)?;
             if let Ok(t) = md.modified() {
                 let _ = to.set_modified(t);
             }
@@ -383,6 +413,8 @@ pub fn undo_moves(moves: &[(String, String)]) -> Result<usize, String> {
     for (from, to) in moves.iter().rev() {
         let (from, to) = (Path::new(from), Path::new(to));
         if from.exists() || !to.exists() {
+            // Déjà revenu lors d'un premier essai.
+            n += (from.exists() && !to.exists()) as usize;
             continue;
         }
         match from.parent().map(fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| move_one(to, from)) {
@@ -663,10 +695,30 @@ fn delivered_names(dirs: &[PathBuf]) -> Vec<String> {
     dirs.iter().flat_map(|d| photos_in(d, 2)).filter(|n| dirs.len() < 2 || seen.insert(n.to_lowercase())).collect()
 }
 
+/// Séance à laquelle est un dossier ouvert : son projet, sinon le dossier au-dessus de « RAW », « DOT »
+/// ou « Sélection » (Pictures/Awa/RAW -> Awa). Un dossier de retouches créé à côté de « RAW » serait DANS
+/// la séance, et partirait avec elle.
+fn shoot_root(dir: &Path) -> PathBuf {
+    use crate::shoots::{classify, label, Kind};
+    if let Some(p) = crate::projects::find_root(dir) {
+        return p;
+    }
+    const HOME: &[&str] = &["desktop", "bureau", "downloads", "telechargements", "documents", "pictures", "images", "movies", "videos", "users", "home"];
+    let up = dir.ancestors().take_while(|a| !crate::clients::is_disk(a)).find(|a| {
+        let n = label(a);
+        !(classify(&n) == Kind::Work || crate::clients::work_name(&n))
+    });
+    match up {
+        Some(a) if a != dir && matches!(classify(&label(a)), Kind::Name | Kind::Mixed | Kind::Date | Kind::Day) && !HOME.contains(&crate::shoots::fold(&label(a)).as_str())
+            && !a.parent().is_some_and(|p| ["users", "home"].contains(&crate::shoots::fold(&label(p)).as_str())) => a.to_path_buf(),
+        _ => dir.to_path_buf(),
+    }
+}
+
 /// Dossier des photos retouchées (ou vidéos finales) du projet, créé s'il manque : à part, hors du
 /// projet, que le photographe supprime une fois fini.
 pub fn delivery_folder(project: &str) -> Result<String, String> {
-    let root = crate::projects::find_root(Path::new(project)).unwrap_or_else(|| PathBuf::from(project));
+    let root = shoot_root(Path::new(project));
     if !root.is_dir() {
         return Err("Le dossier du projet est introuvable.".into());
     }
@@ -694,7 +746,7 @@ pub struct DeliveryCheck {
 
 /// Compare les retouches à la Sélection (dossiers du projet, ou donnés).
 pub fn check_delivery(project: &str, selection: Option<&str>, delivery: Option<&str>) -> DeliveryCheck {
-    let root = crate::projects::find_root(Path::new(project)).unwrap_or_else(|| PathBuf::from(project));
+    let root = shoot_root(Path::new(project));
     let sel_dir = selection.map(PathBuf::from).or_else(|| subdir(&root, crate::captureone::is_selection));
     let liv_dirs = delivery.map(|d| vec![PathBuf::from(d)]).unwrap_or_else(|| deliveries_of(&root));
     let mut r = DeliveryCheck {
@@ -936,6 +988,43 @@ mod tests {
     }
 
     #[test]
+    fn retouches_of_an_open_raw_folder_are_made_outside_the_shooting() {
+        let t = tmp("raw-ouvert");
+        for d in ["Pictures/Awa/RAW", "Pictures/Awa/DOT/100NIKON", "Pictures/Awa/Sélection", "Pictures/RAW"] {
+            fs::create_dir_all(t.join(d)).unwrap();
+            fs::write(t.join(d).join("DSC_1.NEF"), b"x").unwrap();
+        }
+        let get = |d: &str| PathBuf::from(delivery_folder(t.join(d).to_str().unwrap()).unwrap());
+        for d in ["Pictures/Awa/RAW", "Pictures/Awa/DOT/100NIKON", "Pictures/Awa/Sélection", "Pictures/Awa"] {
+            assert_eq!(get(d), t.join("Pictures/PHOTOS RETOUCHEES/Awa"), "{d}");
+        }
+        assert_eq!(get("Pictures/RAW"), t.join("Pictures/PHOTOS RETOUCHEES/RAW"), "pas de séance au-dessus");
+        // Disque enregistré : le nom de la séance, pas « RAW ».
+        drives::register(&t, "B", "baladeur").unwrap();
+        fs::create_dir_all(t.join("Copie Stella/RAW")).unwrap();
+        fs::write(t.join("Copie Stella/RAW/DSC_1.NEF"), b"x").unwrap();
+        let d = get("Copie Stella/RAW");
+        assert!(d.starts_with(t.join("PHOTOS RETOUCHEES")) && crate::shoots::label(&d).starts_with("Copie Stella - "), "{d:?}");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Un disque qui ne sait pas « écrire pour de bon » n'empêche pas la copie ; une vraie panne, si.
+    #[test]
+    fn a_disk_that_cannot_flush_is_not_a_failure() {
+        #[cfg(target_os = "linux")]
+        {
+            let f = fs::File::options().write(true).open("/dev/null").unwrap();
+            assert!(f.sync_all().is_err(), "ce fichier refuse l'écriture forcée");
+            flush(&f).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            assert!([libc::ENOTSUP, libc::EINVAL].iter().all(|c| cannot_flush(&io::Error::from_raw_os_error(*c))));
+            assert!([libc::EIO, libc::ENOSPC, libc::EBADF].iter().all(|c| !cannot_flush(&io::Error::from_raw_os_error(*c))));
+        }
+    }
+
+    #[test]
     fn undo_goes_on_after_a_file_that_cannot_come_back() {
         let t = tmp("annuler");
         for n in ["1", "2", "3"] {
@@ -952,6 +1041,10 @@ mod tests {
         assert!(e.starts_with("2 remis à leur place") && e.contains("a (2).NEF"), "{e}");
         assert_eq!((fs::read(t.join("src1/a.NEF")).unwrap(), fs::read(t.join("src3/a.NEF")).unwrap()), (b"1".to_vec(), b"3".to_vec()));
         assert_eq!(fs::read(t.join("dest/a (2).NEF")).unwrap(), b"2", "resté où il était");
+        // « Réessayer » une fois la place libre : tout est compté, aussi ce qui était déjà revenu.
+        fs::remove_file(t.join("src2")).unwrap();
+        assert_eq!(undo_moves(&r.moves).unwrap(), 3);
+        assert_eq!(fs::read(t.join("src2/a.NEF")).unwrap(), b"2");
         let _ = fs::remove_dir_all(&t);
     }
 

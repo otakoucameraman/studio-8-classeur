@@ -54,6 +54,16 @@ export async function putInSelection(o: { chosen: string[]; starred: string[]; c
   }
   try {
     const r = await api.addToSelection(files);
+    // Rien à copier et pas de dossier : photos déjà retouchées, ou refusées (la raison est dans la liste).
+    if (!r.dest) {
+      toast(r.failed.length ? "Aucune photo copiée dans Sélection." : "Rien à copier dans Sélection.", r.failed.length ? "err" : "info", 9000);
+      if (r.failed.length) {
+        const m = modal("Ces photos ne vont pas dans Sélection");
+        m.body.append(h("p", "Rien n'a bougé."), h("div.cl-failed", ...r.failed.slice(0, 200).map((f) => h("div.small", f))));
+        m.foot.append(h("button.primary", { onclick: () => m.close() }, "Compris"));
+      }
+      return;
+    }
     const name = basename(r.dest);
     const msg = r.copied
       ? `${plural(r.copied, "photo copiée", "photos copiées")} dans ${name}${r.already ? ` (${r.already} y ${r.already > 1 ? "étaient" : "était"} déjà)` : ""}. Ouvrez ce dossier dans Capture One.`
@@ -61,7 +71,7 @@ export async function putInSelection(o: { chosen: string[]; starred: string[]; c
     toast(msg, r.failed.length ? "err" : "ok", 12000, { label: "Ouvrir le dossier", run: () => void openFolder(r.dest) });
     if (r.failed.length) {
       const m = modal("Certaines photos n'ont pas été copiées");
-      m.body.append(h("p", "Les originaux n'ont pas bougé. Vérifiez la place libre sur le disque, puis recommencez."),
+      m.body.append(h("p", r.failed.every((f) => f.includes("déjà retouchée")) ? "Les originaux n'ont pas bougé." : "Les originaux n'ont pas bougé. Vérifiez la place libre sur le disque, puis recommencez."),
         h("div.cl-failed", ...r.failed.slice(0, 200).map((f) => h("div.small", f))));
       m.foot.append(h("button.primary", { onclick: () => m.close() }, "Compris"));
     }

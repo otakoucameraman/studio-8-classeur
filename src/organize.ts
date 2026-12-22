@@ -324,7 +324,7 @@ export async function openOrganizer(root: string, deps0: { refresh(): void }) {
           toast(`Annulé : ${plural(n2, "élément")} remis à sa place`, "ok");
           deps0.refresh(); if (!fromToast) m.close();
           return true;
-        } catch (e) { toast("Annulation incomplète : " + e, "err", 8000); return false; }
+        } catch (e) { toast("Annulation incomplète : " + e, "err", 8000); deps0.refresh(); return false; }
       };
       const summary = [`${plural(ok, "étape")} faite(s)`, bad && plural(bad, "échec"), skipped && `${skipped} non faite(s)`].filter(Boolean).join(", ");
       // L'annulation reste possible depuis la notification, même une fois la fenêtre fermée.

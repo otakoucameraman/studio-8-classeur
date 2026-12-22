@@ -205,8 +205,8 @@ fn other_client(l: &drives::Layout, cat: &str, dir: &Path, date: &str) -> Result
     let day = |s: &str| parse_date(s).map(|(y, m, d)| y as i64 * 372 + m as i64 * 31 + d as i64);
     let Some(p) = load(dir).filter(|_| l.by_client(cat)) else { return Ok(()) };
     match (day(&p.shoot_date), day(date)) {
-        // Dot, civil, église : le même mariage s'étale parfois sur quelques semaines.
-        (Some(a), Some(b)) if a.abs_diff(b) > 62 => {
+        // Dot en septembre, église en décembre : le même mariage s'étale parfois sur trois ou quatre mois.
+        (Some(a), Some(b)) if a.abs_diff(b) > 4 * 31 => {
             let (y, m, d) = parse_date(&p.shoot_date).unwrap_or_default();
             Err(format!("« {} » existe déjà cette année (séance du {} {y}). Si c'est un autre client, écrivez un nom un peu différent. Si c'est le même, choisissez son dossier à la main", shoots::label(dir), drives::day_folder(m, d)))
         }
@@ -1022,26 +1022,37 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
     let id = format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{}{}", base_name, req.date, now()).as_bytes()));
     let mut res = ImportResult::default();
     let mut done = 0;
+    let l = &cfg.layout;
+    let own_name = |video: bool| req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
+    let custom_dest = |video: bool| if video { &req.video_dest } else { &req.photo_dest }.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    // Dossier de l'année et nom du dossier du projet.
+    let usual = |video: bool| {
+        let separate = own_name(video);
+        (drives::shoot_parent(&root, l, video, &cat, y, m, d), l.folder_for(&cat.key, &folder_base(&req, separate.unwrap_or(&base_name), separate.is_some()), y, m, d))
+    };
+    // Un autre client du même nom, côté photo ou vidéo : on le dit avant de copier quoi que ce soit.
+    for (video, list) in [(false, &photos), (true, &videos)] {
+        if !list.is_empty() && custom_dest(video).is_none() {
+            let (parent, folder) = usual(video);
+            other_client(l, &cat.key, &parent.join(files::sanitize(&folder)), &req.date)?;
+        }
+    }
     for (video, list) in [(false, &photos), (true, &videos)] {
         if list.is_empty() {
             continue;
         }
-        let l = &cfg.layout;
-        let separate = req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
+        let separate = own_name(video);
         let name = separate.unwrap_or(&base_name).to_string();
         let pid = if separate.is_some() { format!("{id}v") } else { id.clone() };
         let subdirs = l.subdirs(video);
-        let custom = if video { &req.video_dest } else { &req.photo_dest };
-        let (pdir, dest) = match custom.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        let (pdir, dest) = match custom_dest(video) {
             Some(c) => {
                 let p = PathBuf::from(c);
                 fs::create_dir_all(&p).map_err(|e| e.to_string())?;
                 (p.clone(), p)
             }
             None => {
-                let parent = drives::shoot_parent(&root, l, video, &cat, y, m, d);
-                let folder = l.folder_for(&cat.key, &folder_base(&req, &name, separate.is_some()), y, m, d);
-                other_client(l, &cat.key, &parent.join(files::sanitize(&folder)), &req.date)?;
+                let (parent, folder) = usual(video);
                 let pdir = drives::project_dir(&parent, &cat, &folder, subdirs, l.placeholders > 0)?;
                 let dest = l.media_dir(&pdir, video);
                 (pdir, dest)
@@ -1144,6 +1155,16 @@ fn archive_place(p: Option<&Project>, usual: PathBuf) -> PathBuf {
         .unwrap_or(usual)
 }
 
+/// Copies rangées à côté des retouches d'un projet : « Awa - 12 décembre - RESEAUX SOCIAUX ».
+fn beside_exports(apart: &Path) -> Vec<PathBuf> {
+    let name = shoots::label(apart);
+    if shoots::project_date(&name).is_none() {
+        return Vec::new();
+    }
+    let start = format!("{name} - ");
+    shoots::subdirs(apart.parent().unwrap_or(apart)).into_iter().filter(|d| shoots::label(d).starts_with(&start)).collect()
+}
+
 /// Copie (vérifiée) un projet vers le disque d'archive, au même emplacement relatif, avec ses
 /// retouches ou vidéos finales (dossier à part), elles aussi au même emplacement relatif.
 pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Result<Report, String> {
@@ -1153,15 +1174,20 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
     let dst = archive_place(sheet.as_ref(), archive_root.join(rel));
     let mut rep = Report::default();
     let apart = export_dir(dir);
-    if let Some(e) = sheet.as_ref().map(|p| Path::new(&p.exports)).filter(|e| e.is_absolute() && !e.is_dir()) {
+    // L'ancien disque n'est plus là, mais les retouches sont aussi à leur place habituelle : rien ne bloque.
+    if let Some(e) = sheet.as_ref().map(|p| Path::new(&p.exports)).filter(|e| e.is_absolute() && !e.is_dir() && !apart.is_dir()) {
         return Err(format!("les retouches de ce projet sont sur un autre disque ({}) : branchez-le, puis recommencez", e.display()));
     }
-    crate::fsops::room_for(&[dir, &apart], &[&dst, &archive_root.join(apart.strip_prefix(&src_root).unwrap_or(&apart))], archive_root)?;
-    if apart.is_dir() {
-        // Restées sur un autre disque que le projet : même place relative à ce disque.
-        let from = drives::drive_root_of(&apart).unwrap_or_else(|| src_root.clone());
-        let r = apart.strip_prefix(&from).map_err(|e| e.to_string())?;
-        files::copy_tree_beside(app, &apart, &archive_root.join(r), &mut rep);
+    // Les retouches, et ce qui est posé juste à côté (« Awa - 12 décembre - RESEAUX SOCIAUX »).
+    let finished: Vec<PathBuf> = std::iter::once(apart.clone()).filter(|a| a.is_dir()).chain(beside_exports(&apart)).collect();
+    // Restées sur un autre disque que le projet : même place relative à ce disque.
+    let from = drives::drive_root_of(&apart).unwrap_or_else(|| src_root.clone());
+    let places = finished.iter().map(|f| f.strip_prefix(&from).map(|r| archive_root.join(r))).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    let all = |first: &Path, rest: &[PathBuf]| std::iter::once(first.to_path_buf()).chain(rest.iter().cloned()).collect::<Vec<_>>();
+    let (srcs, dsts) = (all(dir, &finished), all(&dst, &places));
+    crate::fsops::room_for(&srcs.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &dsts.iter().map(PathBuf::as_path).collect::<Vec<_>>(), archive_root)?;
+    for (f, to) in finished.iter().zip(&places) {
+        files::copy_tree_beside(app, f, to, &mut rep);
     }
     files::copy_tree(app, dir, &dst, &mut rep);
     if rep.failed.is_empty() {
@@ -1177,7 +1203,6 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
                 save(&dst, &p)?;
                 // Les retouches archivées ne sont pas là où l'archive les chercherait.
                 if apart.is_dir() {
-                    let from = drives::drive_root_of(&apart).unwrap_or(src_root);
                     keep_exports(&dst, &[(PathBuf::new(), archive_root.join(apart.strip_prefix(&from).unwrap_or(&apart)))]);
                 }
             }
@@ -1426,6 +1451,71 @@ mod auto_tests {
         assert!(track(&shoot, "client", "photo", None).is_ok());
         assert!(!ignored().contains(&shoot));
         let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Un autre client du même nom côté vidéo : refusé avant de copier les photos. Le même mariage étalé
+    /// sur trois mois (dot en septembre, église en décembre) passe.
+    #[test]
+    fn a_namesake_is_refused_before_anything_is_copied() {
+        let base = std::env::temp_dir().join(format!("s8-autre-stella-{}", now()));
+        let (card, drive) = (base.join("card"), base.join("baladeur"));
+        fs::create_dir_all(&card).unwrap();
+        fs::create_dir_all(&drive).unwrap();
+        fs::write(card.join("DSC_0001.NEF"), b"photo").unwrap();
+        fs::write(card.join("C0001.MP4"), b"rush").unwrap();
+        drives::register(&drive, "B", "baladeur").unwrap();
+        for (n, day) in [("Stella", "2026-03-01"), ("Lapka", "2026-09-05")] {
+            let v = drive.join("VIDEOS/MARIAGES/2026").join(n);
+            fs::create_dir_all(&v).unwrap();
+            save(&v, &Project { id: n.into(), name: n.into(), media: "video".into(), shoot_date: day.into(), ..Default::default() }).unwrap();
+        }
+        let req = |name: &str| ImportReq {
+            files: ["DSC_0001.NEF", "C0001.MP4"].iter().map(|f| card.join(f).to_string_lossy().into_owned()).collect(),
+            drive: drive.to_string_lossy().into_owned(), category: "mariage".into(), name: name.into(), client: name.into(), date: "2026-12-12".into(),
+            deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None,
+        };
+        let e = import(None, req("Stella")).err().unwrap();
+        assert!(e.contains("existe déjà cette année"), "{e}");
+        assert!(!drive.join("PHOTOS/MARIAGES/2026/Stella").exists(), "rien n'est copié avant le refus");
+        assert_eq!(import(None, req("Lapka")).unwrap().report.copied, 2);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn archive_takes_the_copies_beside_and_forgets_a_lost_disk() {
+        let base = std::env::temp_dir().join(format!("s8-archive-suite-{}", now()));
+        let (drive, arch) = (base.join("baladeur"), base.join("archive"));
+        for (d, role) in [(&drive, "baladeur"), (&arch, "archive")] {
+            fs::create_dir_all(d).unwrap();
+            drives::register(d, role, role).unwrap();
+        }
+        let p = drive.join("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre");
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("DSC_1.NEF"), b"raw").unwrap();
+        // Retouches restées un temps sur un disque qui n'existe plus.
+        let mut sheet = Project { id: "a".into(), shoot_date: "2026-12-12".into(), exports: base.join("ancien/PHOTOS RETOUCHEES/Awa").to_string_lossy().into_owned(), ..Default::default() };
+        save(&p, &sheet).unwrap();
+        let month = "PHOTOS RETOUCHEES/2026/Décembre";
+        let put = |n: &str| {
+            fs::create_dir_all(drive.join(month).join(n)).unwrap();
+            fs::write(drive.join(month).join(n).join("DSC_1.jpg"), n).unwrap();
+        };
+        put("Awa - 12 décembre - RESEAUX SOCIAUX");
+        put("Awa - 13 décembre");
+        assert!(archive(None, &p, &arch).err().unwrap().contains("autre disque"), "les retouches manquent vraiment");
+        // Seulement des copies pour les réseaux : elles partent quand même.
+        sheet.exports.clear();
+        save(&p, &sheet).unwrap();
+        archive(None, &p, &arch).unwrap();
+        assert!(arch.join(month).join("Awa - 12 décembre - RESEAUX SOCIAUX/DSC_1.jpg").is_file());
+        assert!(!arch.join(month).join("Awa - 13 décembre").exists(), "pas celles d'une autre séance");
+        sheet.exports = base.join("ancien/PHOTOS RETOUCHEES/Awa").to_string_lossy().into_owned();
+        save(&p, &sheet).unwrap();
+        put("Awa - 12 décembre");
+        let r = archive(None, &p, &arch).unwrap();
+        assert!(r.failed.is_empty() && arch.join(month).join("Awa - 12 décembre/DSC_1.jpg").is_file());
+        assert_eq!(export_dir(Path::new(&r.dest)), arch.join(month).join("Awa - 12 décembre"));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

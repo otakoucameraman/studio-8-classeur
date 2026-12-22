@@ -233,7 +233,7 @@ export function openAssign(paths: string[], client: ClientReq) {
     void screens.refresh([...paths.map(dirname), ...[r.photoDir, r.videoDir, r.photoExports, r.videoExports].filter((x): x is string => !!x).map(dirname)]);
     app.emit();
   };
-  /** Rend faux si rien n'a pu être annulé (disque occupé ou débranché) : on peut réessayer. */
+  /** Rend faux si tout n'a pas pu revenir (disque débranché, fichier ouvert ailleurs) : on peut réessayer. */
   const undo = async (r: AssignReport): Promise<boolean> => {
     try {
       const n = await api.undoMoves(r.moves);
@@ -242,7 +242,8 @@ export function openAssign(paths: string[], client: ClientReq) {
       if (n < r.moves.length) toast(`${n} sur ${r.moves.length} remis à leur place : le reste n'est plus là où je l'avais mis.`, "err", 9000);
       else toast("Annulé : tout est revenu à sa place d'avant.", "ok");
     } catch (e) {
-      toast("Impossible d'annuler : " + e, "err", 12000, open ? undefined : { label: "Réessayer", run: () => void undo(r) });
+      toast("Annulation incomplète : " + e, "err", 12000, open ? undefined : { label: "Réessayer", run: () => void undo(r) });
+      changed(r); // une partie est peut-être revenue : les listes montrent ce qui est vrai
       return false;
     }
     changed(r);

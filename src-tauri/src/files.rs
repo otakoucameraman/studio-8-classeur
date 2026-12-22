@@ -94,7 +94,7 @@ pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
             h.update(&buf[..n]);
             w.write_all(&buf[..n])?;
         }
-        w.sync_all()?;
+        crate::fsops::flush(&w)?;
         if let Ok(t) = meta.modified() {
             let _ = w.set_modified(t);
         }

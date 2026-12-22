@@ -15,13 +15,13 @@ import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
 import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
-  $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, isExportsPlace, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
+  $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, finishedHint, hasExportsPlace, isExportsPlace, isUnfinished, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
   settings, stars, STATUS_LABEL, toast, accessHelp,
 } from "./ui";
 
 type Undo =
   | { t: "meta"; items: { path: string; rating: number; label: Color | null }[] }
-  | { t: "moves"; moves: [string, string][]; what: string }
+  | { t: "moves"; moves: [string, string][]; what: string; tries?: number }
   | { t: "rename"; from: string; to: string };
 /** Presse-papiers interne : Ctrl+C / Ctrl+X puis Ctrl+V dans un autre dossier. */
 let clip: { mode: "copy" | "cut"; paths: Set<string> } | null = null;
@@ -168,7 +168,7 @@ export class Browser {
       const n = counts.get(c) ?? 0;
       return h("div.basket" + (this.filter.labels.has(c) ? ".on" : ""), { title: "Afficher les photos de ce panier (dossier ouvert et ses sous-dossiers)", onclick: () => this.openBasket(c) },
         h("span.dot." + c), h("span.grow", settings.labels[c].name), h("span.count", n || ""),
-        n ? h("button.mini", { title: colorApart(c) ? "Copier dans un dossier à part, hors des photos brutes" : `Copier dans ${settings.labels[c].folder}`, onclick: (e: Event) => { e.stopPropagation(); this.copyDialog(this.all.filter((x) => x.label === c), c); } }, "Copier →") : null);
+        n ? h("button.mini", { title: colorApart(c) ? (hasExportsPlace(this.baseFolder()) ? "Copier les photos finies dans le dossier à part, hors des photos brutes" : "Copier les photos finies hors de la séance") : `Copier dans ${settings.labels[c].folder}`, onclick: (e: Event) => { e.stopPropagation(); this.copyDialog(this.all.filter((x) => x.label === c), c); } }, "Copier →") : null);
     }));
   }
 
@@ -580,7 +580,13 @@ export class Browser {
     if (!u) return toast("Rien à annuler");
     if (u.t === "moves") {
       try { const n = await api.undoMoves(u.moves); this.rekeyColors(u.moves.map(([a, b]) => [b, a])); toast(`Annulé : ${plural(n, "élément")} remis à sa place`, "ok"); }
-      catch (e) { toast("Impossible d'annuler : " + e, "err"); }
+      catch (e) {
+        // Une partie est peut-être revenue : Ctrl+Z reprend le reste (trois essais, pour ne pas bloquer les autres).
+        u.tries = (u.tries ?? 0) + 1;
+        const again = u.tries < 3;
+        if (again) this.undo.push(u);
+        toast(`Annulation incomplète : ${e}${again ? ". Ctrl+Z pour réessayer." : ""}`, "err", 9000);
+      }
       return this.reload(u.moves.flatMap(([a, b]) => [dirname(a), dirname(b)]));
     }
     if (u.t === "rename") {
@@ -1146,34 +1152,47 @@ export class Browser {
     const m = modal(`Copier ${plural(list.length, "fichier")}`);
     let dest = "", asked: Color | null = null;
     const destLabel = h("div.path", "Choisissez une destination");
+    const destHint = h("span.hint", ""), leftOut = h("p.small", "");
+    // Un RAW ou un rush n'est pas une photo finie : il ne va jamais avec les retouches.
+    const apart = () => (!!asked && colorApart(asked)) || isExportsPlace(dest);
+    const chosen = () => (apart() ? list.filter((e) => !isUnfinished(e)) : list);
+    const show = () => {
+      destHint.textContent = apart() ? finishedHint(dest) : "";
+      const n = list.length - chosen().length;
+      leftOut.textContent = !n ? "" : n === list.length
+        ? "Il n'y a ici que des photos brutes (RAW) ou des rushes : ils ne vont pas avec les photos finies. Exportez d'abord ces photos en JPEG."
+        : `${plural(n, "photo brute (RAW) ou rush ne sera pas copié", "photos brutes (RAW) ou rushes ne seront pas copiés")} : ici, seulement des photos et vidéos finies.`;
+    };
     // Retouches et réseaux sociaux vont dans un dossier à part : son chemin est demandé au moteur.
     const pickColor = async (c: Color) => {
-      asked = c; dest = ""; destLabel.textContent = "…";
+      asked = c; dest = ""; destLabel.textContent = "…"; show();
       const d = await exportDest(base, settings.labels[c].folder, c).catch((e) => { toast("Dossier introuvable : " + e, "err", 7000); return ""; });
-      if (asked === c) { dest = d; destLabel.textContent = d || "Choisissez une destination"; }
+      if (asked === c) { dest = d; destLabel.textContent = d || "Choisissez une destination"; show(); }
     };
     if (color) void pickColor(color);
     const opts = COLORS.map((c) => h("button.choice" + (color === c ? ".on" : ""), { onclick: (ev: Event) => {
       void pickColor(c);
       m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
-    } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", colorApart(c) ? "Dossier à part" : settings.labels[c].folder)));
-    const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { asked = null; dest = p; destLabel.textContent = p; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
+    } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", colorApart(c) ? (hasExportsPlace(base) ? "Dossier à part" : "Hors de la séance") : settings.labels[c].folder)));
+    const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { asked = null; dest = p; destLabel.textContent = p; show(); m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
     const rename = h("input", { type: "text", placeholder: "Laisser vide pour garder les noms d'origine", value: settings.renamePattern }) as HTMLInputElement;
     m.body.append(
       h("p.muted.small", this.project ? `Pour le projet « ${this.project[1].name} »` : "Dans le dossier courant"),
-      h("div.choices", ...opts, other), destLabel,
+      h("div.choices", ...opts, other), destLabel, destHint, leftOut,
       h("label.field", h("span", "Renommer (facultatif)"), rename,
         h("span.hint", "{projet} nom du projet · {n} numéro 001 · {date} date · {nom} nom d'origine. Exemple : {projet}_{n}")),
       h("p.muted.small", "Chaque copie est relue et vérifiée. Les XMP (étoiles, couleurs) suivent les fichiers. Les fichiers déjà présents à l'identique sont ignorés. La progression s'affiche en bas à droite : vous pouvez continuer à travailler et lancer d'autres copies."),
     );
     const go = h("button.primary", { onclick: async () => {
       if (!dest) return toast("Choisissez une destination");
+      const files = chosen();
+      if (!files.length) return toast("Rien à copier ici : ce sont des photos brutes (RAW) ou des rushes. Exportez d'abord ces photos en JPEG.", "info", 7000);
       settings.renamePattern = rename.value; saveSettings();
       m.close();
       const project = this.project;
       try {
-        const r = await runJob(`Copie${color ? ` du panier « ${settings.labels[color].name} »` : ""} de ${plural(list.length, "fichier")} → ${basename(dest)}`,
-          (job) => api.copyFiles(list.map((e) => e.path), dest, rename.value || null, project?.[1].name ?? basename(base), job),
+        const r = await runJob(`Copie${color ? ` du panier « ${settings.labels[color].name} »` : ""} de ${plural(files.length, "fichier")} → ${basename(dest)}`,
+          (job) => api.copyFiles(files.map((e) => e.path), dest, rename.value || null, project?.[1].name ?? basename(base), job),
           (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
         if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
         else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");

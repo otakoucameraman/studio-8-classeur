@@ -119,10 +119,16 @@ fn patch_jpeg_orientation(path: &Path, b: &[u8], o: u8) -> std::io::Result<bool>
         // Fichier protégé en écriture : on n'y touche pas.
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "fichier en lecture seule"));
     }
+    let date = fs::metadata(path)?.modified().ok();
     let mut f = fs::OpenOptions::new().write(true).open(path)?;
     f.seek(SeekFrom::Start(at as u64))?;
     f.write_all(&v)?;
-    f.sync_all()?;
+    crate::fsops::flush(&f)?;
+    // Tourner n'est pas retoucher : la photo garde sa date, qui la distingue d'un export. Deux secondes
+    // de plus, pour que les aperçus gardés en mémoire (chemin et date) soient refaits.
+    if let Some(t) = date.and_then(|t| t.checked_add(std::time::Duration::from_secs(2))) {
+        let _ = f.set_modified(t);
+    }
     Ok(true)
 }
 
@@ -292,6 +298,23 @@ mod tests {
             assert_eq!(jpeg_orientation(&fs::read(&p).unwrap()), Some(3));
             assert!(!xmp::sidecar(&p).exists());
         }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Une photo de l'appareil tournée des semaines après garde sa date : ce n'est pas une retouche.
+    #[test]
+    fn a_rotated_camera_jpeg_keeps_its_date() {
+        use std::time::{Duration, SystemTime};
+        let d = tmp_dir("date");
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_780_000_000);
+        for (n, b) in [("DSC_0001.NEF", b"raw".to_vec()), ("DSC_0001.JPG", jpeg(true, Some(1)))] {
+            fs::write(d.join(n), b).unwrap();
+            fs::File::options().write(true).open(d.join(n)).unwrap().set_modified(t).unwrap();
+        }
+        assert!(rotate(&[d.join("DSC_0001.JPG").to_string_lossy().into_owned()], 1).is_empty());
+        let after = fs::metadata(d.join("DSC_0001.JPG")).unwrap().modified().unwrap().duration_since(t).unwrap();
+        assert!(after > Duration::ZERO && after < Duration::from_secs(60), "aperçus refaits, date gardée : {after:?}");
+        assert_eq!(crate::clients::exports_inside(d.to_str().unwrap()).unwrap().files, 0);
         let _ = fs::remove_dir_all(&d);
     }
 

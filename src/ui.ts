@@ -322,6 +322,15 @@ export function isExportsPlace(path: string): boolean {
 /** Couleurs dont les copies sont des photos finies (à livrer, réseaux sociaux) : jamais dans le projet,
  *  quel que soit le nom de dossier choisi dans les réglages. */
 export const colorApart = (c: Color) => c === "green" || c === "blue" || isExportFolder(settings.labels[c].folder);
+/** Ce qu'on peut dire du dossier où vont des photos finies. On ne rassure que si c'est vrai : le dossier
+ *  à part d'un disque enregistré. */
+export const finishedHint = (d: string) => (!d ? "" : isExportsPlace(d) ? "Dossier à part : il ne part pas quand vous supprimez les photos brutes."
+  : "Attention : ce n'est pas le dossier à part de vos retouches. Regardez où il est avant de supprimer des photos brutes.");
+/** Les photos finies de ce dossier iront-elles dans le dossier à part d'un disque enregistré ? */
+export const hasExportsPlace = (base: string) => isExportsPlace(base) || app.volumes.some((v) => v.config && /^[\\/]/.test(base.slice(v.path.length)) && base.startsWith(v.path));
+/** RAW, ou vidéo encore nommée par la caméra (C0001, DJI_0001…) : jamais avec les photos et vidéos finies. */
+export const isUnfinished = (e: { name: string; kind: string }) => e.kind === "raw"
+  || (e.kind === "video" && /^_?((DSC[FN]?|IMG|MVI|MOV|VID|PXL|DJI|GOPR|G[HXPLS]|CLIP|NINJV|[A-Z])[_-]?[A-Z]?\d{3,}([_-]?[A-UW-Z]?\d+)*([_-][A-Z]|_[A-Z0-9]{4})?|\d{5,}|\d{8}[_-]\d{6})( \(\d+\))?\.\w+$/.test(e.name));
 /** Où ranger un export ou une copie : les photos finies dans le dossier à part (créé au besoin), même
  *  si le dossier ouvert n'est pas suivi comme projet ; le reste dans un sous-dossier de `base`. */
 export async function exportDest(base: string, folder: string, color?: Color): Promise<string> {

@@ -141,7 +141,7 @@ fn place(req: &ClientReq) -> Result<Place, String> {
         }
     }
     let id = dirs.iter().filter_map(|d| projects::load(d)).map(|p| p.id).find(|i| !i.is_empty())
-        .unwrap_or_else(|| format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{name}{}{}", req.date, projects::now()).as_bytes())));
+        .unwrap_or_else(|| format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{name}{}{}{}", cat.key, req.date, projects::now()).as_bytes())));
     Ok(Place { root, layout, cat, name, date: req.date.clone(), ymd, dirs, id })
 }
 
@@ -163,32 +163,43 @@ impl Place {
             if dir.join(projects::FILE).exists() {
                 return Err(format!("la fiche du projet « {} » est illisible", label(&dir)));
             }
-            let n = projects::now();
-            let mut sheet = projects::Project {
-                id: self.id.clone(),
-                name: self.name.clone(),
-                client: self.name.clone(),
-                category: self.cat.key.clone(),
-                media: if video { "video" } else { "photo" }.into(),
-                created: n,
-                shoot_date: self.date.clone(),
-                deadline_days: projects::default_deadline(&self.cat.key),
-                status: "tri".into(),
-                last_activity: n,
-                ..Default::default()
-            };
-            projects::own_exports(&dir, &mut sheet);
-            projects::save(&dir, &sheet)?;
+            projects::save(&dir, &self.sheet(video))?;
         }
         projects::remember(&dir);
         Ok(dir)
     }
 
-    /// Dossier à part des retouches (ou vidéos finales), même si le projet n'existe pas encore.
+    /// Fiche du projet à créer, avec son propre dossier de retouches si une autre « Stella » du même
+    /// jour a déjà pris « Stella - 12 décembre ».
+    fn sheet(&self, video: bool) -> projects::Project {
+        let n = projects::now();
+        let mut sheet = projects::Project {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            client: self.name.clone(),
+            category: self.cat.key.clone(),
+            media: if video { "video" } else { "photo" }.into(),
+            created: n,
+            shoot_date: self.date.clone(),
+            deadline_days: projects::default_deadline(&self.cat.key),
+            status: "tri".into(),
+            last_activity: n,
+            ..Default::default()
+        };
+        projects::own_exports(&self.dirs[video as usize], &mut sheet);
+        sheet
+    }
+
+    /// Dossier à part des retouches (ou vidéos finales), même si le projet n'existe pas encore : le
+    /// même que celui que donnera sa fiche.
     fn exports(&self, video: bool) -> PathBuf {
         let dir = &self.dirs[video as usize];
         if projects::load(dir).is_some() {
             return projects::export_dir(dir);
+        }
+        let own = self.sheet(video).exports;
+        if !own.is_empty() {
+            return self.root.join(own);
         }
         let (y, m, d) = self.ymd;
         self.root.join(self.layout.export_rel(video, &label(dir), y, m, d))
@@ -384,8 +395,49 @@ fn is_exports(name: &str) -> bool {
     diskorg::is_finished_dir(name, true)
 }
 
+/// « Rendu », « Traité », « Master » : peut-être autre chose que des exports. Rien que des vidéos
+/// nommées par la caméra dedans (C0001.MP4) : ce sont des rushes.
+pub(crate) fn vague_exports(name: &str) -> bool {
+    let ws = words(name);
+    ws.iter().any(|w| ["rendu", "traite", "master"].iter().any(|k| w.starts_with(k)))
+        && !ws.iter().any(|w| ["livr", "retouch", "export", "final", "photo", "image"].iter().any(|k| w.starts_with(k)))
+}
+
+fn only_rushes(n: &Node) -> bool {
+    n.videos > 0 && n.photos() == 0 && !any_node(n, &|d| d.files.iter().any(|f| f.kind == Some("video") && !camera_stem(stem_of(&f.name))))
+}
+
+/// Même question pour un dossier du disque pas encore lu.
+pub(crate) fn rushes_dir(dir: &Path) -> bool {
+    only_rushes(&read(dir, false, &mut Vec::new(), &mut Vec::new()))
+}
+
+/// « Sélection finale », « Choix final », « Finale » : le photographe y met aussi ses RAW avec le JPEG
+/// de l'appareil. « Livraison », « Retouches », « Export » : non, tout y est fini.
+fn mixed_name(name: &str) -> bool {
+    let ws = words(name);
+    ws.iter().any(|w| w.starts_with("final") || w.starts_with("master") || w.starts_with("select") || w == "choix")
+        && !ws.iter().any(|w| ["livr", "deliver", "retouch", "export", "rendu", "traite", "edit", "output", "envoi", "hd", "psd"].iter().any(|k| w.starts_with(k)))
+}
+
+/// Ce dossier (ou un sous-dossier) porte-t-il un de ces noms qui ne disent pas « retouché » ?
+pub(crate) fn keeps_pairs(dir: &Path) -> bool {
+    dir.ancestors().map(label).find(|n| is_exports(n)).is_some_and(|n| mixed_name(&n))
+}
+
+/// Ce JPEG a-t-il été enregistré par l'appareil en même temps que ce RAW ? Exporté, il est plus récent.
+pub(crate) fn same_shot(jpeg: &Path, raw: &Path) -> bool {
+    ["jpg", "jpeg", "heic", "heif", "hif"].contains(&ext_of(&label(jpeg)).as_str()) && mtime(jpeg) <= mtime(raw) + 30 * 60_000
+}
+
+/// JPEG de l'appareil à côté de son RAW, dans ce même dossier.
+fn camera_twin(n: &Node, f: &FileE) -> bool {
+    let st = stem_of(&f.name);
+    n.files.iter().any(|x| x.kind == Some("raw") && stem_of(&x.name).eq_ignore_ascii_case(st) && same_shot(&n.path.join(&f.name), &n.path.join(&x.name)))
+}
+
 /// « Album », « Pour le client », « Tirages », « Instagram » : des photos finies, si aucun RAW n'est dedans.
-fn is_client_dir(name: &str) -> bool {
+pub(crate) fn is_client_dir(name: &str) -> bool {
     const DONE: &[&str] = &["album", "albums", "tirage", "tirages", "impression", "impressions", "imprimer", "print", "prints", "insta", "instagram", "facebook", "reseaux"];
     const WITH: &[&str] = &["photo", "photos", "image", "images", "pour", "le", "la", "les", "l", "a", "sociaux", "client", "clients", "cliente"];
     let ws = words(name);
@@ -402,8 +454,25 @@ fn words(name: &str) -> Vec<String> {
 fn done_stem(stem: &str) -> bool {
     let ws = words(stem);
     let has = |l: &[&str]| ws.iter().any(|w| l.contains(&w.as_str()));
-    !has(&["non", "retoucher"]) && !drives::finale_event(stem)
+    !has(&["non", "retoucher", "class", "masterclass"]) && !drives::finale_event(stem)
         && ws.iter().any(|w| ["retouch", "modifi", "livr", "export"].iter().any(|k| w.starts_with(k)) || ["edit", "edited", "edits", "final", "finale", "finals", "finales", "master"].contains(&w.as_str()))
+}
+
+fn is_tiff(name: &str) -> bool {
+    ["tif", "tiff"].contains(&ext_of(name).as_str())
+}
+
+/// Nom donné par un scanner ou un labo : « Scan 1 », « img001 », « 000123 ». Un négatif scanné est un
+/// original, pas une retouche.
+fn scan_name(stem: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let st = stem.trim();
+    words(st).iter().any(|w| ["scan", "numeris", "negati", "argenti", "pellicul"].iter().any(|k| w.starts_with(k))) || st.strip_prefix("img").is_some_and(number) || number(st)
+}
+
+/// Ce TIFF est-il une photo finie ? Oui, sauf un scan ; et même un scan s'il porte le nom d'un RAW.
+fn finished_tiff(n: &Node, stem: &str, raw: &dyn Fn(&str) -> bool) -> bool {
+    raw(stem) || done_stem(stem) || !(scan_name(stem) || words(&n.name).iter().any(|w| ["scan", "numeris", "negati", "argenti"].iter().any(|k| w.starts_with(k))))
 }
 
 /// Photo retouchée ou vidéo finale d'après son nom ou son type : PSD, TIFF au milieu de RAW,
@@ -413,7 +482,7 @@ fn is_done(n: &Node, f: &FileE) -> bool {
     match f.kind {
         // « titre.psd » au milieu de rushes : il sert au montage.
         Some("psd") => n.raws > 0 || n.videos == 0,
-        Some("image") if n.raws > 0 && ["tif", "tiff"].contains(&ext_of(&f.name).as_str()) => true,
+        Some("image") if n.raws > 0 && is_tiff(&f.name) => finished_tiff(n, st, &|s| n.files.iter().any(|x| x.kind == Some("raw") && stem_of(&x.name).eq_ignore_ascii_case(s))),
         Some("image") => done_stem(st) && !n.files.iter().any(|x| x.kind == Some("raw") && stem_of(&x.name).eq_ignore_ascii_case(st)),
         Some("video") => done_stem(st),
         _ => false,
@@ -429,6 +498,9 @@ fn plain_exports(name: &str) -> bool {
 /// Dossier de retouches ou d'exports avec des photos ou des vidéos dedans. « Stella final » et ses
 /// 500 NEF n'en est pas un, même si son nom le laisse croire.
 fn holds_exports(n: &Node) -> bool {
+    if vague_exports(&n.name) && only_rushes(n) {
+        return false;
+    }
     (n.media() > 0 && is_exports(&n.name) && (plain_exports(&n.name) || n.raws < n.images + n.videos))
         || (n.images > n.videos && n.raws * 2 < n.images && diskorg::is_finished_dir(&n.name, false))
         || (n.raws == 0 && n.images > 0 && is_client_dir(&n.name))
@@ -619,9 +691,16 @@ impl Plan {
         let mut shots: BTreeMap<Shot, (String, Vec<Member>)> = BTreeMap::new();
         // « dsc_0001.nef » -> sa prise de vue.
         let mut full: HashMap<String, Shot> = HashMap::new();
+        let pairs = zone == Zone::Out && keeps_pairs(&n.path);
         for f in n.files.iter().filter(|f| f.kind.is_some()) {
             let st = stem_of(&f.name);
-            let k = (zone != Zone::Out && is_done(n, f), f.kind == Some("video"), st.to_lowercase());
+            let out = match zone {
+                // Dans « Retouches », un RAW (et son JPEG de l'appareil dans « Sélection finale ») reste
+                // une photo brute.
+                Zone::Out => f.kind != Some("raw") && !(pairs && camera_twin(n, f)),
+                _ => is_done(n, f),
+            };
+            let k = (out, f.kind == Some("video"), st.to_lowercase());
             full.insert(f.name.to_lowercase(), k.clone());
             shots.entry(k).or_insert_with(|| (st.to_string(), Vec::new())).1
                 .push(Member { src: n.path.join(&f.name), sub: PathBuf::new(), tail: f.name[st.len()..].to_string(), size: f.size, kind: f.kind, side: false });
@@ -644,7 +723,8 @@ impl Plan {
             [(false, video_first), (false, !video_first), (true, video_first), (true, !video_first)].into_iter().map(|(d, v)| (d, v, st.to_string())).find(|k| shots.contains_key(k)).or_else(|| {
                 let b = st.as_bytes();
                 let sony = b.len() > 3 && ext == "xml" && b[b.len() - 3] == b'm' && b[b.len() - 2..].iter().all(u8::is_ascii_digit);
-                sony.then(|| (false, true, st[..st.len() - 3].to_string())).filter(|k| shots.contains_key(k))
+                let base = sony.then(|| st[..st.len() - 3].to_string())?;
+                [false, true].into_iter().map(|d| (d, true, base.clone())).find(|k| shots.contains_key(k))
             })
         };
         let mut found: Vec<(Shot, Member)> = Vec::new();
@@ -687,7 +767,11 @@ impl Plan {
         };
         let way = |video: bool| if video { vrel } else { rel };
         for ((done, video, _), (stem, members)) in shots {
-            let a = if done { [Area::PhotoOut, Area::VideoOut][video as usize] } else { area(video) };
+            let a = match (done, zone) {
+                (true, _) => [Area::PhotoOut, Area::VideoOut][video as usize],
+                (false, Zone::Out) => Area::Photo,
+                _ => area(video),
+            };
             self.put(a, way(video), &stem, members);
         }
         for (d, f, sub) in loose {
@@ -795,7 +879,8 @@ impl Plan {
     /// dossier qui ne contient que des vidéos : la session n'en a pas besoin.
     fn session(&mut self, c: &Node, rel: &Path, vrel: &Path, zone: Zone, dom: bool, top: bool) {
         let area = match zone {
-            Zone::Out => Area::PhotoOut,
+            Zone::Out if c.raws == 0 => Area::PhotoOut,
+            Zone::Out => Area::Photo,
             Zone::Selection => Area::Selection,
             Zone::Normal => Area::Photo,
         };
@@ -1002,7 +1087,7 @@ fn same_disk(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn is_disk(p: &Path) -> bool {
+pub(crate) fn is_disk(p: &Path) -> bool {
     p.parent().is_none() || p.parent() == Some(Path::new("/Volumes")) || drives::marker_path(p).exists() || drives::mounted().iter().any(|(_, m)| m == p)
 }
 
@@ -1465,62 +1550,125 @@ struct Left {
     files: Vec<(PathBuf, PathBuf, bool)>,
 }
 
-/// Les RAW d'une séance, pour reconnaître le JPEG de l'appareil d'une photo exportée plus tard.
+/// Les prises de vue d'une séance, pour reconnaître ce que l'appareil a enregistré de ce qui a été
+/// exporté plus tard.
 #[derive(Default)]
-struct Raws {
-    by_stem: HashMap<String, Vec<PathBuf>>,
+struct Shoot {
+    raws: HashMap<String, Vec<PathBuf>>,
     /// Début des noms (« dsc_ ») : une autre photo du même appareil.
     starts: HashSet<String>,
+    /// Vidéos nommées par la caméra : la séance a ses rushes.
+    rushes: HashMap<String, PathBuf>,
+    /// Début des noms de vidéos en série (« yao_ » : Yao_001 à Yao_200) : des rushes renommés.
+    series: HashMap<String, usize>,
+}
+
+/// Où couper « dsc_0001-nb » pour retrouver la prise de vue, du plus long au plus court.
+fn cuts(low: &str) -> impl Iterator<Item = usize> + '_ {
+    low.char_indices().filter(|(i, c)| *i > 0 && !c.is_alphanumeric()).map(|(i, _)| i).rev()
 }
 
 fn name_start(stem: &str) -> &str {
     stem.trim_end_matches(|c: char| c.is_ascii_digit())
 }
 
-impl Raws {
-    fn of(n: &Node) -> Raws {
-        let mut r = Raws::default();
+impl Shoot {
+    fn of(n: &Node) -> Shoot {
+        let mut r = Shoot::default();
         let mut stack = vec![n];
         while let Some(d) = stack.pop() {
-            for f in d.files.iter().filter(|f| f.kind == Some("raw")) {
+            for f in &d.files {
                 let st = stem_of(&f.name).to_lowercase();
-                r.starts.insert(name_start(&st).to_string());
-                r.by_stem.entry(st).or_default().push(d.path.join(&f.name));
+                match f.kind {
+                    Some("raw") => {
+                        r.starts.insert(name_start(&st).to_string());
+                        r.raws.entry(st).or_default().push(d.path.join(&f.name));
+                    }
+                    Some("video") => {
+                        if camera_stem(stem_of(&f.name)) {
+                            r.rushes.insert(st.clone(), d.path.join(&f.name));
+                        }
+                        if name_start(&st).len() < st.len() {
+                            *r.series.entry(name_start(&st).to_string()).or_default() += 1;
+                        }
+                    }
+                    _ => {}
+                }
             }
             stack.extend(d.dirs.iter());
         }
         r
     }
 
+    /// Le RAW de cette photo, et ce que son nom a en plus (« -NB » pour DSC_0001-NB).
+    fn raw_of(&self, low: &str) -> Option<(&Vec<PathBuf>, String)> {
+        std::iter::once(low.len()).chain(cuts(low)).find_map(|i| self.raws.get(&low[..i]).map(|r| (r, low[i..].to_string())))
+    }
+
     /// Ce JPEG, posé dans une séance qui a des RAW, a-t-il été exporté ? Celui de l'appareil porte le
     /// nom d'un RAW et la même heure, à quelques minutes près.
     fn exported(&self, p: &Path, stem: &str) -> bool {
         let low = stem.to_lowercase();
-        if self.by_stem.is_empty() {
+        if self.raws.is_empty() {
             return false;
         }
-        if let Some(raws) = self.by_stem.get(&low) {
-            let t = mtime(p);
-            return raws.iter().all(|r| t > mtime(r) + 30 * 60_000);
+        if let Some((raws, more)) = self.raw_of(&low) {
+            // « DSC_1-NB » : personne d'autre qu'un logiciel ne l'a nommé. « DSC_1-1 », « DSC_1 (2) » :
+            // peut-être seulement renommé pour ne rien écraser, c'est l'heure qui le dit.
+            let named = more.chars().any(char::is_alphabetic);
+            return named || !raws.iter().any(|r| same_shot(p, r));
         }
-        // Capture d'écran, modèle de pose reçu par WhatsApp : pas une retouche.
-        let other = ["whatsapp", "screenshot", "capture", "mood", "inspi", "reference"].iter().any(|k| low.contains(k));
-        !other && !camera_stem(stem) && !self.starts.contains(name_start(&low))
+        !received(&low) && !scan_name(stem) && !camera_stem(stem) && !self.starts.contains(name_start(&low))
+    }
+
+    /// Cette vidéo, dans une séance qui a ses rushes, est-elle un film fini ? Oui sans nom de caméra, ou
+    /// « C0001_1 » fait au moins un jour après le rush C0001.
+    fn film(&self, p: &Path, stem: &str) -> bool {
+        let low = stem.to_lowercase();
+        if camera_stem(stem) {
+            return cuts(&low).find_map(|i| self.rushes.get(&low[..i])).is_some_and(|r| mtime(p) > mtime(r) + 24 * 3_600_000);
+        }
+        !self.rushes.is_empty() && !received(&low) && self.series.get(name_start(&low)).is_none_or(|n| *n < 5 || name_start(&low).len() == low.len())
     }
 }
 
-/// Nom donné par un appareil : DSC_0001, _DSC0001, IMG_20261212_101010, C0001, 5A3A1234.
+/// Capture d'écran, modèle de pose reçu par WhatsApp : pas une retouche.
+fn received(low: &str) -> bool {
+    ["whatsapp", "screenshot", "screen recording", "enregistrement", "capture", "mood", "inspi", "reference"].iter().any(|k| low.contains(k))
+}
+
+/// Nom donné par un appareil : DSC_0001, _DSC0001, IMG_20261212_101010, C0001, 5A3A1234. Pas un nom
+/// choisi, même tout en capitales avec un chiffre : LAPKA_001, STELLA_V2, DSC_0001_OK.
 fn camera_stem(stem: &str) -> bool {
+    const MARKS: &[&str] = &["DSC", "DSCF", "DSCN", "CSC", "IMG", "MG", "CIMG", "PICT", "SAM", "KIC", "PXL", "WP", "MVI", "MOV", "VID", "DJI", "GOPR", "GP", "GH", "GX", "GL", "GS", "CLIP", "NINJV", "PANA", "PRO"];
     // « DSC_0001 (2) » : renommé pour ne rien écraser.
     let st = stem.rsplit_once(" (").filter(|(_, r)| r.trim_end_matches(')').chars().all(|c| c.is_ascii_digit())).map(|x| x.0).unwrap_or(stem);
-    let digits = st.chars().filter(char::is_ascii_digit).count();
-    st.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == '-')
-        && (st.chars().any(|c| c.is_ascii_uppercase()) && digits > 0 || digits > 3)
+    let number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let all = |s: &str| s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    if !st.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == '-') || !st.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let parts: Vec<&str> = st.split(['_', '-']).filter(|p| !p.is_empty()).collect();
+    let first = parts[0];
+    let mark = first.trim_end_matches(|c: char| c.is_ascii_digit());
+    // Fin du nom : « 0001 », « 101010 », « D », « E1234 », « BURST001 ».
+    // « V2 » est une version, faite par quelqu'un.
+    let version = |p: &str| p.len() < 4 && p.strip_prefix('V').is_some_and(number);
+    let tail = parts[1..].iter().all(|p| number(p) || p.len() == 1 || (!version(p) && number(p.trim_start_matches(|c: char| c.is_ascii_uppercase()))));
+    // Huit caractères, quatre chiffres à la fin : 5A3A1234, P1000001, GX010001.
+    let dcf = st.len() == 8 && number(&st[4..]) && (first.len() < 8 || first[..4].chars().any(|c| c.is_ascii_digit()));
+    let dcf = dcf && (parts.len() == 1 || st.starts_with('_'));
+    // Caméras de cinéma : A001C001_261212_R1AB, A001_12121010_C001.
+    let b = first.as_bytes();
+    let reel = b.len() >= 4 && b[0].is_ascii_uppercase() && number(&first[1..4]) && parts.iter().all(|p| all(p)) && (b.len() == 4 && parts.len() > 2 || b.len() >= 8 && b[4] == b'C');
+    // C0001, L1000001, _DSC0001, DSC_0001.
+    let known = MARKS.contains(&mark) || (mark.len() == 1 && first.len() > 3);
+    (number(&parts.concat()) && st.chars().filter(char::is_ascii_digit).count() > 3) || dcf || reel || (known && tail)
 }
 
 /// « Film », « Teaser », « Aftermovie » : les vidéos dedans sont finies, sauf celles d'une caméra.
-fn is_film_dir(name: &str) -> bool {
-    words(name).iter().any(|w| ["film", "films", "teaser", "teasers", "trailer", "reel", "reels", "aftermovie"].contains(&w.as_str()))
+fn is_film(name: &str) -> bool {
+    words(name).iter().any(|w| ["film", "films", "teaser", "teasers", "trailer", "trailers", "reel", "reels", "aftermovie"].contains(&w.as_str()))
 }
 
 /// Retouches et exports restés dans `dir` (ou `dir` lui-même) : dossiers de retouches entiers, et
@@ -1546,34 +1694,43 @@ fn leftovers(dir: &Path) -> Result<Vec<Left>, String> {
     let (top, fiches) = load(dir)?;
     // Un sous-dossier d'un projet (Awa/JPG) : les RAW sont à côté.
     let around = match projects::find_root(dir).filter(|r| r != dir && !is_disk(r)) {
-        Some(r) => Some(Rc::new(Raws::of(&load(&r)?.0))),
+        Some(r) => Some(Rc::new(Shoot::of(&load(&r)?.0))),
         None => None,
     };
     let mut out = Vec::new();
-    // (dossier, RAW de sa séance, dans un montage ?)
+    // (dossier, prises de vue de sa séance, dans un montage ?)
     let mut stack = vec![(&top, around, false)];
-    while let Some((n, mut raws, mut montage)) = stack.pop() {
+    while let Some((n, mut shoot, mut montage)) = stack.pop() {
         let core = drives::work_core(&n.name);
         // Copies de travail et petites images de l'application (ENVOI_SELECTION) : rien à garder.
         let small = core.contains("envoi") && core.contains("select");
         if n.sealed || n.media() == 0 || places.contains(&n.path) || small || ["proxy", "proxies", "mediacache", "autosave"].iter().any(|k| core.contains(k)) {
             continue;
         }
-        if !is_disk(&n.path) && (is_exports(&n.name) || holds_exports(n)) {
-            let mut files = files_of(n);
-            if !holds_exports(n) {
-                // « Livraison Awa » avec autant de RAW que de JPEG : les RAW restent.
-                files.retain(|(p, _, media)| *media && scan::kind_of(&ext_of(&label(p))) != Some("raw"));
-            }
-            if !files.is_empty() {
+        let whole = holds_exports(n);
+        if !is_disk(&n.path) && (whole || (is_exports(&n.name) && !(vague_exports(&n.name) && only_rushes(n)))) {
+            // Un RAW n'est jamais une retouche : il reste, avec ses réglages. « Livraison Awa » avec
+            // autant de RAW que de JPEG : seuls les JPEG comptent.
+            let pairs = keeps_pairs(&n.path);
+            let all = files_of(n);
+            // Nom sans extension (« DSC_1 » pour DSC_1.NEF.cos).
+            let name = |p: &Path| { let n = label(p).to_lowercase(); stem_of(stem_of(&n)).to_string() };
+            let raws: HashMap<PathBuf, PathBuf> = all.iter().filter(|(p, ..)| is_raw(p)).map(|(p, ..)| (p.with_file_name(name(p)), p.clone())).collect();
+            let raw_names: HashSet<String> = raws.values().map(|p| name(p)).collect();
+            let files: Vec<_> = all.into_iter().filter(|(p, _, media)| match media {
+                true => !is_raw(p) && !(pairs && raws.get(&p.with_file_name(name(p))).is_some_and(|r| same_shot(p, r))),
+                false => whole && !raw_names.contains(&name(p)),
+            }).collect();
+            if files.iter().any(|f| f.2) {
                 out.push(Left { at: n.path.clone(), files });
             }
-            if holds_exports(n) || n.raws < n.media() {
+            if whole || n.raws < n.media() {
                 continue;
             }
         }
-        if n.raws > 0 && (fiches.contains(&n.path) || (raws.is_none() && (n.files.iter().any(|f| f.kind == Some("raw")) || matches!(shoots::role(&n.path), shoots::Role::Shoot)))) {
-            raws = Some(Rc::new(Raws::of(n)));
+        let shot_here = n.files.iter().any(|f| f.kind == Some("raw") || (f.kind == Some("video") && camera_stem(stem_of(&f.name))));
+        if (n.raws > 0 || n.videos > 0) && (fiches.contains(&n.path) || (shoot.is_none() && (shot_here || matches!(shoots::role(&n.path), shoots::Role::Shoot)))) {
+            shoot = Some(Rc::new(Shoot::of(n)));
         }
         let own = is_montage(&n.name);
         montage |= own;
@@ -1581,13 +1738,11 @@ fn leftovers(dir: &Path) -> Result<Vec<Left>, String> {
         let done = |f: &FileE| {
             let st = stem_of(&f.name);
             match f.kind {
-                Some("video") => !assets && (done_stem(st) || ((own || is_film_dir(&n.name)) && !camera_stem(st))),
+                Some("video") => !assets && (done_stem(st) || (!camera_stem(st) && (own || is_film(&n.name) || is_film(st))) || shoot.as_ref().is_some_and(|s| s.film(&n.path.join(&f.name), st))),
                 // Logos et titres d'un montage : pas des retouches.
-                Some("image" | "psd") if assets || (montage && raws.is_none()) => false,
-                Some("image" | "psd") => {
-                    let tif = ["tif", "tiff"].contains(&ext_of(&f.name).as_str());
-                    is_done(n, f) || tif || raws.as_ref().is_some_and(|r| f.kind == Some("image") && r.exported(&n.path.join(&f.name), st))
-                }
+                Some("image" | "psd") if assets || (montage && shoot.as_ref().is_none_or(|s| s.raws.is_empty())) => false,
+                Some("image") if is_tiff(&f.name) => finished_tiff(n, st, &|x| shoot.as_ref().is_some_and(|s| s.raw_of(&x.to_lowercase()).is_some())),
+                Some("image" | "psd") => is_done(n, f) || shoot.as_ref().is_some_and(|s| f.kind == Some("image") && s.exported(&n.path.join(&f.name), st)),
                 _ => false,
             }
         };
@@ -1595,14 +1750,18 @@ fn leftovers(dir: &Path) -> Result<Vec<Left>, String> {
         if !files.is_empty() {
             out.push(Left { at: n.path.clone(), files });
         }
-        stack.extend(n.dirs.iter().map(|d| (d, raws.clone(), montage)));
+        stack.extend(n.dirs.iter().map(|d| (d, shoot.clone(), montage)));
     }
     out.sort_by(|a, b| a.at.cmp(&b.at));
     Ok(out)
 }
 
+fn is_raw(p: &Path) -> bool {
+    scan::kind_of(&ext_of(&label(p))) == Some("raw")
+}
+
 /// Dossier de travail : son nom ne dit rien des retouches qu'on y trouve.
-fn work_name(name: &str) -> bool {
+pub(crate) fn work_name(name: &str) -> bool {
     says_nothing(name) || is_c1(name) || captureone::is_selection(name) || is_montage(name)
 }
 
@@ -1635,6 +1794,37 @@ fn shelter(e: &Path, dir: &Path) -> PathBuf {
         to = to.join(label(e));
     }
     to
+}
+
+/// Fichiers finis posés dans un projet hors de ses dossiers de retouches (DSC_1-retouche.jpg, DSC_1.psd,
+/// « Stella film final.mp4 ») : (dossier dans le projet, sa place dans le dossier à part, noms). Même
+/// règle que « C'est pour un client ». Séances Capture One, projets et logos d'un montage : pas touchés.
+pub(crate) fn loose_finished(dir: &Path) -> Vec<(String, String, Vec<String>)> {
+    let mut fiches = Vec::new();
+    let top = read(dir, false, &mut fiches, &mut Vec::new());
+    let mut out = Vec::new();
+    let mut stack = vec![(&top, String::new(), String::new(), false)];
+    while let Some((n, inner, place, montage)) = stack.pop() {
+        if n.sealed || n.session || n.media() == 0 {
+            continue;
+        }
+        let mut files: Vec<String> = n.files.iter().filter(|f| (!montage || f.kind == Some("video")) && is_done(n, f)).map(|f| f.name.clone()).collect();
+        if !files.is_empty() {
+            files.sort();
+            out.push((inner.clone(), place.clone(), files));
+        }
+        for d in &n.dirs {
+            let f = shoots::fold(&d.name);
+            let small = f.contains("envoi") && f.contains("select");
+            if is_c1(&d.name) || small || is_assets(&d.name) || ASSET_DIRS.contains(&drives::work_core(&d.name).as_str()) || fiches.contains(&d.path) || is_exports(&d.name) && !(vague_exports(&d.name) && only_rushes(d)) || holds_exports(d) {
+                continue;
+            }
+            let join = |a: &str| if a.is_empty() { d.name.clone() } else { format!("{a}/{}", d.name) };
+            stack.push((d, join(&inner), if work_name(&d.name) { place.clone() } else { join(&place) }, montage || is_montage(&d.name)));
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Fichiers d'un dossier de retouches : (chemin, chemin dans le dossier, photo ou vidéo ?).
@@ -2203,11 +2393,13 @@ mod tests {
     #[test]
     fn a_delivery_with_its_raws_and_a_late_jpeg_are_seen() {
         let d = Disk::new("garde-mixte");
-        for n in ["Livraison Awa", "Awa final"] {
-            for f in ["DSC_1.NEF", "DSC_1.JPG", "DSC_2.NEF", "DSC_2.JPG"] {
-                d.put(&format!("PHOTOS/{n}/{f}"), &format!("{n}{f}"));
+        // « Awa final » : des JPEG de la même heure que leur RAW viennent de l'appareil, plus tard non.
+        for (n, minutes, want) in [("Livraison Awa", 0, 2), ("Awa final", 0, 0), ("Stella final", 24 * 60, 2)] {
+            for f in ["DSC_1", "DSC_2"] {
+                d.put(&format!("PHOTOS/{n}/{f}.NEF"), &format!("{n}{f}"));
+                d.put_at(&format!("PHOTOS/{n}/{f}.JPG"), &format!("{n}{f}j"), minutes);
             }
-            assert_eq!(exports_inside(&text(&d.at(&format!("PHOTOS/{n}")))).unwrap().files, 2, "{n}");
+            assert_eq!(exports_inside(&text(&d.at(&format!("PHOTOS/{n}")))).unwrap().files, want, "{n}");
         }
         // Le JPEG exporté le lendemain à côté de son RAW ; celui de l'appareil porte la même heure.
         d.put_at("PHOTOS/Yao/DSC_1.NEF", "r1", 0);
@@ -2275,5 +2467,112 @@ mod tests {
         assert_eq!(d.read("PHOTOS/MARIAGES/2026/Stella/._DSC_1.NEF"), "étiquettes");
         fsops::undo_moves(&r.moves).unwrap();
         assert_eq!(d.all(""), before);
+    }
+
+    #[test]
+    fn a_camera_name_is_not_just_capitals_and_a_digit() {
+        for n in ["DSC_0001", "_DSC0001", "DSC_1", "DSCF1234", "IMG_0001", "IMG_E1234", "IMG_20261212_101010", "PXL_20261212_101010123", "C0001", "5A3A1234", "P1000001", "L1000001", "GX010001", "DJI_0001", "DJI_20261212101010_0001_D", "MVI_0001", "A001C001_261212_R1AB", "A001_12121010_C001", "20261212_101010", "00001", "DSC_0001 (2)"] {
+            assert!(camera_stem(n), "{n}");
+        }
+        for n in ["LAPKA_001", "LAPKA-1", "STELLA_V2", "TEASER_1", "STELLA-1", "DSC_0001_OK", "DSC_0001-NB", "AWA2026", "C0001_V2", "DSC_0001_V2", "yao_1080p", "Stella", "STELLA", "V3"] {
+            assert!(!camera_stem(n), "{n}");
+        }
+    }
+
+    /// Exporté une semaine après, sous un nom en capitales ou sans mot « final » : vu quand même.
+    #[test]
+    fn exports_named_like_the_client_are_seen() {
+        let base = "PHOTOS/CLIENTS/2026/Décembre/LAPKA - 12 décembre";
+        let week = 7 * 24 * 60;
+        let cases: &[(&str, u64, usize)] = &[
+            ("DSC_0001-NB.jpg", week, 1), ("DSC_0001-2.jpg", week, 1), ("DSC_0001_OK.jpg", week, 1), ("LAPKA_001.jpg", week, 1), ("JPG/LAPKA-1.jpg", week, 1),
+            ("02_SELECTION/DSC_0001-2.jpg", week, 1), ("02_SELECTION/DSC_0001_NB.jpg", week, 1),
+            ("02_MONTAGE/STELLA_V2.mp4", week, 1), ("02_MONTAGE/TEASER_1.mp4", week, 1), ("02_MONTAGE/STELLA-1.mov", week, 1),
+            ("Teaser Stella.mp4", week, 1), ("STELLA_V2.mp4", week, 1), ("Stella.mp4", week, 1),
+            ("Yao teaser.mp4", week, 1), ("Film Yao.mov", week, 1), ("Yao et Ama V3.mp4", week, 1), ("Yao mariage HD.mp4", week, 1), ("yao_1080p.mp4", week, 1), ("C0001_V2.mp4", week, 1), ("C0001_1.mp4", week, 1), ("02_MONTAGE/C0001_V2.mp4", week, 1),
+            // Renommé pour ne rien écraser à l'import, autre photo de l'appareil, téléphone.
+            ("DSC_0001-1.JPG", 0, 0), ("DSC_0001 (2).JPG", 0, 0), ("DSC_0002.JPG", 0, 0), ("IMG_20261212_101010.jpg", week, 0), ("DJI_0004.MP4", 0, 0), ("C0001-1.MP4", 60, 0), ("C0002.MP4", week, 0), ("WhatsApp Video.mp4", week, 0),
+        ];
+        for (i, (f, at, want)) in cases.iter().enumerate() {
+            let d = Disk::new(&format!("nomme{i}"));
+            d.put(&format!("{base}/DSC_0001.NEF"), "raw");
+            d.put(&format!("{base}/C0001.MP4"), "rush");
+            d.put_at(&format!("{base}/{f}"), f, *at);
+            projects::save(&d.at(base), &projects::Project { id: "a".into(), shoot_date: "2026-12-12".into(), ..Default::default() }).unwrap();
+            assert_eq!(exports_inside(&text(&d.at(base))).unwrap().files, *want, "{f}");
+        }
+        // Rushes renommés par le photographe : une série, pas des films.
+        let d = Disk::new("nomme-serie");
+        for i in 0..8 {
+            d.put(&format!("VIDEOS/Yao/Yao_{i:03}.mp4"), &format!("{i}"));
+        }
+        d.put("VIDEOS/Yao/C0001.MP4", "rush");
+        assert_eq!(exports_inside(&text(&d.at("VIDEOS/Yao"))).unwrap().files, 0);
+    }
+
+    #[test]
+    fn scans_are_originals() {
+        let d = Disk::new("scans");
+        for i in 1..4 {
+            d.put(&format!("PHOTOS/Projet Awa/Scan {i}.tif"), &format!("{i}"));
+            d.put(&format!("Argentique/img00{i}.tif"), &format!("s{i}"));
+        }
+        d.put("Argentique/DSC_1.NEF", "raw");
+        d.put("Argentique/DSC_1.tif", "fini");
+        assert_eq!(exports_inside(&text(&d.at("PHOTOS/Projet Awa"))).unwrap().files, 0);
+        assert_eq!(exports_inside(&text(&d.at("Argentique"))).unwrap().files, 1);
+        let r = d.stella(&["Argentique"]);
+        assert_eq!((r.photos, r.retouched), (4, 1), "{:?}", r.moves);
+        assert!(d.has("PHOTOS/MARIAGES/2026/Stella/img001.tif"));
+        assert!(d.has("PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/DSC_1.tif"));
+    }
+
+    #[test]
+    fn raws_never_go_with_the_retouches() {
+        let d = Disk::new("raw-retouches");
+        for f in ["Retouches/DSC_1.NEF", "Retouches/DSC_1.xmp", "Retouches/DSC_1.jpg", "Retouches/DSC_2.jpg", "Sélection finale/DSC_3.NEF", "Sélection finale/DSC_3.JPG", "Sélection finale/DSC_4.jpg", "Sélection finale/DSC_5.jpg"] {
+            d.put(&format!("Vrac/{f}"), f);
+        }
+        assert_eq!(exports_inside(&text(&d.at("Vrac"))).unwrap().files, 4);
+        let before = d.all("");
+        let r = d.stella(&["Vrac"]);
+        let out: Vec<String> = d.all("PHOTOS RETOUCHEES").into_keys().map(|k| label(Path::new(&k))).collect();
+        assert_eq!(out, ["DSC_1.jpg", "DSC_2.jpg", "DSC_4.jpg", "DSC_5.jpg"], "{:?}", r.moves);
+        assert!(d.has("PHOTOS/MARIAGES/2026/Stella/DSC_1.NEF") && d.has("PHOTOS/MARIAGES/2026/Stella/DSC_1.xmp"), "{:?}", r.moves);
+        fsops::undo_moves(&r.moves).unwrap();
+        assert_eq!(d.all(""), before);
+        // Mise à l'abri avant une suppression : pareil.
+        let r = rescue_exports(&text(&d.at("Vrac"))).unwrap();
+        assert!(r.moved == 4 && r.moves.iter().all(|m| !m.1.ends_with(".NEF") && !m.1.ends_with(".xmp")), "{r:?}");
+    }
+
+    /// Deux Stella le même jour : les retouches vont dans le dossier que la fiche indiquera.
+    #[test]
+    fn a_namesake_gets_her_own_retouches() {
+        let d = Disk::new("homonyme");
+        create(&ClientReq { photo: true, ..d.req("client", "Stella", &[]) }).unwrap();
+        d.put("PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/DSC_9.jpg", "autre");
+        d.put("Vrac/DSC_1.NEF", "raw");
+        d.put("Vrac/Retouches/DSC_1.jpg", "fini");
+        let r = d.stella(&["Vrac"]);
+        let to = "PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre (2)";
+        assert_eq!(d.read(&format!("{to}/DSC_1.jpg")), "fini", "{:?}", r.moves);
+        assert_eq!(projects::export_dir(&d.at("PHOTOS/MARIAGES/2026/Stella")), d.at(to));
+        assert_eq!(r.photo_exports, Some(text(&d.at(to))));
+    }
+
+    #[test]
+    fn rushes_under_a_vague_name_stay_rushes() {
+        let d = Disk::new("vague");
+        for n in ["Master class Yao", "Traité", "rendu"] {
+            for i in 1..4 {
+                d.put(&format!("Vrac/{n}/C000{i}.MP4"), &format!("{n}{i}"));
+            }
+            assert_eq!(exports_inside(&text(&d.at(&format!("Vrac/{n}")))).unwrap().files, 0, "{n}");
+        }
+        let r = d.stella(&["Vrac"]);
+        assert_eq!((r.videos, r.retouched), (9, 0), "{:?}", r.moves);
+        d.put("Vrac2/Rendu/Awa.mp4", "film");
+        assert_eq!(exports_inside(&text(&d.at("Vrac2/Rendu"))).unwrap().files, 1);
     }
 }
