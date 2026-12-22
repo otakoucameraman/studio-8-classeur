@@ -193,6 +193,8 @@ function dayOf(name: string): [number, number] | null {
 const WORK_EXACT = ["captureone", "capture", "selects", "output", "trash", "cache", "proxies", "thumbnails", "raw", "raws", "raf", "brut", "bruts", "jpg", "jpeg", "jpegs", "jpgs", "tif", "tiff", "png", "ext", "export", "exports", "exportes", "dcim", "civil", "dot", "rushes", "selection", "selections", "select", "retouche", "retouches", "retouchees", "retouchee", "aretoucher", "livraison", "originaux", "originals", "original", "sources", "rejets", "hd", "web", "edit", "edits", "final", "finals", "finales", "audio", "lowres", "highres", "asset", "assets", "montage", "montages"];
 function isWorkName(name: string): boolean {
   const ws = nameWords(name);
+  // « SELECTION CLIENT AWA » (shoots::is_named_selection).
+  if (ws.length > 2 && ws[0] === "selection" && ws[1] === "client") return true;
   let i = 0;
   while (i < ws.length && ws.length > 1 && isDigits(ws[i])) i++;
   const core = ws.slice(i).join("");

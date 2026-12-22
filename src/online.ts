@@ -179,7 +179,7 @@ function guessCategory(path: string): Category | null {
   return null;
 }
 // Dossier de travail d'une séance (RAW, CaptureOne, Sélection, ancien Livraison, jpg, Ori_Evoto…) : la séance est au-dessus.
-const isRawDir = (p: string) => /^\d*[ _-]*(raw|brut|bruts|originals?|originaux|captureone|s[ée]lections?|livraisons?|jpe?g|ext|exports?|ori_evoto\d*|aretoucher\d*|à retoucher)$/i.test(basename(p).trim());
+const isRawDir = (p: string) => /^\d*[ _-]*(raw|brut|bruts|originals?|originaux|captureone|s[ée]lections?|s[ée]lection client .+|livraisons?|jpe?g|ext|exports?|ori_evoto\d*|aretoucher\d*|à retoucher)$/i.test(basename(p).trim());
 
 /** Petite fenêtre : suivre le dossier comme projet avant d'envoyer. */
 function askTrack(folder: string): Promise<[string, Project] | null> {

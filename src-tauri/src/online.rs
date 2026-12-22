@@ -412,21 +412,39 @@ pub fn source_photos(root: &Path) -> Vec<String> {
     v
 }
 
-/// Dossier « Sélection » du projet : celui qui existe déjà, sinon 02_SELECTION.
-pub fn selection_dir(root: &Path) -> PathBuf {
-    if let Ok(rd) = fs::read_dir(root) {
-        let mut found: Vec<PathBuf> = rd
-            .flatten()
-            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-            .filter(|e| is_selection(&e.file_name().to_string_lossy()))
-            .map(|e| e.path())
-            .collect();
-        found.sort();
-        if let Some(d) = found.into_iter().next() {
-            return d;
+/// « SELECTION CLIENT AWA » : le client de la fiche, sinon le nom du projet, sinon celui du dossier.
+/// Aucun nom sûr (photos dans « 12 décembre », à la racine d'un disque…) : 02_SELECTION.
+fn selection_name(root: &Path) -> String {
+    use crate::shoots::{classify, project_date, without_copy_number, Kind};
+    let p = projects::load(root).unwrap_or_default();
+    let bare = |n: &str| project_date(n).map(|(b, _, _)| b).unwrap_or_else(|| without_copy_number(n.trim()).to_string());
+    let mut who = [p.client, p.name].iter().map(|n| bare(n)).find(|n| !n.trim().is_empty()).unwrap_or_default();
+    if who.is_empty() {
+        // « Awa/RAW » : la cliente est au-dessus du dossier de travail.
+        let folder = root.ancestors().take(4).map(|d| d.file_name().unwrap_or_default().to_string_lossy().into_owned()).find(|n| classify(n) != Kind::Work).unwrap_or_default();
+        if project_date(&folder).is_some() || classify(&folder) == Kind::Name {
+            who = bare(&folder);
         }
     }
-    root.join("02_SELECTION")
+    let who: String = crate::files::sanitize(&who).chars().take(60).collect::<String>().to_uppercase();
+    let name = format!("SELECTION CLIENT {}", who.trim().trim_end_matches('.'));
+    if crate::shoots::is_named_selection(&name) { name } else { "02_SELECTION".into() }
+}
+
+/// Dossier « Sélection » du projet, au nom du client. Celui qui a déjà des photos garde son nom
+/// (Capture One le connaît) ; un « 02_SELECTION » encore vide prend le nom du client.
+pub fn selection_dir(root: &Path) -> PathBuf {
+    let label = |d: &Path| d.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let named = |d: &Path| crate::shoots::is_named_selection(&label(d));
+    let plain = |d: &Path| matches!(crate::drives::work_core(&label(d)).as_str(), "selection" | "selections");
+    let mut found: Vec<PathBuf> = crate::shoots::subdirs(root).into_iter().filter(|d| is_selection(&label(d)) && !label(d).to_lowercase().starts_with("envoi")).collect();
+    found.sort_by_key(|d| (!named(d), !plain(d), label(d)));
+    let want = root.join(selection_name(root));
+    match found.into_iter().next() {
+        None => want,
+        Some(d) if !named(&d) && plain(&d) && !want.exists() && !crate::diskorg::has_files(&d) && fs::rename(&d, &want).is_ok() => want,
+        Some(d) => d,
+    }
 }
 
 /// Une AUTRE prise porte-t-elle déjà ce nom, avec une autre extension (DSC_1.NEF du premier boîtier,
@@ -486,8 +504,8 @@ pub struct SelectionReport {
 }
 
 /// Copie des photos (et leur .xmp) dans le dossier Sélection de leur projet, à ouvrir ensuite dans
-/// Capture One. Chaque photo va dans la sélection de SON projet ; sans projet, dans un 02_SELECTION
-/// à côté d'elle. Une photo prise dans la sélection y est déjà.
+/// Capture One. Chaque photo va dans la sélection de SON projet ; sans projet, dans un dossier
+/// Sélection à côté d'elle. Une photo prise dans la sélection y est déjà.
 pub fn add_to_selection(files: &[String]) -> Result<SelectionReport, String> {
     if files.is_empty() {
         return Err("choisissez d'abord des photos".into());
@@ -627,6 +645,42 @@ mod tests {
     }
 
     #[test]
+    fn the_selection_folder_has_the_client_name() {
+        let t = std::env::temp_dir().join(format!("planche-selnom-{}", new_id().unwrap()));
+        let dir = |p: &str| { let d = t.join(p); fs::create_dir_all(&d).unwrap(); d };
+        let name = |d: &Path| selection_dir(d).file_name().unwrap().to_string_lossy().into_owned();
+        let fiche = |d: &Path, client: &str, name: &str| projects::save(d, &projects::Project { id: "p".into(), client: client.into(), name: name.into(), ..Default::default() }).unwrap();
+        // Le client de la fiche d'abord ; le 02_SELECTION vide de l'import prend son nom.
+        let a = dir("Décembre/Awa - 12 décembre");
+        fiche(&a, "Awa Koné", "Shooting studio");
+        fs::create_dir_all(a.join("02_SELECTION")).unwrap();
+        fs::write(a.join("02_SELECTION/.DS_Store"), b"x").unwrap();
+        assert_eq!(name(&a), "SELECTION CLIENT AWA KONÉ");
+        assert!(a.join("SELECTION CLIENT AWA KONÉ").is_dir() && !a.join("02_SELECTION").exists());
+        assert_eq!(name(&a), "SELECTION CLIENT AWA KONÉ");
+        // Ni recréé à l'import suivant, ni proposé au ménage, ni pris pour une cliente.
+        assert!(crate::drives::work_dirs_to_create(&Default::default(), &a, false).is_empty());
+        // Sans client : le nom du projet, sans sa date. Des petites images envoyées ne comptent pas.
+        let b = dir("Décembre/Mariage Stella - 5 décembre");
+        fiche(&b, "", "Mariage Stella - 5 décembre");
+        fs::create_dir_all(b.join("ENVOI_SELECTION")).unwrap();
+        assert_eq!(name(&b), "SELECTION CLIENT MARIAGE STELLA");
+        // Déjà des photos dedans : le dossier garde son nom.
+        let c = dir("Décembre/Koffi");
+        fs::create_dir_all(c.join("02_SELECTION")).unwrap();
+        fs::write(c.join("02_SELECTION/DSC_1.NEF"), b"x").unwrap();
+        assert_eq!(name(&c), "02_SELECTION");
+        // Pas de fiche : le nom du dossier, même depuis « RAW » ; un jour ou un mois n'est pas un client.
+        assert_eq!(name(&dir("Décembre/Anya/RAW")), "SELECTION CLIENT ANYA");
+        assert_eq!(name(&dir("Décembre/12 décembre")), "02_SELECTION");
+        assert_eq!(name(&dir("Décembre")), "02_SELECTION");
+        // Caractères interdits sous Windows.
+        fiche(&dir("X"), "Awa / Koffi: duo.", "");
+        assert_eq!(name(&t.join("X")), "SELECTION CLIENT AWA - KOFFI- DUO");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
     fn client_notes_are_kept_with_the_project() {
         let t = std::env::temp_dir().join(format!("planche-notes-{}", new_id().unwrap()));
         fs::create_dir_all(&t).unwrap();
@@ -683,9 +737,9 @@ mod tests {
         projects::save(&t, &p).unwrap();
         let r = apply(t.to_str().unwrap(), &["DSC_0002.jpg".into(), "inconnue.jpg".into()]).unwrap();
         assert_eq!((r.copied, r.already, r.missing.len()), (1, 0, 1));
-        assert!(t.join("02_SELECTION/DSC_0002.NEF").exists());
-        assert!(t.join("02_SELECTION/DSC_0002.xmp").exists());
-        assert!(!t.join("02_SELECTION/DSC_0001.NEF").exists());
+        assert!(t.join("SELECTION CLIENT TEST/DSC_0002.NEF").exists());
+        assert!(t.join("SELECTION CLIENT TEST/DSC_0002.xmp").exists());
+        assert!(!t.join("SELECTION CLIENT TEST/DSC_0001.NEF").exists());
         let again = apply(t.to_str().unwrap(), &["DSC_0002.jpg".into()]).unwrap();
         assert_eq!((again.copied, again.already), (0, 1));
         let g = projects::load(&t).unwrap().gallery.unwrap();
@@ -694,7 +748,7 @@ mod tests {
         mark(t.to_str().unwrap(), &["DSC_0001.jpg".into()]).unwrap();
         let g = projects::load(&t).unwrap().gallery.unwrap();
         assert_eq!((g.applied_count, g.picked, g.files.len()), (1, vec!["DSC_0001.jpg".to_string()], 2));
-        assert!(!t.join("02_SELECTION/DSC_0001.NEF").exists());
+        assert!(!t.join("SELECTION CLIENT TEST/DSC_0001.NEF").exists());
         let _ = fs::remove_dir_all(&t);
     }
 }
@@ -872,7 +926,7 @@ mod live {
         assert!(s.validated && s.validated_at.is_some());
         assert_eq!(s.comment, "Merci !");
 
-        let sel = t.join("02_SELECTION");
+        let sel = t.join("SELECTION CLIENT LIVE");
         let a = apply(t.to_str().unwrap(), &s.picked).unwrap();
         assert_eq!((a.copied, a.already, a.missing.len()), (2, 0, 0));
         assert!(sel.join("IMG_1.jpg").exists() && sel.join("IMG_2.NEF").exists() && sel.join("IMG_2.xmp").exists());
@@ -928,12 +982,12 @@ mod live {
         }
         let r = add_to_selection(&[a1.clone(), a2.clone(), b, in_sel, loose, t.join("absent.NEF").to_string_lossy().into_owned()]).unwrap();
         assert_eq!((r.copied, r.already, r.failed.len()), (4, 1, 1), "{r:?}");
-        assert_eq!(PathBuf::from(&r.dest), t.join("Stella/02_SELECTION"));
-        let sel = t.join("Stella/02_SELECTION");
+        assert_eq!(PathBuf::from(&r.dest), t.join("Stella/SELECTION CLIENT STELLA"));
+        let sel = t.join("Stella/SELECTION CLIENT STELLA");
         assert_eq!((fs::read(sel.join("DSC_1.NEF")).unwrap(), fs::read(sel.join("DSC_1-1.NEF")).unwrap()), (b"dot".to_vec(), b"civ".to_vec()));
         assert!(sel.join("DSC_1.xmp").exists() && !sel.join("DSC_1-1.xmp").exists());
-        assert!(t.join("Awa/Sélection/IMG_1.CR3").exists() && !t.join("Awa/02_SELECTION").exists());
-        assert!(t.join("Vrac/02_SELECTION/P_1.ARW").exists());
+        assert!(t.join("Awa/Sélection/IMG_1.CR3").exists() && !t.join("Awa/SELECTION CLIENT AWA").exists());
+        assert!(t.join("Vrac/SELECTION CLIENT VRAC/P_1.ARW").exists());
         // Les originaux restent, et recommencer ne fait pas de doublon.
         assert!(Path::new(&a1).exists());
         let again = add_to_selection(&[a1, a2]).unwrap();
@@ -958,7 +1012,7 @@ mod live {
         put(&format!("{p}/FETE/DSC_1.xmp"), "réglages fête");
         let files = [a, a2, b];
         assert_eq!(add_to_selection(&files).unwrap().copied, 3);
-        let sel = |n: &str| fs::read_to_string(t.join(p).join("02_SELECTION").join(n)).unwrap_or_default();
+        let sel = |n: &str| fs::read_to_string(t.join(p).join("SELECTION CLIENT STELLA").join(n)).unwrap_or_default();
         assert_eq!((sel("DSC_1.NEF"), sel("DSC_1.JPG"), sel("DSC_1.xmp")), ("dot".into(), "dot jpeg".into(), "réglages dot".into()));
         assert_eq!((sel("DSC_1-1.JPG"), sel("DSC_1-1.xmp")), ("fête".into(), "réglages fête".into()));
         assert_eq!(add_to_selection(&files).unwrap().already, 3, "une 2e fois : rien en double");

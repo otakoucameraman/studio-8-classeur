@@ -887,6 +887,10 @@ enum SubRole {
 /// Mots d'un nom de dossier, sans accents ni majuscules ; le numéro de rangement en tête
 /// (« 01_ », « 3 - ») est retiré.
 fn role_words(name: &str) -> Vec<String> {
+    // Le nom de la cliente ne compte pas (« SELECTION CLIENT FINAL »).
+    if crate::shoots::is_named_selection(name) {
+        return vec!["selection".into()];
+    }
     let f = crate::shoots::fold(&fold(name.trim()));
     let ws: Vec<String> = f.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
     let numbered = ws.len() > 1 && ws[0].len() <= 2 && ws[0].chars().all(|c| c.is_ascii_digit());
@@ -4533,7 +4537,7 @@ fn needs_flatten(root: &Path, l: &drives::Layout, u: &Unit) -> bool {
             SubRole::Keep | SubRole::Delivery => false,
             SubRole::Old => !has_files(&e.path()),
             SubRole::Raw => true,
-            role => work_target(l, video, role).is_some_and(|t| !same(&t, &name)),
+            role => !crate::shoots::is_named_selection(&name) && work_target(l, video, role).is_some_and(|t| !same(&t, &name)),
         }
     })
 }
@@ -4575,7 +4579,9 @@ fn normalize_project(cx: &mut Ctx, l: &drives::Layout, unit: u32, proj: &str, de
             // Il n'y reste que des RAW (voir `send_exports`).
             SubRole::Delivery => {}
             role => {
-                let Some(t) = work_target(l, video, role) else { continue };
+                // « SELECTION CLIENT AWA » garde son nom, et reçoit les autres sélections.
+                let named = crate::shoots::subdirs(&dir).iter().filter_map(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).find(|n| crate::shoots::is_named_selection(n));
+                let Some(t) = named.or_else(|| work_target(l, video, role)) else { continue };
                 if !same(&name, &t) {
                     merge_into(cx, unit, &from, &join_rel(dest, &t), false, video, 0)?;
                 }

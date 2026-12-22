@@ -642,8 +642,12 @@ fn kept_work_dir(l: &Layout, name: &str) -> bool {
     ["selection", "selections", "livraison", "livraisons", "montage", "montages", "export", "exports", "asset", "assets"].contains(&core.as_str())
 }
 
-/// Nom compacté sans numéro de rangement : « 02_SELECTION » et « Sélection » -> « selection ».
+/// Nom compacté sans numéro de rangement : « 02_SELECTION », « Sélection » et
+/// « SELECTION CLIENT AWA » -> « selection ».
 pub(crate) fn work_core(name: &str) -> String {
+    if crate::shoots::is_named_selection(name) {
+        return "selection".into();
+    }
     let ws: Vec<String> = crate::shoots::fold(name.trim()).split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
     ws.iter().skip_while(|w| ws.len() > 1 && w.chars().all(|c| c.is_ascii_digit())).cloned().collect()
 }

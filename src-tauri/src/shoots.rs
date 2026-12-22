@@ -153,8 +153,18 @@ fn generic_word(w: &str) -> bool {
     G.iter().any(|g| near(w, g))
 }
 
+/// « SELECTION CLIENT AWA » : dossier Sélection créé par l'appli au nom du client. Un dossier de
+/// travail, jamais une cliente de plus.
+pub fn is_named_selection(name: &str) -> bool {
+    let ws = words(name);
+    ws.len() > 2 && ws[0] == "selection" && ws[1] == "client"
+}
+
 /// Sous-dossier de travail d'une séance (le nom compacté : « Ori_Evoto3 » -> « orievoto3 »).
 fn work_name(name: &str) -> bool {
+    if is_named_selection(name) {
+        return true;
+    }
     let ws = words(name);
     // « 01_RAW », « 02 - SELECTION » : numéro de rangement devant.
     let core: String = ws.iter().skip_while(|w| w.chars().all(|c| c.is_ascii_digit()) && ws.len() > 1).cloned().collect();
@@ -665,7 +675,7 @@ mod tests {
         assert_eq!(classify("PHOTO RETOUCHE "), Kind::Generic);
         assert_eq!(classify("PHOTOS"), Kind::Generic);
         assert_eq!(classify("VIDEO"), Kind::Generic);
-        for w in ["CaptureOne", "Cache", "Settings153", "Proxies", "Ori_Evoto", "Ori_Evoto3", "ARETOUCHER3444", "À RETOUCHER", "Sélection", "SELECTION", "jpg", "RAW", "RAF", "BRUT", "ext", "photos sélectionnées", "photos sélectionnées numéro 2", "100SIXTN", "101SIXTN", "DCIM", "CIVIL", "DOT", "01_RAW", "02_SELECTION", "03_RETOUCHE", "04_LIVRAISON"] {
+        for w in ["CaptureOne", "Cache", "Settings153", "Proxies", "Ori_Evoto", "Ori_Evoto3", "ARETOUCHER3444", "À RETOUCHER", "Sélection", "SELECTION", "jpg", "RAW", "RAF", "BRUT", "ext", "photos sélectionnées", "photos sélectionnées numéro 2", "100SIXTN", "101SIXTN", "DCIM", "CIVIL", "DOT", "01_RAW", "02_SELECTION", "03_RETOUCHE", "04_LIVRAISON", "SELECTION CLIENT AWA", "SELECTION CLIENT MARIAGE KOUAMÉ & AMA", "SELECTION CLIENT AVRIL", "Sélection client Awa Koné"] {
             assert_eq!(classify(w), Kind::Work, "{w}");
         }
         for n in ["dalia", "anta", "anya", "JAMANAH", "SELECTIONS DUCHESSE", "Darling", "Darling - Sélection 1 RAW", "KENNEDY`S  EXPORT", "darling1", "Ivorianne", "VIVIANNE", "ELVIS MODEL ", "LAPKA ", "ASSANDI MARIAGE SHOOT", "Shooting perso - Awa", "Mariage Kouamé & Awa", "AXELLE SANOGO", "SELECTIONS MARIAGE", "Juliette", "Aurel"] {
