@@ -436,10 +436,12 @@ fn build(root: &Path, recs: &[DRec], cats: &[String], warnings: &mut Vec<String>
     let mut managed = vec![false; n];
     let mut linked = vec![false; n];
     let mut project = vec![false; n];
-    // Dans un dossier de travail (02_SELECTION, 04_LIVRAISON…) : copies voulues.
+    // Dans un dossier de travail (02_SELECTION…) ou dans le dossier à part des retouches et des vidéos
+    // finales (PHOTOS RETOUCHEES, quel que soit son nom sur ce disque) : copies voulues.
     let mut work = vec![false; n];
     for d in 0..n {
-        work[d] = (d != 0 && diskorg::is_work_copy(diskorg::last_comp(&recs[d].rel))) || recs[d].parent.is_some_and(|p| work[p]);
+        let apart = [&l.photo_exports, &l.video_exports].into_iter().any(|x| diskorg::same(x, &recs[d].rel));
+        work[d] = (d != 0 && (apart || diskorg::is_work_copy(diskorg::last_comp(&recs[d].rel)))) || recs[d].parent.is_some_and(|p| work[p]);
         let p = recs[d].parent;
         managed[d] = recs[d].managed || p.is_some_and(|p| managed[p]);
         linked[d] = (d != 0 && linked_set.contains(&diskorg::fold(&recs[d].rel))) || p.is_some_and(|p| linked[p]);
@@ -1410,6 +1412,37 @@ mod tests {
         assert_eq!((a.folders, a.skipped_count), (1, 0), "{a:#?}");
         assert!(diskorg::abs(&root, &format!("{p}/02_SELECTION/DSC_1.NEF")).is_file() && diskorg::abs(&root, &format!("{p}/DSC_1.NEF")).is_file());
         assert!(diskorg::abs(&root, p).join(projects::FILE).is_file() && !root.join("Sauvegarde/Awa").exists());
+    }
+
+    /// Retouches et vidéos finales à part : jamais proposées, même si le même fichier traîne ailleurs.
+    #[test]
+    fn retouches_apart_are_never_duplicates() {
+        for (i, (photo, video)) in [("PHOTOS RETOUCHEES", "VIDEOS EXPORTEES"), ("PRESTATIONS", "FILMS")].into_iter().enumerate() {
+            let root = tmp(&format!("retouches{i}"));
+            let mut c = crate::drives::register(&root, "B", "baladeur").unwrap();
+            c.layout.photo_exports = photo.into();
+            c.layout.video_exports = video.into();
+            crate::drives::write_config(&root, &c).unwrap();
+            let apart = format!("{photo}/2026/Décembre/Awa - 12 décembre");
+            for k in 0..3u8 {
+                let data = bytes(90 + k, 8_000 + k as usize);
+                put(&root, &format!("{apart}/DSC_{k}.jpg"), &data);
+                // Même dossier de retouches ailleurs, et les mêmes photos en vrac.
+                put(&root, &format!("Bureau/Awa retouches/DSC_{k}.jpg"), &data);
+                put(&root, &format!("Vrac/DSC_{k}.jpg"), &data);
+            }
+            put(&root, "Vrac/autre.jpg", &bytes(99, 3_000));
+            put(&root, &format!("{video}/2026/Décembre/Awa - 12 décembre/film.mp4"), &bytes(95, 9_500));
+            put(&root, "Bureau/film.mp4", &bytes(95, 9_500));
+            let r = scan(None, &root, &format!("t7{i}")).unwrap();
+            let gone: Vec<&String> = r.folders.iter().flat_map(|f| f.remove.iter()).chain(r.batches.iter().map(|b| &b.dir)).collect();
+            assert!(gone.iter().all(|g| !g.contains(photo) && !g.contains(video)), "{gone:?}");
+            apply(None, None, &root, &format!("t7{i}"), &[], &[]).unwrap();
+            for k in 0..3 {
+                assert!(diskorg::abs(&root, &format!("{apart}/DSC_{k}.jpg")).is_file());
+            }
+            assert!(diskorg::abs(&root, &format!("{video}/2026/Décembre/Awa - 12 décembre/film.mp4")).is_file());
+        }
     }
 
     #[test]

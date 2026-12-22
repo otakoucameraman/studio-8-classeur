@@ -6,14 +6,16 @@ import { cleanUnused, setDriveRole } from "./settings-view";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
-import { api, basename, C1Summary, copyText, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
+import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
 import { openExport } from "./export-dialog";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
 import { sendToClient } from "./online";
 import { changeTypeDialog, untrackProject } from "./projects";
+import { openAssignClient } from "./client-dialog";
+import { exportsHint, exportsLabel, guardExports, isExportsPlace, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
-  $, app, ago, CATEGORY_LABEL, confirmBox, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
+  $, app, ago, CATEGORY_LABEL, confirmBox, exportDest, isExportFolder, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
   settings, stars, STATUS_LABEL, toast, accessHelp,
 } from "./ui";
 
@@ -88,6 +90,10 @@ export class Browser {
     document.addEventListener("keydown", (e) => this.onKey(e));
     app.onChange(() => { this.buildSide(); if (!this.folder) this.showEmpty(); });
     this.showEmpty();
+    // Clients et retouches mises à l'abri : mêmes Ctrl+Z et rafraîchissement que les déplacements faits ici.
+    screens.moved = (moves) => { this.undo.push({ t: "moves", moves, what: plural(moves.length, "élément") }); };
+    screens.undone = (moves) => { this.undo = this.undo.filter((u) => u.t !== "moves" || u.moves !== moves); };
+    screens.refresh = (dirs) => this.reload(dirs);
   }
 
   get visible() { return this.root.classList.contains("active"); }
@@ -162,7 +168,7 @@ export class Browser {
       const n = counts.get(c) ?? 0;
       return h("div.basket" + (this.filter.labels.has(c) ? ".on" : ""), { title: "Afficher les photos de ce panier (dossier ouvert et ses sous-dossiers)", onclick: () => this.openBasket(c) },
         h("span.dot." + c), h("span.grow", settings.labels[c].name), h("span.count", n || ""),
-        n ? h("button.mini", { title: `Copier dans ${settings.labels[c].folder}`, onclick: (e: Event) => { e.stopPropagation(); this.copyDialog(this.all.filter((x) => x.label === c), c); } }, "Copier →") : null);
+        n ? h("button.mini", { title: isExportFolder(settings.labels[c].folder) ? "Copier dans le dossier à part des photos retouchées" : `Copier dans ${settings.labels[c].folder}`, onclick: (e: Event) => { e.stopPropagation(); this.copyDialog(this.all.filter((x) => x.label === c), c); } }, "Copier →") : null);
     }));
   }
 
@@ -192,6 +198,7 @@ export class Browser {
       h("div.grp", ...starBtns), h("div.grp", ...dots), kind, c1, more, search, h("div.grow"), size,
       h("div.actions",
         h("button", { title: "Copier la sélection vers… (Ctrl+Maj+C)", onclick: () => this.copyDialog(this.targets()) }, "Copier vers…"),
+        h("button", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "Mettre dans Sélection"),
         h("button", { title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
         h("button.claude", { title: "Demander à Claude d'aider au tri", onclick: () => this.claudeReview() }, "✦ Claude")),
     );
@@ -704,7 +711,7 @@ export class Browser {
     const list = this.view.filter((x) => this.sel.has(x.path));
     const paths = list.map((x) => x.path);
     const n = list.length;
-    const items: MenuItem[] = [
+    const items = [
       { label: n > 1 ? `Ouvrir (${n})` : "Ouvrir en grand", key: "Espace", action: () => this.openViewer(i) },
       "-",
       { row: this.starsRow(list) },
@@ -715,13 +722,15 @@ export class Browser {
       { label: "Couper", key: "Ctrl+X", action: () => this.toClipboard(paths, "cut") },
       { label: clip ? `Coller ici (${clip.paths.size})` : "Coller ici", key: "Ctrl+V", disabled: !clip, action: () => this.folder && this.pasteInto(this.folder) },
       { label: "Copier vers…", key: "Ctrl+Maj+C", action: () => this.copyDialog(list) },
+      list.some((x) => x.kind !== "video") ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(list) } : null,
+      { label: "C'est pour un client…", action: () => openAssignClient(paths) },
       { label: "Renommer…", key: "F2", disabled: n !== 1, action: () => this.renameItem(e.path) },
       { label: "Nouveau dossier…", key: "Ctrl+Maj+N", action: () => this.folder && this.newFolderIn(this.folder) },
       { label: "Afficher dans le dossier", action: () => reveal(e.path) },
       "-",
       { label: "Mettre à la corbeille", key: "Suppr", danger: true, action: () => this.trash(list) },
       { label: "Supprimer définitivement…", key: "Maj+Suppr", danger: true, action: () => this.deleteForever(list) },
-    ];
+    ].filter(Boolean) as MenuItem[];
     contextMenu(ev, items);
   }
 
@@ -742,6 +751,7 @@ export class Browser {
         saveSettings(); this.buildSide();
       } },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
+      { label: "C'est pour un client…", action: () => openAssignClient([path]) },
       { label: "Envoyer au client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
       { label: "✦ Ranger avec Claude…", action: () => openOrganizer(path, { refresh: () => { this.refreshTreeIcons(); void this.reload([path, dirname(path)]); } }) },
       "-",
@@ -800,16 +810,8 @@ export class Browser {
     return true;
   }
 
-  /** Les couleurs choisies suivent un dossier déplacé ou renommé. */
-  rekeyColors(moves: [string, string][]) {
-    let changed = false;
-    for (const [from, to] of moves) for (const k of Object.keys(settings.folderColors)) {
-      if (!isInside(k, from)) continue;
-      settings.folderColors[to + k.slice(from.length)] = settings.folderColors[k];
-      delete settings.folderColors[k]; changed = true;
-    }
-    if (changed) saveSettings();
-  }
+  /** Les couleurs et icônes choisies suivent un dossier déplacé ou renommé. */
+  rekeyColors(moves: [string, string][]) { rekeyFolders(moves); }
 
   async renameItem(path: string) {
     const old = basename(path);
@@ -844,6 +846,7 @@ export class Browser {
       m.body.append(
         h("p.path", path),
         st ? h("p", st.files || st.dirs ? [h("strong", plural(st.files, "fichier")), st.dirs ? ` dans ${plural(st.dirs, "sous-dossier")}` : "", ` · ${fmtSize(st.bytes)}`, st.photos || st.videos ? ` (${plural(st.photos, "photo")}, ${plural(st.videos, "vidéo")})` : ""] : "Ce dossier est vide.") : null,
+        isExportsPlace(path) ? h("p.err-text", "Attention : ce sont vos photos retouchées ou vos vidéos finales, pas des photos brutes.") : null,
         h("p.small.muted", "Par défaut, le dossier va à la corbeille : vous pourrez le récupérer."),
       );
       const cancel = h("button", { onclick: () => end(null) }, "Annuler") as HTMLButtonElement;
@@ -853,13 +856,18 @@ export class Browser {
     });
     if (!how) return;
     if (how === "forever" && !(await confirmBox("Vraiment définitivement ?", `« ${basename(path)} » et tout son contenu seront effacés du disque, sans passer par la corbeille.`, "Effacer", true))) return;
+    const rescued = await guardExports([path]);
+    if (!rescued) return;
     try {
       await api.deleteDir(path, how === "forever");
       setFolderColor(path, null); saveSettings();
       toast(how === "forever" ? "Dossier effacé" : "Dossier mis à la corbeille", "ok", 2000);
       if (this.folder && isInside(this.folder, path)) return this.open(dirname(path));
       await this.reload([dirname(path)]);
-    } catch (e) { toast("Impossible de supprimer : " + e, "err", 8000); }
+    } catch (e) {
+      if (rescued.length) screens.moved(rescued); // dossier resté là : la mise à l'abri s'annule avec Ctrl+Z
+      toast("Impossible de supprimer : " + e, "err", 8000);
+    }
   }
 
   /** Recharge le dossier ouvert s'il est touché, et les branches de l'arbre concernées. */
@@ -959,6 +967,7 @@ export class Browser {
     if (digit !== null && colorKey[digit]) { e.preventDefault(); this.label(list, colorKey[digit]); return; }
     if (k === "v" || k === "V") { e.preventDefault(); this.label(list, "purple"); return; }
     if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
+    if (k === "s" || k === "S") { e.preventDefault(); this.toSelection(list); return; }
     if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); return; }
     if (this.viewer) { this.viewer.onKey(e); return; }
     switch (k) {
@@ -1074,18 +1083,12 @@ export class Browser {
       this.hasC1 ? this.c1Line() : null,
       this.followBox(path, p),
       h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
-      h("div.row", p.media !== "video" ? this.sendButton() : null, h("button.small", { title: `Comparer le dossier Livraison avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
+      h("div.row", p.media !== "video" ? this.sendButton() : null, h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
         p.status = "livre"; p.deliveredAt = Date.now();
         await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt }); toast("Projet marqué livré", "ok"); this.renderInfo();
       }) }, "Vérifier la livraison")),
-      h("div.row", h("button.small", { title: "Le dossier à part pour les photos retouchées, prêtes à livrer. Exportez-les ici depuis Capture One ou Lightroom : le chemin est copié, il suffit de le coller.", onclick: async () => {
-        try {
-          const d = await api.deliveryFolder(path);
-          const copied = await copyText(d);
-          await reveal(d);
-          toast(`Dossier des retouches ouvert : ${basename(d)}.${copied ? " Son chemin est copié : collez-le comme destination d'export dans Capture One." : ""}`, "ok", 7000);
-        } catch (e) { toast("Impossible d'ouvrir le dossier des retouches : " + e, "err", 7000); }
-      } }, "📂 Mes photos retouchées")),
+      h("div.row", h("button.small", { title: exportsHint(p), onclick: () => void openExports(path, p) }, exportsLabel(p))),
+      h("div.small.muted", exportsHint(p)),
       h("div.row", status, h("button.small", { title: "Changer le délai (compté depuis le jour du shooting)", onclick: () => editDeadlineDialog(p, async (patch) => {
         Object.assign(p, patch);
         await api.updateProject(path, patch).then(() => toast("Délai enregistré", "ok"), (e) => toast("Échec : " + e, "err"));
@@ -1121,6 +1124,18 @@ export class Browser {
 
   // ---------- copie ----------
 
+  /** « Mettre dans Sélection » : les photos données (S, clic droit), sinon celles choisies ou les étoilées. */
+  toSelection(list?: Entry[]) {
+    const photos = (l: Entry[]) => l.filter((e) => e.kind !== "video").map((e) => e.path);
+    if (list) {
+      const chosen = photos(list);
+      if (!chosen.length) return toast(list.length ? "La sélection, c'est pour les photos." : "Choisissez d'abord des photos.");
+      return void putInSelection({ chosen, starred: [] });
+    }
+    // Trier garde toujours une photo choisie (le curseur) : une seule ne veut pas dire que c'est voulu.
+    void putInSelection({ chosen: photos(this.view.filter((e) => this.sel.has(e.path))), starred: photos(this.view.filter((e) => e.rating > 0)), cursor: this.sel.size <= 1 });
+  }
+
   baseFolder(): string {
     return this.project?.[0] ?? this.folder ?? "";
   }
@@ -1129,16 +1144,23 @@ export class Browser {
     if (!list.length) return toast("Rien à copier : sélectionnez des fichiers");
     const base = this.baseFolder();
     const m = modal(`Copier ${plural(list.length, "fichier")}`);
-    let dest = color ? join(base, settings.labels[color].folder) : "";
-    const destLabel = h("div.path", dest || "Choisissez une destination");
+    let dest = "", asked: Color | null = null;
+    const destLabel = h("div.path", "Choisissez une destination");
+    // Les retouches vont dans le dossier à part du projet : son chemin est demandé au moteur.
+    const pickColor = async (c: Color) => {
+      asked = c; dest = ""; destLabel.textContent = "…";
+      const d = await exportDest(base, settings.labels[c].folder).catch((e) => { toast("Dossier introuvable : " + e, "err", 7000); return ""; });
+      if (asked === c) { dest = d; destLabel.textContent = d || "Choisissez une destination"; }
+    };
+    if (color) void pickColor(color);
     const opts = COLORS.map((c) => h("button.choice" + (color === c ? ".on" : ""), { onclick: (ev: Event) => {
-      dest = join(base, settings.labels[c].folder); destLabel.textContent = dest;
+      void pickColor(c);
       m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
     } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", settings.labels[c].folder)));
-    const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { dest = p; destLabel.textContent = p; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
+    const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { asked = null; dest = p; destLabel.textContent = p; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
     const rename = h("input", { type: "text", placeholder: "Laisser vide pour garder les noms d'origine", value: settings.renamePattern }) as HTMLInputElement;
     m.body.append(
-      h("p.muted.small", this.project ? `Dans le projet « ${this.project[1].name} »` : "Dans le dossier courant"),
+      h("p.muted.small", this.project ? `Pour le projet « ${this.project[1].name} »` : "Dans le dossier courant"),
       h("div.choices", ...opts, other), destLabel,
       h("label.field", h("span", "Renommer (facultatif)"), rename,
         h("span.hint", "{projet} nom du projet · {n} numéro 001 · {date} date · {nom} nom d'origine. Exemple : {projet}_{n}")),

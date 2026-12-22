@@ -37,7 +37,22 @@ export interface Layout {
   /** Photos / rushes directement dans le dossier du projet (défaut) ; photoSubdirs / videoSubdirs ne
    *  listent alors que les dossiers créés en plus (02_SELECTION…). false : dans le 1er sous-dossier. */
   rawInRoot?: boolean;
+  /** Dossiers à part, à la racine du disque, pour les photos retouchées et les vidéos finales
+   *  (« PHOTOS RETOUCHEES », « VIDEOS EXPORTEES ») : jamais dans le projet, qui est supprimé à la fin. */
+  photoExports?: string; videoExports?: string;
 }
+/** Un client déjà présent sur un disque (list_clients), le plus récent d'abord. */
+export interface ClientInfo { name: string; category: Category; date: string; photoDir: string | null; videoDir: string | null }
+export interface ClientReq { drive: string; category: Category; name: string; date: string }
+/** « C'est pour un client » : ce qui va bouger (assign_preview) ou a bougé (assign_to_client). */
+export interface AssignReport {
+  photos: number; videos: number; retouched: number; others: number; bytes: number;
+  /** Vrai : copie vers un autre disque, l'original reste en place (rien à annuler). */
+  copy: boolean;
+  photoDir: string | null; videoDir: string | null; photoExports: string | null; videoExports: string | null;
+  moves: [string, string][]; failed: [string, string][];
+}
+export interface RescueReport { moved: number; dest: string; moves: [string, string][]; failed: [string, string][] }
 export interface DriveConfig { id: string; name: string; role: "baladeur" | "archive"; layout: Layout; created: number }
 export interface Volume { name: string; path: string; config: DriveConfig | null; isCard: boolean }
 export interface Project {
@@ -125,8 +140,22 @@ export const api = {
   newFolder: (parent: string, name: string) => call<string>("new_folder", { parent, name }),
   dirStats: (path: string) => call<DirStats>("dir_stats", { path }),
   deleteDir: (path: string, permanent: boolean) => call<void>("delete_dir", { path, permanent }),
-  /** Dossier des photos retouchées à livrer (04_LIVRAISON), créé s'il manque. */
+  /** Dossier à part des photos retouchées (ou vidéos finales) du projet, créé s'il manque : hors du
+   *  projet, à la racine du disque (PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre). */
   deliveryFolder: (project: string) => call<string>("delivery_folder", { project }),
+  /** Crée (ou retrouve) les dossiers d'un client : photos, vidéos ou les deux. */
+  createClient: (req: ClientReq & { photo: boolean; video: boolean }) =>
+    call<{ photoDir: string | null; videoDir: string | null }>("create_client", { req }),
+  listClients: (drive: string) => call<ClientInfo[]>("list_clients", { drive }),
+  /** Ce que ferait assignToClient, sans rien toucher. */
+  assignPreview: (req: ClientReq & { paths: string[] }) => call<AssignReport>("assign_preview", { req }),
+  assignToClient: (req: ClientReq & { paths: string[] }, job: string) => call<AssignReport>("assign_to_client", { req, job }),
+  /** Copie les photos dans 02_SELECTION de leur projet. */
+  addToSelection: (files: string[]) => call<{ copied: number; already: number; dest: string; failed: string[] }>("add_to_selection", { files }),
+  /** Retouches ou exports restés dans un dossier (à vérifier avant de le supprimer). */
+  exportsInside: (dir: string) => call<{ files: number; dirs: string[] }>("exports_inside", { dir }),
+  /** Met ces retouches à l'abri dans le dossier à part. */
+  rescueExports: (dir: string) => call<RescueReport>("rescue_exports", { dir }),
   checkDelivery: (project: string, selection: string | null = null, delivery: string | null = null) =>
     call<DeliveryCheck>("check_delivery", { project, selection, delivery }),
   agentSend: (key: string, message: string, context: string) => call<void>("agent_send", { key, message, context }),

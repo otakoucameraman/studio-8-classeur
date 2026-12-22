@@ -3,6 +3,8 @@ import { runJob } from "./jobs";
 import { api, basename, C1Summary, Category, notify, pickFolder, Project, ProjectEntry, reveal, Status } from "./api";
 import { publishTeam } from "./team";
 import { deliveryDialog } from "./delivery";
+import { openNewClient } from "./client-dialog";
+import { exportsHint, exportsLabel, openExports } from "./retouches";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
 import { fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
@@ -94,14 +96,15 @@ export class Projects {
         h("div.grow"),
         h("div.seg", ...(["all", "client", "evenement", "mariage", "perso"] as const).map((f) => h("button" + (this.filter === f ? ".on" : ""), { onclick: () => { this.filter = f; this.render(); } }, f === "all" ? "Tous" : CATEGORY_LABEL[f]))),
         h("label.check", h("input", { type: "checkbox", checked: this.showDelivered, onchange: (e: Event) => { this.showDelivered = (e.target as HTMLInputElement).checked; this.render(); } }), "Afficher les livrés"),
-        h("button.small.primary", { title: "Suivre un dossier comme projet : client, mariage, événement ou shooting perso avec un modèle", onclick: () => this.newProject() }, "+ Nouveau projet"),
+        h("button.small.primary", { title: "Créer les dossiers d'un client (photos, vidéos ou les deux), puis y ranger des fichiers déjà copiés", onclick: () => openNewClient() }, "+ Nouveau client"),
+        h("button.small", { title: "Suivre un dossier comme projet : client, mariage, événement ou shooting perso avec un modèle", onclick: () => this.newProject() }, "+ Nouveau projet"),
         h("button.icon", { title: "Actualiser", onclick: () => this.refresh() }, "↻")),
       h("div.kpis",
         kpi(late.length, "en retard", "late"), kpi(soon.length, "à livrer sous 3 jours", "warn"),
         kpi(untouched.length, "pas encore touchés", "idle"), kpi(open.length, "en cours", "")),
       !this.loading && !this.list.length ? h("div.card.soft.center",
         h("p.strong", "Aucun projet trouvé sur les disques branchés"),
-        h("p.muted", "Chaque dossier rangé dans CLIENT, WEDDING ou PROJET PERSO (sur n'importe quel disque, archive comprise) devient un projet tout seul. Les imports aussi.")) : null,
+        h("p.muted", "Cliquez sur « + Nouveau client » pour créer un client et lui donner ses photos. Les imports et les dossiers déjà rangés dans PHOTOS et VIDEOS (CLIENTS, MARIAGES, EVENEMENTS, PERSO) deviennent aussi des projets, tout seuls.")) : null,
       this.loading && !this.list.length ? h("div.loading", h("div.spinner"), "Recherche des projets sur les disques…") : null,
       ...this.list.filter((p) => p.misplaced).map((p) => this.misplacedRow(p)),
       h("div.plist", ...shown.map((g) => this.row(g))),
@@ -141,10 +144,11 @@ export class Projects {
           h("button.small", { title: "Ouvrir pour trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path })) }, "Ouvrir"),
           h("button.small", { title: `${personLabel(p.category)}, photos à livrer et personne qui retouche`, onclick: () => this.editFollow(g) }, "Suivi"),
           p.media !== "video" ? h("button.small" + (p.gallery?.id ? ".on" : ""), { title: `Envoyer un lien au ${personLabel(p.category).toLowerCase()} pour choisir ses photos`, onclick: () => openGallery(p, () => this.render()) }, "En ligne") : null,
-          p.media !== "video" ? h("button.small", { title: `Comparer le dossier Livraison avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(p.path, p.name, async () => {
+          p.media !== "video" ? h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(p.path, p.name, async () => {
             await api.updateProject(p.path, { status: "livre", deliveredAt: Date.now() }).then(() => toast("Projet marqué livré", "ok"), (e) => toast("Échec : " + e, "err"));
             this.refresh();
           }) }, "Livraison") : null,
+          ...g.parts.map((x) => h("button.small", { title: exportsHint(x), onclick: () => void openExports(x.path, x) }, exportsLabel(x))),
           h("button.small", { title: "Changer le délai (express, délai supplémentaire…), compté depuis le jour du shooting", onclick: () => this.editDeadline(g) }, "Délai"),
           h("button.small", { title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, (patch) => { this.save(g, patch); delete settings.notified[g.id]; saveSettings(); }) }, "Type…"),
           h("button.small", { title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => { if (await untrackProject(g.parts.map((x) => x.path), p)) this.refresh(); } }, "Ne plus suivre"),

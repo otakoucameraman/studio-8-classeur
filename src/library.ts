@@ -12,6 +12,8 @@ import { sendToClient } from "./online";
 import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./stacks";
 import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools";
 import { askName, contextMenu, MenuItem } from "./menu";
+import { openAssignClient, openNewClient } from "./client-dialog";
+import { guardExports, isExportsPlace, putInSelection, screens } from "./retouches";
 import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, h, modal, plural, saveSettings, settings, toast } from "./ui";
 
 export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; pair?: Item }
@@ -220,7 +222,9 @@ export class Library {
     this.bar.replaceChildren(
       h("div.grp", back, fwd, up), modes, sort, this.search, save, facets, deep, pairs, stacks, gap, h("div.grow"), size,
       h("button", { title: "Nouveau dossier (Cmd/Ctrl + Maj + N)", onclick: () => this.newFolder() }, "＋ Dossier"),
+      h("button", { title: "Créer les dossiers d'un client (photos, vidéos ou les deux), puis y ranger des fichiers déjà copiés", onclick: () => openNewClient({ drive: app.volumes.find((v) => this.cwd && isInside(this.cwd, v.path))?.path }) }, "+ Nouveau client"),
       h("button", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
+      h("button", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "★ Mettre dans Sélection"),
       h("button", { title: "Planche contact PDF des photos (sélection, ou tout le dossier)", onclick: () => this.contactSheet() }, "▦ Planche"),
       h("button", { title: "Mettre en ligne les photos sélectionnées (ou tout le dossier) : le client reçoit un lien et choisit ses préférées", onclick: () => this.sendToClient() }, "📤 Envoyer au client"),
       h("button.claude", { title: "Claude regarde ce dossier et propose un rangement : arborescence, noms et couleurs. Rien n'est fait sans votre accord. À la racine d'un disque : ranger tout le disque.", onclick: (e: MouseEvent) => this.organizeMenu(e) }, "✨ Ranger avec Claude"),
@@ -1138,14 +1142,28 @@ export class Library {
     if (!list.length) return;
     if (list.length === 1 && list[0].isDir) { await this.browser.deleteFolder(list[0].path); return this.refresh(); }
     const dirs = list.filter((x) => x.isDir).length;
-    if (!(await confirmBox("Mettre à la corbeille ?", `${plural(list.length, "élément")}${dirs ? ` dont ${plural(dirs, "dossier")} avec tout leur contenu` : ""}. Vous pourrez les récupérer dans la corbeille.`, "Mettre à la corbeille", true))) return;
+    if (!(await confirmBox("Mettre à la corbeille ?", `${plural(list.length, "élément")}${dirs ? ` dont ${plural(dirs, "dossier")} avec tout leur contenu` : ""}. Vous pourrez les récupérer dans la corbeille.${list.some((x) => isExportsPlace(x.path)) ? " Attention : il y a vos photos retouchées ou vos vidéos finales dedans." : ""}`, "Mettre à la corbeille", true))) return;
+    // Des retouches restées dans un de ces dossiers : on propose de les mettre à l'abri d'abord.
+    const rescued = dirs ? await guardExports(list.filter((x) => x.isDir).map((x) => x.path)) : [];
+    if (!rescued) return this.refresh();
     try {
       await api.trashFiles(list.map((x) => x.path));
       toast(`${plural(list.length, "élément")} mis à la corbeille`, "ok", 2000);
-    } catch (e) { toast("Impossible de supprimer : " + e, "err", 8000); }
+    } catch (e) {
+      if (rescued.length) screens.moved(rescued); // dossiers restés là : la mise à l'abri s'annule
+      toast("Impossible de supprimer : " + e, "err", 8000);
+    }
     const i = this.cur;
     await this.refresh();
     this.select(Math.min(i, this.shown.length - 1), false);
+  }
+
+  /** « Mettre dans Sélection » : les photos choisies, sinon toutes les photos étoilées affichées. */
+  toSelection(only?: Item[]) {
+    const list = only ?? this.shown.filter((x) => this.sel.has(x.path));
+    const chosen = this.withAll(list).filter(isPhoto);
+    if (list.length && !chosen.length) return toast("La sélection, c'est pour les photos : choisissez des photos, ou ouvrez leur dossier.", "info", 5000);
+    void putInSelection({ chosen: chosen.map((x) => x.path), starred: this.withAll(this.shown).filter((x) => isPhoto(x) && x.rating > 0).map((x) => x.path) });
   }
 
   copy(mode: "copy" | "cut") {
@@ -1295,6 +1313,8 @@ export class Library {
       one && !one.isDir ? { label: "Ouvrir avec l'application", key: "Cmd/Ctrl+O", action: () => this.openDefault(one) } : null,
       one ? { label: navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder", action: () => reveal(one.path) } : null,
       one?.isDir ? { label: "Trier ce dossier", action: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: one.path })) } : null,
+      { label: "C'est pour un client…", action: () => openAssignClient(this.withAll(list).map((x) => x.path)) },
+      photos.length ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(photos) } : null,
       one?.isDir ? { label: "Envoyer au client…", action: () => this.sendToClient([one]) } : photos.length ? { label: "Envoyer au client…", action: () => this.sendToClient(photos) } : null,
       "-",
       media.length ? { row: h("div.ctx-meta", ...[1, 2, 3, 4, 5].map((n) => h("button.star", { title: `${n} étoile(s)`, onclick: () => { this.rate(n); } }, "★")), h("span.grow"), ...COLORS.map((c) => h("button.dotbtn", { title: settings.labels[c].name, onclick: () => this.labelSel(c) }, h("span.dot." + c)))) } : null,
@@ -1332,6 +1352,8 @@ export class Library {
     contextMenu(ev, [
       { label: "Nouveau dossier…", key: "Cmd/Ctrl+Maj+N", action: () => this.newFolder() },
       { label: "Coller ici", key: "Cmd/Ctrl+V", disabled: !this.clip, action: () => this.paste() },
+      { label: "Mettre les photos étoilées dans Sélection", key: "S", action: () => this.toSelection([]) },
+      this.cwd && !isDriveRoot(this.cwd) ? { label: "Ce dossier est pour un client…", action: () => openAssignClient([this.cwd!]) } : null,
       "-",
       { label: "Icônes", key: "Cmd/Ctrl+1", action: () => this.setMode("icons") },
       { label: "Liste", key: "Cmd/Ctrl+2", action: () => this.setMode("list") },
@@ -1445,6 +1467,7 @@ export class Library {
       case "F2": { e.preventDefault(); if (e.shiftKey || this.targets().length > 1) return void this.batchRename(); const it = this.shown[this.cur]; if (it) this.rename(it); return; }
       case "c": case "C": e.preventDefault(); return this.quickLook(undefined, true);
       case "p": case "P": e.preventDefault(); return this.slideshow();
+      case "s": case "S": e.preventDefault(); return this.toSelection();
       case "[": e.preventDefault(); return void this.rotate(-1);
       case "]": e.preventDefault(); return void this.rotate(1);
       case "g": case "G": { e.preventDefault(); const it = this.shown[this.cur]; const st = it && this.stackOf.get(it.path); if (st) this.toggleStack(st); else if (this.stacks.length) toast("Cette photo n'est pas dans une pile."); return; }
@@ -1658,6 +1681,7 @@ class QuickLook {
       if (k === "f" || k === "F") { e.preventDefault(); return this.toggleTool("focus"); }
       if (k === "[" || k === "]") { e.preventDefault(); return this.rotate(k === "]" ? 1 : -1); }
     }
+    if ((k === "s" || k === "S") && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); return this.lib.toSelection([this.it]); }
     if ((k === "p" || k === "P") && !this.compare) { e.preventDefault(); this.playing ? this.stop() : this.play(); this.render(); return; }
     // En comparaison, on note seulement la photo choisie (pas toutes les photos comparées).
     const only = this.compare ? [this.it] : undefined;

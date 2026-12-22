@@ -43,7 +43,7 @@ const isPhoto = (e: Entry) => e.kind === "raw" || e.kind === "image";
 
 /** Dossier des photos à proposer : 01_RAW (ou équivalent) dans les anciens projets, sinon le dossier
  *  du projet lui-même (nouveau rangement « Awa - 12 décembre » : photos directement dedans, lues sans
- *  descendre dans 02_SELECTION ni 04_LIVRAISON). */
+ *  descendre dans 02_SELECTION ni dans un ancien 04_LIVRAISON). */
 async function defaultSource(p: ProjectEntry): Promise<string> {
   const dirs = await api.listDirs(p.path).catch(() => []);
   const raw = dirs.find((d) => /raw|brut|original/i.test(d.name)) ?? null;
@@ -80,7 +80,7 @@ function guessCategory(path: string): Category | null {
   for (const part of path.split(/[\\/]/).filter(Boolean).reverse()) { const c = categoryOfName(part); if (c) return c; }
   return null;
 }
-// Dossier de travail d'une séance (RAW, CaptureOne, Sélection, Livraison, jpg, Ori_Evoto…) : la séance est au-dessus.
+// Dossier de travail d'une séance (RAW, CaptureOne, Sélection, ancien Livraison, jpg, Ori_Evoto…) : la séance est au-dessus.
 const isRawDir = (p: string) => /^\d*[ _-]*(raw|brut|bruts|originals?|originaux|captureone|s[ée]lections?|livraisons?|jpe?g|ext|exports?|ori_evoto\d*|aretoucher\d*|à retoucher)$/i.test(basename(p).trim());
 
 /** Petite fenêtre : suivre le dossier comme projet avant d'envoyer. */

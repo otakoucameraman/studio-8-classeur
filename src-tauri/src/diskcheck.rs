@@ -4,6 +4,8 @@
 //! Règle de rangement attendue :
 //!   PHOTOS/<CATÉGORIE>/<année>/<Mois>/<projet>/…   (les photos, jamais de vidéos)
 //!   VIDEOS/<CATÉGORIE>/<année>/<Mois>/<projet>/…   (les vidéos, jamais de photos)
+//!   MARIAGES et EVENEMENTS : /<année>/<client>/…, sans mois (un ancien mois reste accepté)
+//!   PHOTOS RETOUCHEES/… et VIDEOS EXPORTEES/…      (retouches et exports, à part : à leur place)
 //! On compte ce qui n'y est pas. Rien n'est écrit ni déplacé : on lit seulement les dossiers.
 //! L'examen s'arrête proprement au bout de `LIMIT_TIME` ou de `LIMIT_ENTRIES` entrées lues
 //! (`partial` vaut alors vrai : les chiffres sont des minimums).
@@ -93,6 +95,8 @@ enum Place {
     /// Dans l'arborescence mais sous un ancien rangement (semaine, jour, « 12 - Décembre ») :
     /// (côté vidéo ?, nombre de composants du dossier projet ou 0 si posé en vrac).
     Old(bool, usize),
+    /// Retouches ou vidéos finales, dans leur dossier à part : rien à ranger.
+    Exports,
     /// Ailleurs sur le disque.
     Outside,
 }
@@ -103,18 +107,17 @@ fn place(l: &drives::Layout, c: &[String]) -> Place {
         true
     } else if same(top, &l.photos) {
         false
+    } else if same(top, &l.photo_exports) || same(top, &l.video_exports) {
+        return Place::Exports;
     } else {
         return Place::Outside;
     };
     if c.len() == 1 {
         return Place::TreeLoose(video);
     }
-    let cat_ok = l.categories.iter().map(|x| x.folder.clone())
-        .chain(drives::Layout::default().categories.into_iter().map(|x| x.folder))
-        .any(|f| same(&f, &c[1]));
-    if !cat_ok {
+    let Some(cat) = l.categories.iter().cloned().chain(drives::Layout::default().categories).find(|x| same(&x.folder, &c[1])) else {
         return Place::Outside;
-    }
+    };
     if c.len() == 2 {
         return Place::TreeLoose(video);
     }
@@ -127,7 +130,9 @@ fn place(l: &drives::Layout, c: &[String]) -> Place {
     let new_month = (1..=12).any(|m| same(drives::MONTHS[(m - 1) as usize], &c[3]));
     let old_month = !new_month && (1..=12).any(|m| same(&drives::month_folder(m), &c[3]));
     if !new_month && !old_month {
-        return Place::Outside;
+        // MARIAGES/2026/Stella : un dossier par client, directement sous l'année.
+        let day_like = matches!(shoots::classify(&c[3]), Kind::Week | Kind::Day | Kind::Date);
+        return if l.by_client(&cat.key) && !day_like { Place::Project(video, 4, l.raw_in_root && c.get(4).is_some_and(|s| old_work_dir(s))) } else { Place::Outside };
     }
     // La disposition choisie pour CE disque n'est jamais « l'ancien rangement » : par semaine ou par
     // mois, « 12 - Décembre » et les semaines sont attendus ; photos dans 01_RAW si `raw_in_root` est faux.
@@ -279,6 +284,7 @@ pub fn quick_check_with(root: &Path, limit: Duration, max_entries: usize) -> Res
                         if video { out.videos_in_photos += 1 } else { out.photos_in_videos += 1 }
                     }
                 }
+                Place::Exports => {}
                 Place::Outside => {
                     bad = true;
                     match outside_key(&c) {
@@ -333,9 +339,16 @@ mod tests {
         touch(&r, "VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre/C0001.MP4");
         touch(&r, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/CaptureOne/Cache/x.jpg");
         touch(&r, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/notes.txt");
+        // Mariage par client, retouches et vidéos finales à part (même une vidéo et une photo ensemble).
+        touch(&r, "PHOTOS/MARIAGES/2026/Stella/DOT/DSC_1.NEF");
+        touch(&r, "PHOTOS/MARIAGES/2026/Stella/02_SELECTION/DSC_1.NEF");
+        touch(&r, "VIDEOS/EVENEMENTS/2026/Stella/C0001.MP4");
+        touch(&r, "PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/DSC_1.jpg");
+        touch(&r, "PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/diapo.mp4");
+        touch(&r, "VIDEOS EXPORTEES/2026/Décembre/Stella - 12 décembre/film.mp4");
         let q = quick_check(&r).unwrap();
-        assert_eq!((q.photos, q.videos), (3, 1));
-        assert!(!q.needs_work(), "{q:?}");
+        assert_eq!((q.photos, q.videos), (6, 4));
+        assert!(!q.needs_work() && q.loose == 0, "{q:?}");
         assert!(!q.partial && !q.registered);
         let _ = fs::remove_dir_all(&r);
     }
@@ -419,6 +432,14 @@ mod tests {
         assert_eq!(place(&l, &c("PHOTOS/CLIENTS/2026/12 - Décembre")), Place::Old(false, 0));
         assert_eq!(place(&l, &c("PHOTOS/CLIENTS/2026/Décembre/12 décembre/Awa")), Place::Old(false, 6));
         assert_eq!(place(&l, &c("PHOTOS/CLIENTS/2026/Décembre/Awa/01_RAW")), Place::Project(false, 5, true));
+        assert_eq!(place(&l, &c("PHOTOS/MARIAGES/2026/Stella/DOT")), Place::Project(false, 4, false));
+        assert_eq!(place(&l, &c("PHOTOS/MARIAGES/2026/Stella/01_RAW")), Place::Project(false, 4, true));
+        assert_eq!(place(&l, &c("PHOTOS/MARIAGES/2026")), Place::TreeLoose(false));
+        // Un client hors de son mois : à ranger. Un mariage dans un mois : accepté, comme avant.
+        assert_eq!(place(&l, &c("PHOTOS/CLIENTS/2026/Stella")), Place::Outside);
+        assert_eq!(place(&l, &c("PHOTOS/MARIAGES/2026/Mai/Ama - 16 mai")), Place::Project(false, 5, false));
+        assert_eq!(place(&l, &c("PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre")), Place::Exports);
+        assert_eq!(place(&l, &c("VIDEOS EXPORTEES")), Place::Exports);
         assert_eq!(place(&l, &c("Bureau/Awa")), Place::Outside);
         assert_eq!(place(&l, &c("PHOTOS/AUTRE/2026")), Place::Outside);
     }

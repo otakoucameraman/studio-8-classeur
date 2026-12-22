@@ -271,6 +271,15 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
 
 /// Copie récursive d'une arborescence (archivage), vérifiée.
 pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Report) {
+    copy_tree_with(app, src, dst, false, rep)
+}
+
+/// Pareil, sans jamais remplacer un fichier différent déjà là : le nouveau devient « nom (2) ».
+pub fn copy_tree_beside(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Report) {
+    copy_tree_with(app, src, dst, true, rep)
+}
+
+fn copy_tree_with(app: Option<&AppHandle>, src: &Path, dst: &Path, beside: bool, rep: &mut Report) {
     let mut all = Vec::new();
     collect(src, &mut all, &mut rep.failed);
     let total = all.len();
@@ -287,10 +296,15 @@ pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Repo
                 continue;
             }
         }
-        if target.exists() && same_file(f, &target) {
+        let target = if beside {
+            crate::fsops::free_slot(f, target)
+        } else {
+            (!target.exists() || !same_file(f, &target)).then_some(target)
+        };
+        let Some(target) = target else {
             rep.skipped += 1;
             continue;
-        }
+        };
         match copy_verified(f, &target) {
             Ok(b) => {
                 rep.copied += 1;

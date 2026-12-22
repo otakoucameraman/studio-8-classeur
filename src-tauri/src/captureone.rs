@@ -5,7 +5,8 @@
 //! - Retouchée : le fichier de réglages `CaptureOne/Settings*/<nom>.cos` contient
 //!   un réglage d'image non nul (exposition, contraste, masques, retouche…).
 //! - Exportée : un JPEG/TIFF/PSD du même nom existe dans un autre dossier du
-//!   projet ou de la session (Output, 04_LIVRAISON, Export…).
+//!   projet ou de la session (Output, Export…), ou dans le dossier à part du projet
+//!   (PHOTOS RETOUCHEES).
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -95,15 +96,20 @@ fn base_of(dir: &Path) -> PathBuf {
     dir.parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf())
 }
 
+/// Exports du dossier à part du projet qui contient `dir` (rien s'il n'est pas suivi).
+fn exported_apart(dir: &Path) -> Vec<String> {
+    crate::projects::find_root(dir).map(|r| exported_under(&crate::projects::export_dir(&r), &[])).unwrap_or_default()
+}
+
 /// Noms (sans extension, en minuscules) des fichiers exportés sous `base`,
-/// hors fichiers posés directement dans `skip` (les JPEG jumeaux des RAW).
+/// hors Sélection (des copies à travailler, pas des exports) et fichiers posés directement dans `skip` (les JPEG jumeaux des RAW).
 fn exported_under(base: &Path, skip: &[&Path]) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![(base.to_path_buf(), 0u8)];
     let mut seen = 0usize;
     while let Some((d, depth)) = stack.pop() {
         let Ok(rd) = fs::read_dir(&d) else { continue };
-        let skip_files = skip.iter().any(|s| *s == d.as_path());
+        let skip_files = skip.iter().any(|s| *s == d.as_path()) || (depth > 0 && is_selection(&d.file_name().unwrap_or_default().to_string_lossy()));
         for e in rd.flatten() {
             seen += 1;
             if seen > 30_000 {
@@ -150,7 +156,8 @@ fn matches(raw: &str, exports: &HashSet<String>, list: &[String]) -> bool {
 pub fn status(dir: &str) -> HashMap<String, &'static str> {
     let dir = Path::new(dir);
     let edited = edited_in(dir);
-    let list = exported_under(&base_of(dir), &[dir]);
+    let mut list = exported_under(&base_of(dir), &[dir]);
+    list.extend(exported_apart(dir));
     let set: HashSet<String> = list.iter().cloned().collect();
     let mut out = HashMap::new();
     let Ok(rd) = fs::read_dir(dir) else { return out };
@@ -247,7 +254,8 @@ pub fn summary(project: &str) -> Summary {
     }
     let sources = if raws.is_empty() { imgs } else { raws };
     let skip: Vec<&Path> = src_dirs.iter().map(|p| p.as_path()).collect();
-    let list = exported_under(base, &skip);
+    let mut list = exported_under(base, &skip);
+    list.extend(exported_apart(base));
     let set: HashSet<String> = list.iter().cloned().collect();
     let mut edited_cache: HashMap<PathBuf, HashSet<String>> = HashMap::new();
     let mut s = Summary { total: sources.len(), selected: sel.len(), ..Default::default() };
@@ -318,6 +326,36 @@ mod tests {
         let s = summary(d.to_str().unwrap());
         assert_eq!((s.total, s.edited, s.exported), (4, 2, 1));
         assert_eq!((s.selected, s.sel_edited, s.sel_exported), (3, 2, 1));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Nouveau rangement : exports hors du projet, comptés quand même, et eux seuls.
+    #[test]
+    fn exports_apart_are_counted() {
+        let d = std::env::temp_dir().join(format!("planche-c1-part-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        crate::drives::register(&d, "B", "baladeur").unwrap();
+        let p = d.join("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre");
+        fs::create_dir_all(p.join("02_SELECTION")).unwrap();
+        for n in ["DSC_0001.NEF", "DSC_0002.NEF", "DSC_0003.NEF"] {
+            fs::write(p.join(n), b"x").unwrap();
+            fs::write(p.join("02_SELECTION").join(n), b"x").unwrap();
+        }
+        // JPEG jumeau copié dans la sélection : pas un export.
+        fs::write(p.join("02_SELECTION/DSC_0003.JPG"), b"x").unwrap();
+        crate::projects::save(&p, &crate::projects::Project { id: "a".into(), shoot_date: "2026-12-12".into(), ..Default::default() }).unwrap();
+        let out = d.join("PHOTOS RETOUCHEES/2026/Décembre");
+        fs::create_dir_all(out.join("Awa - 12 décembre")).unwrap();
+        fs::create_dir_all(out.join("Koffi - 12 décembre")).unwrap();
+        fs::write(out.join("Awa - 12 décembre/DSC_0001.jpg"), b"x").unwrap();
+        // Retouche d'un autre client : ne compte pas pour Awa.
+        fs::write(out.join("Koffi - 12 décembre/DSC_0002.jpg"), b"x").unwrap();
+        let s = summary(p.to_str().unwrap());
+        assert_eq!((s.total, s.exported, s.sel_exported), (3, 1, 1));
+        let st = status(p.to_str().unwrap());
+        assert_eq!((st.get("DSC_0001.NEF"), st.get("DSC_0002.NEF"), st.get("DSC_0003.NEF")), (Some(&"exported"), None, None));
+        assert_eq!(status(p.join("02_SELECTION").to_str().unwrap()).get("DSC_0001.NEF"), Some(&"exported"));
         let _ = fs::remove_dir_all(&d);
     }
 }

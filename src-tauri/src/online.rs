@@ -316,7 +316,7 @@ fn pairs(files: &[String]) -> Vec<(PathBuf, PathBuf)> {
 }
 
 /// Même contenu, octet par octet.
-fn same_content(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_content(a: &Path, b: &Path) -> bool {
     use std::io::Read;
     let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b)) else { return false };
     if ma.len() != mb.len() {
@@ -378,7 +378,7 @@ pub fn source_dir(root: &Path) -> PathBuf {
 }
 
 /// Photos à proposer au client : celles de `source_dir`, sans descendre dans les sous-dossiers
-/// (02_SELECTION, 04_LIVRAISON, CaptureOne… restent de côté).
+/// (02_SELECTION, CaptureOne… restent de côté).
 pub fn source_photos(root: &Path) -> Vec<String> {
     let dir = source_dir(root);
     let mut v: Vec<String> = fs::read_dir(&dir)
@@ -415,6 +415,86 @@ pub fn selection_dir(root: &Path) -> PathBuf {
     root.join("02_SELECTION")
 }
 
+/// Copie un original (et son .xmp) dans le dossier Sélection `dest`. Jamais d'écrasement : un fichier
+/// du même nom mais différent (autre boîtier, autre séance) est gardé, et l'original choisi arrive à
+/// côté sous un nom libre (« -1 »). Faux : il y était déjà.
+fn copy_to_selection(src: &Path, dest: &Path) -> Result<bool, String> {
+    let fname = src.file_name().ok_or("nom de fichier invalide")?;
+    let (stem, ext) = (src.file_stem().unwrap_or_default().to_string_lossy().into_owned(), src.extension().map(|e| e.to_string_lossy().into_owned()));
+    let mut target = dest.join(fname);
+    let mut i = 0;
+    let mut found = false;
+    while target.exists() {
+        if same_content(&target, src) {
+            found = true;
+            break;
+        }
+        i += 1;
+        target = dest.join(match &ext { Some(e) => format!("{stem}-{i}.{e}"), None => format!("{stem}-{i}") });
+    }
+    if !found {
+        fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+        crate::files::copy_verified(src, &target).map_err(|e| format!("{} : {e}", fname.to_string_lossy()))?;
+    }
+    // Le .xmp suit l'original, sans écraser celui (peut-être retouché) déjà dans Sélection.
+    let sc = crate::xmp::sidecar(src);
+    let st = crate::xmp::sidecar(&target);
+    if sc.exists() && !st.exists() {
+        let _ = fs::copy(&sc, &st);
+    }
+    Ok(!found)
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct SelectionReport {
+    pub copied: usize,
+    pub already: usize,
+    pub dest: String,
+    pub failed: Vec<String>,
+}
+
+/// Copie des photos (et leur .xmp) dans le dossier Sélection de leur projet, à ouvrir ensuite dans
+/// Capture One. Chaque photo va dans la sélection de SON projet ; sans projet, dans un 02_SELECTION
+/// à côté d'elle. Une photo prise dans la sélection y est déjà.
+pub fn add_to_selection(files: &[String]) -> Result<SelectionReport, String> {
+    if files.is_empty() {
+        return Err("choisissez d'abord des photos".into());
+    }
+    let mut r = SelectionReport::default();
+    let mut touched = std::collections::HashSet::new();
+    for f in files {
+        let src = Path::new(f);
+        let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
+        let Some(parent) = src.parent().filter(|_| src.is_file()) else {
+            r.failed.push(format!("{name} : fichier introuvable"));
+            continue;
+        };
+        let root = projects::find_root(src);
+        // Déjà dans un dossier Sélection (celui du projet, ou plus bas dedans).
+        let within = parent.ancestors().take_while(|a| Some(*a) != root.as_deref()).take(if root.is_some() { 8 } else { 1 })
+            .find(|a| is_selection(&a.file_name().unwrap_or_default().to_string_lossy()));
+        let dest = within.map(Path::to_path_buf).unwrap_or_else(|| selection_dir(root.as_deref().unwrap_or(parent)));
+        if r.dest.is_empty() {
+            r.dest = dest.to_string_lossy().into_owned();
+        }
+        if within.is_some() {
+            r.already += 1;
+            continue;
+        }
+        match copy_to_selection(src, &dest) {
+            Ok(true) => {
+                r.copied += 1;
+                if let Some(p) = root.filter(|p| touched.insert(p.clone())) {
+                    projects::touch(&p);
+                }
+            }
+            Ok(false) => r.already += 1,
+            Err(e) => r.failed.push(if e.contains(&name) { e } else { format!("{name} : {e}") }),
+        }
+    }
+    Ok(r)
+}
+
 /// Copie les originaux choisis par le client (et leur fichier .xmp) dans le dossier Sélection.
 pub fn apply(project: &str, picked: &[String]) -> Result<ApplyReport, String> {
     let (root, _, g) = gallery_of(project)?;
@@ -432,34 +512,7 @@ pub fn apply(project: &str, picked: &[String]) -> Result<ApplyReport, String> {
             missing.push(fname.to_string_lossy().into_owned());
             continue;
         }
-        // Jamais d'écrasement : un fichier du même nom mais différent (autre boîtier, autre
-        // séance) est gardé, et l'original choisi arrive à côté sous un nom libre (« -1 »).
-        let (stem, ext) = (src.file_stem().unwrap_or_default().to_string_lossy().into_owned(), src.extension().map(|e| e.to_string_lossy().into_owned()));
-        let mut target = dest.join(fname);
-        let mut i = 0;
-        let mut found = false;
-        while target.exists() {
-            if same_content(&target, &src) {
-                found = true;
-                break;
-            }
-            i += 1;
-            target = dest.join(match &ext { Some(e) => format!("{stem}-{i}.{e}"), None => format!("{stem}-{i}") });
-        }
-        if found {
-            already += 1;
-        } else {
-            let tmp = dest.join(format!(".{}.part", fname.to_string_lossy()));
-            fs::copy(&src, &tmp).map_err(|e| format!("{} : {e}", fname.to_string_lossy()))?;
-            fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
-            copied += 1;
-        }
-        // Le .xmp suit l'original, sans écraser celui (peut-être retouché) déjà dans Sélection.
-        let sc = crate::xmp::sidecar(&src);
-        let st = crate::xmp::sidecar(&target);
-        if sc.exists() && !st.exists() {
-            let _ = fs::copy(&sc, &st);
-        }
+        if copy_to_selection(&src, &dest)? { copied += 1 } else { already += 1 }
     }
     // Relu juste avant l'écriture, pour ne rien écraser.
     if let Some(mut p) = projects::load(&root) {
@@ -728,5 +781,33 @@ mod live {
         r.target = 5;
         let g = publish(None, &cfg, r).unwrap().gallery;
         fs::write(out, format!("{}\n{}\n", g.url, t.display())).unwrap();
+    }
+
+    #[test]
+    fn stars_go_into_the_selection_of_each_project() {
+        let t = std::env::temp_dir().join(format!("planche-sel-{}", new_id().unwrap()));
+        let put = |p: &str, d: &[u8]| { let f = t.join(p); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(&f, d).unwrap(); f.to_string_lossy().into_owned() };
+        let a1 = put("Stella/DOT/DSC_1.NEF", b"dot");
+        put("Stella/DOT/DSC_1.xmp", b"<x/>");
+        let a2 = put("Stella/CIVIL/DSC_1.NEF", b"civ");
+        let b = put("Awa/IMG_1.CR3", b"awa");
+        let in_sel = put("Awa/Sélection/IMG_9.CR3", b"deja");
+        let loose = put("Vrac/P_1.ARW", b"vrac");
+        for p in ["Stella", "Awa"] {
+            projects::save(&t.join(p), &projects::Project { id: p.into(), name: p.into(), ..Default::default() }).unwrap();
+        }
+        let r = add_to_selection(&[a1.clone(), a2.clone(), b, in_sel, loose, t.join("absent.NEF").to_string_lossy().into_owned()]).unwrap();
+        assert_eq!((r.copied, r.already, r.failed.len()), (4, 1, 1), "{r:?}");
+        assert_eq!(PathBuf::from(&r.dest), t.join("Stella/02_SELECTION"));
+        let sel = t.join("Stella/02_SELECTION");
+        assert_eq!((fs::read(sel.join("DSC_1.NEF")).unwrap(), fs::read(sel.join("DSC_1-1.NEF")).unwrap()), (b"dot".to_vec(), b"civ".to_vec()));
+        assert!(sel.join("DSC_1.xmp").exists() && !sel.join("DSC_1-1.xmp").exists());
+        assert!(t.join("Awa/Sélection/IMG_1.CR3").exists() && !t.join("Awa/02_SELECTION").exists());
+        assert!(t.join("Vrac/02_SELECTION/P_1.ARW").exists());
+        // Les originaux restent, et recommencer ne fait pas de doublon.
+        assert!(Path::new(&a1).exists());
+        let again = add_to_selection(&[a1, a2]).unwrap();
+        assert_eq!((again.copied, again.already), (0, 2));
+        let _ = fs::remove_dir_all(&t);
     }
 }

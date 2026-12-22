@@ -591,8 +591,8 @@ fn has_files(dir: &Path) -> bool {
 /// Dossiers inutilisés : sous PHOTOS / VIDEOS, à l'intérieur de chaque dossier de type (CLIENTS,
 /// MARIAGES…), ceux qui ne contiennent aucun fichier, même plus bas (01_RAW, 03_A_RETOUCHER,
 /// « Client 2 » préparés, semaines, jours ou mois vides). Jamais proposés : les dossiers de base,
-/// les dossiers de travail d'un projet (02_SELECTION, 04_LIVRAISON, Montage, Export…, vides en
-/// attendant la sélection du client) et un projet vide créé il y a moins de 7 jours.
+/// les dossiers de travail d'un projet (02_SELECTION, 02_MONTAGE, 03_ASSETS, ou un ancien
+/// 04_LIVRAISON / 03_EXPORT, vides en attendant la sélection du client) et un projet vide créé il y a moins de 7 jours.
 pub fn unused_dirs(root: &Path) -> Result<Vec<String>, String> {
     let c = read_config(root).ok_or("disque non enregistré")?;
     let mut out = Vec::new();
@@ -609,7 +609,7 @@ pub fn unused_dirs(root: &Path) -> Result<Vec<String>, String> {
 }
 
 /// Dossier de travail gardé même vide : un sous-dossier de la fiche (02_SELECTION…) ou une
-/// sélection, une livraison, un montage, un export.
+/// sélection, un montage, des assets, et les livraisons et exports de l'ancien rangement.
 fn kept_work_dir(l: &Layout, name: &str) -> bool {
     let n = name.trim();
     if l.photo_subdirs.iter().chain(&l.video_subdirs).any(|s| s.trim().eq_ignore_ascii_case(n)) {
@@ -621,13 +621,13 @@ fn kept_work_dir(l: &Layout, name: &str) -> bool {
 }
 
 /// Nom compacté sans numéro de rangement : « 02_SELECTION » et « Sélection » -> « selection ».
-fn work_core(name: &str) -> String {
+pub(crate) fn work_core(name: &str) -> String {
     let ws: Vec<String> = crate::shoots::fold(name.trim()).split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
     ws.iter().skip_while(|w| ws.len() > 1 && w.chars().all(|c| c.is_ascii_digit())).cloned().collect()
 }
 
 /// Dossiers de travail à ajouter dans un projet déjà rempli (rangement d'un disque) : ceux de la
-/// fiche (02_SELECTION, 04_LIVRAISON / 02_MONTAGE, 03_EXPORT) dont le projet n'a pas déjà
+/// fiche (02_SELECTION / 02_MONTAGE, 03_ASSETS) dont le projet n'a pas déjà
 /// l'équivalent (« Sélection » vaut 02_SELECTION). Rien quand les fichiers vont dans 01_RAW.
 pub fn work_dirs_to_create(l: &Layout, dir: &Path, video: bool) -> Vec<String> {
     if !l.raw_in_root {
@@ -672,7 +672,7 @@ fn holds_recent_project(l: &Layout, dir: &Path, depth: u32) -> bool {
     recent_project(l, dir) || (depth > 0 && sub_dirs(dir).iter().any(|s| holds_recent_project(l, s, depth - 1)))
 }
 
-/// Un dossier de travail (02_SELECTION, 04_LIVRAISON, Montage…) est-il PLUS BAS dans ce dossier ?
+/// Un dossier de travail (02_SELECTION, 02_MONTAGE, 03_ASSETS…) est-il PLUS BAS dans ce dossier ?
 /// Ceux d'un dossier préparé vide (« Client 1/02_SELECTION ») ne comptent pas : ce squelette de
 /// l'ancienne version part en entier.
 fn holds_work_dir(l: &Layout, dir: &Path) -> bool {
@@ -925,8 +925,8 @@ pub(crate) mod tests {
         let l = c.layout;
         assert_eq!(l.tree(), Tree::Jour);
         assert_eq!((l.version, l.placeholders, l.raw_in_root), (LAYOUT_VERSION, 0, true));
-        assert_eq!(l.photo_subdirs, ["02_SELECTION", "04_LIVRAISON"]);
-        assert_eq!(l.video_subdirs, ["02_MONTAGE", "03_EXPORT"]);
+        assert_eq!(l.photo_subdirs, ["02_SELECTION"]);
+        assert_eq!(l.video_subdirs, ["02_MONTAGE", "03_ASSETS"]);
         // Rien n'est préparé à l'avance.
         assert_eq!(ensure_tree(&root, 2026, 12, 20).unwrap(), 0);
         assert!(!root.join("PHOTOS").exists());
@@ -941,7 +941,9 @@ pub(crate) mod tests {
         let p = project_dir(&month, &cat, &l.project_folder("Awa", 2026, 12, 12), &l.photo_subdirs, l.placeholders > 0).unwrap();
         assert_eq!(p, month.join("Awa - 12 décembre"));
         assert!(month.join("Client 1").is_dir());
-        assert!(p.join("02_SELECTION").is_dir() && p.join("04_LIVRAISON").is_dir());
+        assert!(p.join("02_SELECTION").is_dir());
+        assert_eq!(sub_dirs(&p).len(), 1, "aucun dossier de livraison dans le projet : les retouches vont à part");
+        assert!(!root.join("PHOTOS RETOUCHEES").exists(), "le dossier à part n'est créé qu'à la première retouche");
         assert!(!p.join("01_RAW").exists() && !p.join("03_A_RETOUCHER").exists());
         // Les photos arrivent directement dans le projet.
         assert_eq!(l.media_dir(&p, false), p);
@@ -1008,19 +1010,21 @@ pub(crate) mod tests {
         let c = read_config(&root).unwrap();
         assert_eq!(c.layout.tree(), Tree::Jour);
         assert_eq!((c.layout.version, c.layout.placeholders, c.layout.raw_in_root), (LAYOUT_VERSION, 0, true));
-        assert_eq!(c.layout.photo_subdirs, ["02_SELECTION", "04_LIVRAISON"]);
-        assert_eq!(c.layout.video_subdirs, ["02_MONTAGE", "03_EXPORT"]);
+        assert_eq!(c.layout.photo_subdirs, ["02_SELECTION"]);
+        assert_eq!(c.layout.video_subdirs, ["02_MONTAGE", "03_ASSETS"]);
+        assert_eq!((c.layout.photo_exports.as_str(), c.layout.video_exports.as_str()), ("PHOTOS RETOUCHEES", "VIDEOS EXPORTEES"));
         assert_eq!(c.layout.categories.len(), 1, "le reste de la fiche est gardé");
         // Fiche réécrite sur le disque.
         let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(marker_path(&root)).unwrap()).unwrap();
-        assert_eq!(raw["layout"]["version"], 3);
+        assert_eq!(raw["layout"]["version"], LAYOUT_VERSION);
+        assert_eq!(raw["layout"]["photoExports"], "PHOTOS RETOUCHEES");
         assert_eq!(raw["layout"]["tree"], "jour");
         assert_eq!(raw["layout"]["rawInRoot"], true);
         assert_eq!(raw["id"], "abc");
         // Aucun dossier déplacé ni supprimé.
         assert!(old.is_dir());
         assert!(!root.join("PHOTOS/CLIENTS/2026/Décembre").exists());
-        // Une fiche à jour (choix « semaine » enregistré en v3) n'est plus modifiée.
+        // Une fiche à jour (choix « semaine » enregistré ensuite) n'est plus modifiée.
         let mut c2 = c.clone();
         c2.layout.tree = "semaine".into();
         write_config(&root, &c2).unwrap();
@@ -1031,27 +1035,27 @@ pub(crate) mod tests {
     #[test]
     fn migration_variants() {
         let root = std::env::temp_dir().join("planche_migrate_v2_test");
-        // Version 2 (par jour, sans sous-dossier) : défauts de la version 3.
+        // Version 2 (par jour, sans sous-dossier) : défauts actuels.
         write_raw(&root, r#"{"photos":"PHOTOS","videos":"VIDEOS","tree":"jour","version":2,"placeholders":0,"photoSubdirs":[],"videoSubdirs":[]}"#);
         let l = read_config(&root).unwrap().layout;
         assert_eq!((l.photo_subdirs.clone(), l.video_subdirs.clone()), (default_photo_subdirs(), default_video_subdirs()));
-        assert!(l.raw_in_root && l.version == 3);
+        assert!(l.raw_in_root && l.version == LAYOUT_VERSION);
         // Version 2 avec « semaine » : repasse par client et date (seul un choix fait en v3 reste).
         write_raw(&root, r#"{"tree":"semaine","version":2,"placeholders":4,"photoSubdirs":["RAW","A retoucher"],"videoSubdirs":["Rushes"]}"#);
         let l = read_config(&root).unwrap().layout;
         assert_eq!(l.tree(), Tree::Jour);
         assert_eq!(l.photo_subdirs, default_photo_subdirs());
         assert_eq!(l.video_subdirs, default_video_subdirs());
-        // Listes personnalisées : on garde ce qui suit le dossier RAW, sans « à retoucher ».
+        // Listes personnalisées : on garde ce qui suit le dossier RAW, sans « à retoucher » ni livraison.
         write_raw(&root, r#"{"photoSubdirs":["RAW","Selection client","Retouche à faire","Livraison"],"videoSubdirs":["Rushes","Montage"]}"#);
         let l = read_config(&root).unwrap().layout;
-        assert_eq!(l.photo_subdirs, ["Selection client", "Livraison"]);
+        assert_eq!(l.photo_subdirs, ["Selection client"]);
         assert_eq!(l.video_subdirs, ["Montage"]);
         // Fiche sans listes : valeurs par défaut, rien de retiré.
         write_raw(&root, r#"{"weekly":true}"#);
         let l = read_config(&root).unwrap().layout;
         assert_eq!(l.photo_subdirs, default_photo_subdirs());
-        // Choix explicite enregistré en v3 : jamais remigré.
+        // Choix explicite enregistré en v3 : l'arborescence choisie n'est jamais remigrée.
         write_raw(&root, r#"{"tree":"semaine","version":3,"rawInRoot":false,"placeholders":4,"photoSubdirs":["01_RAW","02_SELECTION"],"videoSubdirs":["01_RUSHES"]}"#);
         let l = read_config(&root).unwrap().layout;
         assert_eq!((l.tree(), l.raw_in_root, l.placeholders), (Tree::Semaine, false, 4));
@@ -1072,7 +1076,7 @@ pub(crate) mod tests {
         fs::create_dir_all(&root).unwrap();
         register(&root, "B", "baladeur").unwrap();
         let month = root.join("PHOTOS/CLIENTS/2026/Décembre");
-        // Projet rempli : ses 02_SELECTION / 04_LIVRAISON vides restent, 03_A_RETOUCHER et 01_RAW vides partent.
+        // Projet rempli : ses 02_SELECTION / 04_LIVRAISON (ancien rangement) vides restent, 03_A_RETOUCHER et 01_RAW vides partent.
         let full = month.join("Awa - 12 décembre");
         for s in ["02_SELECTION", "04_LIVRAISON", "03_A_RETOUCHER", "01_RAW", "Sélection"] {
             fs::create_dir_all(full.join(s)).unwrap();
@@ -1084,9 +1088,9 @@ pub(crate) mod tests {
         fs::create_dir_all(fresh.join("04_LIVRAISON")).unwrap();
         let fresh_month = root.join("PHOTOS/MARIAGES/2027/Janvier/Mariage Ama - 03 janvier");
         fs::create_dir_all(&fresh_month).unwrap();
-        // Vidéo : rushes ailleurs, 02_MONTAGE / 03_EXPORT vides gardés, 01_RUSHES vide proposé.
+        // Vidéo : 02_MONTAGE, 03_ASSETS et l'ancien 03_EXPORT vides gardés, 01_RUSHES vide proposé.
         let vid = root.join("VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre");
-        for s in ["02_MONTAGE", "03_EXPORT", "01_RUSHES"] {
+        for s in ["02_MONTAGE", "03_ASSETS", "03_EXPORT", "01_RUSHES"] {
             fs::create_dir_all(vid.join(s)).unwrap();
         }
         fs::write(vid.join("C0001.MP4"), b"x").unwrap();
@@ -1132,7 +1136,7 @@ pub(crate) mod tests {
         assert_eq!(remove_unused(&root, &asked).unwrap(), 1, "la semaine (client vide sans travail) part, pas l'année");
         assert!(stale_work.join("02_SELECTION").is_dir() && stale_work.join("04_LIVRAISON").is_dir());
         fs::create_dir_all(hand.join("01_RAW")).unwrap();
-        for keep in [full.join("02_SELECTION"), full.join("04_LIVRAISON"), full.join("Sélection"), fresh.clone(), fresh_month.clone(), vid.join("02_MONTAGE"), vid.join("03_EXPORT")] {
+        for keep in [full.join("02_SELECTION"), full.join("04_LIVRAISON"), full.join("Sélection"), fresh.clone(), fresh_month.clone(), vid.join("02_MONTAGE"), vid.join("03_ASSETS"), vid.join("03_EXPORT")] {
             assert!(!gone_ok(&keep), "{} proposé : {list:?}", keep.display());
         }
         // Le ménage refuse aussi ce qu'on ne propose pas, même demandé.

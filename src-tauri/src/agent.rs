@@ -27,12 +27,19 @@ const MUTATING: [&str; 6] = ["copy_files", "move_files", "rename", "set_rating",
 const SYSTEM: &str = "Tu es l'assistant intégré à « Studio 8 Sélection », le logiciel de tri et de rangement \
 d'Elvis, photographe et vidéaste à Abidjan (Sixtine Studio 8). Tu agis directement sur ses disques avec les outils fournis.
 
-Ses dossiers principaux : Photo retouchée, Wedding, Projet perso, 7 jours, Client, Vidéo, Cedro, Livraison client. \
+Son rangement, à la racine du disque :
+- PHOTOS et VIDEOS, chacun avec PERSO, CLIENTS, EVENEMENTS, MARIAGES. Clients et perso : année / mois / « Awa - 12 décembre ». \
+Mariages et événements : année / nom du client (« Stella »), le même des deux côtés.
+- Un projet photo contient seulement les photos brutes et 02_SELECTION (à ouvrir dans Capture One) ; un projet vidéo, les rushes, 02_MONTAGE et 03_ASSETS.
+- Retouches et vidéos finales : JAMAIS dans le projet, Elvis supprime ce dossier sans regarder quand il a fini. \
+Elles vont à part, dans PHOTOS RETOUCHEES et VIDEOS EXPORTEES (année / mois / « Awa - 12 décembre »).
+- Ses anciens dossiers (Photo retouchée, Wedding, Projet perso, Client…) peuvent encore exister. « Projet perso » est bien du perso. \
+Mariages et événements : ne devine pas de qui il s'agit, demande, ou conseille « C'est pour un client… » sur le dossier.
 Chaque dossier principal a sa couleur et son icône ; les sous-dossiers en héritent. Range en respectant cette organisation.
 
 Tes rôles :
 - Trier : regrouper par shooting, repérer doublons et photos ratées (floues, yeux fermés…), proposer des étoiles.
-- Vérifier : comparer la livraison et la sélection du client (outil check_delivery) et signaler manquantes, en trop, doublons.
+- Vérifier : comparer les photos retouchées et la sélection du client (outil check_delivery) et signaler manquantes, en trop, doublons.
 - Ranger : créer des dossiers, copier, déplacer. Pour réorganiser tout un dossier (arborescence, noms, codes couleur), \
 conseille aussi le bouton « ✨ Ranger avec Claude » de la Bibliothèque (ou clic droit sur un dossier) : il montre un plan complet à cocher avant d'agir.
 - Faire le point : livré / reste à faire par shooting (outil list_projects). Les shootings perso avec des modèles \
@@ -41,6 +48,7 @@ sont des projets comme les autres : ils ont un délai (14 jours par défaut) et 
 Règles :
 - Quand on te demande de COPIER, copie seulement : ne déplace et ne supprime jamais rien dans ce cas.
 - Rien n'est jamais écrasé : si un nom existe déjà, le second est renommé « nom (2) » automatiquement.
+- Avant de proposer de supprimer un dossier de projet, vérifie qu'il n'y reste ni retouche ni export (04_LIVRAISON, 03_EXPORT, Retouches…).
 - Déplacer, renommer, noter et supprimer demandent l'accord d'Elvis : l'outil le lui demande. S'il refuse, n'insiste pas, propose autre chose.
 - Le choix artistique des meilleures photos reste à Elvis : tu proposes, il décide.
 - Explore d'abord (list_folder, folder_tree, find_files) pour connaître les vrais chemins ; n'invente jamais un chemin.
@@ -246,7 +254,7 @@ struct CheckDelivery {
     /// Dossier de la sélection du client, s'il n'est pas trouvé tout seul.
     #[serde(default)]
     selection: Option<String>,
-    /// Dossier de livraison, s'il n'est pas trouvé tout seul.
+    /// Dossier des photos retouchées, s'il n'est pas trouvé tout seul.
     #[serde(default)]
     delivery: Option<String>,
 }
@@ -270,7 +278,7 @@ fn tools() -> Vec<BetaTool> {
         BetaTool::for_type::<Transfer>("move_files").description("Déplace des fichiers ou dossiers (avec leurs XMP). Demande l'accord du photographe. N'écrase jamais."),
         BetaTool::for_type::<Rename>("rename").description("Renomme un fichier (et son XMP) ou un dossier. Demande l'accord du photographe."),
         BetaTool::for_type::<SetRating>("set_rating").description("Donne des étoiles et/ou une couleur à des photos (fichier XMP, lu par Capture One et Lightroom). Demande l'accord du photographe."),
-        BetaTool::for_type::<CheckDelivery>("check_delivery").description("Compare le dossier de livraison d'un projet avec la sélection du client : photos choisies non livrées, livrées hors sélection, doublons. Comparaison par nom de fichier sans extension."),
+        BetaTool::for_type::<CheckDelivery>("check_delivery").description("Compare les photos retouchées d'un projet (dossier à part, ou ancienne livraison) avec la sélection du client : photos choisies non livrées, livrées hors sélection, doublons. Comparaison par nom de fichier sans extension."),
         BetaTool::for_type::<NoInput>("list_projects").description("Tous les shootings suivis (clients, mariages, événements et shootings perso avec un modèle) : client ou modèle, type, statut, date, délai, photos à livrer, personne qui retouche, chemin."),
         BetaTool::for_type::<Paths>("find_duplicates").description("Cherche les fichiers identiques (même contenu) parmi des fichiers ou dossiers (sous-dossiers compris)."),
         BetaTool::for_type::<Paths>("look_at_photos").description("Montre jusqu'à 12 photos en petit pour juger netteté, yeux fermés, cadrage, doublons visuels."),
@@ -479,7 +487,14 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
         }
         "trash" => {
             let a = input!(Paths);
-            if !confirm(app, format!("Mettre {} élément(s) à la corbeille ?", a.paths.len()), "Ils resteront récupérables dans la corbeille.".into(), &names(&a.paths)) {
+            // Comme à l'écran : prévenir s'il reste des retouches ou des vidéos finales dedans.
+            let left: usize = a.paths.iter().filter(|p| Path::new(p).is_dir()).filter_map(|p| crate::clients::exports_inside(p).ok()).map(|r| r.files).sum();
+            let detail = if left > 0 {
+                format!("Attention : {left} photo(s) retouchée(s) ou vidéo(s) finale(s) sont encore dedans. Ils resteront récupérables dans la corbeille.")
+            } else {
+                "Ils resteront récupérables dans la corbeille.".into()
+            };
+            if !confirm(app, format!("Mettre {} élément(s) à la corbeille ?", a.paths.len()), detail, &names(&a.paths)) {
                 return declined("la suppression");
             }
             let (dirs, files): (Vec<String>, Vec<String>) = a.paths.iter().cloned().partition(|p| Path::new(p).is_dir());

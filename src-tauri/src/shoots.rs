@@ -11,7 +11,10 @@
 //! - la SÉANCE elle-même : le premier dossier sous le dernier dossier de rangement
 //!   (CLIENT/aout/dalia, PROJET PERSO/2026/NOVEMBRE/Ivorianne, WEDDING/DECEMBRE/LAPKA).
 //!   Rangement de l'appli : PHOTOS/CLIENTS/2026/Décembre/« Awa - 12 décembre » (nom - date),
-//!   séance même vide ou avec seulement 02_SELECTION / 04_LIVRAISON.
+//!   séance même vide ou avec seulement 02_SELECTION. Mariages et événements :
+//!   PHOTOS/MARIAGES/2026/« Stella », une seule séance avec DOT, CIVIL… dedans ;
+//! - à part, les RETOUCHES et vidéos finales (PHOTOS RETOUCHEES, VIDEOS EXPORTEES) : jamais des
+//!   séances à suivre, même si leurs dossiers portent les mêmes noms.
 
 use crate::scan;
 use std::fs;
@@ -508,6 +511,12 @@ pub fn role(dir: &Path) -> Role {
     role_in(dir, month_seen, dated_above(dir))
 }
 
+/// Ce dossier est-il parmi des retouches ou des exports déjà faits (PHOTOS RETOUCHEES/2026/Décembre/
+/// « Awa - 12 décembre », LIVRAISON CLIENTS/Awa) ? Rend le nom de ce dossier de retouches.
+pub fn in_exports(dir: &Path) -> Option<String> {
+    dir.ancestors().map(name_of).find(|n| classify(n) == Kind::Generic && crate::drives::is_export_subdir(n))
+}
+
 /// Fiche de projet mal placée, d'après le nom seul (rapide : sert à chaque note posée).
 /// Un mois n'est compté que s'il est rangé dans une catégorie ou une année.
 pub fn misplaced_quick(dir: &Path) -> bool {
@@ -757,6 +766,39 @@ mod tests {
         let found = shoots_of(&cat);
         assert!(found.contains(&"Lapka".to_string()) && found.contains(&"Jj".to_string()), "{found:?}");
         assert!(!found.contains(&"12 novembre".to_string()), "{found:?}");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Mariage rangé par client : une séance, quels que soient ses sous-dossiers. Les retouches, à
+    /// part, portent les mêmes noms mais ne sont jamais des projets.
+    #[test]
+    fn wedding_by_client_is_one_shoot_and_retouches_are_not() {
+        let t = std::env::temp_dir().join(format!("s8-stella-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let put = |rel: &str| { let p = t.join(rel); fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, b"x").unwrap(); };
+        for f in ["DOT/DSC_1.NEF", "CIVIL/DSC_1.NEF", "RAF/jour 1/DSC_9.NEF", "02_SELECTION/DSC_1.NEF"] {
+            put(&format!("PHOTOS/MARIAGES/2026/Stella/{f}"));
+        }
+        fs::create_dir_all(t.join("PHOTOS/MARIAGES/2026/Mariam/02_SELECTION")).unwrap();
+        put("PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre/DSC_1.jpg");
+        put("PHOTO RETOUCHE/CLIENT/Décembre/Awa/DSC_1.jpg");
+        let cat = t.join("PHOTOS/MARIAGES");
+        let stella = cat.join("2026/Stella");
+        assert_eq!(role(&stella), Role::Shoot);
+        assert!(!misplaced_quick(&stella) && in_exports(&stella).is_none());
+        assert_eq!(role(&cat.join("2026")), Role::Container);
+        assert_eq!(shoots_of(&cat), ["Mariam", "Stella"]);
+        // Une fiche posée sur Stella n'est pas réparée, et ses sous-dossiers ne se suivent pas à part.
+        fs::write(stella.join(crate::projects::FILE), b"{\"id\":\"s\"}").unwrap();
+        let mut f = Found::default();
+        walk(&cat, "mariage", false, false, 6, &mut f);
+        assert!(f.misplaced.is_empty(), "{f:?}");
+        assert!(crate::projects::check_trackable(&stella.join("DOT")).is_err());
+        // Les retouches : refusées, avec une explication, et jamais trouvées toutes seules.
+        for d in ["PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre", "PHOTO RETOUCHE/CLIENT/Décembre/Awa"] {
+            let e = crate::projects::check_trackable(&t.join(d)).unwrap_err();
+            assert!(e.contains("retouch"), "{e}");
+        }
         let _ = fs::remove_dir_all(&t);
     }
 

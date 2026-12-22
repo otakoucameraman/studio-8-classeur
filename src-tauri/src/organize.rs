@@ -451,6 +451,11 @@ fn months_of(inv: &Inventory, exif_for: &HashMap<usize, exifinfo::Shot>) -> Vec<
     v.into_iter().rev().take(8).collect()
 }
 
+/// Chemin relatif avec des « / », sur Mac comme sur Windows.
+fn path_text(p: &Path) -> String {
+    p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
 /// Convention du disque qui contient `root` (sa fiche, sinon la convention par défaut), avec les
 /// noms exacts des dossiers de mois et de semaines (même calcul que l'import) pour les dates trouvées.
 fn convention(root: &Path, months: &[(i32, u32)]) -> String {
@@ -459,6 +464,8 @@ fn convention(root: &Path, months: &[(i32, u32)]) -> String {
     let l = fiche.as_ref().map(|c| c.layout.clone()).unwrap_or_default();
     let cats: Vec<String> = l.categories.iter().map(|c| c.folder.clone()).collect();
     let events = l.category("evenement").map(|c| c.folder).unwrap_or_else(|| "EVENEMENTS".into());
+    // Les retouches et les exports ne sont jamais dans le projet : il est supprimé une fois terminé.
+    let work = |video: bool| l.subdirs(video).iter().filter(|s| !drives::is_export_subdir(s)).cloned().collect::<Vec<_>>().join(", ");
     let mut out = vec![
         format!("Convention du studio{} (à respecter exactement) :", if fiche.is_some() { " pour ce disque" } else { "" }),
         format!("- À la racine du disque : {} et {} ; dans chacun : {} ({events} = tout événement qui n'est pas un mariage : anniversaires, baptêmes, fêtes).",
@@ -466,7 +473,7 @@ fn convention(root: &Path, months: &[(i32, u32)]) -> String {
         match l.tree() {
             drives::Tree::Jour => format!("- Puis année (ex. 2026) / mois, nom seul avec majuscule (ex. « {} ») / un dossier par shooting : le nom du client puis la date, \
 jour sur 2 chiffres et mois en minuscules (ex. « {} », « {} »). PAS de dossier de jour, PAS de semaine, PAS de dossiers préparés (« Client 1 »…).",
-                drives::layout_month_folder(&l, 12), drives::project_folder_name("Awa", 2026, 12, 12), drives::project_folder_name("Mariage Kouamé & Ama", 2026, 5, 16)),
+                drives::layout_month_folder(&l, 12), drives::project_folder_name("Awa", 2026, 12, 12), drives::project_folder_name("Orange CI", 2026, 5, 16)),
             drives::Tree::Semaine => format!("- Puis année (ex. 2026) / mois (ex. « {} ») / semaine (ex. « {} »). Les semaines sont FIXES : 1-7, 8-14, 15-21, 22-28, 29-fin du mois, mois abrégé en minuscules.",
                 drives::month_folder(3), drives::week_folder(3, 3, 15, 21)),
             drives::Tree::Mois => format!("- Puis année (ex. 2026) / mois (ex. « {} »). Pas de dossier de semaine ni de jour sur ce disque.", drives::month_folder(3)),
@@ -474,17 +481,26 @@ jour sur 2 chiffres et mois en minuscules (ex. « {} », « {} »). PAS de dossi
         if l.raw_in_root {
             let tail = format!("{}/2026/{}/{}", l.category("client").map(|c| c.folder).unwrap_or_default(), drives::layout_month_folder(&l, 12), l.project_folder("Awa", 2026, 12, 12));
             let (ex, vex) = (format!("{}/{tail}", l.photos), format!("{}/{tail}", l.videos));
-            format!("- Les photos (RAW et JPEG) vont DIRECTEMENT dans le dossier du shooting, sans 01_RAW (ex. « {ex}/DSC_0001.NEF »). L'appli y crée {} vides : \
-la sélection du client y est copiée plus tard, les retouches livrées vont dans le dossier de livraison. Pas de « 03_A_RETOUCHER ». \
-Les vidéos vont à part, dans {} avec le même chemin et le même nom de shooting (ex. « {vex} »), rushes directement dedans, {} créés vides. \
+            format!("- Les photos (RAW et JPEG) vont DIRECTEMENT dans le dossier du shooting, sans 01_RAW (ex. « {ex}/DSC_0001.NEF »). L'appli y crée {} vide : \
+la sélection y est copiée plus tard. Pas de « 03_A_RETOUCHER ». \
+Les vidéos vont à part, dans {} avec le même chemin et le même nom de shooting (ex. « {vex} »), rushes directement dedans, {} créés vides : le montage et ses éléments, jamais la vidéo finale. \
 Ne crée pas d'autres sous-dossiers ; ceux que ses logiciels créent déjà (CaptureOne…) restent tels quels.",
-                l.photo_subdirs.join(", "), l.videos, l.video_subdirs.join(", "))
+                work(false), l.videos, work(true))
         } else {
             format!("- Puis le dossier du shooting (ex. « Mariage Kouamé & Ama », « Client Awa portrait »). Dans un shooting photo : {} (photos dans {}) ; vidéo : {}.",
-                l.photo_subdirs.join(", "), l.photo_subdirs.first().cloned().unwrap_or_default(), l.video_subdirs.join(", "))
+                work(false), l.photo_subdirs.first().cloned().unwrap_or_default(), work(true))
         },
+        format!("- Les photos retouchées et les exports ne sont JAMAIS dans le dossier du shooting (il est supprimé une fois le projet fini) : ils vont dans un dossier à part, \
+à la racine du disque, par année et mois : {} pour les photos (ex. « {} »), {} pour les vidéos finales (ex. « {} »). \
+Un dossier de retouches ou de livraison (« PHOTO RETOUCHE », « LIVRAISON CLIENTS »…) va là aussi, un dossier par client.",
+            l.photo_exports, path_text(&l.export_rel(false, "Awa", 2026, 12, 12)), l.video_exports, path_text(&l.export_rel(true, "Awa", 2026, 12, 12))),
         "- Un shooting déjà rangé dans une ancienne organisation (« 12 - Décembre / Semaine 3 - … / shooting », « Décembre / 12 décembre / shooting ») est à sa place : ne le déplace pas.".to_string(),
     ];
+    if l.by_client("mariage") {
+        let ex = |cat: &str| format!("{}/{}/2026/{}", l.photos, l.category(cat).map(|c| c.folder).unwrap_or_default(), l.folder_for(cat, "Stella", 2026, 12, 12));
+        out.push(format!("- Mariages et événements : un dossier par client, directement sous l'année, sans mois ni date (ex. « {} », « {} ») ; \
+ses sous-dossiers (DOT, CIVIL…) gardent leur nom. Si rien ne dit à quel client ils sont, laisse-les en place et demande.", ex("mariage"), ex("evenement")));
+    }
     if !months.is_empty() {
         out.push("- Noms exacts pour les dates trouvées :".into());
         for &(y, m) in months {
@@ -1157,6 +1173,8 @@ mod tests {
         assert!(c.contains("Semaine 5 - 29 au 31 déc"), "{c}");
         assert!(c.contains("12 - Décembre"));
         assert!(c.contains("01_RAW"));
+        // Ancienne fiche avec « 04_LIVRAISON » : les retouches vont quand même dans le dossier à part.
+        assert!(!c.contains("04_LIVRAISON") && !c.contains("03_EXPORT") && c.contains("PHOTOS RETOUCHEES/2026/"), "{c}");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -1165,10 +1183,15 @@ mod tests {
         let d = tmp("conv-day");
         let c = convention(&d, &[(2026, 12)]);
         assert!(c.contains("2026 / Décembre / « <nom> - 01 décembre » … « <nom> - 31 décembre »"), "{c}");
-        assert!(c.contains("« Awa - 12 décembre »") && c.contains("« Mariage Kouamé & Ama - 16 mai »"), "{c}");
+        assert!(c.contains("« Awa - 12 décembre »") && c.contains("« Orange CI - 16 mai »"), "{c}");
+        // Mariages et événements : par client, directement sous l'année.
+        assert!(c.contains("« PHOTOS/MARIAGES/2026/Stella »") && c.contains("« PHOTOS/EVENEMENTS/2026/Stella »"), "{c}");
         assert!(c.contains("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/DSC_0001.NEF"), "{c}");
         assert!(c.contains("VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre"), "{c}");
-        assert!(c.contains("02_SELECTION, 04_LIVRAISON") && c.contains("02_MONTAGE, 03_EXPORT"), "{c}");
+        assert!(c.contains("crée 02_SELECTION vide") && c.contains("02_MONTAGE, 03_ASSETS créés vides"), "{c}");
+        // Retouches et exports : dans un dossier à part, jamais dans le projet.
+        assert!(c.contains("« PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre »") && c.contains("« VIDEOS EXPORTEES/2026/Décembre/Awa - 12 décembre »"), "{c}");
+        assert!(!c.contains("LIVRAISON,") && !c.contains("04_LIVRAISON") && !c.contains("03_EXPORT"), "{c}");
         assert!(c.contains("PAS de dossier de jour"), "{c}");
         assert!(!c.contains("Semaine 3 - 15 au 21"), "{c}");
         let _ = fs::remove_dir_all(&d);

@@ -1,7 +1,7 @@
 // Réglages et enregistrement des disques.
 import { appVersion, checkForUpdate } from "./updates";
 import { api, Category, COLORS, DriveConfig, setAutostart, Volume } from "./api";
-import { app, CATEGORY_LABEL, fmtSize, h, layoutTree, modal, MONTHS, saveSettings, sendAiPrefs, settings, shootFolderPath, toast, accessHelp } from "./ui";
+import { app, CATEGORY_LABEL, exportFolderPath, fmtSize, h, layoutTree, modal, MONTHS, saveSettings, sendAiPrefs, settings, shootFolderPath, toast, accessHelp } from "./ui";
 
 export async function refreshVolumes() {
   app.volumes = await api.volumes().catch(() => []);
@@ -64,7 +64,7 @@ export function rolePicker(v: Volume, onDone?: () => void): HTMLElement {
 /** Parmi les dossiers vides, ceux que l'ancienne version créait d'avance : années, mois, jours, semaines,
  *  « Client 1 »…, 01_RAW / 01_RUSHES / 03_A_RETOUCHER… Un dossier vide dont un seul niveau a un autre nom
  *  (client créé à la main, « Awa - 12 décembre », session Capture One avec Output / Trash vides…) n'est
- *  jamais proposé, ni un dossier de travail (02_SELECTION, 04_LIVRAISON, 02_MONTAGE, 03_EXPORT…).
+ *  jamais proposé, ni un dossier de travail (02_SELECTION, 02_MONTAGE, 03_ASSETS, ou un ancien 04_LIVRAISON, 03_EXPORT…).
  *  Seul le chemin est jugé ici : c'est `unused_dirs` (drives.rs) qui garantit le contenu. Il ne rend jamais
  *  un dossier qui contient un dossier de travail (hors « Client 1 » préparé) ou un projet récent, ni un
  *  dossier au chemin « de l'application » (2025, Mars, Semaine 3…) qui contient plus bas un dossier nommé
@@ -77,7 +77,7 @@ export function legacyEmptyDirs(v: Volume, dirs: string[]): string[] {
   const prefixes = new Set(l.categories.map((c) => norm(c.prefix)).filter(Boolean));
   // Dossiers de travail : jamais proposés (sauf l'ancien dossier des photos quand rawInRoot est faux).
   const keep = new Set([...(l.rawInRoot === false ? l.photoSubdirs.slice(1) : l.photoSubdirs), ...(l.rawInRoot === false ? l.videoSubdirs.slice(1) : l.videoSubdirs)].map(norm));
-  const isWork = (seg: string) => keep.has(norm(seg)) || /selection|livraison|montage|export/.test(fold(seg));
+  const isWork = (seg: string) => keep.has(norm(seg)) || /selection|livraison|montage|export|asset/.test(fold(seg));
   const obsolete = (seg: string) => {
     const f = fold(seg);
     return /^\d*(aretoucher|retoucheafaire)$/.test(f) || (l.rawInRoot !== false && /^\d*(raw|rushes)$/.test(f));
@@ -126,8 +126,8 @@ export async function cleanUnused(v: Volume, offer?: { dirs: string[]; decided?:
   m.body.replaceChildren(
     !dirs.length ? h("p", "✓ Aucun dossier vide : tout est propre.")
       : offer ? h("div",
-        h("p", h("strong", "Nouvelle organisation : Année › Mois › Client - date"), " (ex. 2026 › Décembre › Awa - 12 décembre) : les photos vont directement dans le dossier du client, à côté de 02_SELECTION et 04_LIVRAISON."),
-        h("p", "Studio 8 Sélection peut supprimer les ", h("strong", count), " créés par l'ancienne version (Client 1…, 01_RAW, 03_A_RETOUCHER, semaines vides…). Vos photos ne sont pas touchées, ni les dossiers 02_SELECTION et 04_LIVRAISON."),
+        h("p", h("strong", "Nouvelle organisation : Année › Mois › Client - date"), " (ex. 2026 › Décembre › Awa - 12 décembre) : les photos vont directement dans le dossier du client, avec un dossier 02_SELECTION. Les photos retouchées et les vidéos finales vont à part, dans ", h("strong", v.config.layout.photoExports || "PHOTOS RETOUCHEES"), " et ", h("strong", v.config.layout.videoExports || "VIDEOS EXPORTEES"), " : vous pouvez supprimer les photos brutes sans les perdre."),
+        h("p", "Studio 8 Sélection peut supprimer les ", h("strong", count), " créés par l'ancienne version (Client 1…, 01_RAW, 03_A_RETOUCHER, semaines vides…). Vos photos ne sont pas touchées, ni les dossiers de sélection et de retouches."),
         h("details", h("summary.small", "Voir la liste"), list, more))
       : h("div",
         h("p", h("strong", count), " dans ", v.config.layout.photos, " et ", v.config.layout.videos,
@@ -182,7 +182,7 @@ function general(): HTMLElement {
 
 function paniers(): HTMLElement {
   return h("div",
-    h("p.muted.small", "Chaque couleur a un nom et un dossier. « Copier → » dans un panier copie les fichiers de cette couleur dans ce dossier, à l'intérieur du projet."),
+    h("p.muted.small", "Chaque couleur a un nom et un dossier. « Copier → » dans un panier copie les fichiers de cette couleur dans ce dossier, à l'intérieur du projet. Les photos retouchées (couleur « À livrer ») vont toujours dans le dossier à part du projet, pour ne pas partir avec les photos brutes."),
     h("div.label-grid", h("span"), h("span.small.muted", "Nom"), h("span.small.muted", "Dossier de copie"),
       ...COLORS.flatMap((c) => [
         h("span.dot." + c),
@@ -213,14 +213,15 @@ function disques(): HTMLElement {
 function driveEditor(v: Volume, draft?: DriveConfig): HTMLElement {
   const c: DriveConfig = draft ?? structuredClone(v.config!);
   const l = c.layout;
-  const hint = h("div.hint");
+  const hint = h("div.hint.drive-ex");
   const rawRoot = () => l.rawInRoot !== false;
   const example = () => {
-    const cat = l.categories.find((x) => x.key === "client") ?? l.categories[0];
-    const base = [l.photos, cat?.folder, ...shootFolderPath("2026-12-12", "Awa", l)].filter(Boolean).join(" › ");
+    const at = (key: string, name: string) => [l.photos, (l.categories.find((x) => x.key === key) ?? l.categories[0])?.folder, ...shootFolderPath("2026-12-12", name, l, key)].filter(Boolean).join(" › ");
     const extra = rawRoot() ? l.photoSubdirs : l.photoSubdirs.slice(1);
-    hint.textContent = "Exemple : " + base + (rawRoot() ? " (photos directement dedans" : ` › ${l.photoSubdirs[0] ?? ""} (photos`) + ")"
-      + (extra.length ? " · dossiers créés vides : " + extra.join(", ") : "");
+    hint.replaceChildren(
+      h("div", "Client : " + at("client", "Awa") + (rawRoot() ? " (photos directement dedans" : ` › ${l.photoSubdirs[0] ?? ""} (photos`) + (extra.length ? `, avec ${extra.join(", ")})` : ")")),
+      h("div", "Mariage : " + at("mariage", "Stella")),
+      h("div", "Ses retouches, à part : " + exportFolderPath("2026-12-12", "Stella", l).join(" › ")));
   };
   example();
   const inp = (val: string, set: (s: string) => void, cls = "", placeholder = "") => h("input" + cls, { type: "text", value: val, placeholder, oninput: (e: Event) => set((e.target as HTMLInputElement).value) });
@@ -230,7 +231,10 @@ function driveEditor(v: Volume, draft?: DriveConfig): HTMLElement {
       h("label.field", h("span", "Nom"), inp(c.name, (s) => (c.name = s))),
       h("label.field", h("span", "Rôle"), h("select", { onchange: (e: Event) => (c.role = (e.target as HTMLSelectElement).value as never) }, h("option", { value: "baladeur", selected: c.role === "baladeur" }, "Baladeur"), h("option", { value: "archive", selected: c.role === "archive" }, "Archive"))),
       h("label.field", h("span", "Dossier photos"), inp(l.photos, (s) => (l.photos = s))),
-      h("label.field", h("span", "Dossier vidéos"), inp(l.videos, (s) => (l.videos = s)))),
+      h("label.field", h("span", "Dossier vidéos"), inp(l.videos, (s) => (l.videos = s))),
+      h("label.field", h("span", "Dossier des photos retouchées"), inp(l.photoExports ?? "", (s) => { l.photoExports = s.trim() || "PHOTOS RETOUCHEES"; example(); }, "", "PHOTOS RETOUCHEES")),
+      h("label.field", h("span", "Dossier des vidéos exportées"), inp(l.videoExports ?? "", (s) => { l.videoExports = s.trim() || "VIDEOS EXPORTEES"; example(); }, "", "VIDEOS EXPORTEES"))),
+    h("p.hint", "Ces deux dossiers sont à part, à la racine du disque : quand vous supprimez les photos brutes d'un projet terminé, vos retouches et vos vidéos finales restent."),
     h("div.small.muted", "Types de projets : dossier" + (layoutTree(l) === "jour" ? "" : " et nom des dossiers préparés")),
     ...l.categories.map((cat) => h("div.row", h("span.w80", CATEGORY_LABEL[cat.key]), inp(cat.folder, (s) => { cat.folder = s; example(); }), layoutTree(l) === "jour" ? null : inp(cat.prefix, (s) => (cat.prefix = s)))),
     h("label.field", h("span", "Rangement des séances"), h("select", { onchange: (e: Event) => {
@@ -250,10 +254,10 @@ function driveEditor(v: Volume, draft?: DriveConfig): HTMLElement {
       (e.target as HTMLElement).closest(".card.drive")?.replaceWith(driveEditor(v, c));
     } }), h("span", "Photos directement dans le dossier du client",
       h("span.hint", rawRoot() ? "Les photos et les rushes sont copiés directement dans « Awa - 12 décembre »." : "Les photos vont dans le premier sous-dossier de la liste ci-dessous (ancien rangement)."))),
-    h("label.field", h("span", "Sous-dossiers d'un projet photo"), inp(l.photoSubdirs.join(", "), (s) => { l.photoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean); example(); }, "", "02_SELECTION, 04_LIVRAISON"),
-      h("span.hint", rawRoot() ? "Créés vides à côté des photos. 02_SELECTION reçoit les photos choisies par le client, 04_LIVRAISON les photos retouchées." : "Le premier reçoit les photos ; les autres sont créés vides.")),
-    h("label.field", h("span", "Sous-dossiers d'un projet vidéo"), inp(l.videoSubdirs.join(", "), (s) => { l.videoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean); example(); }, "", "02_MONTAGE, 03_EXPORT"),
-      h("span.hint", rawRoot() ? "Créés vides à côté des rushes." : "Le premier reçoit les rushes ; les autres sont créés vides.")),
+    h("label.field", h("span", "Sous-dossiers d'un projet photo"), inp(l.photoSubdirs.join(", "), (s) => { l.photoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean); example(); }, "", "02_SELECTION"),
+      h("span.hint", rawRoot() ? "Créés vides à côté des photos. 02_SELECTION reçoit les photos choisies, à ouvrir dans Capture One. Pas de dossier de retouches ici : il partirait avec les photos brutes." : "Le premier reçoit les photos ; les autres sont créés vides.")),
+    h("label.field", h("span", "Sous-dossiers d'un projet vidéo"), inp(l.videoSubdirs.join(", "), (s) => { l.videoSubdirs = s.split(",").map((x) => x.trim()).filter(Boolean); example(); }, "", "02_MONTAGE, 03_ASSETS"),
+      h("span.hint", rawRoot() ? "Créés vides à côté des rushes. La vidéo finale va dans le dossier à part, pas ici." : "Le premier reçoit les rushes ; les autres sont créés vides.")),
     hint,
     h("div.row",
       h("button.small", { onclick: () => cleanUnused(v) }, "Supprimer les dossiers vides…"),
@@ -303,7 +307,7 @@ function organizeModelField(): HTMLElement {
 
 function raccourcis(): HTMLElement {
   const rows: [string, string][] = [
-    ["0 à 5", "Étoiles (0 = aucune)"], ["6 7 8 9 / V", "Rouge, jaune, vert, bleu / violet"], ["X", "Rejeter / annuler le rejet"],
+    ["0 à 5", "Étoiles (0 = aucune)"], ["6 7 8 9 / V", "Rouge, jaune, vert, bleu / violet"], ["X", "Rejeter / annuler le rejet"], ["S", "Mettre dans Sélection (à ouvrir dans Capture One)"],
     ["Espace ou Entrée", "Visionneuse plein écran"], ["Z", "Zoom 100 % (visionneuse)"], ["C", "Comparer 2 à 4 photos sélectionnées"],
     ["Flèches, Maj+flèches", "Se déplacer, étendre la sélection"], ["Ctrl/Cmd + A, D", "Tout sélectionner, désélectionner"],
     ["Ctrl/Cmd + Z", "Annuler"], ["Ctrl/Cmd + Maj + C", "Copier vers…"], ["Ctrl/Cmd + E", "Exporter en JPEG"], ["Ctrl/Cmd + F", "Rechercher"],

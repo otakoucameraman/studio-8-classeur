@@ -939,7 +939,7 @@ button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-wei
 .dk-est { display: grid; gap: 6px; }
 .dk-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
 .dk-cost { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--bg3); font-size: 14px; }
-.dk-cats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.dk-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
 .dk-cat { text-align: left; background: var(--bg2); border: 1px solid var(--line); border-left: 3px solid var(--tone, var(--line2)); border-radius: 10px; padding: 8px 10px; cursor: pointer; }
 .dk-cat.on { background: var(--bg4); box-shadow: inset 0 0 0 1px var(--tone); }
 .dk-cat-static { cursor: default; border-left-color: var(--green); }
@@ -963,7 +963,7 @@ button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-wei
 .dk-years { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .dk-modal button.mini { margin-left: 0; padding: 3px 9px; font-size: 12px; border-radius: 12px; }
 .dk-chip.on { background: var(--accent); color: var(--accent-fg, #1b1b1f); border-color: transparent; }
-.dk-tabs { max-width: 620px; }
+.dk-tabs { max-width: 820px; }
 .dk-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .dk-head, .dk-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 210px 128px 138px 52px; gap: 8px; align-items: center; }
 .dk-head { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--fg3); padding: 4px 8px; }
@@ -996,6 +996,9 @@ button.wa { background: #25d366; color: #06290f; border-color: #25d366; font-wei
 .dk-node-meta { margin-left: auto; padding-left: 12px; color: var(--fg3); font-size: 11.5px; }
 .dk-dups { max-height: 46vh; overflow: auto; }
 .dk-dup { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.dk-wait { display: flex; gap: 10px; align-items: center; margin: 8px 0; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--pink) 45%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--pink) 7%, var(--bg2)); }
+.dk-wait-i { color: var(--pink); font-size: 18px; }
+.dk-head.dk-wrow, .dk-row.dk-wrow { grid-template-columns: minmax(0, 1fr) 210px 138px 142px 128px; }
 .dk-unused { max-height: 160px; overflow: auto; }
 @media (max-width: 900px) { .dk-ask-row { flex-wrap: wrap; } .dk-cats { grid-template-columns: repeat(3, 1fr); } .dk-cols { grid-template-columns: 1fr; } }
 .card.warn-card { border: 1px solid color-mix(in srgb, var(--orange, #f0a030) 55%, transparent); background: color-mix(in srgb, var(--orange, #f0a030) 8%, var(--bg2)); }
@@ -1010,3 +1013,26 @@ label.dd-row { cursor: pointer; }
 .dd-main { min-width: 0; flex: 1; }
 .dd-del { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--red) 70%, transparent); }
 .dd-keep { color: #8fd29b; font-weight: 600; }
+
+/* Nouveau client, « C'est pour un client… » et retouches à l'abri */
+.cl-two { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 12px; }
+.cl-seg { display: flex; margin-bottom: 0; }
+.cl-seg button { flex: 1; padding: 8px 10px; }
+.modal .cl-two .field, .modal .cl-seg { width: auto; }
+.cl-two input { width: 100%; }
+.cl-preview { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 9px; margin-bottom: 10px; }
+.cl-preview p { margin: 0; }
+.cl-line { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.cl-line > div { min-width: 0; }
+.cl-ico { flex: none; width: 20px; text-align: center; }
+.cl-where { font-size: 12.5px; color: var(--fg2); overflow-wrap: anywhere; }
+.cl-apart { font-size: 12px; color: var(--accent); border-top: 1px solid var(--line); padding-top: 8px; }
+.cl-twin { color: var(--accent); }
+.cl-q { margin-top: 14px; }
+.cl-list { display: grid; gap: 6px; max-height: 44vh; overflow: auto; margin: 10px 0 4px; }
+.cl-client { display: flex; gap: 10px; align-items: center; text-align: left; white-space: normal; padding: 8px 12px; }
+.cl-client > .grow { min-width: 0; }
+.cl-failed { max-height: 30vh; overflow: auto; display: grid; gap: 4px; }
+.pcat-mini.evenement { color: #f6b955; background: color-mix(in srgb, #f2a93b 16%, transparent); }
+.choices.two .choice .muted { margin-left: 0; }
+.pside > .row { flex-wrap: wrap; justify-content: flex-end; max-width: 520px; }

@@ -1,5 +1,6 @@
 mod ai;
 mod captureone;
+mod clients;
 mod contact;
 mod drives;
 mod exifinfo;
@@ -508,7 +509,52 @@ async fn delete_dir(path: String, permanent: bool) -> R<()> {
     blocking(move || fsops::delete_dir(&path, permanent)).await
 }
 
-/// Dossier des photos retouchées à livrer d'un projet (créé s'il manque).
+/// « + Nouveau client » : dossiers photo et / ou vidéo d'un client (créés ou retrouvés).
+#[tauri::command]
+async fn create_client(req: clients::ClientReq) -> R<clients::Dirs> {
+    diskorg::ensure_free(&[&req.drive])?;
+    blocking(move || clients::create(&req)).await
+}
+
+#[tauri::command]
+async fn list_clients(drive: String) -> R<Vec<clients::Client>> {
+    blocking(move || clients::list(&drive)).await
+}
+
+/// « Ça, c'est Stella » : ce qui serait rangé, sans toucher à rien.
+#[tauri::command]
+async fn assign_preview(req: clients::ClientReq) -> R<clients::AssignReport> {
+    blocking(move || clients::preview(&req)).await
+}
+
+#[tauri::command]
+async fn assign_to_client(app: AppHandle, req: clients::ClientReq, job: Option<String>) -> R<clients::AssignReport> {
+    diskorg::ensure_free(&[&req.drive])?;
+    diskorg::ensure_free(req.paths.as_slice())?;
+    blocking(move || { files::set_job(job.as_deref().unwrap_or("")); clients::assign(Some(&app), &req) }).await
+}
+
+/// Copie des photos (et leur .xmp) dans la sélection de leur projet, pour Capture One.
+#[tauri::command]
+async fn add_to_selection(files: Vec<String>) -> R<online::SelectionReport> {
+    diskorg::ensure_free(files.as_slice())?;
+    blocking(move || online::add_to_selection(&files)).await
+}
+
+/// Retouches ou exports restés dans un dossier, à vérifier avant de le supprimer.
+#[tauri::command]
+async fn exports_inside(dir: String) -> R<clients::Inside> {
+    blocking(move || clients::exports_inside(&dir)).await
+}
+
+/// Met ces retouches à l'abri dans le dossier à part.
+#[tauri::command]
+async fn rescue_exports(dir: String) -> R<clients::Rescued> {
+    diskorg::ensure_free(&[&dir])?;
+    blocking(move || clients::rescue_exports(&dir)).await
+}
+
+/// Dossier à part des photos retouchées (ou vidéos finales) d'un projet, créé s'il manque.
 #[tauri::command]
 async fn delivery_folder(project: String) -> R<String> {
     blocking(move || fsops::delivery_folder(&project)).await
@@ -781,6 +827,13 @@ pub fn run() {
             delete_dir,
             check_delivery,
             delivery_folder,
+            create_client,
+            list_clients,
+            assign_preview,
+            assign_to_client,
+            add_to_selection,
+            exports_inside,
+            rescue_exports,
             delivered_in,
             agent_send,
             agent_confirm,

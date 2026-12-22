@@ -103,7 +103,10 @@ pub fn touch(path: &Path) {
 /// PHOTOS RETOUCHEES/2026/Décembre/« Awa - 12 décembre ». Sur un disque pas enregistré : à côté du
 /// projet. Jamais dans le projet, que le photographe supprime une fois fini. Rien n'est créé ici.
 pub fn export_dir(pdir: &Path) -> PathBuf {
-    let p = load(pdir).unwrap_or_default();
+    let sheet = load(pdir);
+    // Dossier pas encore suivi : la date est celle des photos.
+    let day = if sheet.is_none() { shoot_day(pdir) } else { None };
+    let p = sheet.unwrap_or_default();
     let name = pdir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let root = drives::drive_root_of(pdir);
     let l = root.as_deref().and_then(drives::read_config).map(|c| c.layout).unwrap_or_default();
@@ -113,7 +116,7 @@ pub fn export_dir(pdir: &Path) -> PathBuf {
     let Some(root) = root else {
         return pdir.parent().unwrap_or(pdir).join(l.exports(video)).join(name);
     };
-    let (y, m, d) = parse_date(&p.shoot_date).or_else(|| parse_date(&files::ymd(if p.created > 0 { p.created } else { now() }))).unwrap_or((2000, 1, 1));
+    let (y, m, d) = parse_date(&p.shoot_date).or_else(|| day.as_deref().and_then(parse_date)).or_else(|| parse_date(&files::ymd(if p.created > 0 { p.created } else { now() }))).unwrap_or((2000, 1, 1));
     root.join(l.export_rel(video, &name, y, m, d))
 }
 
@@ -139,7 +142,16 @@ fn stats(dir: &Path, depth: u32, last: &mut u64, count: &mut usize) {
     }
 }
 
-fn find_projects(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+/// Dernier fichier ajouté ou modifié et nombre de photos. Une retouche posée dans le dossier à part
+/// compte comme du travail sur le projet, mais pas comme une photo du projet.
+fn activity(dir: &Path) -> (u64, usize) {
+    let (mut last, mut count) = (0, 0);
+    stats(dir, 0, &mut last, &mut count);
+    stats(&export_dir(dir), 0, &mut last, &mut 0);
+    (last, count)
+}
+
+pub(crate) fn find_projects(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     // Une fiche sur un dossier de rangement ne cache pas les vrais projets rangés dessous.
     if dir.join(FILE).exists() && !shoots::misplaced_quick(dir) {
         out.push(dir.to_path_buf());
@@ -295,6 +307,10 @@ fn auto_projects(root: &Path, out: &mut Vec<PathBuf>, flagged: &mut Vec<(PathBuf
     for a in shoots::subdirs(root) {
         if let shoots::Kind::Category(c) = shoots::classify(&shoots::label(&a)) {
             mains.push((a, c));
+            continue;
+        }
+        // « PHOTO RETOUCHE/CLIENT » : des retouches déjà faites, pas des séances à suivre.
+        if drives::is_export_subdir(&shoots::label(&a)) {
             continue;
         }
         for b in shoots::subdirs(&a) {
@@ -519,10 +535,7 @@ pub fn list_all() -> Vec<ProjectEntry> {
                 continue;
             }
             let Some(p) = load(&d) else { continue };
-            let (mut last, mut count) = (0, 0);
-            if p.status != "livre" {
-                stats(&d, 0, &mut last, &mut count);
-            }
+            let (last, count) = if p.status != "livre" { activity(&d) } else { (0, 0) };
             out.push(ProjectEntry {
                 project: p,
                 path: d.to_string_lossy().into_owned(),
@@ -564,10 +577,7 @@ pub fn list_all() -> Vec<ProjectEntry> {
                 some => some,
             }
         };
-        let (mut last, mut count) = (0, 0);
-        if p.status != "livre" {
-            stats(&d, 0, &mut last, &mut count);
-        }
+        let (last, count) = if p.status != "livre" { activity(&d) } else { (0, 0) };
         let vol = vols.iter().find(|(_, r)| d.starts_with(r));
         out.push(ProjectEntry {
             project: p,
@@ -728,6 +738,9 @@ pub fn check_trackable(dir: &Path) -> Result<(), String> {
     if is_volume || home.as_deref() == Some(dir) {
         return Err("c'est un disque ou un dossier principal. Ouvrez le dossier de la séance".into());
     }
+    if let Some(top) = shoots::in_exports(dir) {
+        return Err(format!("« {name} » contient des photos retouchées ou des vidéos finales (« {top} »), ce n'est pas une séance à suivre. Ouvrez le dossier des photos brutes"));
+    }
     match shoots::role(dir) {
         shoots::Role::Shoot => {}
         shoots::Role::Work => {
@@ -884,7 +897,7 @@ pub struct ImportResult {
     pub report: Report,
 }
 
-fn parse_date(d: &str) -> Option<(i32, u32, u32)> {
+pub(crate) fn parse_date(d: &str) -> Option<(i32, u32, u32)> {
     let mut it = d.split('-');
     let y = it.next()?.parse().ok()?;
     let m: u32 = it.next()?.parse().ok()?;
@@ -1013,12 +1026,18 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     Ok((pdir.to_string_lossy().into_owned(), dest.to_string_lossy().into_owned()))
 }
 
-/// Copie (vérifiée) un projet vers le disque d'archive, au même emplacement relatif.
+/// Copie (vérifiée) un projet vers le disque d'archive, au même emplacement relatif, avec ses
+/// retouches ou vidéos finales (dossier à part), elles aussi au même emplacement relatif.
 pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Result<Report, String> {
     let src_root = drives::drive_root_of(dir).ok_or("le projet n'est pas sur un disque Studio 8 Sélection")?;
     let rel = dir.strip_prefix(&src_root).map_err(|e| e.to_string())?;
     let dst = archive_root.join(rel);
     let mut rep = Report::default();
+    let apart = export_dir(dir);
+    if apart.is_dir() {
+        let r = apart.strip_prefix(&src_root).map_err(|e| e.to_string())?;
+        files::copy_tree_beside(app, &apart, &archive_root.join(r), &mut rep);
+    }
     files::copy_tree(app, dir, &dst, &mut rep);
     if rep.failed.is_empty() {
         if let Some(mut p) = load(dir) {
@@ -1082,8 +1101,25 @@ mod tests {
         let arch = base.join("archive");
         fs::create_dir_all(&arch).unwrap();
         drives::register(&arch, "Kobayashi", "archive").unwrap();
+        // Les retouches, à part du projet, partent aussi sur l'archive, au même endroit.
+        let apart = export_dir(&pd);
+        assert_eq!(apart, drive.join("PHOTOS RETOUCHEES/2026/12 - Décembre/Mariage Kouamé & Awa - 19 décembre"));
+        fs::create_dir_all(apart.join("Album")).unwrap();
+        fs::write(apart.join("DSC_0001.jpg"), b"retouche").unwrap();
+        fs::write(apart.join("Album/p1.jpg"), b"album").unwrap();
+        // Une autre retouche du même nom y est déjà : jamais remplacée.
+        let there = arch.join("PHOTOS RETOUCHEES/2026/12 - Décembre/Mariage Kouamé & Awa - 19 décembre");
+        fs::create_dir_all(&there).unwrap();
+        fs::write(there.join("DSC_0001.jpg"), b"autre version").unwrap();
         let rep = archive(None, &pd, &arch).unwrap();
         assert!(rep.failed.is_empty());
+        assert_eq!(PathBuf::from(&rep.dest), arch.join("PHOTOS/MARIAGES/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Mariage Kouamé & Awa"));
+        assert_eq!(fs::read(there.join("DSC_0001.jpg")).unwrap(), b"autre version");
+        assert_eq!(fs::read(there.join("DSC_0001 (2).jpg")).unwrap(), b"retouche");
+        assert!(there.join("Album/p1.jpg").exists() && apart.join("DSC_0001.jpg").exists());
+        // Archivé une 2e fois : rien en double.
+        archive(None, &pd, &arch).unwrap();
+        assert!(!there.join("DSC_0001 (3).jpg").exists());
         assert!(arch
             .join("PHOTOS/MARIAGES/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Mariage Kouamé & Awa/01_RAW/DSC_0002.NEF")
             .exists());
@@ -1131,10 +1167,11 @@ mod auto_tests {
         let res = import(None, req).unwrap();
         let pd = PathBuf::from(res.photo_dir.unwrap());
         assert!(pd.ends_with("PHOTOS/PERSO/2026/Décembre/Shooting perso - Awa - 21 décembre"), "{}", pd.display());
-        // Par client et date : les photos directement dans le dossier du projet, Sélection et
-        // Livraison prêtes à côté.
+        // Par client et date : les photos directement dans le dossier du projet, Sélection prête à
+        // côté. Jamais de livraison dedans : les retouches ont leur dossier à part.
         assert!(pd.join("DSC_0001.NEF").exists());
-        assert!(pd.join("02_SELECTION").is_dir() && pd.join("04_LIVRAISON").is_dir());
+        assert!(pd.join("02_SELECTION").is_dir() && !pd.join("04_LIVRAISON").exists());
+        assert_eq!(export_dir(&pd), drive.join("PHOTOS RETOUCHEES/2026/Décembre/Shooting perso - Awa - 21 décembre"));
         assert!(!pd.join("01_RAW").exists() && !pd.join("03_A_RETOUCHER").exists());
         // Shooting en connecté : même dossier, les photos arrivent dedans.
         let mut again = ImportReq { files: Vec::new(), ..req_clone };
@@ -1184,17 +1221,26 @@ mod auto_tests {
         let res = import(None, req.clone()).unwrap();
         // Sans nom ni client : « Mariage - 12 décembre », pas « Mariage du 12-12-2026 - 12 décembre ».
         let pd = PathBuf::from(res.photo_dir.unwrap());
-        assert_eq!(pd, drive.join("PHOTOS/MARIAGES/2026/Décembre/Mariage - 12 décembre"));
+        assert_eq!(pd, drive.join("PHOTOS/MARIAGES/2026/Mariage - 12 décembre"));
         assert!(pd.join("DSC_0001.NEF").exists());
         let vd = PathBuf::from(res.video_dir.unwrap());
-        assert_eq!(vd, drive.join("VIDEOS/MARIAGES/2026/Décembre/Mariage - 12 décembre"));
-        assert!(vd.join("C0001.MP4").exists() && vd.join("02_MONTAGE").is_dir() && vd.join("03_EXPORT").is_dir());
-        assert!(!vd.join("01_RUSHES").exists());
-        // Nom tapé avec la date déjà dedans : pas doublée, même dossier repris.
-        let mut again = ImportReq { files: Vec::new(), ..req };
+        assert_eq!(vd, drive.join("VIDEOS/MARIAGES/2026/Mariage - 12 décembre"));
+        assert!(vd.join("C0001.MP4").exists() && vd.join("02_MONTAGE").is_dir() && vd.join("03_ASSETS").is_dir());
+        assert!(!vd.join("01_RUSHES").exists() && !vd.join("03_EXPORT").exists());
+        assert_eq!(export_dir(&vd), drive.join("VIDEOS EXPORTEES/2026/Décembre/Mariage - 12 décembre"));
+        // Un mariage au nom du client : un seul dossier, sans mois ni date.
+        let mut stella = ImportReq { files: Vec::new(), ..req.clone() };
+        stella.name = "Stella".into();
+        let (sdir, sdest) = prepare(&stella).unwrap();
+        assert_eq!(PathBuf::from(&sdir), drive.join("PHOTOS/MARIAGES/2026/Stella"));
+        assert_eq!(sdir, sdest);
+        assert_eq!(prepare(&stella).unwrap().0, sdir);
+        assert_eq!(export_dir(Path::new(&sdir)), drive.join("PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre"));
+        // Client : nom tapé avec la date déjà dedans, pas doublée, même dossier repris.
+        let mut again = ImportReq { files: Vec::new(), category: "client".into(), ..req };
         again.name = "Awa - 12 décembre".into();
         let (pdir, dest) = prepare(&again).unwrap();
-        assert_eq!(PathBuf::from(&pdir), drive.join("PHOTOS/MARIAGES/2026/Décembre/Awa - 12 décembre"));
+        assert_eq!(PathBuf::from(&pdir), drive.join("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre"));
         assert_eq!(pdir, dest);
         again.name = "Awa".into();
         assert_eq!(prepare(&again).unwrap().0, pdir);

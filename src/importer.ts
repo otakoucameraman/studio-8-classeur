@@ -160,7 +160,7 @@ export class Importer {
     const vName = both && !this.sameShoot ? this.videoName.trim() : this.name.trim();
     const nVideos = sel.length - selPhotos;
     const auto = (video: boolean) => drive?.config && this.category
-      ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...shootFolderPath(this.date, video ? vName : this.name, drive.config.layout)].join(" › ")
+      ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...shootFolderPath(this.date, video ? vName : this.name, drive.config.layout, this.category)].join(" › ")
       : "";
     const destLine = (video: boolean) => {
       const custom = video ? this.videoDest : this.photoDest;

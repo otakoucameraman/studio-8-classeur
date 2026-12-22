@@ -1,4 +1,5 @@
 // Données fictives pour travailler sur l'interface dans un navigateur, hors application.
+import { exportFolderPath, isExportFolder, shootFolderPath } from "./ui";
 const DAY = 86_400_000;
 const now = Date.now();
 const layout = {
@@ -7,12 +8,15 @@ const layout = {
     { key: "perso", folder: "PERSO", prefix: "Projet" },
     { key: "client", folder: "CLIENTS", prefix: "Client" },
     { key: "mariage", folder: "MARIAGES", prefix: "Mariage" },
+    { key: "evenement", folder: "EVENEMENTS", prefix: "Evenement" },
   ],
   // Rangement par client et date : PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre, photos directement
-  // dedans, plus 02_SELECTION et 04_LIVRAISON créés vides.
-  tree: "jour", version: 3, weekly: false, placeholders: 0, rawInRoot: true,
-  photoSubdirs: ["02_SELECTION", "04_LIVRAISON"],
-  videoSubdirs: ["02_MONTAGE", "03_EXPORT"],
+  // dedans, plus 02_SELECTION créé vide ; mariages et événements : PHOTOS/MARIAGES/2026/Stella.
+  // Retouches et exports à part : PHOTOS RETOUCHEES, VIDEOS EXPORTEES.
+  tree: "jour", version: 4, weekly: false, placeholders: 0, rawInRoot: true,
+  photoSubdirs: ["02_SELECTION"],
+  videoSubdirs: ["02_MONTAGE", "03_ASSETS"],
+  photoExports: "PHOTOS RETOUCHEES", videoExports: "VIDEOS EXPORTEES",
 };
 const volumes = [
   { name: "Baladeur 1", path: "/Volumes/Baladeur 1", isCard: false, config: { id: "b1", name: "Baladeur 1", role: "baladeur", layout, created: now } },
@@ -53,12 +57,13 @@ function shotOf(path: string) {
   };
 }
 const CAT_DIR: Record<string, string> = { perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" };
+const byClient = (c: string) => c === "mariage" || c === "evenement";
 function project(i: number, name: string, category: string, ageDays: number, deadline: number | null, status: string, touched: boolean, media = "photo") {
   const created = now - ageDays * DAY;
   return {
     id: "p" + i, name, client: name.split(" ").pop(), category, media, created, shootDate: new Date(created).toISOString().slice(0, 10),
     deadlineDays: deadline, status, deliveredAt: status === "livre" ? now - DAY : null, lastActivity: touched ? now - DAY / 3 : created,
-    archivedAt: null, archivePath: "", notes: "", deliverCount: category === "perso" ? null : [8, 60, 10, 60, 15, null][i - 1] ?? null, assignee: ["Awa", "Kader", "", "Kader", "Awa", ""][i - 1] ?? "", path: `/Volumes/Baladeur 1/${media === "video" ? "VIDEOS" : "PHOTOS"}/${CAT_DIR[category] ?? "CLIENTS"}/2026/Décembre/${name} - ${String(Math.min(21, 10 + i)).padStart(2, "0")} décembre`,
+    archivedAt: null, archivePath: "", notes: "", deliverCount: category === "perso" ? null : [8, 60, 10, 60, 15, null][i - 1] ?? null, assignee: ["Awa", "Kader", "", "Kader", "Awa", ""][i - 1] ?? "", path: `/Volumes/Baladeur 1/${media === "video" ? "VIDEOS" : "PHOTOS"}/${CAT_DIR[category] ?? "CLIENTS"}/2026/${byClient(category) ? name : `Décembre/${name} - ${String(Math.min(21, 10 + i)).padStart(2, "0")} décembre`}`,
     drivePath: "/Volumes/Baladeur 1", driveName: "Baladeur 1", lastFileChange: created, fileCount: 300 + i * 41,
   };
 }
@@ -93,6 +98,46 @@ function source() {
 }
 
 let settings: unknown = null;
+
+// ---- Clients et dossiers à part (démo de drives.rs / projects.rs) ----
+type Proj = (typeof projects)[number];
+type Req = { drive: string; category: string; name: string; date: string; paths: string[]; photo: boolean; video: boolean };
+/** Dossier d'une séance (« Awa - 12 décembre », « MARIAGES/2026/Stella ») : photos ou rushes dedans. */
+const isShoot = (p: string) => / - \d{2} [a-zéû]+$/.test(p) || projects.some((x) => x.path === p);
+/** Vieux projets de la démo où il reste des retouches : le lookbook (04_LIVRAISON), et le dossier « PHOTO RETOUCHE ». */
+const rescued = new Set<string>();
+const oldExports = (dir: string): string[] => {
+  const look = projects[4].path + "/04_LIVRAISON";
+  const all = [look, "/Volumes/Baladeur 1/PHOTO RETOUCHE"].filter((x) => !rescued.has(x));
+  return all.filter((x) => x === dir || x.startsWith(dir + "/"));
+};
+const workDirs = (p: string) => [...(p.includes("/VIDEOS/") ? layout.videoSubdirs : layout.photoSubdirs), ...oldExports(p).filter((x) => x !== p).map((x) => x.split("/").pop()!)];
+const clientDir = (r: Req, video: boolean) => [r.drive, video ? "VIDEOS" : "PHOTOS", CAT_DIR[r.category] ?? "CLIENTS", ...shootFolderPath(r.date, r.name, layout, r.category)].join("/");
+const exportDir = (p: Proj) => [p.drivePath, ...exportFolderPath(p.shootDate, p.path.split("/").pop()!, layout, p.media === "video")].join("/");
+function ensureClient(r: Req, video: boolean): string {
+  const path = clientDir(r, video);
+  if (!projects.some((x) => x.path === path)) projects.unshift({
+    ...project(projects.length + 1, r.name.trim(), r.category, 0, null, "tri", false, video ? "video" : "photo"),
+    id: `c-${r.category}-${r.name.trim()}-${r.date}`, path, client: r.name.trim(), shootDate: r.date, fileCount: 0, deliverCount: null, assignee: "", drivePath: r.drive, driveName: r.drive.split("/").pop()!,
+  });
+  return path;
+}
+/** Contenu fictif des dossiers donnés à un client : un dossier au nom « retouche » ne contient que des retouches. */
+function assignReport(r: Req) {
+  const dirs = r.paths.filter((p) => !/\.[a-z0-9]{2,4}$/i.test(p)), files = r.paths.filter((p) => !dirs.includes(p));
+  const isVideo = (p: string) => /\.(mov|mp4|mxf)$/i.test(p);
+  const ret = dirs.filter((p) => isExportFolder(p.split("/").pop()!));
+  const raw = dirs.length - ret.length;
+  const photos = raw * 342 + files.filter((p) => !isVideo(p)).length, videos = raw * 18 + files.filter(isVideo).length, retouched = raw * 12 + ret.length * 96;
+  const copy = !r.paths.every((p) => p.startsWith(r.drive + "/"));
+  const exp = (video: boolean) => [r.drive, ...exportFolderPath(r.date, r.name, layout, video)].join("/");
+  const photoDir = photos ? clientDir(r, false) : null, videoDir = videos ? clientDir(r, true) : null;
+  return {
+    photos, videos, retouched, others: raw, bytes: photos * 28e6 + videos * 640e6 + retouched * 9e6, copy, photoDir, videoDir,
+    photoExports: retouched ? exp(false) : null, videoExports: null as string | null,
+    moves: copy ? [] : r.paths.map((p) => [p, `${photoDir ?? videoDir ?? exp(false)}/${p.split("/").pop()}`]), failed: [] as [string, string][],
+  };
+}
 
 // Petit bus d'événements pour la démo (remplace ceux de l'application).
 const bus = new Map<string, Set<(p: unknown) => void>>();
@@ -151,15 +196,15 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "list_all": {
       const p = String(args.path);
       // Dossier d'une séance (« Awa - 12 décembre ») : photos directement dedans + dossiers de travail.
-      const shoot = / - \d{2} [a-zéû]+$/.test(p) ? (p.includes("/VIDEOS/") ? ["02_MONTAGE", "03_EXPORT"] : ["02_SELECTION", "04_LIVRAISON"]) : null;
-      const dirs = (/^\/Volumes\/[^/]+$/.test(p) ? ["CLIENT", "MARIAGES", "PERSO", "EVENEMENTS"] : shoot ?? ["Capture", "Selects", "Output"]).map((n) => ({ name: n, path: `${p}/${n}`, isDir: true, ext: "", kind: null, size: 0, mtime: Date.now() - 864e5, rating: 0, label: null, keywords: [] }));
+      const shoot = isShoot(p) ? workDirs(p) : null;
+      const dirs = (/^\/Volumes\/[^/]+$/.test(p) ? ["PHOTOS", "VIDEOS", "PHOTOS RETOUCHEES", "PHOTO RETOUCHE", "Copie Stella"].filter((n) => !rescued.has(`${p}/${n}`)) : shoot ?? ["Capture", "Selects", "Output"]).map((n) => ({ name: n, path: `${p}/${n}`, isDir: true, ext: "", kind: null, size: 0, mtime: Date.now() - 864e5, rating: 0, label: null, keywords: [] }));
       const files = (entries(p) as Array<Record<string, unknown>>).map((e) => ({ ...e, isDir: false }));
       const other = [["Contrat client.pdf", "pdf", 240e3], ["Musique intro.mp3", "mp3", 6e6], ["Notes tournage.txt", "txt", 2e3]].map(([n, x, s]) => ({ name: n, path: `${p}/${n}`, isDir: false, ext: x, kind: null, size: s, mtime: Date.now() - 3600e3, rating: 0, label: null, keywords: [] }));
       return [...dirs, ...files, ...other];
     }
     case "open_default": return null;
     case "list_dirs": if (/^\/Volumes\/[^/]+$/.test(String(args.path))) return ["CLIENT", "LIVRAISON CLIENTS", "PHOTO RETOUCHE", "PROJÀET PERSO", "SEDJRAU", "VIDEO", "WEDDING", "7 jours"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
-      if (/ - \d{2} [a-zéû]+$/.test(String(args.path))) return ["02_SELECTION", "04_LIVRAISON"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
+      if (isShoot(String(args.path))) return workDirs(String(args.path)).map((n) => ({ name: n, path: `${args.path}/${n}` }));
       return ["Capture", "Selects", "Output"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
     case "home_dirs": return [{ name: "Accueil", path: "/Users/moi" }, { name: "Images", path: "/Users/moi/Pictures" }];
     case "volumes": return volumes;
@@ -197,12 +242,8 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "tether_info": return { gphoto: "/opt/homebrew/bin/gphoto2", cameras: location.search.includes("nocam") ? [] : ["Sony ILCE-1M2"], error: null }; // ?nocam : démo « rien de branché »
     case "prepare_project": {
       // Comme drives.rs : PHOTOS/<CATÉGORIE>/2026/Décembre/<nom> - 21 décembre, photos directement dedans.
-      const r = args.req as { name: string; category: string; date: string };
-      const [, m, d] = (r.date || "2026-12-21").split("-").map(Number);
-      const month = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"][m - 1];
-      const tail = `${String(d).padStart(2, "0")} ${month.toLowerCase()}`;
-      const name = r.name.trim().endsWith(tail) ? r.name.trim() : `${r.name.trim()} - ${tail}`;
-      const dir = `/Volumes/Baladeur 1/PHOTOS/${CAT_DIR[r.category] ?? "CLIENTS"}/2026/${month}/${name}`;
+      const r = args.req as Req;
+      const dir = clientDir({ ...r, date: r.date || "2026-12-21", drive: "/Volumes/Baladeur 1" }, false);
       return [dir, dir];
     }
     case "tether_running": return tetherTimer !== null;
@@ -292,9 +333,42 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     };
     case "start_dictation": return true;
     case "delivered_in": return entries(String(args.dir)).slice(0, 5).map((e) => e.name);
-    case "delivery_folder": return args.project + "/04_LIVRAISON";
+    case "delivery_folder": { const p = projects.find((x) => x.path === args.project); if (!p) throw "Projet introuvable"; return exportDir(p); }
+    case "create_client": {
+      const r = args.req as Req;
+      return { photoDir: r.photo ? ensureClient(r, false) : null, videoDir: r.video ? ensureClient(r, true) : null };
+    }
+    case "list_clients": {
+      const out = new Map<string, { name: string; category: string; date: string; photoDir: string | null; videoDir: string | null }>();
+      for (const p of projects.filter((x) => x.drivePath === args.drive)) {
+        const k = `${p.category}|${p.name}|${p.shootDate}`;
+        const c = out.get(k) ?? { name: p.name, category: p.category, date: p.shootDate, photoDir: null, videoDir: null };
+        if (p.media === "video") c.videoDir = p.path; else c.photoDir = p.path;
+        out.set(k, c);
+      }
+      return [...out.values()].sort((a, b) => b.date.localeCompare(a.date));
+    }
+    case "assign_preview": return assignReport(args.req as Req);
+    case "assign_to_client": {
+      const r = args.req as Req, rep = assignReport(r);
+      await fakeProgress(args.job as string, rep.photos + rep.videos + rep.retouched, rep.copy ? 3000 : 1200);
+      for (const video of [false, true]) if (video ? rep.videoDir : rep.photoDir) { const p = ensureClient(r, video); projects.find((x) => x.path === p)!.fileCount += video ? rep.videos : rep.photos; }
+      return rep;
+    }
+    case "add_to_selection": {
+      const files = args.files as string[];
+      const p = projects.find((x) => files[0]?.startsWith(x.path + "/"));
+      return { copied: files.length, already: 0, dest: (p?.path ?? files[0].replace(/\/[^/]*$/, "")) + "/02_SELECTION", failed: [] };
+    }
+    case "exports_inside": { const dirs = oldExports(String(args.dir)); return { files: dirs.length * 12, dirs }; }
+    case "rescue_exports": {
+      const dirs = oldExports(String(args.dir));
+      dirs.forEach((x) => rescued.add(x));
+      const dest = exportDir(projects[4]);
+      return { moved: dirs.length * 12, dest, moves: dirs.map((x) => [x, dest]), failed: [] };
+    }
     case "check_delivery": return {
-      selection_dir: args.project + "/02_SELECTION", delivery_dir: args.project + "/04_LIVRAISON", selected: 40, delivered: 39,
+      selection_dir: args.project + "/02_SELECTION", delivery_dir: exportDir(projects.find((x) => x.path === args.project) ?? projects[0]), selected: 40, delivered: 39,
       ok: Array.from({ length: 36 }, (_, i) => `DSC_${String(1000 + i * 3)}`),
       missing: ["DSC_1108", "DSC_1112", "DSC_1140"], extra: ["DSC_1205", "DSC_1206"], duplicates: [["DSC_1031", ["DSC_1031", "DSC_1031-2"]]],
     };
@@ -334,7 +408,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;
     case "ensure_tree": return 0;
-    // Jamais 02_SELECTION / 04_LIVRAISON ni un dossier de client récent : seulement ce que l'ancienne version préparait.
+    // Jamais 02_SELECTION, 02_MONTAGE, 03_ASSETS ni un dossier de client récent : seulement ce que l'ancienne version préparait.
     case "unused_dirs": return [(args.path as string) + "/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 4 - 22 au 28 déc", (args.path as string) + "/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Client 1/01_RAW", (args.path as string) + "/PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/03_A_RETOUCHER", (args.path as string) + "/PHOTOS/MARIAGES/2027"];
     case "remove_unused_dirs": return (args.dirs as string[]).length;
     case "import_shoot": await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Shooting studio Awa - 21 décembre", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };

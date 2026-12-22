@@ -1,10 +1,10 @@
 //! Opérations sur les fichiers et dossiers : déplacer, copier, renommer, supprimer un
-//! dossier, et contrôle d'une livraison (dossier Livraison comparé à la Sélection).
+//! dossier, et contrôle d'une livraison (retouches comparées à la Sélection).
 //! Règle commune : on n'écrase jamais rien. Si un nom existe déjà, le nouveau devient
 //! « nom (2) », « nom (3) »…
 
 use crate::files::Progress;
-use crate::{scan, xmp};
+use crate::{drives, scan, xmp};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -41,6 +41,22 @@ pub fn unique(target: PathBuf) -> PathBuf {
         .map(|i| dir.join(format!("{stem} ({i}){ext}")))
         .find(|c| !c.exists())
         .unwrap_or(target)
+}
+
+/// Place de `src` à l'endroit voulu sans rien écraser : ce nom, sinon « nom (2) », « nom (3) »…
+/// Aucune : le même fichier (contenu identique) y est déjà.
+pub fn free_slot(src: &Path, target: PathBuf) -> Option<PathBuf> {
+    let (stem, ext) = (stem(&target.file_name()?.to_string_lossy()), target.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
+    let mut t = target.clone();
+    let mut i = 1;
+    while fs::symlink_metadata(&t).is_ok() {
+        if t.is_file() && crate::online::same_content(src, &t) {
+            return None;
+        }
+        i += 1;
+        t = target.with_file_name(format!("{stem} ({i}){ext}"));
+    }
+    Some(t)
 }
 
 fn valid_name(name: &str) -> Result<&str, String> {
@@ -136,7 +152,7 @@ fn copy_any(src: &Path, dst: &Path) -> io::Result<u64> {
     }
 }
 
-fn move_one(src: &Path, dst: &Path) -> io::Result<u64> {
+pub(crate) fn move_one(src: &Path, dst: &Path) -> io::Result<u64> {
     let bytes = size_of(src);
     match fs::rename(src, dst) {
         Ok(()) => Ok(bytes),
@@ -253,13 +269,17 @@ pub fn copy_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Resu
     Ok(r)
 }
 
-/// Annule un déplacement : chaque fichier revient à sa place (si elle est libre).
+/// Annule un déplacement : chaque fichier revient à sa place (si elle est libre). Les dossiers vidés
+/// puis retirés par le déplacement sont recréés.
 pub fn undo_moves(moves: &[(String, String)]) -> Result<usize, String> {
     let mut n = 0;
     for (from, to) in moves.iter().rev() {
         let (from, to) = (Path::new(from), Path::new(to));
         if from.exists() || !to.exists() {
             continue;
+        }
+        if let Some(p) = from.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
         move_one(to, from).map_err(|e| e.to_string())?;
         n += 1;
@@ -459,17 +479,27 @@ fn name_tokens(s: &str) -> Vec<String> {
         c if c.is_alphanumeric() => c,
         _ => ' ',
     }).collect();
-    const COMMON: &[&str] = &["shooting", "photo", "photos", "client", "clients", "mariage", "wedding", "studio", "seance", "les", "des", "and", "livraison", "selection", "video", "videos"];
+    const COMMON: &[&str] = &["shooting", "photo", "photos", "client", "clients", "mariage", "wedding", "studio", "seance", "les", "des", "and", "livraison", "selection", "video", "videos",
+        // Le mois d'« Awa - 12 décembre » ne dit rien du client.
+        "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
     plain.split_whitespace().filter(|w| w.len() >= 3 && !COMMON.contains(w) && !w.chars().all(|c| c.is_ascii_digit())).map(String::from).collect()
 }
 
 /// Livraison rangée ailleurs que dans le projet (ex. « LIVRAISON CLIENTS/Awa ») :
 /// on cherche, près du projet, un dossier de livraison dont un sous-dossier porte le même nom.
+/// Seulement pour ses anciens dossiers : dans PHOTOS RETOUCHEES, chaque projet a sa place exacte
+/// (`export_dir`), et les retouches d'« Awa - 03 mars » ne sont pas celles d'« Awa - 12 décembre ».
 fn delivery_elsewhere(root: &Path) -> Option<PathBuf> {
-    let want = name_tokens(&root.file_name()?.to_string_lossy());
+    let name = root.file_name()?.to_string_lossy().into_owned();
+    let want = name_tokens(&name);
     if want.is_empty() {
         return None;
     }
+    let day = |n: &str| crate::shoots::trailing_date(n).map(|t| (t.day, t.month));
+    let mine = day(&name);
+    let apart: Vec<PathBuf> = drives::drive_root_of(root)
+        .and_then(|r| drives::read_config(&r).map(|c| vec![r.join(&c.layout.photo_exports), r.join(&c.layout.video_exports)]))
+        .unwrap_or_default();
     let dirs = |d: &Path| -> Vec<PathBuf> {
         fs::read_dir(d).into_iter().flatten().flatten()
             .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !e.file_name().to_string_lossy().starts_with('.'))
@@ -477,12 +507,13 @@ fn delivery_elsewhere(root: &Path) -> Option<PathBuf> {
     };
     let mut best: Option<(usize, PathBuf)> = None;
     for anc in root.ancestors().skip(1).take(4) {
-        for liv in dirs(anc).into_iter().filter(|d| is_delivery(&d.file_name().unwrap_or_default().to_string_lossy())) {
+        for liv in dirs(anc).into_iter().filter(|d| is_delivery(&d.file_name().unwrap_or_default().to_string_lossy()) && !apart.contains(d)) {
             let mut stack: Vec<(PathBuf, u32)> = dirs(&liv).into_iter().map(|d| (d, 1)).collect();
             while let Some((d, depth)) = stack.pop() {
-                let got = name_tokens(&d.file_name().unwrap_or_default().to_string_lossy());
-                let score = got.iter().filter(|t| want.contains(t)).count();
-                if score > 0 && best.as_ref().map_or(true, |(b, _)| score > *b) {
+                let n = d.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let other_day = matches!((mine, day(&n)), (Some(a), Some(b)) if a != b);
+                let score = name_tokens(&n).iter().filter(|t| want.contains(t)).count();
+                if score > 0 && !other_day && best.as_ref().map_or(true, |(b, _)| score > *b) {
                     best = Some((score, d.clone()));
                 }
                 if depth < 3 {
@@ -497,27 +528,35 @@ fn delivery_elsewhere(root: &Path) -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
-/// Dossier de livraison d'un projet : dedans, sinon rangé à part sous le même nom.
-fn delivery_of(root: &Path) -> Option<PathBuf> {
-    subdir(root, is_delivery).or_else(|| delivery_elsewhere(root))
+/// Dossiers où sont les retouches d'un projet : son dossier à part, et l'ancien 04_LIVRAISON resté
+/// dans le projet s'il contient des photos. Rien là : une ancienne livraison rangée ailleurs sous le
+/// même nom (« LIVRAISON CLIENTS/Awa »).
+fn deliveries_of(root: &Path) -> Vec<PathBuf> {
+    let apart = crate::projects::export_dir(root);
+    let old = subdir(root, drives::is_export_subdir);
+    let mut out: Vec<PathBuf> = [Some(apart.clone()), old.clone()].into_iter().flatten().filter(|d| !photos_in(d, 2).is_empty()).collect();
+    if out.is_empty() {
+        // Encore vide : on montre quand même où arriveront les retouches.
+        out.extend(delivery_elsewhere(root).or(Some(apart).filter(|d| d.is_dir())).or(old));
+    }
+    out
 }
 
-/// Dossier des photos retouchées à livrer du projet (celui qui existe, sinon créé : 04_LIVRAISON,
-/// ou 03_EXPORT pour un projet vidéo).
+/// Photos livrées de tous ces dossiers ; un fichier présent dans les deux ne compte qu'une fois.
+fn delivered_names(dirs: &[PathBuf]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    dirs.iter().flat_map(|d| photos_in(d, 2)).filter(|n| dirs.len() < 2 || seen.insert(n.to_lowercase())).collect()
+}
+
+/// Dossier des photos retouchées (ou vidéos finales) du projet, créé s'il manque : à part, hors du
+/// projet, que le photographe supprime une fois fini.
 pub fn delivery_folder(project: &str) -> Result<String, String> {
     let root = crate::projects::find_root(Path::new(project)).unwrap_or_else(|| PathBuf::from(project));
     if !root.is_dir() {
         return Err("Le dossier du projet est introuvable.".into());
     }
-    let d = match subdir(&root, is_delivery) {
-        Some(d) => d,
-        None => {
-            let video = crate::projects::load(&root).is_some_and(|p| p.media == "video");
-            let d = root.join(if video { "03_EXPORT" } else { "04_LIVRAISON" });
-            std::fs::create_dir_all(&d).map_err(|e| format!("Création du dossier impossible : {e}"))?;
-            d
-        }
-    };
+    let d = crate::projects::export_dir(&root);
+    fs::create_dir_all(&d).map_err(|e| format!("Création du dossier impossible : {e}"))?;
     Ok(d.to_string_lossy().into_owned())
 }
 
@@ -538,18 +577,18 @@ pub struct DeliveryCheck {
     pub duplicates: Vec<(String, Vec<String>)>,
 }
 
-/// Compare le dossier Livraison à la Sélection (dossiers trouvés dans le projet, ou donnés).
+/// Compare les retouches à la Sélection (dossiers du projet, ou donnés).
 pub fn check_delivery(project: &str, selection: Option<&str>, delivery: Option<&str>) -> DeliveryCheck {
     let root = crate::projects::find_root(Path::new(project)).unwrap_or_else(|| PathBuf::from(project));
     let sel_dir = selection.map(PathBuf::from).or_else(|| subdir(&root, crate::captureone::is_selection));
-    let liv_dir = delivery.map(PathBuf::from).or_else(|| delivery_of(&root));
+    let liv_dirs = delivery.map(|d| vec![PathBuf::from(d)]).unwrap_or_else(|| deliveries_of(&root));
     let mut r = DeliveryCheck {
         selection_dir: sel_dir.as_ref().map(|p| p.to_string_lossy().into_owned()),
-        delivery_dir: liv_dir.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        delivery_dir: liv_dirs.first().map(|p| p.to_string_lossy().into_owned()),
         ..Default::default()
     };
     let sel = sel_dir.as_deref().map(|d| photos_in(d, 0)).unwrap_or_default();
-    let liv = liv_dir.as_deref().map(|d| photos_in(d, 2)).unwrap_or_default();
+    let liv = delivered_names(&liv_dirs);
     r.selected = sel.len();
     r.delivered = liv.len();
     // Une même photo choisie en RAW + JPEG ne compte qu'une fois.
@@ -583,15 +622,15 @@ pub fn check_delivery(project: &str, selection: Option<&str>, delivery: Option<&
     r
 }
 
-/// Noms des photos de `dir` déjà présentes dans le dossier Livraison du projet.
+/// Noms des photos de `dir` déjà retouchées (dossier à part ou ancienne livraison du projet).
 pub fn delivered_in(dir: &str) -> Vec<String> {
     let d = Path::new(dir);
     let Some(root) = crate::projects::find_root(d) else { return Vec::new() };
-    let Some(liv) = delivery_of(&root) else { return Vec::new() };
-    if d.starts_with(&liv) {
+    let liv = deliveries_of(&root);
+    if liv.iter().any(|l| d.starts_with(l)) {
         return Vec::new();
     }
-    let liv_stems: Vec<String> = photos_in(&liv, 2).iter().map(|n| stem(n)).collect();
+    let liv_stems: Vec<String> = delivered_names(&liv).iter().map(|n| stem(n)).collect();
     photos_in(d, 0).into_iter().filter(|n| { let s = stem(n); liv_stems.iter().any(|l| same_photo(&s, l)) }).collect()
 }
 
@@ -607,7 +646,57 @@ mod tests {
         fs::create_dir_all(&proj).unwrap();
         fs::create_dir_all(&liv).unwrap();
         fs::create_dir_all(t.join("LIVRAISON CLIENTS").join("Mariage Ama")).unwrap();
-        assert_eq!(delivery_of(&proj), Some(liv));
+        assert_eq!(deliveries_of(&proj), vec![liv.clone()]);
+        // Anciennes livraisons d'un autre jour, ou rangées par mois : pas celles de cette séance.
+        let dated = t.join("CLIENT").join("Yao - 12 décembre");
+        fs::create_dir_all(&dated).unwrap();
+        for n in ["Yao - 03 mars", "Décembre"] {
+            fs::create_dir_all(t.join("LIVRAISON CLIENTS").join(n)).unwrap();
+        }
+        assert!(deliveries_of(&dated).is_empty());
+        let same = t.join("LIVRAISON CLIENTS/Yao 12 décembre");
+        fs::create_dir_all(&same).unwrap();
+        assert_eq!(deliveries_of(&dated), vec![same]);
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Disque enregistré : place exacte dans PHOTOS RETOUCHEES, réunie avec l'ancien 04_LIVRAISON.
+    #[test]
+    fn delivery_apart_is_exact_and_merged_with_the_old_one() {
+        let t = tmp("liv-part");
+        let mut c = drives::register(&t, "B", "baladeur").unwrap();
+        // Même un nom de dossier à part qui contient « livraison » ne passe pas par la recherche floue.
+        c.layout.photo_exports = "LIVRAISONS".into();
+        drives::write_config(&t, &c).unwrap();
+        let mk = |rel: &str, date: &str| {
+            let p = t.join(rel);
+            fs::create_dir_all(p.join("02_SELECTION")).unwrap();
+            crate::projects::save(&p, &crate::projects::Project { id: rel.into(), shoot_date: date.into(), ..Default::default() }).unwrap();
+            p
+        };
+        let dec = mk("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre", "2026-12-12");
+        let mars = mk("PHOTOS/CLIENTS/2026/Mars/Awa - 03 mars", "2026-03-03");
+        for n in ["DSC_1000.NEF", "DSC_2000.NEF", "DSC_3000.NEF"] {
+            fs::write(dec.join("02_SELECTION").join(n), b"x").unwrap();
+        }
+        let apart = PathBuf::from(delivery_folder(mars.to_str().unwrap()).unwrap());
+        assert_eq!(apart, t.join("LIVRAISONS/2026/Mars/Awa - 03 mars"));
+        assert!(apart.is_dir() && !mars.join("04_LIVRAISON").exists());
+        fs::write(apart.join("DSC_1000.jpg"), b"x").unwrap();
+        let r = check_delivery(dec.to_str().unwrap(), None, None);
+        assert_eq!((r.delivered, r.missing.len()), (0, 3), "les retouches de mars ne sont pas celles de décembre");
+        assert!(delivered_in(dec.join("02_SELECTION").to_str().unwrap()).is_empty());
+        // Ancienne livraison dans le projet ET dossier à part : les deux comptent, sans doublon.
+        fs::create_dir_all(dec.join("04_LIVRAISON")).unwrap();
+        let apart = PathBuf::from(delivery_folder(dec.join("02_SELECTION").to_str().unwrap()).unwrap());
+        assert_eq!(apart, t.join("LIVRAISONS/2026/Décembre/Awa - 12 décembre"));
+        for f in [dec.join("04_LIVRAISON/DSC_1000.jpg"), dec.join("04_LIVRAISON/DSC_2000.jpg"), apart.join("DSC_2000.jpg")] {
+            fs::write(f, b"x").unwrap();
+        }
+        let r = check_delivery(dec.to_str().unwrap(), None, None);
+        assert_eq!((r.delivered, r.ok.len(), r.missing, r.duplicates.len()), (2, 2, vec!["DSC_3000.NEF".to_string()], 0));
+        assert_eq!(r.delivery_dir.as_deref(), apart.to_str());
+        assert_eq!(delivered_in(dec.join("02_SELECTION").to_str().unwrap()), vec!["DSC_1000.NEF", "DSC_2000.NEF"]);
         let _ = fs::remove_dir_all(&t);
     }
 
@@ -633,6 +722,11 @@ mod tests {
         assert_eq!(fs::read(b.join("x (2).NEF")).unwrap(), b"new");
         assert!(b.join("x.xmp").exists());
         assert!(!a.join("x.NEF").exists());
+        assert_eq!(undo_moves(&r.moves).unwrap(), 2);
+        assert!(a.join("x.NEF").exists() && a.join("x.xmp").exists());
+        // Dossier d'origine retiré entre-temps : l'annulation le recrée.
+        let r = move_paths(None, &[a.join("x.NEF").to_string_lossy().into_owned()], b.to_str().unwrap()).unwrap();
+        fs::remove_dir(&a).unwrap();
         assert_eq!(undo_moves(&r.moves).unwrap(), 2);
         assert!(a.join("x.NEF").exists() && a.join("x.xmp").exists());
         // Un dossier ne va pas dans lui-même.
@@ -697,10 +791,14 @@ mod tests {
         let d = std::env::temp_dir().join(format!("s8-livr-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("A/Livraison finale")).unwrap();
-        fs::create_dir_all(d.join("B")).unwrap();
-        let get = |n: &str| delivery_folder(&d.join(n).to_string_lossy()).unwrap();
-        assert!(get("A").ends_with("Livraison finale"));
-        assert!(get("B").ends_with("04_LIVRAISON") && d.join("B/04_LIVRAISON").is_dir());
+        fs::create_dir_all(d.join("V")).unwrap();
+        crate::projects::save(&d.join("V"), &crate::projects::Project { media: "video".into(), ..Default::default() }).unwrap();
+        let get = |n: &str| PathBuf::from(delivery_folder(&d.join(n).to_string_lossy()).unwrap());
+        // Disque pas enregistré : à côté du projet, jamais dedans, même s'il a une ancienne livraison.
+        assert_eq!(get("A"), d.join("PHOTOS RETOUCHEES/A"));
+        assert_eq!(get("V"), d.join("VIDEOS EXPORTEES/V"));
+        assert!(get("A").is_dir() && get("V").is_dir() && !d.join("V/03_EXPORT").exists());
+        assert_eq!(get("A"), d.join("PHOTOS RETOUCHEES/A"), "retrouvé la 2e fois");
         assert!(delivery_folder(&d.join("absent").to_string_lossy()).is_err());
         let _ = fs::remove_dir_all(&d);
     }

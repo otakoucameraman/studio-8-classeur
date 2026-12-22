@@ -1,5 +1,5 @@
 // Petits outils d'interface, réglages et état partagé.
-import { api, Category, Color, Volume, Watermark } from "./api";
+import { api, Category, Color, join, Volume, Watermark } from "./api";
 
 type Attrs = Record<string, unknown> & { class?: string; style?: string };
 type Child = Node | string | number | null | undefined | false | Child[];
@@ -100,7 +100,9 @@ export const STATUS_LABEL = { tri: "À trier", retouche: "En retouche", a_livrer
 
 // Arborescence des séances (même règle que le moteur drives.rs, pour afficher le chemin à l'avance).
 // Par client et date (défaut, valeur « jour ») : 2026 › Décembre › Awa - 12 décembre, photos directement
-// dans le dossier du client (+ 02_SELECTION, 04_LIVRAISON créés vides).
+// dans le dossier du client (+ 02_SELECTION créé vide). Mariages et événements : un dossier par client
+// directement sous l'année (2026 › Stella). Les retouches et exports vont dans un dossier à part, à la
+// racine du disque : PHOTOS RETOUCHEES › 2026 › Décembre › Stella - 12 décembre (voir exportFolderPath).
 // Par semaine (ancien) : 2026 › 12 - Décembre › Semaine 3 - 15 au 21 déc. Par mois : 2026 › 12 - Décembre.
 export const MONTHS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 const MONTHS_SHORT = ["janv", "févr", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc"];
@@ -108,10 +110,13 @@ const MONTHS_SHORT = ["janv", "févr", "mars", "avr", "mai", "juin", "juil", "ao
 export function layoutTree(layout?: { tree?: string; weekly?: boolean }): "jour" | "semaine" | "mois" {
   return layout?.tree === "semaine" || layout?.tree === "mois" ? layout.tree : "jour";
 }
-export function shootPath(dateStr: string, layout?: { tree?: string; weekly?: boolean }): string[] {
+/** Mariages et événements : un seul dossier par client, directement sous l'année (Layout::by_client). */
+const byClient = (layout?: { tree?: string }, category?: string) => layoutTree(layout) === "jour" && (category === "mariage" || category === "evenement");
+export function shootPath(dateStr: string, layout?: { tree?: string; weekly?: boolean }, category?: string): string[] {
   const [y, m, d] = dateStr.split("-").map(Number);
   const p2 = (x: number) => String(x).padStart(2, "0");
   const tree = layoutTree(layout);
+  if (byClient(layout, category)) return [String(y)];
   if (tree === "jour") return [String(y), MONTHS[m - 1]];
   const month = `${p2(m)} - ${MONTHS[m - 1]}`;
   if (tree === "mois") return [String(y), month];
@@ -164,7 +169,7 @@ function dayOf(name: string): [number, number] | null {
   const m = monthNum(ws[1]);
   return m && d >= 1 && d <= 31 ? [d, m] : null;
 }
-const WORK_EXACT = ["captureone", "capture", "selects", "output", "trash", "cache", "proxies", "thumbnails", "raw", "raws", "raf", "brut", "bruts", "jpg", "jpeg", "jpegs", "jpgs", "tif", "tiff", "png", "ext", "export", "exports", "exportes", "dcim", "civil", "dot", "rushes", "selection", "selections", "select", "retouche", "retouches", "retouchees", "retouchee", "aretoucher", "livraison", "originaux", "originals", "original", "sources", "rejets", "hd", "web", "edit", "edits", "final", "finals", "finales", "audio", "lowres", "highres"];
+const WORK_EXACT = ["captureone", "capture", "selects", "output", "trash", "cache", "proxies", "thumbnails", "raw", "raws", "raf", "brut", "bruts", "jpg", "jpeg", "jpegs", "jpgs", "tif", "tiff", "png", "ext", "export", "exports", "exportes", "dcim", "civil", "dot", "rushes", "selection", "selections", "select", "retouche", "retouches", "retouchees", "retouchee", "aretoucher", "livraison", "originaux", "originals", "original", "sources", "rejets", "hd", "web", "edit", "edits", "final", "finals", "finales", "audio", "lowres", "highres", "asset", "assets", "montage", "montages"];
 function isWorkName(name: string): boolean {
   const ws = nameWords(name);
   let i = 0;
@@ -175,6 +180,17 @@ function isWorkName(name: string): boolean {
   const camera = core.length === 8 && /^\d{3}/.test(core) && /[a-z]/.test(core.slice(3));
   return camera || ["settings", "orievoto", "aretoucher", "selection", "selections", "export", "jpg", "raw"].some((p) => core.startsWith(p) && isDigits(core.slice(p.length) || "0"))
     || core.startsWith("photosselection") || core.startsWith("selectionphoto");
+}
+// Mots de rangement (shoots::category_word et generic_word).
+const SORT_WORDS = ["client", "clients", "wedding", "weddings", "mariage", "mariages", "perso", "personnel", "personnels", "evenement", "evenements", "event", "events", "anniversaire", "anniversaires", "anniv",
+  "photo", "photos", "video", "videos", "images", "livraison", "livraisons", "retouche", "retouches", "retouchees", "exportees", "archive", "archives", "backup", "sauvegarde", "sauvegardes", "divers", "shootings", "projet", "projets", "seances"];
+/** Un vrai nom de client (« Stella »), qui ne se confond pas avec un mois, un type ou un dossier de
+ *  travail (shoots::classify == Name). Sinon le dossier garde sa date. */
+function isPlainName(name: string): boolean {
+  const ws = nameWords(name);
+  if (!ws.length) return true;
+  if (!projectBase(name) || ws.some(isMonthWord)) return false;
+  return !(ws.every((w) => isDigits(w) || SORT_WORDS.some((k) => nearWord(w, k))) && ws.some((w) => !isDigits(w)));
 }
 /** Le nom devant la date peut-il être celui d'un projet ? (shoots::project_base) */
 function projectBase(base: string): boolean {
@@ -274,10 +290,37 @@ export function projectFolderName(name: string, dateStr: string): string {
   return n ? `${n} - ${fmt(shootDay)}` : fmt(shootDay);
 }
 /** Chemin, sous la catégorie, du dossier d'une séance : ["2026", "Décembre", "Awa - 12 décembre"]
- *  en rangement par client et date ; sinon l'ancien chemin suivi du nom tel quel. */
-export function shootFolderPath(dateStr: string, name: string, layout?: { tree?: string; weekly?: boolean }): string[] {
+ *  en rangement par client et date, ["2026", "Stella"] pour un mariage ou un événement ; sinon
+ *  l'ancien chemin suivi du nom tel quel. */
+export function shootFolderPath(dateStr: string, name: string, layout?: { tree?: string; weekly?: boolean }, category?: string): string[] {
   const n = name.trim() || "…";
+  if (byClient(layout, category)) return [...shootPath(dateStr, layout, category), isPlainName(n) ? n : projectFolderName(n, dateStr)];
   return [...shootPath(dateStr, layout), layoutTree(layout) === "jour" && name.trim() ? projectFolderName(n, dateStr) : n];
+}
+/** Dossier à part des photos retouchées (ou vidéos exportées) d'une séance, depuis la racine du disque :
+ *  ["PHOTOS RETOUCHEES", "2026", "Décembre", "Stella - 12 décembre"] (Layout::export_rel, toujours daté). */
+export function exportFolderPath(dateStr: string, name: string, layout?: { tree?: string; photoExports?: string; videoExports?: string }, video = false): string[] {
+  const [y, m] = dateStr.split("-").map(Number);
+  const month = layoutTree(layout) === "jour" ? MONTHS[m - 1] : `${String(m).padStart(2, "0")} - ${MONTHS[m - 1]}`;
+  const root = (video ? layout?.videoExports : layout?.photoExports) || (video ? "VIDEOS EXPORTEES" : "PHOTOS RETOUCHEES");
+  return [root, String(y), month, projectFolderName(name.trim() || "…", dateStr)];
+}
+/** Nom d'un dossier de retouches ou d'exports (« Retouches », « Export », ancien 04_LIVRAISON…) : ces
+ *  fichiers vont dans le dossier à part, jamais dans le projet (drives::is_export_subdir). */
+export function isExportFolder(name: string): boolean {
+  const f = nameWords(name).join("");
+  if (f.includes("aretoucher") || f.includes("retoucheafaire") || f.includes("finalcut")) return false;
+  return ["livr", "deliver", "export", "retouch", "final"].some((k) => f.includes(k));
+}
+/** Où ranger un export ou une copie : les retouches d'un projet dans son dossier à part (créé au
+ *  besoin), le reste dans un sous-dossier de `base`. */
+export async function exportDest(base: string, folder: string): Promise<string> {
+  if (!base) return "";
+  if (isExportFolder(folder)) {
+    const p = await api.projectOf(base);
+    if (p) return api.deliveryFolder(p[0]);
+  }
+  return join(base, folder);
 }
 /** Sous-dossier où vont les photos (ou rushes) d'un projet : "" = directement dans le dossier du projet. */
 export function rawSubdir(layout: { rawInRoot?: boolean; photoSubdirs: string[]; videoSubdirs: string[] } | undefined | null, video = false): string {
@@ -352,7 +395,7 @@ export const DEFAULTS: Settings = {
   labels: {
     red: { name: "À retoucher", folder: "03_A_RETOUCHER" },
     yellow: { name: "Sélection client", folder: "02_SELECTION" },
-    green: { name: "À livrer", folder: "04_LIVRAISON" },
+    green: { name: "À livrer", folder: "PHOTOS RETOUCHEES" },
     blue: { name: "Réseaux sociaux", folder: "05_RESEAUX" },
     purple: { name: "En cours", folder: "EN_COURS" },
   },
@@ -395,7 +438,7 @@ export const DEFAULTS: Settings = {
   presets: [
     { id: "selection", name: "Sélection client", desc: "1600 px · qualité moyenne · filigrane au centre", maxEdge: 1600, quality: 65, watermark: true, position: "center", opacity: 0.35, scale: 0.45, folder: "ENVOI_SELECTION" },
     { id: "protege", name: "Anti-utilisation", desc: "1000 px · très basse qualité · filigrane mosaïque", maxEdge: 1000, quality: 40, watermark: true, position: "tile", opacity: 0.3, scale: 0.3, folder: "ENVOI_SELECTION" },
-    { id: "hd", name: "Haute qualité", desc: "Pleine taille · qualité maximale · sans filigrane", maxEdge: null, quality: 95, watermark: false, position: "bottom-right", opacity: 0.6, scale: 0.15, folder: "04_LIVRAISON" },
+    { id: "hd", name: "Haute qualité", desc: "Pleine taille · qualité maximale · sans filigrane", maxEdge: null, quality: 95, watermark: false, position: "bottom-right", opacity: 0.6, scale: 0.15, folder: "PHOTOS RETOUCHEES" },
   ],
   lastFolder: "",
   cleanupOffered: [],
@@ -420,6 +463,9 @@ export async function loadSettings() {
     if (!s.clientPhones || typeof s.clientPhones !== "object") settings.clientPhones = {};
     if (!s.folderIcons || typeof s.folderIcons !== "object") settings.folderIcons = {};
     if (!Array.isArray(s.presets) || !s.presets.length) settings.presets = structuredClone(DEFAULTS.presets);
+    // Anciens réglages : les retouches allaient dans 04_LIVRAISON, à l'intérieur du projet.
+    if (settings.labels.green.folder === "04_LIVRAISON") settings.labels.green = { ...settings.labels.green, folder: DEFAULTS.labels.green.folder };
+    settings.presets = settings.presets.map((p) => (p.folder === "04_LIVRAISON" ? { ...p, folder: DEFAULTS.labels.green.folder } : p));
     if (!Array.isArray(s.libKeywordSets)) settings.libKeywordSets = [...DEFAULTS.libKeywordSets];
     settings.libIptcPreset = { ...DEFAULTS.libIptcPreset, ...(s.libIptcPreset ?? {}) };
     settings.libContact = { ...DEFAULTS.libContact, ...(s.libContact ?? {}) };

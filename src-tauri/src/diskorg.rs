@@ -2,7 +2,10 @@
 //! on le découpe en « blocs » qui doivent bouger ensemble (séance Capture One, catalogue,
 //! projet déjà suivi, dossier d'un shooting, photos en vrac d'un même jour), Claude donne à
 //! chaque bloc un type et un nom propre, puis tout est rangé selon la convention du studio :
-//! PHOTOS|VIDEOS / CLIENTS|MARIAGES|PERSO|EVENEMENTS / année / mois / semaine / projet.
+//! PHOTOS|VIDEOS / CLIENTS|MARIAGES|PERSO|EVENEMENTS / année / mois / projet. Les photos retouchées
+//! et les exports vont à part, à la racine (PHOTOS RETOUCHEES, VIDEOS EXPORTEES) : le photographe
+//! supprime le dossier des photos brutes sans regarder. Un mariage ou un événement reste où il est
+//! tant qu'il n'a pas dit lui-même à quel client il appartient.
 //!
 //! Règles de sécurité :
 //! - rien ne bouge avant l'accord du photographe (le plan est d'abord montré) ;
@@ -52,6 +55,11 @@ pub const TRIAGE: &str = "À TRIER";
 const MAX_PATH: usize = 240;
 const STATE_FILE: &str = "etat.json";
 const JOURNAL_FILE: &str = "journal.jsonl";
+/// Version du plan gardé : en dessous, il suit l'ancienne organisation (retouches dans le projet,
+/// mariages devinés) et ne peut plus être appliqué sans une nouvelle analyse.
+const STATE_VERSION: u32 = 2;
+/// Type d'un bloc fait seulement de photos retouchées ou d'exports : rangé dans le dossier à part.
+const RETOUCHE: &str = "retouche";
 /// Fiche posée sur le disque une fois rangé (suit la convention, même pour les nouveaux fichiers).
 pub const SIDECAR: &str = "rangement.json";
 
@@ -108,9 +116,11 @@ pub struct Unit {
     /// Catalogue (Lightroom / Capture One) qui utilise des photos de ce bloc : vide si aucun.
     /// Déplacer le bloc casserait les liens du catalogue : il reste décoché par défaut.
     pub linked: String,
+    /// Photos et vidéos qui sont dans des sous-dossiers de retouches ou d'exports du bloc.
+    pub exports: usize,
 
     // ----- décision -----
-    /// client | mariage | evenement | perso | divers (vide : pas encore classé)
+    /// client | mariage | evenement | perso | retouche | divers (vide : pas encore classé)
     pub category: String,
     pub name: String,
     /// AAAA-MM-JJ : choisit l'année, le mois et la semaine.
@@ -124,6 +134,9 @@ pub struct Unit {
     /// Ne bouge jamais (déjà rangé, bibliothèque de logiciel).
     pub fixed: bool,
     pub checked: bool,
+    /// Mariage ou événement laissé en place tant que le photographe n'a pas dit à quel client il
+    /// appartient : « tout cocher » ne le coche pas.
+    pub held: bool,
     /// Destination prévue (relative) du dossier ou des photos, et des vidéos si séparées.
     pub dest: String,
     pub dest_video: String,
@@ -195,7 +208,8 @@ pub struct State {
 struct JEntry {
     run: u64,
     unit: u32,
-    /// move | mkdir | dest | project | fiche (fiche modifiée : `from` = anciennes valeurs)
+    /// move | mkdir | rmdir (dossier vide retiré) | dest | project | fiche (fiche modifiée : `from` =
+    /// anciennes valeurs) | fiche-out (fiche retirée : `from` = son contenu)
     op: String,
     from: String,
     to: String,
@@ -379,6 +393,7 @@ pub enum Cat {
     Mariage,
     Evenement,
     Perso,
+    Retouche,
     Divers,
 }
 
@@ -389,6 +404,7 @@ impl Cat {
             Cat::Mariage => "mariage",
             Cat::Evenement => "evenement",
             Cat::Perso => "perso",
+            Cat::Retouche => RETOUCHE,
             Cat::Divers => "divers",
         }
     }
@@ -473,6 +489,16 @@ fn explained(store: &Path, root: &Path) -> bool {
     load_profile(store).drives.get(&drive_key(root)).is_some_and(|a| !a.is_empty())
 }
 
+/// Dossiers qu'il a demandé de laisser en place, d'après ses réponses. Les retouches et le perso sont
+/// classés sans Claude, qui ne peut donc pas le signaler (« keep »).
+fn left_alone(store: &Path, root: &Path) -> Vec<String> {
+    let says = |a: &Answer| {
+        let t = crate::shoots::fold(&a.answer);
+        ["laisse", "en place", "touche pas", "touchez pas", "bouge pas", "bougez pas", "deplace pas", "deplacez pas"].iter().any(|k| t.contains(k))
+    };
+    load_profile(store).drives.get(&drive_key(root)).into_iter().flatten().filter(|a| !a.folder.is_empty() && says(a)).map(|a| a.folder.clone()).collect()
+}
+
 /// Une question de Claude avant de ranger.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -500,7 +526,9 @@ dans ses dossiers et comment il veut les ranger. Il a été déçu par un rangem
 demande.
 
 L'application rangera ensuite chaque shooting par type (clients, mariages, événements, perso, à trier), puis par année, \
-mois et projet, ou le laissera où il est s'il le souhaite.
+mois et projet, ou le laissera où il est s'il le souhaite. Les photos retouchées et les vidéos exportées vont dans un \
+dossier à part, jamais avec les photos brutes. Ce qui est dans un dossier « perso » est perso : ne le redemande pas. Les \
+mariages et les événements restent en place tant qu'il n'a pas dit à quel client ils appartiennent.
 
 Questions : 6 au plus à la fois, la plus utile d'abord. Commence par les gros dossiers et par ceux dont le nom ne suffit \
 pas à savoir ce qu'ils contiennent, ou qui mélangent plusieurs choses. Demande ce qu'il y a dans tel dossier, à quoi il \
@@ -526,6 +554,7 @@ pub enum NewCat {
     Mariage,
     Evenement,
     Perso,
+    Retouche,
     Divers,
     Inchange,
 }
@@ -577,7 +606,10 @@ vidéaste professionnel à Abidjan. Son disque est découpé en blocs, chacun av
 photographe te dit, avec ses mots (souvent dictés, avec des fautes), ce qui est mal classé. Tu traduis sa demande en \
 changements précis.
 
-Types : « client », « mariage », « evenement », « perso », « divers » (à trier). « inchange » garde le type actuel.
+Types : « client », « mariage », « evenement », « perso », « retouche » (photos retouchées ou vidéos exportées, livrées \
+au client : elles vont dans un dossier à part), « divers » (à trier). « inchange » garde le type actuel. Un mariage ou un \
+événement reste en place tant que le photographe n'a pas dit à quel client il appartient ; quand il le dit (« ça, c'est \
+Stella »), mets seulement ce prénom ou ce nom dans « name », le même pour tous les blocs de ce client, sans « Mariage » devant.
 
 Règles : change seulement ce qu'il demande, et tous les blocs que sa demande couvre (« tout le dossier X » = tous les \
 blocs dont le chemin actuel ou d'origine passe par X). Retrouve les noms malgré les fautes d'orthographe ou de dictée. \
@@ -603,6 +635,8 @@ séance Capture One, des photos en vrac d'un même jour…). Pour chaque bloc, t
 le type (« client » : commandes, portraits, studio, entreprise, produits ; « mariage » : mariages, dot, civil, \
 fiançailles ; « evenement » : anniversaires, baptêmes, fêtes, cérémonies, concerts, conférences, funérailles et tout \
 événement qui n'est pas un mariage ; « perso » : projets et shootings personnels, souvent avec un modèle ; \
+« retouche » : bloc fait seulement de photos déjà retouchées ou de vidéos finales exportées, prêtes à livrer, jamais un \
+bloc qui contient des RAW ; \
 « divers » : seulement si ce ne sont clairement pas des travaux photo/vidéo, comme des captures d'écran, des \
 téléchargements, des images de logiciels), un nom de dossier propre et clair (sans date, la date est déjà dans le \
 chemin), le jour du shooting et ta confiance.
@@ -840,7 +874,8 @@ enum SubRole {
     Raw,
     /// « Sélection », « Selects », « Choix » : va dans 02_SELECTION.
     Selection,
-    /// « Retouches », « Export », « Final », « Livraison » : va dans 04_LIVRAISON (vidéo : 03_EXPORT).
+    /// « Retouches », « Export », « Final », « 04_LIVRAISON » : sort du projet, vers le dossier à
+    /// part des retouches (PHOTOS RETOUCHEES, VIDEOS EXPORTEES).
     Delivery,
     /// « 03_A_RETOUCHER » : ne sert plus (c'est la sélection) ; retiré s'il est vide.
     Old,
@@ -875,7 +910,8 @@ fn sub_role(name: &str, video: bool) -> SubRole {
     if camera || (w.len() == 1 && RAW.contains(&w[0].as_str())) {
         return SubRole::Raw;
     }
-    if w.iter().any(|x| x == "retoucher") {
+    // « À retoucher », « Retouche à faire » : pas encore retouché.
+    if w.iter().any(|x| x == "retoucher") || (w.iter().any(|x| x == "faire") && w.iter().any(|x| x.starts_with("retouche"))) {
         return SubRole::Old;
     }
     // « Final Cut » : pas une livraison. « ENVOI_SELECTION », « Sélection web » : petites images
@@ -909,20 +945,104 @@ pub(crate) fn is_work_copy(name: &str) -> bool {
     matches!(sub_role(name, false), SubRole::Selection | SubRole::Delivery | SubRole::Old) || role_words(name).iter().any(|w| w == "envoi" || w == "web")
 }
 
-/// Dossier de travail de la fiche qui reçoit ce rôle (« 02_SELECTION », « 04_LIVRAISON », « 03_EXPORT »).
+/// Dossier de travail de la fiche qui reçoit ce rôle (« 02_SELECTION »). Aucun pour les retouches
+/// et les exports : ils sortent du projet (voir `send_exports`).
 fn work_target(l: &drives::Layout, video: bool, role: SubRole) -> Option<String> {
-    let key = match role {
-        SubRole::Selection => "selection",
-        SubRole::Delivery if video => "export",
-        SubRole::Delivery => "livraison",
-        _ => return None,
-    };
-    l.subdirs(video).iter().find(|s| role_words(s).iter().any(|w| w.starts_with(key))).cloned()
+    if role != SubRole::Selection {
+        return None;
+    }
+    l.subdirs(video).iter().find(|s| role_words(s).iter().any(|w| w.starts_with("selection"))).cloned()
 }
 
-/// Le chemin est-il du côté VIDEOS de l'arborescence ?
+/// Dossiers de travail créés dans un projet : ceux de la fiche, jamais un dossier de retouches ou
+/// d'exports (« 04_LIVRAISON » d'une ancienne fiche).
+fn work_subdirs(l: &drives::Layout, video: bool) -> Vec<String> {
+    l.subdirs(video).iter().filter(|s| !drives::is_export_subdir(s)).cloned().collect()
+}
+
+/// Sous-dossier de retouches ou d'exports d'un projet : sa place dans le dossier à part, vide pour
+/// le dossier lui-même. « Export web » garde son nom : ses petites images ne se mélangent pas aux
+/// grandes. None : pas un dossier de retouches.
+fn export_place(name: &str, video: bool) -> Option<String> {
+    let w = role_words(name);
+    let has = |x: &str| w.iter().any(|y| y == x);
+    match sub_role(name, video) {
+        SubRole::Delivery => Some(String::new()),
+        SubRole::Keep if !has("cut") && drives::is_export_subdir(name) => {
+            Some(if ["envoi", "web", "filigrane", "watermark"].iter().any(|x| has(x)) { clean_name(name) } else { String::new() })
+        }
+        _ => None,
+    }
+}
+
+/// Mots d'un dossier de retouches qui ne disent pas de qui il s'agit (« PHOTO RETOUCHE », « JPEG
+/// final », « LIVRAISON CLIENTS », « Export 2026 »).
+fn retouch_filler(w: &str) -> bool {
+    const F: &[&str] = &["jpeg", "jpg", "jpegs", "jpgs", "tif", "tiff", "png", "hd", "web", "mp4", "le", "la", "l", "d"];
+    let c = |x: &str| w.starts_with(x);
+    c("retouch") || c("export") || c("livr") || c("final") || c("master") || c("rendu") || w == "edited"
+        || w.chars().all(|c| c.is_ascii_digit()) || F.contains(&w) || crate::shoots::is_month(w) || generic_container(w)
+}
+
+/// Grand dossier de retouches ou de livraison (« PHOTO RETOUCHE », « LIVRAISON CLIENTS », « LIVRABLE
+/// JOSEY ») : ce qu'il contient, sauf les RAW, va dans le dossier à part. « À retoucher » n'en est
+/// pas un. « Final », « Master » avec un autre mot (« Finale Miss CI ») sont des noms de shooting.
+fn retouch_dir(name: &str) -> bool {
+    if sub_role(name, false) != SubRole::Delivery {
+        return false;
+    }
+    let w = role_words(name);
+    w.iter().any(|x| ["retouch", "export", "livr", "rendu"].iter().any(|k| x.starts_with(k))) || w.iter().all(|x| retouch_filler(x))
+}
+
+/// Nom de personne dans un dossier de retouches (« LIVRABLE JOSEY » -> « JOSEY »), s'il y en a un.
+fn retouch_who(name: &str) -> Option<String> {
+    let kept: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '_' || c == '-').filter(|t| {
+        let f = crate::shoots::fold(&fold(t));
+        let f: String = f.chars().filter(char::is_ascii_alphanumeric).collect();
+        !f.is_empty() && !retouch_filler(&f)
+    }).collect();
+    Some(kept.join(" ")).filter(|n| !n.is_empty())
+}
+
+/// Le chemin passe-t-il par un dossier de retouches ou de livraison ?
+fn under_retouch(rel: &str) -> bool {
+    rel.split('/').any(retouch_dir)
+}
+
+/// Le chemin passe-t-il par un dossier perso (« PROJET PERSO », « PROJÀET PERSO », « PERSO 2026 ») ?
+fn under_perso(rel: &str) -> bool {
+    use crate::shoots::{classify, Kind};
+    rel.split('/').any(|c| classify(c) == Kind::Category("perso") || (generic_container(c) && clue_category(c) == Some("perso")))
+}
+
+/// Dossier qui porte un nom (client, modèle, mariés), même court (« k », « ub »), et pas un
+/// rangement (mois, catégorie), un dossier de travail ou d'appareil.
+fn is_name(c: &str) -> bool {
+    use crate::shoots::{classify, Kind};
+    let l = c.trim().to_lowercase();
+    matches!(classify(c), Kind::Name | Kind::Mixed) && !generic_container(c) && l.chars().any(char::is_alphabetic) && (meaningful(c) || l.chars().filter(|c| c.is_alphabetic()).count() < 3)
+}
+
+/// Mariage ou événement : jamais rangé tout seul (voir `hold`).
+fn is_event(cat: &str) -> bool {
+    matches!(cat, "mariage" | "evenement")
+}
+
+/// Laisse un mariage ou un événement en place : c'est le photographe qui dit à quel client il est.
+fn hold(u: &mut Unit) {
+    if is_event(&u.category) && u.source != "manuel" {
+        u.held = true;
+        u.checked = false;
+        let what = if u.category == "mariage" { "Mariage" } else { "Événement" };
+        u.reason = format!("{what} : je n'y touche pas. Dites à quel client il appartient pour le ranger.");
+    }
+}
+
+/// Le chemin est-il du côté des vidéos (VIDEOS, ou VIDEOS EXPORTEES) ?
 fn in_videos(l: &drives::Layout, rel: &str) -> bool {
-    same(rel.split('/').next().unwrap_or(""), &l.videos)
+    let top = rel.split('/').next().unwrap_or("");
+    same(top, &l.videos) || same(top, &l.video_exports)
 }
 
 /// Nom parlant (pas « DCIM », « 100NIKON », « Nouveau dossier », une date seule…).
@@ -1139,7 +1259,10 @@ impl Journal {
         let mut line = serde_json::to_string(&e).map_err(|e| e.to_string())?;
         line.push('\n');
         // Écrit sur le disque AVANT le déplacement : une coupure de courant ne perd pas la trace.
-        self.f.write_all(line.as_bytes()).and_then(|_| self.f.sync_data()).map_err(|e| format!("journal impossible à écrire : {e}"))
+        self.f.write_all(line.as_bytes()).and_then(|_| self.f.sync_data()).map_err(|e| format!("journal impossible à écrire : {e}"))?;
+        #[cfg(test)]
+        tests::maybe_crash();
+        Ok(())
     }
 }
 
@@ -1200,6 +1323,7 @@ enum Pos {
     /// Dossier de l'arborescence (PHOTOS, CLIENTS, année, mois, semaine).
     Tree,
     /// Dossier de projet à sa place : (type, année, mois, jour du shooting ou 1er jour de la semaine).
+    /// Mois et jour à 0 : inconnus (MARIAGES/2026/Stella).
     Project(String, i32, u32, u32),
     Outside,
 }
@@ -1216,6 +1340,9 @@ fn cat_folders(l: &drives::Layout) -> Vec<(String, String)> {
 
 fn tree_pos(l: &drives::Layout, rel: &str) -> Pos {
     let c: Vec<&str> = rel.split('/').filter(|x| !x.is_empty()).collect();
+    if c.first().is_some_and(|t| same(t, &l.photo_exports) || same(t, &l.video_exports)) {
+        return export_pos(&c);
+    }
     if c.is_empty() || (!same(c[0], &l.photos) && !same(c[0], &l.videos)) {
         return Pos::Outside;
     }
@@ -1237,7 +1364,18 @@ fn tree_pos(l: &drives::Layout, rel: &str) -> Pos {
     // deux sont reconnus, quel que soit le réglage : un projet rangé avant le changement
     // d'arborescence reste à sa place.
     let by_day = (1..=12).find(|&m| same(drives::MONTHS[(m - 1) as usize], c[3]));
-    let Some(m) = by_day.or_else(|| (1..=12).find(|&m| same(&drives::month_folder(m), c[3]))) else { return Pos::Outside };
+    let Some(m) = by_day.or_else(|| (1..=12).find(|&m| same(&drives::month_folder(m), c[3]))) else {
+        // Mariages et événements : le dossier du client directement sous l'année (MARIAGES/2026/Stella).
+        // « decembre », « DOT », « Photos » n'y sont pas des clients.
+        if !l.by_client(&key) || c.len() > 4 {
+            return Pos::Outside;
+        }
+        return match crate::shoots::project_date(c[3]) {
+            Some((_, d, m)) if d <= drives::days_in_month(y, m) => Pos::Project(key, y, m, d),
+            None if crate::shoots::classify(c[3]) == crate::shoots::Kind::Name => Pos::Project(key, y, 0, 0),
+            _ => Pos::Outside,
+        };
+    };
     if c.len() == 4 {
         return Pos::Tree;
     }
@@ -1286,6 +1424,31 @@ fn tree_pos(l: &drives::Layout, rel: &str) -> Pos {
         std::cmp::Ordering::Less => Pos::Tree,
         std::cmp::Ordering::Equal => Pos::Project(key, y, m, a),
         std::cmp::Ordering::Greater => Pos::Outside, // à l'intérieur d'un projet : jamais demandé
+    }
+}
+
+/// Place dans le dossier à part des retouches : PHOTOS RETOUCHEES/2026/Décembre/<projet>.
+fn export_pos(c: &[&str]) -> Pos {
+    if c.len() == 1 {
+        return Pos::Tree;
+    }
+    let y: i32 = match c[1].parse() {
+        Ok(y) if c[1].len() == 4 => y,
+        _ => return Pos::Outside,
+    };
+    if c.len() == 2 {
+        return Pos::Tree;
+    }
+    let Some(m) = (1..=12).find(|&m| same(drives::MONTHS[(m - 1) as usize], c[2]) || same(&drives::month_folder(m), c[2])) else { return Pos::Outside };
+    match c.len() {
+        3 => Pos::Tree,
+        4 => {
+            // « Stella - 20 décembre (2) » : même jour que « Stella - 20 décembre ».
+            let n = c[3].rsplit_once(" (").filter(|(_, r)| r.strip_suffix(')').is_some_and(|r| r.chars().all(|c| c.is_ascii_digit()))).map(|x| x.0).unwrap_or(c[3]);
+            let d = crate::shoots::project_date(n).filter(|&(_, d, dm)| dm == m && d <= drives::days_in_month(y, m)).map_or(1, |x| x.1);
+            Pos::Project(RETOUCHE.into(), y, m, d)
+        }
+        _ => Pos::Outside,
     }
 }
 
@@ -1538,7 +1701,16 @@ enum Draft {
     Loose(usize, Vec<usize>),
 }
 
-fn decide(l: &drives::Layout, recs: &[DRec], special_below: &[bool], media_below: &[usize], d: usize, out: &mut Vec<Draft>, loose: &mut Vec<usize>) {
+/// Ce qu'il y a sous chaque dossier (lui compris).
+struct Below {
+    special: Vec<bool>,
+    media: Vec<usize>,
+    raw: Vec<bool>,
+}
+
+fn decide(l: &drives::Layout, recs: &[DRec], below: &Below, d: usize, out: &mut Vec<Draft>, loose: &mut Vec<usize>) {
+    use crate::shoots::{classify, Kind};
+    let (special_below, media_below) = (&below.special, &below.media);
     let r = &recs[d];
     if d != 0 {
         let kind = match r.mark {
@@ -1560,7 +1732,22 @@ fn decide(l: &drives::Layout, recs: &[DRec], special_below: &[bool], media_below
             return; // rien que des documents : laissé en place
         }
         let name = last_comp(&r.rel);
-        let forced = generic_container(name) || tree_pos(l, &r.rel) == Pos::Tree;
+        let tree = tree_pos(l, &r.rel) == Pos::Tree;
+        let kid = |f: &dyn Fn(&str) -> bool| r.kids.iter().any(|&k| media_below[k] > 0 && f(last_comp(&recs[k].rel)));
+        // Des dossiers nommés dessous (« decembre/stella »), pas seulement « jpg » ou « HD ».
+        let named = kid(&|n| classify(n) != Kind::Work);
+        // Rangements écrits avec une faute (« PROJÀET PERSO », « JUIELLET »), et dossier qui
+        // contient « CLIENT » ou « PROJET PERSO » : jamais un seul shooting.
+        let main = |n: &str| matches!(classify(n), Kind::Category("client" | "perso"));
+        let holder = main(name) || kid(&main) || (named && matches!(classify(name), Kind::Month | Kind::Year));
+        // « PHOTO RETOUCHE », « LIVRAISON CLIENTS » : un bloc par client, pas un bloc pour tout.
+        let shelf = retouch_dir(name) && retouch_who(name).is_none();
+        if !special_below[d] && !tree && !holder && !below.raw[d] && under_retouch(&r.rel) && !((shelf || !is_name(name)) && named) {
+            // Retouches d'un client : un seul bloc, même si les fichiers ont été exportés sur des semaines.
+            out.push(Draft::Folder(d, "dossier"));
+            return;
+        }
+        let forced = generic_container(name) || tree || holder || (shelf && named);
         if !special_below[d] && !forced {
             // « Awa/RAW », « Awa/Retouches », « Awa/Sélection » : un seul shooting, même si les
             // retouches ont été faites des semaines après (sinon chaque sous-dossier deviendrait
@@ -1589,7 +1776,7 @@ fn decide(l: &drives::Layout, recs: &[DRec], special_below: &[bool], media_below
         loose.push(d);
     }
     for &k in &r.kids {
-        decide(l, recs, special_below, media_below, k, out, loose);
+        decide(l, recs, below, k, out, loose);
     }
 }
 
@@ -1632,16 +1819,19 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
     let n = recs.len();
     let mut special_below = vec![false; n];
     let mut media_below = vec![0usize; n];
+    let mut raw_below = vec![false; n];
     for d in (0..n).rev() {
+        raw_below[d] |= recs[d].files.iter().any(|f| f.kind == K_RAW);
         media_below[d] += recs[d].files.iter().filter(|f| is_media(f.kind)).count() + if recs[d].sealed && recs[d].mark != Mark::None { 1 } else { 0 };
         if let Some(p) = recs[d].parent {
             media_below[p] += media_below[d];
+            raw_below[p] |= raw_below[d];
             special_below[p] |= special_below[d] || recs[d].mark != Mark::None;
         }
     }
     let mut drafts = Vec::new();
     let mut loose_dirs = Vec::new();
-    decide(&l, &recs, &special_below, &media_below, 0, &mut drafts, &mut loose_dirs);
+    decide(&l, &recs, &Below { special: special_below, media: media_below, raw: raw_below }, 0, &mut drafts, &mut loose_dirs);
 
     // Dates des fichiers en vrac (pour les regrouper par jour) : échantillon réparti sur tout
     // le dossier (dans l'ordre des noms), pas seulement les premiers fichiers lus.
@@ -1731,6 +1921,9 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
                     in_unit[s] = true;
                     let base = recs[s].rel.strip_prefix(&u.rel).unwrap_or("").trim_start_matches('/').to_string();
                     u.has_c1 |= recs[s].has_c1;
+                    if base.split('/').any(|c| export_place(c, false).is_some()) {
+                        u.exports += recs[s].files.iter().filter(|f| is_media(f.kind)).count();
+                    }
                     for f in 0..recs[s].files.len() {
                         add(&mut u, s, f, &base);
                     }
@@ -1819,7 +2012,7 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
     }
 
     let mut st = State {
-        version: 1,
+        version: STATE_VERSION,
         key: drive_key(root),
         drive_name: drives::read_config(root).map(|c| c.name).unwrap_or_else(|| last_comp(&root.to_string_lossy()).to_string()),
         root_hint: root.to_string_lossy().into_owned(),
@@ -1854,10 +2047,15 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
                 u.reason = o.reason.clone();
                 u.source = o.source.clone();
                 u.checked = o.checked && o.status != "skipped";
+                u.held = o.held;
+                // Plan d'une ancienne version : mariage coché d'office.
+                if !u.held {
+                    hold(u);
+                }
             }
         }
     }
-    apply_rules(root, &l, &mut st, explained(store, root));
+    apply_rules(root, &l, &mut st, explained(store, root), &left_alone(store, root));
     link_catalogs(root, &cats, &mut st);
     save_state(store, root, &st)?;
     let mut by_kind: HashMap<String, usize> = HashMap::new();
@@ -2020,6 +2218,58 @@ fn chain_clue(u: &Unit) -> Option<(&'static str, String)> {
     comps.iter().rev().find_map(|c| clue_category(c).map(|k| (k, c.to_string())))
 }
 
+/// Nom d'un bloc d'après son dossier, sinon le dossier nommé le plus proche au-dessus, sans remonter
+/// plus haut que son rangement (« CLIENT », « WEDDING »…).
+fn label_of(u: &Unit) -> Option<String> {
+    use crate::shoots::{classify, Kind};
+    let comps: Vec<&str> = u.rel.split('/').filter(|c| !c.is_empty()).collect();
+    comps.iter().rev().take_while(|c| !matches!(classify(c), Kind::Category(_))).find(|c| is_name(c)).map(|c| clean_name(&strip_date_prefix(c))).filter(|n| !n.is_empty())
+}
+
+/// Nom d'un bloc de retouches : « stella » -> « Stella », « LIVRABLE JOSEY » -> « JOSEY ».
+fn retouch_label(u: &Unit) -> String {
+    let comps: Vec<&str> = u.rel.split('/').filter(|c| !c.is_empty()).collect();
+    let mut found = None;
+    for (i, c) in comps.iter().enumerate().rev() {
+        if retouch_dir(c) {
+            // « CLIENT/aout/dalia/Retouches » : le nom est juste au-dessus. « MR KOBAYASHY 2026/PHOTO
+            // RETOUCHE » : non, le dossier du dessus n'est pas dans un rangement.
+            let above = i.checked_sub(1).map(|j| (comps[j], &comps[..j])).filter(|(n, up)| is_name(n) && up.iter().any(|x| crate::shoots::classify(x) != crate::shoots::Kind::Name)).map(|x| x.0.to_string());
+            found = retouch_who(c).or(above);
+            break;
+        }
+        if is_name(c) {
+            found = Some(strip_date_prefix(c));
+            break;
+        }
+    }
+    let n = clean_name(&found.unwrap_or_default());
+    let mut it = n.chars();
+    match it.next() {
+        Some(a) => a.to_uppercase().chain(it).collect(),
+        None => if u.media == "video" { "Vidéos finales".into() } else { "Retouches".into() },
+    }
+}
+
+/// Classements sûrs, même quand le photographe a expliqué son disque : ses dossiers de retouches et
+/// son dossier perso. Claude ne les change pas ; une correction du photographe, si.
+fn sure(u: &Unit) -> Option<(&'static str, String, &'static str)> {
+    let k = u.kind.as_str();
+    let media = u.raw + u.image + u.video;
+    if u.moved || !["session", "dossier", "vrac", "projet"].contains(&k) || media == 0 {
+        return None;
+    }
+    // Des RAW dans un dossier de livraison ne sont pas des retouches : règle normale.
+    if k != "session" && u.raw == 0 && (under_retouch(&u.rel) || (k == "dossier" && u.exports == media)) {
+        return Some((RETOUCHE, retouch_label(u), "Photos retouchées ou exports : dans le dossier à part des retouches, jamais avec les photos brutes."));
+    }
+    if k != "projet" && under_perso(&u.rel) {
+        let name = label_of(u).map(|n| tidy_name("perso", &n)).unwrap_or_else(|| fallback_name(u));
+        return Some(("perso", name, "Dans votre dossier perso."));
+    }
+    None
+}
+
 /// Règles simples avant Claude : déjà rangé, bibliothèque, projet suivi, catalogue, noms clairs.
 fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
     let own = last_comp(&u.rel).to_string();
@@ -2035,9 +2285,17 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
     match u.kind.as_str() {
         "range" => {
             let (cat, date) = match tree_pos(l, &u.rel) {
+                // Dossier de client sans date (MARIAGES/2026/Stella) : la fiche, sinon les photos.
+                Pos::Project(k, y, 0, _) => (k, if day.get(..4) == Some(format!("{y:04}").as_str()) { day.clone() } else { format!("{y:04}-01-01") }),
                 Pos::Project(k, y, m, a) => (k, format!("{y:04}-{m:02}-{a:02}")),
                 _ => ("divers".into(), day.clone()),
             };
+            if cat == RETOUCHE {
+                set(u, &cat, own, date, 100, "Déjà dans le dossier à part des retouches : on n'y touche pas.");
+                u.fixed = true;
+                u.checked = false;
+                return true;
+            }
             let pos_date = date.clone();
             // Jour du shooting : le nom du dossier (« Awa - 12 décembre »), sinon la fiche du
             // projet, sinon les photos (si elles sont du même mois), sinon la place du dossier.
@@ -2056,7 +2314,8 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
             // Rangé avec une ancienne organisation (semaine, « 12 - Décembre », dossier du jour) :
             // refait au format actuel, sans toucher au contenu.
             // (Mode « nouveautés » : dossier pas lu, donc pas de contenu connu, laissé en place.)
-            if u.category != "divers" && u.raw + u.image + u.video > 0 {
+            // Un mariage ou un événement déjà rangé, même par une ancienne version, ne bouge plus.
+            if u.category != "divers" && !is_event(&u.category) && u.raw + u.image + u.video > 0 {
                 u.fixed = false;
                 let (want, want_video) = base_dests(l, u);
                 if want.is_empty() || (same(&want, &u.rel) && want_video.is_empty() && !needs_flatten(root, l, u)) {
@@ -2064,9 +2323,9 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
                 } else if same(&want, &u.rel) {
                     u.checked = true;
                     u.reason = if want_video.is_empty() {
-                        "Déjà au bon endroit, mais trop de sous-dossiers : photos remontées dans le dossier, retouches dans la livraison.".into()
+                        "Déjà au bon endroit, mais à remettre au propre : photos directement dans le dossier, retouches et exports dans le dossier à part des retouches.".into()
                     } else {
-                        "Déjà au bon endroit, mais des vidéos sont mélangées aux photos : elles iront côté VIDEOS.".into()
+                        "Déjà au bon endroit, mais des vidéos sont mélangées aux photos : elles iront côté VIDEOS (les retouches, dans le dossier à part).".into()
                     };
                 } else {
                     u.checked = true;
@@ -2089,6 +2348,7 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
             let name = clean_name(if p.name.trim().is_empty() { &own } else { &p.name });
             set(u, &cat, name, p.shoot_date.clone(), 95, "Projet déjà suivi dans Studio 8 : déplacé en entier à sa place.");
             u.checked = true;
+            hold(u);
         }
         "catalogue" => {
             let cat = chain_clue(u).map(|c| c.0).unwrap_or("divers");
@@ -2096,9 +2356,17 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
                 "Catalogue Capture One / Lightroom : laissé en place par défaut (les photos « référencées » ailleurs perdraient leur lien). Cochez pour le déplacer en entier.");
             u.checked = false;
         }
-        "session" | "dossier" => {
+        "session" | "dossier" | "vrac" => {
             let Some((cat, from)) = chain_clue(u) else { return false };
-            if !meaningful(&own) {
+            if is_event(cat) {
+                // Laissé en place de toute façon : pas besoin de Claude. Nom proposé : le client
+                // (« WEDDING/LAPKA/CIVIL » -> « LAPKA »).
+                let name = label_of(u).map(|n| if l.by_client(cat) { n } else { tidy_name(cat, &n) }).unwrap_or_else(|| fallback_name(u));
+                set(u, cat, name, day, 80, "");
+                hold(u);
+                return true;
+            }
+            if u.kind == "vrac" || !meaningful(&own) {
                 return false;
             }
             let reason = format!("D'après le nom du dossier « {from} ».");
@@ -2111,8 +2379,9 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
 }
 
 /// `explained` : le photographe a expliqué ce disque ; le nom d'un dossier ne suffit plus pour
-/// le classer, c'est Claude qui décide avec ses explications.
-fn apply_rules(root: &Path, l: &drives::Layout, st: &mut State, explained: bool) {
+/// le classer, c'est Claude qui décide avec ses explications (sauf les retouches et le perso, sûrs).
+/// `leave` : dossiers qu'il a demandé de laisser en place.
+fn apply_rules(root: &Path, l: &drives::Layout, st: &mut State, explained: bool, leave: &[String]) {
     for u in st.units.iter_mut() {
         if u.media.is_empty() {
             u.media = media_of(u).into();
@@ -2125,6 +2394,23 @@ fn apply_rules(root: &Path, l: &drives::Layout, st: &mut State, explained: bool)
         // organisation, il est proposé au rangement.
         if u.kind == "range" && u.source != "manuel" && u.status != "done" && u.status != "failed" {
             u.source.clear();
+        }
+        if !u.fixed && u.source != "manuel" && u.before.is_none() && ["todo", "skipped", ""].contains(&u.status.as_str()) {
+            if let Some((cat, name, reason)) = sure(u) {
+                // Aussi à la place d'un ancien choix de Claude ; une case décochée le reste.
+                if u.source.is_empty() || u.category != cat {
+                    let stay = leave.iter().any(|f| inside(&u.rel, f));
+                    u.category = cat.into();
+                    u.name = name;
+                    u.date = u.day.clone();
+                    u.confidence = 95;
+                    u.reason = if stay { format!("Laissé en place, comme vous l'avez demandé. {reason}") } else { reason.into() };
+                    u.source = "regle".into();
+                    u.held = false;
+                    u.checked = u.linked.is_empty() && !stay;
+                }
+                continue;
+            }
         }
         if u.source.is_empty() && !(explained && ["session", "dossier"].contains(&u.kind.as_str())) {
             rule(root, l, u);
@@ -2227,7 +2513,8 @@ fn merge(st: &mut State, ids: &[u32], verdicts: Vec<Verdict>) -> usize {
         if u.fixed || !u.source.is_empty() {
             continue;
         }
-        let cat = v.category.key();
+        // Retouches et perso reconnus par leur dossier : Claude ne change pas le type.
+        let cat = sure(u).map(|s| s.0).unwrap_or(v.category.key());
         u.category = cat.into();
         // La date de Claude n'est gardée que si elle tombe dans les dates du bloc,
         // ou si elle vient d'un nom de dossier (l'appareil était peut-être mal réglé).
@@ -2242,6 +2529,15 @@ fn merge(st: &mut State, ids: &[u32], verdicts: Vec<Verdict>) -> usize {
         u.checked = u.linked.is_empty() && !v.keep;
         if v.keep {
             u.reason = format!("Laissé en place, comme vous l'avez demandé. {}", u.reason);
+            u.held = is_event(cat);
+        } else if cat == RETOUCHE && u.raw > 0 {
+            // Des RAW ne vont jamais avec les retouches.
+            u.category = "divers".into();
+            u.checked = false;
+            u.confidence = 0;
+            u.reason = "Il y a des photos brutes (RAW) dedans, ce ne sont pas des retouches : à vérifier.".into();
+        } else {
+            hold(u);
         }
         n += 1;
     }
@@ -2319,7 +2615,7 @@ where
             return Err("Un rangement est en cours : reprenez-le d'abord.".to_string());
         }
         let l = layout_of(&rp);
-        apply_rules(&rp, &l, &mut st, explained(&sp, &rp));
+        apply_rules(&rp, &l, &mut st, explained(&sp, &rp), &left_alone(&sp, &rp));
         Ok((st, l))
     })
     .await?;
@@ -2478,11 +2774,27 @@ fn base_dests(l: &drives::Layout, u: &Unit) -> (String, String) {
         }
         return (join_rel(TRIAGE, &u.rel), String::new());
     }
+    if let (RETOUCHE, Some((y, m, d))) = (u.category.as_str(), parse_date(&u.date).or_else(|| parse_date(&u.day))) {
+        // Dossier à part, à la racine du disque : même place que les retouches sorties d'un projet.
+        let name = if u.name.trim().is_empty() { fallback_name(u) } else { u.name.clone() };
+        let side = |video: bool| path_rel(&l.export_rel(video, &name, y, m, d));
+        if u.moved {
+            let video = in_videos(l, &u.rel) || u.media == "video";
+            return (side(video), if u.rel_video.is_empty() { String::new() } else { side(true) });
+        }
+        return match u.media.as_str() {
+            "video" => (side(true), String::new()),
+            // Un projet suivi, une séance ou un catalogue se déplace entier.
+            "mixte" if ["dossier", "range", "vrac"].contains(&u.kind.as_str()) => (side(false), side(true)),
+            _ => (side(false), String::new()),
+        };
+    }
     let Some(cat) = l.category(&u.category) else { return (join_rel(TRIAGE, &u.rel), String::new()) };
     let Some((y, m, d)) = parse_date(&u.date).or_else(|| parse_date(&u.day)) else { return (join_rel(TRIAGE, &u.rel), String::new()) };
     let name = if u.name.trim().is_empty() { fallback_name(u) } else { u.name.clone() };
-    // Par client et date : PHOTOS/…/2026/Décembre/Awa - 12 décembre (vidéos : même nom dans VIDEOS).
-    let folder = l.project_folder(&name, y, m, d);
+    // Par client et date : PHOTOS/…/2026/Décembre/Awa - 12 décembre (vidéos : même nom dans VIDEOS) ;
+    // mariage ou événement : PHOTOS/MARIAGES/2026/Stella.
+    let folder = l.folder_for(&u.category, &name, y, m, d);
     let side = |video: bool| join_rel(&path_rel(&drives::shoot_parent(Path::new(""), l, video, &cat, y, m, d)), &folder);
     if u.moved {
         let video = in_videos(l, &u.rel) || (inside(&u.rel, TRIAGE) && u.media == "video");
@@ -2499,6 +2811,38 @@ fn base_dests(l: &drives::Layout, u: &Unit) -> (String, String) {
         (false, "mixte") => (side(false), side(true)),
         _ => (side(false), String::new()),
     }
+}
+
+/// Mariage ou événement : dossier du client (MARIAGES/2026/Stella) qui contient `dest`, soit `dest`
+/// lui-même, soit son parent (Stella/DOT). None pour les autres types.
+fn client_root(l: &drives::Layout, u: &Unit, dest: &str) -> Option<String> {
+    if !l.by_client(&u.category) || dest.is_empty() {
+        return None;
+    }
+    let n = base_dests(l, u).0.split('/').filter(|c| !c.is_empty()).count();
+    let c: Vec<&str> = dest.split('/').filter(|c| !c.is_empty()).collect();
+    (n > 0 && c.len() >= n && !same(c[0], TRIAGE)).then(|| c[..n].join("/"))
+}
+
+/// Le bloc est déjà le dossier entier d'un client (MARIAGES/2026/Stella) : renommé, il reste un
+/// dossier de client, et se fond dans celui du client s'il existe.
+fn is_client_dir(l: &drives::Layout, u: &Unit) -> bool {
+    matches!(tree_pos(l, &u.rel), Pos::Project(_, _, 0, _))
+}
+
+/// Client d'un mariage ou d'un événement (type, année, nom) : le même pour les photos et les vidéos.
+fn client_key(l: &drives::Layout, u: &Unit) -> Option<String> {
+    let root = client_root(l, u, &base_dests(l, u).0)?;
+    root.split_once('/').map(|(_, r)| fold(r))
+}
+
+/// Dossier d'origine du bloc (avant tout rangement) : « DOT », « CIVIL ».
+fn own_dir(u: &Unit) -> String {
+    let mut first = u;
+    while let Some(b) = &first.before {
+        first = b;
+    }
+    clean_name(last_comp(if first.kind == "vrac" { &u.rel } else { &first.rel }))
 }
 
 /// Calcule les destinations de tout le plan : noms uniques (jamais d'écrasement, « (2) »),
@@ -2532,7 +2876,18 @@ fn disk_spelling(root: &Path, rel: &str, tops: &mut HashMap<String, String>) -> 
 /// Comme `plan_dests`, mais seulement pour les blocs `only` (corrections) : les autres gardent
 /// leur destination, qui compte comme déjà prise.
 fn plan_dests_for(root: &Path, l: &drives::Layout, st: &mut State, only: Option<&HashSet<u32>>) {
-    let todo = |u: &Unit| only.is_none_or(|o| o.contains(&u.id));
+    // Plusieurs blocs pour un même client (mariage, événement) : leurs places se décident ensemble.
+    let open = |u: &Unit| u.status != "done" && !kept_dest(root, u);
+    let mut clients: HashMap<String, usize> = HashMap::new();
+    for k in st.units.iter().filter(|u| open(u)).filter_map(|u| client_key(l, u)) {
+        *clients.entry(k).or_default() += 1;
+    }
+    let only: Option<HashSet<u32>> = only.map(|o| {
+        let keys: HashSet<String> = st.units.iter().filter(|u| o.contains(&u.id)).filter_map(|u| client_key(l, u)).collect();
+        let near = st.units.iter().filter(|u| open(u) && client_key(l, u).is_some_and(|k| keys.contains(&k))).map(|u| u.id);
+        o.iter().copied().chain(near).collect()
+    });
+    let todo = |u: &Unit| only.as_ref().is_none_or(|o| o.contains(&u.id));
     let mut used: HashSet<String> = st
         .units
         .iter()
@@ -2570,7 +2925,25 @@ fn plan_dests_for(root: &Path, l: &drives::Layout, st: &mut State, only: Option<
             u.note = "Reste en place : dans « À TRIER », le chemin serait trop long pour Windows.".into();
             continue;
         }
-        let merge_dir = u.category == "divers" && u.kind == "vrac" && !u.moved;
+        // Mariage ou événement : tout le client dans un seul dossier, sans « Stella (2) ». Seul, le bloc
+        // devient ce dossier ; sinon il va dedans avec son nom d'origine (Stella/DOT), et ses photos en
+        // vrac directement dedans.
+        let (mut d, mut v) = (d, v);
+        let mut joins = false;
+        if let Some(k) = client_key(l, u) {
+            let own = own_dir(u);
+            let taken = |x: &String, rel: &str| !x.is_empty() && !same(x, rel) && (used.iter().any(|y| inside(y, x)) || abs(root, x).exists());
+            let rv = if u.moved { u.rel_video.as_str() } else { "" };
+            let shared = clients.get(&k).is_some_and(|n| *n > 1) || taken(&d, &u.rel) || taken(&v, rv);
+            joins = is_client_dir(l, u) || (!u.moved && (u.kind == "vrac" || (u.kind == "dossier" && same(&own, last_comp(&d)))));
+            let in_place = u.kind == "range" && same(&d, &u.rel);
+            if !joins && !in_place && !own.is_empty() && (shared || crate::shoots::classify(&own) == crate::shoots::Kind::Work) {
+                u.note = format!("Dans le dossier de « {} ».", last_comp(&d));
+                d = join_rel(&d, &own);
+                v = if v.is_empty() { v } else { join_rel(&v, &own) };
+            }
+        }
+        let merge_dir = joins || (u.category == "divers" && u.kind == "vrac" && !u.moved);
         let (rel, rel_video) = (u.rel.clone(), if u.moved { u.rel_video.clone() } else { u.rel.clone() });
         let mut pick = |want: String, rel: &str, note: &mut String| -> String {
             if want.is_empty() || merge_dir {
@@ -2696,7 +3069,7 @@ fn dest_key(u: &Unit, side: &str) -> String {
 /// Un bloc déjà rangé (par ce plan, ou avant l'analyse) redevient modifiable : il part de
 /// l'endroit où il est vraiment, noté dans le journal. `false` : introuvable (ou bibliothèque
 /// de logiciel), le bloc n'est pas touché.
-fn reopen(root: &Path, journal: &[JEntry], u: &mut Unit) -> bool {
+fn reopen(root: &Path, l: &drives::Layout, journal: &[JEntry], u: &mut Unit) -> bool {
     if u.kind == "logiciel" {
         return false;
     }
@@ -2710,23 +3083,28 @@ fn reopen(root: &Path, journal: &[JEntry], u: &mut Unit) -> bool {
         };
         let stayed = (u.kind == "range" || u.moved) && same(&u.dest, &u.rel);
         let loose_triage = u.kind == "vrac" && u.category == "divers" && !u.moved;
+        // Photos en vrac versées dans le dossier d'un client (mariage, événement), avec d'autres
+        // fichiers : seules les siennes repartent, jamais tout le dossier.
+        let poured = u.kind == "vrac" && !u.moved && l.by_client(&u.category);
         let photo = at("photo").or_else(|| stayed.then(|| u.rel.clone())).or_else(|| loose_triage.then(|| u.dest.clone())).filter(there);
         let video = at("video").or_else(|| (u.moved && same(&u.dest_video, &u.rel_video)).then(|| u.rel_video.clone())).filter(there);
-        if u.category == "divers" && !u.moved {
+        if (u.category == "divers" || poured) && !u.moved {
             // Dans « À TRIER » : tel quel, il sera rangé comme la première fois.
-            let Some(p) = photo else { return false };
+            let Some(p) = photo.or_else(|| video.clone().filter(|_| poured)) else { return false };
+            let v = video.unwrap_or_default();
             if u.kind == "vrac" {
                 let to: HashMap<&str, &str> = journal.iter().filter(|e| e.op == "move" && e.unit == u.id && e.run == u.run).map(|e| (e.from.as_str(), e.to.as_str())).collect();
                 let files: Vec<String> = u
                     .files
                     .iter()
                     .map(|f| to.get(join_rel(&u.rel, f).as_str()).map(|t| last_comp(t).to_string()).unwrap_or_else(|| f.clone()))
-                    .filter(|f| there(&join_rel(&p, f)))
+                    .filter(|f| there(&join_rel(if kind_code(f) == K_VID && !v.is_empty() { &v } else { &p }, f)))
                     .collect();
                 if files.is_empty() {
                     return false;
                 }
                 u.files = files;
+                u.rel_video = v;
             }
             u.rel = p;
         } else {
@@ -2743,6 +3121,7 @@ fn reopen(root: &Path, journal: &[JEntry], u: &mut Unit) -> bool {
         return false;
     }
     u.before = Some(snap);
+    u.held = false;
     u.fixed = false;
     u.status = "todo".into();
     u.error.clear();
@@ -2765,9 +3144,12 @@ pub fn update(store: &Path, root: &Path, edits: &[Edit], bulk: Option<&str>) -> 
     if st.phase == "applying" {
         return Err("Un rangement est en cours : reprenez-le avant de modifier le plan.".into());
     }
+    let l = layout_of(root);
     for u in st.units.iter_mut().filter(|u| !u.fixed && u.status != "done") {
         match bulk {
-            // Les catalogues et les photos qu'un catalogue utilise restent décochés : à cocher un par un.
+            // Les catalogues, les photos qu'un catalogue utilise et les mariages ou événements dont on
+            // ne connaît pas le client restent décochés : à cocher un par un.
+            Some("checkAll") if u.held => {}
             Some("checkAll") => u.checked = !u.category.is_empty() && u.kind != "catalogue" && u.linked.is_empty(),
             Some("uncheckAll") => u.checked = false,
             Some("uncheckLow") if u.confidence < LOW_CONFIDENCE => u.checked = false,
@@ -2783,7 +3165,7 @@ pub fn update(store: &Path, root: &Path, edits: &[Edit], bulk: Option<&str>) -> 
         if name.as_deref() == Some("") {
             return Err("Nom vide ou invalide.".into());
         }
-        if let Some(c) = e.category.as_deref().filter(|c| !["client", "mariage", "evenement", "perso", "divers"].contains(c)) {
+        if let Some(c) = e.category.as_deref().filter(|c| !["client", "mariage", "evenement", "perso", RETOUCHE, "divers"].contains(c)) {
             return Err(format!("Type inconnu : {c}"));
         }
         if let Some(d) = e.date.as_deref().filter(|d| parse_date(d).is_none()) {
@@ -2795,7 +3177,7 @@ pub fn update(store: &Path, root: &Path, edits: &[Edit], bulk: Option<&str>) -> 
                 continue;
             }
             let j = journal.get_or_insert_with(|| read_journal(store, root));
-            if !reopen(root, j, u) {
+            if !reopen(root, &l, j, u) {
                 not_found.push(if u.name.is_empty() { u.rel.clone() } else { u.name.clone() });
                 continue;
             }
@@ -2803,6 +3185,11 @@ pub fn update(store: &Path, root: &Path, edits: &[Edit], bulk: Option<&str>) -> 
         if name.is_some() || e.category.is_some() || e.date.is_some() {
             moved.insert(u.id);
             u.source = "manuel".into();
+            // Il a dit ce que c'est, ou à quel client : le mariage peut être rangé.
+            if u.held && (name.is_some() || e.category.is_some()) {
+                u.held = false;
+                u.checked = u.linked.is_empty() && u.kind != "catalogue";
+            }
         }
         if let Some(c) = e.checked {
             u.checked = c;
@@ -2831,7 +3218,6 @@ pub fn update(store: &Path, root: &Path, edits: &[Edit], bulk: Option<&str>) -> 
                 moved.remove(&id);
             }
         }
-        let l = layout_of(root);
         plan_dests_for(root, &l, &mut st, Some(&moved));
         // Rien à déplacer (déjà dans « À TRIER »…) : reste comme il était.
         for u in st.units.iter_mut().filter(|u| moved.contains(&u.id) && u.run == 0 && u.dest.is_empty()) {
@@ -2912,6 +3298,7 @@ where
                 NewCat::Mariage => Some("mariage"),
                 NewCat::Evenement => Some("evenement"),
                 NewCat::Perso => Some("perso"),
+                NewCat::Retouche => Some(RETOUCHE),
                 NewCat::Divers => Some("divers"),
                 NewCat::Inchange => None,
             };
@@ -2935,7 +3322,8 @@ where
                     Place::Laisser => Some(false),
                     Place::Ranger => Some(true),
                 };
-                if check.is_some_and(|k| k != u.checked) && (u.status != "done" || e.category.is_some() || e.name.is_some() || e.date.is_some()) {
+                // « Laisse ce mariage » : à redire, sinon le nommer le cocherait.
+                if check.is_some_and(|k| k != u.checked || u.held) && (u.status != "done" || e.category.is_some() || e.name.is_some() || e.date.is_some()) {
                     e.checked = check;
                 }
             }
@@ -3108,7 +3496,7 @@ pub fn answer(store: &Path, root: &Path, answers: Vec<Answer>, about: Option<Str
         u.source.clear();
         u.status = "todo".into();
     }
-    apply_rules(root, &layout_of(root), &mut st, true);
+    apply_rules(root, &layout_of(root), &mut st, true, &left_alone(store, root));
     let n = st.units.iter().filter(|u| u.source.is_empty() && !u.fixed).count();
     if n > 0 {
         st.phase = "scanned".into();
@@ -3224,6 +3612,37 @@ impl Ctx<'_> {
     fn already(&self, from: &str) -> Option<String> {
         let to = self.prev.get(from)?;
         (!abs(self.root, from).exists() && abs(self.root, to).exists()).then(|| to.clone())
+    }
+
+    /// Retire un dossier où il ne reste aucun fichier. Chaque dossier est noté : l'annulation les remet.
+    fn drop_empty(&mut self, unit: u32, rel: &str) -> Result<(), String> {
+        let top = abs(self.root, rel);
+        if !top.is_dir() || has_files(&top) {
+            return Ok(());
+        }
+        let mut list = vec![rel.to_string()];
+        let mut i = 0;
+        while i < list.len() {
+            let mut kids: Vec<String> = fs::read_dir(abs(self.root, &list[i])).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            kids.sort();
+            let base = list[i].clone();
+            list.extend(kids.iter().map(|k| join_rel(&base, k)));
+            i += 1;
+        }
+        for d in &list {
+            self.j.write(unit, "rmdir", "", d)?;
+        }
+        let _ = fs::remove_dir_all(&top);
+        Ok(())
+    }
+
+    /// Garde dans le journal un dossier de destination partagé (dossier d'un client) : pas de « (2) ».
+    fn settle(&mut self, unit: u32, kind: &str, want: &str, prev: &HashMap<(u32, String), String>) -> Result<String, String> {
+        if let Some(p) = prev.get(&(unit, kind.to_string())) {
+            return Ok(p.clone());
+        }
+        self.j.write(unit, "dest", kind, want)?;
+        Ok(want.to_string())
     }
 
     /// Choisit un dossier libre (« nom (2) »…) et le garde dans le journal pour une reprise.
@@ -3438,13 +3857,25 @@ fn new_project(u: &Unit, media: &str, id: String) -> projects::Project {
     }
 }
 
-/// Fiche projet dans un dossier rangé (si elle n'existe pas déjà).
-fn register_project(cx: &mut Ctx, u: &Unit, rel: &str, media: &str, suffix: &str) -> Result<bool, String> {
+/// Même dossier de l'autre côté : « PHOTOS/MARIAGES/2026/Stella » -> « VIDEOS/MARIAGES/2026/Stella ».
+fn twin(l: &drives::Layout, rel: &str) -> Option<String> {
+    let (top, rest) = rel.split_once('/')?;
+    let other = if same(top, &l.photos) { &l.videos } else if same(top, &l.videos) { &l.photos } else { return None };
+    Some(join_rel(other, rest))
+}
+
+/// Fiche projet dans un dossier rangé (si elle n'existe pas déjà). Les photos et les vidéos d'un même
+/// projet ont le même identifiant : `other` est l'autre côté, s'il est connu.
+fn register_project(cx: &mut Ctx, l: &drives::Layout, u: &Unit, rel: &str, media: &str, other: Option<&str>) -> Result<bool, String> {
     let dir = abs(cx.root, rel);
     if !dir.is_dir() || dir.join(projects::FILE).exists() {
         return Ok(false);
     }
-    let id = format!("{:016x}{suffix}", xxhash_rust::xxh3::xxh3_64(format!("{rel}{}{}", u.date, now_ms()).as_bytes()));
+    let pair = other.map(str::to_string).or_else(|| twin(l, rel)).and_then(|r| projects::load(&abs(cx.root, &r)));
+    let id = pair
+        .filter(|p| !p.id.is_empty() && p.category == u.category && p.name == u.name)
+        .map(|p| p.id)
+        .unwrap_or_else(|| format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{rel}{}{}", u.date, now_ms()).as_bytes())));
     let p = new_project(u, media, id.clone());
     cx.j.write_at(u.id, "project", &id, rel, p.last_activity)?;
     projects::save(&dir, &p)?;
@@ -3454,24 +3885,92 @@ fn register_project(cx: &mut Ctx, u: &Unit, rel: &str, media: &str, suffix: &str
 /// Le photographe a corrigé le type, le nom ou la date : la fiche déjà dans le dossier suit
 /// (les anciennes valeurs vont dans le journal, pour l'annulation).
 fn correct_project(cx: &mut Ctx, u: &Unit, rel: &str) -> Result<(), String> {
-    if u.source != "manuel" || u.category == "divers" {
+    if u.category == "divers" || u.category == RETOUCHE {
         return Ok(());
     }
     let dir = abs(cx.root, rel);
     let Some(mut p) = projects::load(&dir) else { return Ok(()) };
-    if p.category == u.category && p.name == u.name && p.shoot_date == u.date {
+    // Fiche sans date : elle prend celle du bloc, dont dépend la place des retouches.
+    let undated = parse_date(&p.shoot_date).is_none() && parse_date(&u.date).is_some();
+    if (u.source != "manuel" && !undated) || (p.category == u.category && p.name == u.name && p.shoot_date == u.date) {
         return Ok(());
     }
     let old = serde_json::to_string(&(&p.category, &p.name, &p.shoot_date)).map_err(|e| e.to_string())?;
     cx.j.write(u.id, "fiche", &old, rel)?;
-    p.category = u.category.clone();
-    p.name = u.name.clone();
+    if u.source == "manuel" {
+        p.category = u.category.clone();
+        p.name = u.name.clone();
+    }
     p.shoot_date = u.date.clone();
     projects::save(&dir, &p)
 }
 
+/// Dossier à part des retouches (relatif au disque) du projet `rel` : même calcul que le bouton
+/// « Mes photos retouchées » de l'application. None sans fiche.
+fn export_home(root: &Path, rel: &str) -> Option<String> {
+    let dir = abs(root, rel);
+    projects::load(&dir)?;
+    projects::export_dir(&dir).strip_prefix(root).ok().map(path_rel)
+}
+
+/// Dossier à part du projet avant sa correction, gardé dans le journal : après une coupure, la fiche
+/// a peut-être déjà changé.
+fn old_home(cx: &mut Ctx, u: &Unit, side: &str, rel: &str, prev: &HashMap<(u32, String), String>) -> Result<Option<String>, String> {
+    let key = dest_key(u, &format!("{side}, retouches"));
+    if let Some(p) = prev.get(&(u.id, key.clone())) {
+        return Ok(Some(p.clone()));
+    }
+    match export_home(cx.root, rel).filter(|h| abs(cx.root, h).is_dir()) {
+        Some(h) => cx.settle(u.id, &key, &h, prev).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Deux dossiers du même client vont se fondre : une seule fiche, celle qui a servi.
+fn one_sheet(cx: &mut Ctx, unit: u32, l: &drives::Layout, from: &str, to: &str) -> Result<(), String> {
+    let sheet = |cx: &Ctx, r: &str| abs(cx.root, r).join(projects::FILE).exists();
+    for d in [from, to] {
+        if !same(from, to) && sheet(cx, from) && sheet(cx, to) {
+            drop_sheet(cx, unit, l, d)?;
+        }
+    }
+    Ok(())
+}
+
+/// Le projet a changé de nom ou de date : ses retouches déjà à part le suivent.
+fn follow_exports(cx: &mut Ctx, unit: u32, old: Option<String>, rel: &str) -> Result<(), String> {
+    let (Some(old), Some(new)) = (old, export_home(cx.root, rel)) else { return Ok(()) };
+    if same(&old, &new) || !abs(cx.root, &old).is_dir() {
+        return Ok(());
+    }
+    merge_into(cx, unit, &old, &new, false, false, 0)
+}
+
+/// Mariage ou événement : la fiche est sur le dossier du client (Stella), pas sur Stella/DOT.
+fn lift_sheet(cx: &mut Ctx, unit: u32, from: &str, to: &str) -> Result<(), String> {
+    let (f, t) = (join_rel(from, projects::FILE), join_rel(to, projects::FILE));
+    if same(from, to) || !abs(cx.root, &f).is_file() || abs(cx.root, &t).exists() {
+        return Ok(());
+    }
+    cx.mv(unit, &f, &t)
+}
+
+/// Projet corrigé en « retouches » : la fiche créée par le rangement est retirée si elle n'a jamais
+/// servi (son contenu va dans le journal), avec les dossiers de travail vides.
+fn drop_sheet(cx: &mut Ctx, unit: u32, l: &drives::Layout, rel: &str) -> Result<(), String> {
+    let dir = abs(cx.root, rel);
+    if let Some(p) = projects::load(&dir).filter(|p| untouched(p, 0)) {
+        cx.j.write(unit, "fiche-out", &serde_json::to_string(&p).map_err(|e| e.to_string())?, rel)?;
+        let _ = fs::remove_file(dir.join(projects::FILE));
+    }
+    for s in l.photo_subdirs.iter().chain(&l.video_subdirs) {
+        cx.drop_empty(unit, &join_rel(rel, s))?;
+    }
+    Ok(())
+}
+
 /// Bloc déjà rangé, puis corrigé : ses dossiers changent de place entiers.
-fn apply_moved(cx: &mut Ctx, u: &Unit, prev_dest: &HashMap<(u32, String), String>) -> Result<(Vec<(String, String)>, usize), String> {
+fn apply_moved(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u32, String), String>) -> Result<(Vec<(String, String)>, usize), String> {
     let mut dir_moves = Vec::new();
     let mut nproj = 0;
     for (side, from, want) in [("photo", &u.rel, &u.dest), ("video", &u.rel_video, &u.dest_video)] {
@@ -3479,25 +3978,70 @@ fn apply_moved(cx: &mut Ctx, u: &Unit, prev_dest: &HashMap<(u32, String), String
             continue;
         }
         let mut to = from.clone();
+        let mut old_exports = old_home(cx, u, side, from, prev_dest)?;
+        // Sorti du dossier d'un client (Stella/DOT) : s'il n'y reste rien, sa fiche suit.
+        let old_root = Some(parent_rel(from).to_string()).filter(|p| matches!(tree_pos(l, p), Pos::Project(_, _, 0, _)));
         if !same(from, want) {
-            to = cx.resolve(u.id, &dest_key(u, side), want, prev_dest)?;
+            // Le dossier entier d'un client, renommé : il devient (ou rejoint) celui du nouveau nom.
+            let joins = is_client_dir(l, u) && client_root(l, u, want).is_some_and(|r| same(&r, want));
+            let key = dest_key(u, side);
+            let known = prev_dest.contains_key(&(u.id, key.clone()));
+            to = if joins { cx.settle(u.id, &key, want, prev_dest)? } else { cx.resolve(u.id, &key, want, prev_dest)? };
             if fs::symlink_metadata(abs(cx.root, from)).is_ok() {
-                cx.mv(u.id, from, &to)?;
+                if joins {
+                    one_sheet(cx, u.id, l, from, &to)?;
+                    merge_into(cx, u.id, from, &to, false, false, 0)?;
+                } else {
+                    cx.mv(u.id, from, &to)?;
+                }
                 dir_moves.push((from.clone(), to.clone()));
-            } else if cx.already(from).is_none() {
+            } else if cx.already(from).is_none() && !(joins && known && abs(cx.root, &to).is_dir()) {
                 return Err(format!("« {from} » est introuvable (déplacé ou supprimé depuis ?)"));
             }
         }
-        correct_project(cx, u, &to)?;
-        if u.category != "divers" && u.kind != "catalogue" {
-            let media = if side == "video" || u.media == "video" { "video" } else { "photo" };
-            if register_project(cx, u, &to, media, if side == "video" { "v" } else { "" })? {
+        if u.category == RETOUCHE {
+            drop_sheet(cx, u.id, l, &to)?;
+        } else if u.category != "divers" && u.kind != "catalogue" {
+            correct_project(cx, u, &to)?;
+            let proj = client_root(l, u, &to).unwrap_or_else(|| to.clone());
+            if let Some(o) = old_root.filter(|o| !same(o, &proj) && only_sheet(&abs(cx.root, o))) {
+                if old_exports.is_none() {
+                    old_exports = old_home(cx, u, side, &o, prev_dest)?;
+                }
+                if !abs(cx.root, &proj).join(projects::FILE).exists() {
+                    correct_project(cx, u, &o)?;
+                    lift_sheet(cx, u.id, &o, &proj)?;
+                }
+            }
+            lift_sheet(cx, u.id, &to, &proj)?;
+            let video = side == "video" || in_videos(l, &to) || u.media == "video";
+            let other = (side == "video" && !same(&u.dest, &proj)).then(|| client_root(l, u, &u.dest).unwrap_or_else(|| u.dest.clone()));
+            if register_project(cx, l, u, &proj, if video { "video" } else { "photo" }, other.as_deref())? {
                 nproj += 1;
             }
+            // Dossiers de travail : sur le client (Stella), pas dans Stella/DOT.
+            if u.kind != "session" {
+                if !same(&proj, &to) {
+                    for s in work_subdirs(l, video) {
+                        cx.drop_empty(u.id, &join_rel(&to, &s))?;
+                    }
+                }
+                add_work_dirs(cx, u.id, l, &proj, video)?;
+            }
+            follow_exports(cx, u.id, old_exports, &proj)?;
         }
     }
     cx.files += u.raw + u.image + u.video + u.other;
     Ok((dir_moves, nproj))
+}
+
+/// Il ne reste que la fiche du projet et des dossiers vides.
+fn only_sheet(dir: &Path) -> bool {
+    dir.join(projects::FILE).is_file()
+        && fs::read_dir(dir).into_iter().flatten().flatten().all(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n == projects::FILE || junk(&n) || (e.path().is_dir() && !has_files(&e.path()))
+        })
 }
 
 /// Déplace `from` vers `to` si la place est libre ; sinon, dossier par dossier, ce qui peut
@@ -3518,10 +4062,7 @@ fn move_free(cx: &mut Ctx, unit: u32, from: &str, to: &str, depth: u8) -> Result
     for n in names {
         move_free(cx, unit, &join_rel(from, &n), &join_rel(to, &n), depth + 1)?;
     }
-    if !has_files(&fa) {
-        let _ = fs::remove_dir_all(&fa);
-    }
-    Ok(())
+    cx.drop_empty(unit, from)
 }
 
 /// Verse le contenu de `from` dans `to` : les fichiers d'une même photo restent ensemble
@@ -3560,25 +4101,83 @@ fn merge_into(cx: &mut Ctx, unit: u32, from: &str, to: &str, flat: bool, video: 
             merge_into(cx, unit, &f, &t, false, video, depth + 1)?;
         }
     }
-    if !has_files(&src) {
-        let _ = fs::remove_dir_all(&src);
+    cx.drop_empty(unit, from)
+}
+
+/// Le dossier contient-il un RAW (même plus bas) ? En cas de doute : oui.
+fn has_raw(dir: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else { return true };
+    rd.flatten().any(|e| match e.file_type() {
+        Ok(t) if t.is_dir() => has_raw(&e.path()),
+        Ok(t) => t.is_file() && !junk(&e.file_name().to_string_lossy()) && kind_code(&e.file_name().to_string_lossy()) == K_RAW,
+        Err(_) => true,
+    })
+}
+
+/// Dossiers de retouches et d'exports qui sont dans `dir`, même dans un sous-dossier (« DOT/Retouches »),
+/// avec leur place dans le dossier à part (« DOT »). Un dossier qui contient des RAW n'en est pas un.
+fn export_dirs(dir: &Path, video: bool) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![(String::new(), String::new(), 0u8)];
+    while let Some((inner, place, depth)) = stack.pop() {
+        for p in crate::shoots::subdirs(&dir.join(&inner)) {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if name.eq_ignore_ascii_case("CaptureOne") || skip_dir(&name) || closed_dir(&p, &name) {
+                continue;
+            }
+            let rel = join_rel(&inner, &name);
+            if let Some(own) = export_place(&name, video) {
+                if !has_raw(&p) {
+                    out.push((rel, join_rel(&place, &own)));
+                }
+            } else if depth < 5 {
+                // « Photos/Retouches » : pas de dossier « Photos » dans le dossier à part.
+                let place = if inner_role(&name, video) == SubRole::Raw { place.clone() } else { join_rel(&place, &name) };
+                stack.push((rel, place, depth + 1));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Les retouches et exports de `dest` (le projet `proj`, ou un de ses dossiers : Stella/DOT) sortent
+/// vers le dossier à part du projet. Rien n'est écrasé (« nom (2) »). Un dossier vide est retiré.
+fn send_exports(cx: &mut Ctx, unit: u32, proj: &str, dest: &str, video: bool) -> Result<(), String> {
+    let list = export_dirs(&abs(cx.root, dest), video);
+    if list.is_empty() {
+        return Ok(());
+    }
+    let Some(home) = export_home(cx.root, proj) else { return Ok(()) };
+    let part = dest.get(proj.len()..).unwrap_or("").trim_start_matches('/').to_string();
+    for (inner, place) in list {
+        let from = join_rel(dest, &inner);
+        if has_files(&abs(cx.root, &from)) {
+            merge_into(cx, unit, &from, &join_rel(&home, &join_rel(&part, &place)), false, video, 0)?;
+        } else {
+            cx.drop_empty(unit, &from)?;
+        }
     }
     Ok(())
 }
 
-/// Le projet a-t-il des sous-dossiers à réduire (« 01_RAW », « Retouches » à côté de 04_LIVRAISON…) ?
+/// Le projet a-t-il des sous-dossiers à réduire (« 01_RAW », « Photos »), ou des retouches et
+/// exports à sortir ?
 fn needs_flatten(root: &Path, l: &drives::Layout, u: &Unit) -> bool {
+    let (dir, video) = (abs(root, &u.rel), in_videos(l, &u.rel));
+    if export_dirs(&dir, video).iter().any(|(i, _)| has_files(&dir.join(i))) {
+        return true;
+    }
     if !l.raw_in_root {
         return false;
     }
-    let (dir, video) = (abs(root, &u.rel), in_videos(l, &u.rel));
     fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).any(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.eq_ignore_ascii_case("CaptureOne") || skip_dir(&name) || closed_dir(&e.path(), &name) {
             return false;
         }
         match inner_role(&name, video) {
-            SubRole::Keep => false,
+            SubRole::Keep | SubRole::Delivery => false,
             SubRole::Old => !has_files(&e.path()),
             SubRole::Raw => true,
             role => work_target(l, video, role).is_some_and(|t| !same(&t, &name)),
@@ -3586,11 +4185,13 @@ fn needs_flatten(root: &Path, l: &drives::Layout, u: &Unit) -> bool {
     })
 }
 
-/// Réduit les sous-dossiers d'un projet qui vient d'être rangé : les photos (ou rushes) de
-/// « 01_RAW », « RAW », « 100MSDCF »… remontent directement dans le projet, les retouches et
-/// exports vont dans la livraison, les sélections dans la sélection ; un ancien dossier
-/// « à retoucher » vide est retiré. Rien n'est supprimé ni écrasé ; tout s'annule.
-fn normalize_project(cx: &mut Ctx, l: &drives::Layout, unit: u32, dest: &str, video: bool) -> Result<(), String> {
+/// Remet au propre un projet (`proj`, déjà avec sa fiche) qui vient d'être rangé dans `dest` : les
+/// retouches et exports sortent vers le dossier à part, les photos (ou rushes) de « 01_RAW », « RAW »,
+/// « 100MSDCF »… remontent directement dans le projet, les sélections vont dans la sélection ; un
+/// ancien dossier « à retoucher » vide est retiré. `keep` (mariage, événement) : ses dossiers (DOT,
+/// CIVIL, RAF…) restent tels quels, seules les retouches sortent. Rien n'est écrasé ; tout s'annule.
+fn normalize_project(cx: &mut Ctx, l: &drives::Layout, unit: u32, proj: &str, dest: &str, video: bool, keep: bool) -> Result<(), String> {
+    send_exports(cx, unit, proj, dest, video)?;
     if !l.raw_in_root {
         return Ok(());
     }
@@ -3611,15 +4212,12 @@ fn normalize_project(cx: &mut Ctx, l: &drives::Layout, unit: u32, dest: &str, vi
         match inner_role(&name, video) {
             // Dossier resté vide (ses vidéos sont parties côté VIDEOS…) : retiré, sauf un dossier de travail.
             SubRole::Keep => {
-                if !l.subdirs(video).iter().any(|s| same(s, &name)) && !has_files(&dir.join(&name)) {
-                    let _ = fs::remove_dir_all(dir.join(&name));
+                if !l.subdirs(video).iter().any(|s| same(s, &name)) {
+                    cx.drop_empty(unit, &from)?;
                 }
             }
-            SubRole::Old => {
-                if !has_files(&dir.join(&name)) {
-                    let _ = fs::remove_dir_all(dir.join(&name));
-                }
-            }
+            SubRole::Old => cx.drop_empty(unit, &from)?,
+            _ if keep => {}
             SubRole::Raw => merge_into(cx, unit, &from, dest, true, video, 0)?,
             role => {
                 let Some(t) = work_target(l, video, role) else { continue };
@@ -3640,7 +4238,7 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
         return Ok((dir_moves, 0));
     }
     if u.moved {
-        return apply_moved(cx, u, prev_dest);
+        return apply_moved(cx, l, u, prev_dest);
     }
     // Projet déjà au bon endroit : seul l'intérieur est refait.
     let in_place = u.kind == "range" && same(&u.dest, &u.rel);
@@ -3648,37 +4246,53 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
         return Err("destination à l'intérieur du dossier lui-même".into());
     }
     let divers = u.category == "divers";
+    // Retouches : le dossier va tel quel dans le dossier à part, sans fiche ni dossier de travail.
+    let retouche = u.category == RETOUCHE;
+    // Dossier du client (mariage, événement) : partagé par ses blocs, jamais « Stella (2) ».
+    let shared = |d: &str| client_root(l, u, d).is_some_and(|r| same(&r, d));
+    let owner = |d: &str| client_root(l, u, d).unwrap_or_else(|| d.to_string());
     if u.kind == "vrac" {
         let names: Vec<String> = u.files.clone();
+        // Repris dans le dossier d'un client : ses vidéos sont de l'autre côté.
+        let video_from = if u.rel_video.is_empty() { &u.rel } else { &u.rel_video };
         if divers {
             cx.mkdirs(u.id, &u.dest)?;
-            cx.move_group(u.id, &u.rel, &names, &u.dest)?;
+            let (p, v): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| kind_code(n) != K_VID || u.rel_video.is_empty());
+            cx.move_group(u.id, &u.rel, &p, &u.dest)?;
+            cx.move_group(u.id, video_from, &v, &u.dest)?;
             return Ok((dir_moves, 0));
         }
         let (photos, videos): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| kind_code(n) != K_VID);
         let split = !u.dest_video.is_empty();
-        let pdest = cx.resolve(u.id, &dest_key(u, "photo"), &u.dest, prev_dest)?;
-        let vdest = if split { cx.resolve(u.id, &dest_key(u, "video"), &u.dest_video, prev_dest)? } else { pdest.clone() };
+        let mut place = |side: &str, want: &str| {
+            let k = dest_key(u, side);
+            if shared(want) { cx.settle(u.id, &k, want, prev_dest) } else { cx.resolve(u.id, &k, want, prev_dest) }
+        };
+        let pdest = place("photo", &u.dest)?;
+        let vdest = if split { place("video", &u.dest_video)? } else { pdest.clone() };
         let video_only = u.media == "video";
-        let sub = |v: bool| l.media_subdir(v).unwrap_or_default().to_string();
-        // Même rangement que l'import : fichiers directement dans le projet, 02_SELECTION et
-        // 04_LIVRAISON (02_MONTAGE, 03_EXPORT) à côté ; anciens disques : dans 01_RAW / 01_RUSHES.
+        let sub = |v: bool| if retouche { String::new() } else { l.media_subdir(v).unwrap_or_default().to_string() };
+        // Même rangement que l'import : fichiers directement dans le projet, 02_SELECTION (02_MONTAGE,
+        // 03_ASSETS) à côté ; anciens disques : dans 01_RAW / 01_RUSHES.
         let mut moved = Ok(());
-        for (dest, video, list) in [(&pdest, video_only, photos), (&vdest, true, videos)] {
+        for (from, dest, video, list) in [(&u.rel, &pdest, video_only, photos), (video_from, &vdest, true, videos)] {
             if list.is_empty() {
                 continue;
             }
-            let subdirs = l.subdirs(video);
-            moved = cx.mkdirs(u.id, dest).and_then(|_| subdirs.iter().try_for_each(|s| cx.mkdirs(u.id, &join_rel(dest, s)))).and_then(|_| cx.move_group(u.id, &u.rel, &list, &join_rel(dest, &sub(video))));
+            let subdirs = if retouche { vec![] } else { work_subdirs(l, video) };
+            moved = cx.mkdirs(u.id, dest).and_then(|_| subdirs.iter().try_for_each(|s| cx.mkdirs(u.id, &join_rel(dest, s)))).and_then(|_| cx.move_group(u.id, from, &list, &join_rel(dest, &sub(video))));
             if moved.is_err() {
                 break;
             }
         }
+        if retouche {
+            return moved.map(|_| (dir_moves, 0));
+        }
         // Même si un fichier a échoué (ouvert ailleurs…), ce qui est arrivé devient un projet suivi.
-        if register_project(cx, u, &pdest, if video_only { "video" } else { "photo" }, "")? {
+        if register_project(cx, l, u, &pdest, if video_only { "video" } else { "photo" }, None)? {
             nproj += 1;
         }
-        if split && register_project(cx, u, &vdest, "video", "v")? {
+        if split && register_project(cx, l, u, &vdest, "video", Some(&pdest))? {
             nproj += 1;
         }
         moved?;
@@ -3687,7 +4301,25 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
 
     // Dossier entier (shooting, séance Capture One, catalogue, projet suivi).
     let src = abs(cx.root, &u.rel);
-    let pdest = if in_place { u.rel.clone() } else { cx.resolve(u.id, &dest_key(u, "photo"), &u.dest, prev_dest)? };
+    // Dossier au nom du client (« LAPKA ») : versé dans le dossier du client s'il existe déjà.
+    let own = own_dir(u);
+    let pours = |d: &str| shared(d) && (is_client_dir(l, u) || (u.kind == "dossier" && same(&own, last_comp(d))));
+    let place = |cx: &mut Ctx, side: &str, want: &str| {
+        let k = dest_key(u, side);
+        if pours(want) {
+            cx.settle(u.id, &k, want, prev_dest)
+        } else if shared(want) && !same(want, &u.rel) && abs(cx.root, want).exists() {
+            // Le client a été créé depuis le plan : dedans, avec le nom du dossier d'origine.
+            cx.resolve(u.id, &k, &join_rel(want, &own), prev_dest)
+        } else {
+            cx.resolve(u.id, &k, want, prev_dest)
+        }
+    };
+    let pdest = if in_place { u.rel.clone() } else { place(cx, "photo", &u.dest)? };
+    // La fiche du bloc ne corrige pas celle d'un client déjà là.
+    let known = |cx: &Ctx, d: &str| pours(d) && abs(cx.root, d).join(projects::FILE).exists();
+    let keep = is_event(&u.category);
+    let mut video_side: Option<String> = None;
     if !src.exists() {
         if cx.already(&u.rel).is_some() || abs(cx.root, &pdest).exists() && prev_dest.contains_key(&(u.id, dest_key(u, "photo"))) {
             // Déjà déplacé lors d'un essai interrompu.
@@ -3697,7 +4329,9 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
     } else {
         if !u.dest_video.is_empty() && ["dossier", "range"].contains(&u.kind.as_str()) {
             // Mixte : les vidéos vont dans VIDEOS, même nom de projet, même sous-dossiers.
-            let vdest = cx.resolve(u.id, &dest_key(u, "video"), &u.dest_video, prev_dest)?;
+            let vdest = place(cx, "video", &u.dest_video)?;
+            let vproj = owner(&vdest);
+            let had = known(cx, &vdest);
             let (groups, blocks) = videos_in(cx.root, &u.rel);
             for (inner, vids) in groups {
                 cx.move_group(u.id, &join_rel(&u.rel, &inner), &vids, &join_rel(&vdest, &inner))?;
@@ -3708,26 +4342,47 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
                     cx.mv(u.id, &from, &to)?;
                 }
             }
-            normalize_project(cx, l, u.id, &vdest, true)?;
-            correct_project(cx, u, &vdest)?;
-            add_work_dirs(cx, u.id, l, &vdest, true)?;
-            if register_project(cx, u, &vdest, "video", "v")? {
-                nproj += 1;
+            if !retouche && abs(cx.root, &vdest).is_dir() {
+                if !had {
+                    correct_project(cx, u, &vdest)?;
+                }
+                if register_project(cx, l, u, &vproj, "video", Some(&owner(&pdest)))? {
+                    nproj += 1;
+                }
+                normalize_project(cx, l, u.id, &vproj, &vdest, true, keep)?;
+                add_work_dirs(cx, u.id, l, &vproj, true)?;
+                video_side = Some(vproj);
             }
         }
         if !in_place {
-            cx.mv(u.id, &u.rel, &pdest)?;
+            let old_exports = old_home(cx, u, "photo", &u.rel, prev_dest)?;
+            let had = known(cx, &pdest);
+            if pours(&pdest) {
+                one_sheet(cx, u.id, l, &u.rel, &pdest)?;
+                merge_into(cx, u.id, &u.rel, &pdest, false, false, 0)?;
+            } else {
+                cx.mv(u.id, &u.rel, &pdest)?;
+            }
             dir_moves.push((u.rel.clone(), pdest.clone()));
+            if !retouche && !divers && u.kind != "catalogue" && !had {
+                correct_project(cx, u, &pdest)?;
+                lift_sheet(cx, u.id, &pdest, &owner(&pdest))?;
+                follow_exports(cx, u.id, old_exports, &owner(&pdest))?;
+            }
         }
         cx.files += u.raw + u.image + u.video + u.other;
     }
-    // Shooting, projet suivi ou projet rangé à l'ancienne : le moins de sous-dossiers possible,
-    // puis les dossiers de travail de la fiche. (Séances Capture One et catalogues : intacts.)
-    if !divers && ["dossier", "projet", "range"].contains(&u.kind.as_str()) && abs(cx.root, &pdest).is_dir() {
-        let video = if u.kind == "range" { in_videos(l, &pdest) } else { u.media == "video" };
-        normalize_project(cx, l, u.id, &pdest, video)?;
-        add_work_dirs(cx, u.id, l, &pdest, video)?;
+    if retouche {
+        // Sous-dossiers vidés (leurs vidéos sont parties côté vidéos), ancienne fiche.
+        for d in crate::shoots::subdirs(&abs(cx.root, &pdest)) {
+            let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            cx.drop_empty(u.id, &join_rel(&pdest, &name))?;
+        }
+        drop_sheet(cx, u.id, l, &pdest)?;
+        return Ok((dir_moves, 0));
     }
+    let proj = owner(&pdest);
+    let video = if u.kind == "range" { in_videos(l, &pdest) } else { u.media == "video" };
     if !divers && u.kind != "catalogue" {
         let media = if u.kind == "projet" {
             u.media.as_str()
@@ -3736,18 +4391,27 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
         } else {
             "photo"
         };
-        correct_project(cx, u, &pdest)?;
-        if register_project(cx, u, &pdest, media, "")? {
+        if in_place {
+            correct_project(cx, u, &pdest)?;
+        }
+        if register_project(cx, l, u, &proj, media, video_side.as_deref())? {
             nproj += 1;
         }
+    }
+    // Shooting, projet suivi ou projet rangé à l'ancienne : le moins de sous-dossiers possible,
+    // puis les dossiers de travail de la fiche. (Séances Capture One et catalogues : intacts.)
+    // Après la fiche : c'est elle qui donne la place des retouches.
+    if !divers && ["dossier", "projet", "range"].contains(&u.kind.as_str()) && abs(cx.root, &pdest).is_dir() {
+        normalize_project(cx, l, u.id, &proj, &pdest, video, keep)?;
+        add_work_dirs(cx, u.id, l, &proj, video)?;
     }
     Ok((dir_moves, nproj))
 }
 
 /// Un shooting rangé en entier reçoit les dossiers de travail de la fiche qui lui manquent
-/// (02_SELECTION, 04_LIVRAISON ; vidéo : 02_MONTAGE, 03_EXPORT), vides.
+/// (02_SELECTION ; vidéo : 02_MONTAGE, 03_ASSETS), vides. Jamais un dossier de retouches ou d'exports.
 fn add_work_dirs(cx: &mut Ctx, unit: u32, l: &drives::Layout, dest: &str, video: bool) -> Result<(), String> {
-    for s in drives::work_dirs_to_create(l, &abs(cx.root, dest), video) {
+    for s in drives::work_dirs_to_create(l, &abs(cx.root, dest), video).into_iter().filter(|s| !drives::is_export_subdir(s)) {
         cx.mkdirs(unit, &join_rel(dest, &s))?;
     }
     Ok(())
@@ -3760,6 +4424,9 @@ pub fn apply(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> R
     let mut st = load_state(store, root).ok_or("Aucun plan pour ce disque.")?;
     if st.phase == "scanned" {
         return Err("Faites d'abord classer le disque.".into());
+    }
+    if st.version < STATE_VERSION && st.phase != "applying" {
+        return Err("Le rangement a changé depuis cette analyse (retouches à part, mariages laissés en place) : analysez de nouveau le disque.".into());
     }
     let cfg = drives::read_config(root).ok_or("Dites d'abord si ce disque est un baladeur ou une archive (enregistrez le disque).")?;
     check_writable(root)?;
@@ -3884,6 +4551,19 @@ fn came_back(root: &Path, entries: &[JEntry], rel: &str) -> PathBuf {
     abs(root, back.as_deref().unwrap_or(rel))
 }
 
+/// Chemin d'origine d'un élément noté dans `rel` : on suit les déplacements à rebours.
+fn home_of<'a>(moves: impl DoubleEndedIterator<Item = &'a JEntry>, rel: &str) -> String {
+    let mut home = rel.to_string();
+    for m in moves.rev().filter(|m| m.op == "move") {
+        if home == m.to {
+            home = m.from.clone();
+        } else if let Some(rest) = home.strip_prefix(&format!("{}/", m.to)) {
+            home = join_rel(&m.from, rest);
+        }
+    }
+    home
+}
+
 /// Annule le dernier rangement : chaque élément revient à sa place (si elle est libre),
 /// les dossiers créés et restés vides sont retirés, les fiches projet créées aussi (sauf si
 /// elles ont servi depuis : galerie en ligne, notes… elles sont gardées).
@@ -3902,21 +4582,16 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
     let total = entries.len();
     // 1. Les éléments reviennent (du dernier au premier).
     let mut stuck: HashMap<u32, String> = HashMap::new();
+    // Dossiers vides retirés par le rangement lui-même : remis plus bas, pas « supprimés depuis ».
+    let removed: HashSet<&str> = entries.iter().chain(&earlier).filter(|e| e.op == "rmdir").map(|e| e.to.as_str()).collect();
     for (k, e) in entries.iter().enumerate().rev().filter(|(_, e)| e.op == "move") {
         prog.emit("annulation", total - k, total, &e.to, false);
         let (from, to) = (abs(root, &e.from), abs(root, &e.to));
         if !to.exists() {
             // Déjà revenu (annulation précédente), jamais déplacé… ou supprimé depuis : on le dit.
             // (« ._x » : doublures de macOS, elles suivent leur fichier toutes seules.)
-            if !last_comp(&e.from).starts_with("._") && !from.exists() {
-                let mut home = e.from.clone();
-                for m in earlier.iter().chain(&entries[..k]).rev().filter(|m| m.op == "move") {
-                    if home == m.to {
-                        home = m.from.clone();
-                    } else if let Some(rest) = home.strip_prefix(&format!("{}/", m.to)) {
-                        home = join_rel(&m.from, rest);
-                    }
-                }
+            if !last_comp(&e.from).starts_with("._") && !from.exists() && !removed.contains(e.to.as_str()) {
+                let home = home_of(earlier.iter().chain(&entries[..k]), &e.from);
                 if !abs(root, &home).exists() {
                     rep.missing.push(home);
                 }
@@ -3967,18 +4642,11 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
                 }
             }
             "mkdir" => {
-                // Un dossier créé DANS un dossier déplacé entier (02_SELECTION, 04_LIVRAISON ajoutés
+                // Un dossier créé DANS un dossier déplacé entier (02_SELECTION, 02_MONTAGE ajoutés
                 // après « Mariage Kouamé/ » -> « …/Mariage Kouamé - 06 mai ») est revenu avec lui :
                 // on suit les déplacements à rebours, comme pour les fiches. Le chemin noté est aussi
                 // essayé (dossier resté sur place si son parent n'a pas pu revenir).
-                let mut back = e.to.clone();
-                for m in entries.iter().rev().filter(|m| m.op == "move") {
-                    if back == m.to {
-                        back = m.from.clone();
-                    } else if let Some(rest) = back.strip_prefix(&format!("{}/", m.to)) {
-                        back = join_rel(&m.from, rest);
-                    }
-                }
+                let back = home_of(entries.iter(), &e.to);
                 let mut paths = vec![back];
                 if paths[0] != e.to {
                     paths.push(e.to.clone());
@@ -3994,7 +4662,24 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
                     let _ = fs::remove_dir(d);
                 }
             }
+            // Fiche retirée (projet corrigé en « retouches ») : elle revient avec son dossier.
+            "fiche-out" if !stuck.contains_key(&e.unit) => {
+                let d = abs(root, &home_of(entries.iter(), &e.to));
+                if let Ok(p) = serde_json::from_str::<projects::Project>(&e.from) {
+                    if d.is_dir() && !d.join(projects::FILE).exists() {
+                        let _ = projects::save(&d, &p);
+                    }
+                }
+            }
             _ => {}
+        }
+    }
+    // Dossiers vides retirés par le rangement : remis à leur place (le parent d'abord).
+    let made: HashSet<&str> = entries.iter().filter(|e| e.op == "mkdir").map(|e| e.to.as_str()).collect();
+    for (k, e) in entries.iter().enumerate().filter(|(_, e)| e.op == "rmdir" && !stuck.contains_key(&e.unit) && !made.contains(e.to.as_str())) {
+        let d = abs(root, &home_of(entries[..k].iter(), &e.to));
+        if d.parent().is_some_and(Path::is_dir) {
+            let _ = fs::create_dir(d);
         }
     }
     if stuck.is_empty() {
@@ -4167,6 +4852,10 @@ pub fn empty_dirs(store: &Path, root: &Path) -> Vec<String> {
             // Dans PHOTOS / VIDEOS : jamais le dossier du type ni l'année, seulement ce qu'il y a
             // dessous (ancien mois « 12 - Décembre », semaine, jour, dossiers préparés vides).
             if (same(first, &l.photos) || same(first, &l.videos)) && cur.split('/').count() <= 3 {
+                break;
+            }
+            // Dossier à part des retouches : jamais lui ni l'année.
+            if (same(first, &l.photo_exports) || same(first, &l.video_exports)) && cur.split('/').count() <= 2 {
                 break;
             }
             let p = abs(root, &cur);
@@ -4444,6 +5133,23 @@ mod tests {
         (root, store)
     }
 
+    thread_local! {
+        /// Coupure simulée : nombre de lignes de journal encore écrites avant l'arrêt brutal.
+        static CRASH: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn maybe_crash() {
+        CRASH.with(|c| match c.get() {
+            Some(0) => {
+                c.set(None);
+                // Sans message : l'arrêt est voulu.
+                std::panic::resume_unwind(Box::new("coupure"));
+            }
+            Some(n) => c.set(Some(n - 1)),
+            None => {}
+        })
+    }
+
     /// Crée un fichier daté (date du fichier = jour donné, à midi).
     fn put(root: &Path, rel: &str, date: &str) {
         let p = abs(root, rel);
@@ -4468,6 +5174,15 @@ mod tests {
         async move {
             Ok(ids.into_iter().map(|id| Verdict { id, category: Cat::Client, name: format!("Shooting {id} / test"), date: "1800-01-01".into(), confidence: 85, reason: "test".into(), keep: false }).collect())
         }
+    }
+
+    /// Le photographe confirme les mariages et événements laissés en place (même type, même nom).
+    fn confirm_events(store: &Path, root: &Path) {
+        let st = load_state(store, root).unwrap();
+        let edits: Vec<Edit> = st.units.iter().filter(|u| u.held).map(|u| Edit { id: u.id, category: Some(u.category.clone()), name: Some(u.name.clone()), ..Default::default() }).collect();
+        assert!(!edits.is_empty() && st.units.iter().all(|u| !u.held || !u.checked), "laissés en place, décochés");
+        update(store, root, &edits, None).unwrap();
+        assert!(load_state(store, root).unwrap().units.iter().all(|u| !u.held));
     }
 
     fn sample_drive(root: &Path) {
@@ -4601,6 +5316,7 @@ mod tests {
         sample_drive(&root);
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        confirm_events(&store, &root);
         // Le catalogue et le déjà rangé ne bougent pas ; on garde tout le reste coché.
         let before = load_state(&store, &root).unwrap();
         let rep = apply(None, &store, &root, "").unwrap();
@@ -4626,7 +5342,8 @@ mod tests {
         // Vrac : dans le premier sous-dossier du projet.
         let v = st.units.iter().find(|u| u.kind == "vrac" && u.day == "2023-02-02").unwrap();
         assert!(abs(&root, &v.dest).join("01_RAW/IMG_1.JPG").is_file());
-        assert!(abs(&root, &v.dest).join("04_LIVRAISON").is_dir());
+        assert!(abs(&root, &v.dest).join("02_SELECTION").is_dir());
+        assert!(!abs(&root, &v.dest).join("04_LIVRAISON").exists(), "les retouches vont dans le dossier à part");
         assert!(root.join("Bureau/notes.txt").is_file(), "les documents restent");
         assert!(root.join("PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi/01_RAW/k.NEF").is_file());
         assert!(follows_convention(&root));
@@ -4705,6 +5422,7 @@ mod tests {
         sample_drive(&root);
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        confirm_events(&store, &root);
         // Coupure simulée : le rangement a commencé, un dossier est déjà déplacé
         // (journal écrit), mais l'état n'a pas été enregistré.
         let mut st = load_state(&store, &root).unwrap();
@@ -4749,6 +5467,7 @@ mod tests {
         sample_drive(&root);
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        confirm_events(&store, &root);
         // On décoche le vrac du 20 février : il doit rester décoché la fois suivante.
         let st = load_state(&store, &root).unwrap();
         let skip = st.units.iter().find(|u| u.kind == "vrac" && u.day == "2023-02-20").unwrap().id;
@@ -5010,7 +5729,11 @@ mod tests {
         assert!(st.units.iter().all(|u| !u.rel.contains(".lrdata/")));
         let x = unit(&st, "dossier", "Mariage X");
         assert!(!x.checked && x.linked == "Catalog.lrcat", "{x:?}");
-        assert!(unit(&st, "dossier", "Mariage Y").checked);
+        assert!(!x.checked && !unit(&st, "dossier", "Mariage Y").checked, "un mariage reste en place");
+        // Une fois confirmé, celui que le catalogue n'utilise pas se range ; l'autre reste décoché.
+        confirm_events(&store, &root);
+        let st = load_state(&store, &root).unwrap();
+        assert!(unit(&st, "dossier", "Mariage Y").checked && !unit(&st, "dossier", "Mariage X").checked);
         assert!(st.warnings.iter().any(|w| w.contains("Mariage X")));
         let s = update(&store, &root, &[], Some("checkAll")).unwrap();
         let st = load_state(&store, &root).unwrap();
@@ -5040,6 +5763,17 @@ mod tests {
         assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre"), Pos::Project("client".into(), 2026, 12, 12));
         assert_eq!(tree_pos(&j, "VIDEOS/MARIAGES/2026/Mai/Mariage Kouamé & Ama - 16 mai"), Pos::Project("mariage".into(), 2026, 5, 16));
         assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/02_SELECTION"), Pos::Outside);
+        // Mariage ou événement par client : directement sous l'année. Un mois n'est jamais un client.
+        assert_eq!(tree_pos(&j, "PHOTOS/MARIAGES/2026/Stella"), Pos::Project("mariage".into(), 2026, 0, 0));
+        assert_eq!(tree_pos(&j, &format!("PHOTOS/{}/2026/Stella", j.category("evenement").unwrap().folder)), Pos::Project("evenement".into(), 2026, 0, 0));
+        assert_eq!(tree_pos(&j, "PHOTOS/MARIAGES/2026/Décembre"), Pos::Tree);
+        assert_eq!(tree_pos(&j, "PHOTOS/MARIAGES/2026/Décembre/Kouamé - 12 décembre"), Pos::Project("mariage".into(), 2026, 12, 12));
+        assert_eq!(tree_pos(&j, "PHOTOS/MARIAGES/2026/Stella/DOT"), Pos::Outside);
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Stella"), Pos::Outside);
+        // Dossiers à part des retouches et des exports.
+        assert_eq!(tree_pos(&j, "PHOTOS RETOUCHEES/2026/Décembre"), Pos::Tree);
+        assert_eq!(tree_pos(&j, "PHOTOS RETOUCHEES/2026/Décembre/Stella - 20 décembre"), Pos::Project(RETOUCHE.into(), 2026, 12, 20));
+        assert_eq!(tree_pos(&j, "VIDEOS EXPORTEES/2026/Décembre/Stella - 20 décembre (2)"), Pos::Project(RETOUCHE.into(), 2026, 12, 20));
         // Cliente dont le prénom est un mois : le dossier que l'appli crée est à sa place.
         let avril = drives::project_folder_name("Avril", 2026, 12, 12);
         assert_eq!(tree_pos(&j, &format!("PHOTOS/CLIENTS/2026/Décembre/{avril}")), Pos::Project("client".into(), 2026, 12, 12));
@@ -5087,8 +5821,11 @@ mod tests {
         put(&root, "Mariage Kouamé/DSC_21.NEF", "2023-05-06");
         put(&root, "Mariage Kouamé/Sélection/DSC_20.NEF", "2023-05-06");
         put(&root, "Mariage Kouamé/clips/C0001.MP4", "2023-05-06");
+        put(&root, "Shooting Ama/DSC_30.NEF", "2023-05-07");
+        put(&root, "Shooting Ama/clips/C0002.MP4", "2023-05-07");
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        confirm_events(&store, &root);
         let st = load_state(&store, &root).unwrap();
         let yao = unit(&st, "range", "PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril");
         assert!(yao.fixed && !yao.checked && yao.dest.is_empty());
@@ -5102,30 +5839,40 @@ mod tests {
         assert!(v.dest.starts_with("PHOTOS/CLIENTS/2023/Février/") && v.dest.ends_with(" - 02 février"), "{}", v.dest);
         assert_eq!(v.dest.matches('/').count(), 4, "pas de dossier de jour : {}", v.dest);
         let m = unit(&st, "dossier", "Mariage Kouamé").clone();
-        let name = m.dest.rsplit('/').next().unwrap().to_string();
-        assert!(name.ends_with(" - 06 mai") && m.dest.contains("/2023/Mai/"), "{}", m.dest);
+        // Mariage : par client, directement sous l'année, sans mois ni date.
+        assert_eq!(m.dest, "PHOTOS/MARIAGES/2023/Mariage Kouamé");
         assert_eq!(m.dest_video, format!("VIDEOS/{}", m.dest.strip_prefix("PHOTOS/").unwrap()));
+        let a = unit(&st, "dossier", "Shooting Ama").clone();
+        let name = a.dest.rsplit('/').next().unwrap().to_string();
+        assert!(name.ends_with(" - 07 mai") && a.dest.contains("/2023/Mai/"), "{}", a.dest);
+        assert_eq!(a.dest_video, format!("VIDEOS/{}", a.dest.strip_prefix("PHOTOS/").unwrap()));
         let rep = apply(None, &store, &root, "").unwrap();
         assert_eq!(rep.failed, 0, "{:?}", rep.errors);
-        // Vrac : photos directement dans le projet, 02_SELECTION et 04_LIVRAISON créés vides.
+        // Vrac : photos directement dans le projet, 02_SELECTION créé vide, pas de dossier de retouches.
         let d = abs(&root, &v.dest);
         assert!(d.join("IMG_1.JPG").is_file() && d.join("IMG_2.JPG").is_file());
         let mut subs = subdirs_of(&d);
         subs.sort();
-        assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
-        // Shooting entier : photos dans PHOTOS, vidéos dans VIDEOS ; « Sélection » devient 02_SELECTION.
+        assert_eq!(subs, ["02_SELECTION"]);
+        // Mariage entier : photos dans PHOTOS, vidéos dans VIDEOS ; ses dossiers gardent leur nom.
         let (pd, vd) = (abs(&root, &m.dest), abs(&root, &m.dest_video));
         assert!(pd.join("DSC_20.NEF").is_file() && vd.join("clips/C0001.MP4").is_file());
         let mut subs = subdirs_of(&pd);
         subs.sort();
-        assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
-        assert!(pd.join("02_SELECTION/DSC_20.NEF").is_file());
-        assert!(vd.join("02_MONTAGE").is_dir() && vd.join("03_EXPORT").is_dir());
+        assert_eq!(subs, ["Sélection"], "pas de deuxième dossier de sélection");
+        assert!(pd.join("Sélection/DSC_20.NEF").is_file());
+        assert!(abs(&root, &a.dest).join("DSC_30.NEF").is_file() && abs(&root, &a.dest_video).join("clips/C0002.MP4").is_file());
+        for v in [&vd, &abs(&root, &a.dest_video)] {
+            assert!(v.join("02_MONTAGE").is_dir() && v.join("03_ASSETS").is_dir() && !v.join("03_EXPORT").exists());
+        }
+        // Photos et vidéos d'un même projet : même identifiant.
+        let id = |d: &Path| projects::load(d).unwrap().id;
+        assert!(id(&pd) == id(&vd) && id(&pd) != id(&abs(&root, &a.dest)));
         assert!(!pd.join("03_A_RETOUCHER").exists() && !pd.join("01_RAW").exists());
         // Anciens formats : projet à sa nouvelle place, photos remontées de 01_RAW, ancien dossier parti.
         let kd = abs(&root, &koffi.dest);
         assert!(kd.join("k.NEF").is_file() && !kd.join("01_RAW").exists(), "{:?}", subdirs_of(&kd));
-        assert!(kd.join("04_LIVRAISON").is_dir() && kd.join("02_SELECTION").is_dir());
+        assert!(!kd.join("04_LIVRAISON").exists() && kd.join("02_SELECTION").is_dir());
         assert!(!root.join("PHOTOS/CLIENTS/2023/04 - Avril/Semaine 1 - 01 au 07 avr/Shooting Koffi").exists());
         assert!(abs(&root, &bintou.dest).join("b.NEF").is_file() && !root.join("PHOTOS/CLIENTS/2023/Avril/12 avril/Bintou").exists());
         assert!(root.join("PHOTOS/CLIENTS/2023/Avril/Yao - 20 avril/y.NEF").is_file());
@@ -5167,9 +5914,13 @@ mod tests {
         assert_eq!(sub_role("Sélection", true), Keep);
         assert_eq!(sub_role("01_RUSHES", true), Raw);
         let l = drives::Layout::default();
-        assert_eq!(work_target(&l, false, Delivery).as_deref(), Some("04_LIVRAISON"));
+        // Les retouches et les exports ne restent pas dans le projet.
+        assert_eq!((work_target(&l, false, Delivery), work_target(&l, true, Delivery)), (None, None));
         assert_eq!(work_target(&l, false, Selection).as_deref(), Some("02_SELECTION"));
-        assert_eq!(work_target(&l, true, Delivery).as_deref(), Some("03_EXPORT"));
+        assert_eq!(export_place("04_LIVRAISON", false).as_deref(), Some(""));
+        assert_eq!(export_place("03_EXPORT", true).as_deref(), Some(""));
+        assert_eq!(export_place("À retoucher", false), None);
+        assert_eq!(export_place("01_RAW", false), None);
     }
 
     #[test]
@@ -5190,7 +5941,7 @@ mod tests {
         for d in [&awa, &root.join(ama)] {
             let mut subs = subdirs_of(d);
             subs.sort();
-            assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
+            assert_eq!(subs, ["02_SELECTION"]);
         }
         let un = undo(None, &store, &root, "").unwrap();
         assert!(un.failed.is_empty(), "{:?}", un.failed);
@@ -5209,21 +5960,29 @@ mod tests {
         fs::create_dir_all(root.join(awa).join("03_A_RETOUCHER")).unwrap();
         let ok = "PHOTOS/CLIENTS/2024/Mars/Bintou - 03 mars";
         put(&root, &format!("{ok}/DSC_5.ARW"), "2024-03-03");
-        put(&root, &format!("{ok}/04_LIVRAISON/DSC_5.jpg"), "2024-03-03");
+        // Ancien rangement : la livraison est encore dans le projet.
+        let old = "PHOTOS/CLIENTS/2024/Mars/Ama - 05 mars";
+        put(&root, &format!("{old}/DSC_7.ARW"), "2024-03-05");
+        put(&root, &format!("{old}/04_LIVRAISON/DSC_7.jpg"), "2024-03-05");
+        fs::create_dir_all(root.join(ok).join("04_LIVRAISON")).unwrap();
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
         let st = load_state(&store, &root).unwrap();
         assert!(unit(&st, "range", ok).fixed);
         let u = unit(&st, "range", awa).clone();
         assert!(u.checked && !u.fixed, "{u:#?}");
+        assert!(unit(&st, "range", old).checked && unit(&st, "range", old).dest == old);
         assert_eq!((u.dest.as_str(), u.dest_video.as_str()), (awa, "VIDEOS/CLIENTS/2024/Mars/Awa - 02 mars"));
         let rep = apply(None, &store, &root, "").unwrap();
         assert_eq!(rep.failed, 0, "{:?}", rep.errors);
         let d = root.join(awa);
-        assert!(d.join("DSC_1.ARW").is_file() && d.join("DSC_1 (2).ARW").is_file() && d.join("04_LIVRAISON/DSC_1.jpg").is_file());
+        assert!(d.join("DSC_1.ARW").is_file() && d.join("DSC_1 (2).ARW").is_file());
+        assert!(root.join("PHOTOS RETOUCHEES/2024/Mars/Awa - 02 mars/DSC_1.jpg").is_file());
+        assert!(root.join("PHOTOS RETOUCHEES/2024/Mars/Ama - 05 mars/DSC_7.jpg").is_file() && root.join(old).join("DSC_7.ARW").is_file());
+        assert!(!root.join(old).join("04_LIVRAISON").exists());
         let mut subs = subdirs_of(&d);
         subs.sort();
-        assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON"]);
+        assert_eq!(subs, ["02_SELECTION"]);
         assert!(root.join("VIDEOS/CLIENTS/2024/Mars/Awa - 02 mars/clips/C0001.MP4").is_file());
         // Relancé : plus rien à faire.
         scan(None, &store, &root, "", false).unwrap();
@@ -5232,6 +5991,8 @@ mod tests {
         let un = undo(None, &store, &root, "").unwrap();
         assert!(un.failed.is_empty(), "{:?}", un.failed);
         assert!(d.join("01_RAW/DSC_1.ARW").is_file() && d.join("DSC_1.ARW").is_file() && d.join("Retouches/DSC_1.jpg").is_file() && d.join("clips/C0001.MP4").is_file());
+        assert!(d.join("03_A_RETOUCHER").is_dir() && root.join(old).join("04_LIVRAISON/DSC_7.jpg").is_file());
+        assert!(!root.join("PHOTOS RETOUCHEES").exists());
     }
 
     #[test]
@@ -5239,40 +6000,43 @@ mod tests {
         let (root, store) = tmp("aplat");
         drives::register(&root, "B", "baladeur").unwrap();
         // Les retouches ont été faites trois semaines après : c'est quand même un seul shooting.
-        put(&root, "Vrac/Mariage Kone/RAW/100MSDCF/DSC_1.ARW", "2024-03-02");
-        put(&root, "Vrac/Mariage Kone/RAW/100MSDCF/DSC_2.ARW", "2024-03-02");
-        put(&root, "Vrac/Mariage Kone/RAW/100MSDCF/DSC_2.xmp", "2024-03-02");
-        put(&root, "Vrac/Mariage Kone/RAW/CaptureOne/Settings153/DSC_1.ARW.cos", "2024-03-02");
-        put(&root, "Vrac/Mariage Kone/Retouches/DSC_1.jpg", "2024-03-25");
-        put(&root, "Vrac/Mariage Kone/Retouches/Noir et blanc/DSC_2.jpg", "2024-03-25");
-        put(&root, "Vrac/Mariage Kone/Sélection/DSC_2.ARW", "2024-03-02");
-        put(&root, "Vrac/Mariage Kone/À retoucher/.DS_Store", "2024-03-02");
-        put(&root, "Vrac/Mariage Kone/Making of/IMG_9.JPG", "2024-03-02");
+        put(&root, "Vrac/Shooting Kone/RAW/100MSDCF/DSC_1.ARW", "2024-03-02");
+        put(&root, "Vrac/Shooting Kone/RAW/100MSDCF/DSC_2.ARW", "2024-03-02");
+        put(&root, "Vrac/Shooting Kone/RAW/100MSDCF/DSC_2.xmp", "2024-03-02");
+        put(&root, "Vrac/Shooting Kone/RAW/CaptureOne/Settings153/DSC_1.ARW.cos", "2024-03-02");
+        put(&root, "Vrac/Shooting Kone/Retouches/DSC_1.jpg", "2024-03-25");
+        put(&root, "Vrac/Shooting Kone/Retouches/Noir et blanc/DSC_2.jpg", "2024-03-25");
+        put(&root, "Vrac/Shooting Kone/Sélection/DSC_2.ARW", "2024-03-02");
+        put(&root, "Vrac/Shooting Kone/À retoucher/.DS_Store", "2024-03-02");
+        put(&root, "Vrac/Shooting Kone/Making of/IMG_9.JPG", "2024-03-02");
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
         let st = load_state(&store, &root).unwrap();
         assert_eq!(st.units.iter().filter(|u| u.rel.starts_with("Vrac")).count(), 1, "{:#?}", st.units.iter().map(|u| (&u.kind, &u.rel)).collect::<Vec<_>>());
-        let u = unit(&st, "dossier", "Vrac/Mariage Kone").clone();
+        let u = unit(&st, "dossier", "Vrac/Shooting Kone").clone();
         let rep = apply(None, &store, &root, "").unwrap();
         assert_eq!(rep.failed, 0, "{:?}", rep.errors);
         let d = abs(&root, &u.dest);
         // Photos directement dans le projet, avec leurs réglages.
         assert!(d.join("DSC_1.ARW").is_file() && d.join("DSC_2.ARW").is_file() && d.join("DSC_2.xmp").is_file());
         assert!(d.join("CaptureOne/Settings153/DSC_1.ARW.cos").is_file());
-        // Retouches dans la livraison (sous-dossier gardé), sélection dans la sélection.
-        assert!(d.join("04_LIVRAISON/DSC_1.jpg").is_file() && d.join("04_LIVRAISON/Noir et blanc/DSC_2.jpg").is_file());
+        // Retouches dans le dossier à part (sous-dossier gardé), le même que celui de l'application.
+        let e = projects::export_dir(&d);
+        assert_eq!(rel_of(&root, &e), format!("PHOTOS RETOUCHEES/2024/Mars/{}", last_comp(&u.dest)));
+        assert!(e.join("DSC_1.jpg").is_file() && e.join("Noir et blanc/DSC_2.jpg").is_file());
         assert!(d.join("02_SELECTION/DSC_2.ARW").is_file());
         let mut subs = subdirs_of(&d);
         subs.sort();
-        assert_eq!(subs, ["02_SELECTION", "04_LIVRAISON", "CaptureOne", "Making of"]);
+        assert_eq!(subs, ["02_SELECTION", "CaptureOne", "Making of"]);
         // Annuler : tout revient comme avant.
         let un = undo(None, &store, &root, "").unwrap();
         assert!(un.failed.is_empty(), "{:?}", un.failed);
-        let b = root.join("Vrac/Mariage Kone");
+        let b = root.join("Vrac/Shooting Kone");
         assert!(b.join("RAW/100MSDCF/DSC_1.ARW").is_file() && b.join("RAW/100MSDCF/DSC_2.xmp").is_file());
         assert!(b.join("RAW/CaptureOne/Settings153/DSC_1.ARW.cos").is_file());
         assert!(b.join("Retouches/Noir et blanc/DSC_2.jpg").is_file() && b.join("Sélection/DSC_2.ARW").is_file() && b.join("Making of/IMG_9.JPG").is_file());
-        assert!(!d.exists());
+        assert!(b.join("À retoucher").is_dir());
+        assert!(!d.exists() && !root.join("PHOTOS RETOUCHEES").exists());
     }
 
     fn subdirs_of(d: &Path) -> Vec<String> {
@@ -5293,6 +6057,7 @@ mod tests {
         scan(None, &store, &root, "", false).unwrap();
         block_on(classify_with(None, &store, &root, "", fake)).unwrap();
         let st = load_state(&store, &root).unwrap();
+        confirm_events(&store, &root);
         let v = st.units.iter().find(|u| u.kind == "vrac").unwrap().id;
         update(&store, &root, &[Edit { id: v, category: Some("divers".into()), ..Default::default() }], None).unwrap();
         let rep = apply(None, &store, &root, "").unwrap();
@@ -5338,7 +6103,8 @@ mod tests {
         let rep = apply(None, &store, &root, "").unwrap();
         assert_eq!((rep.done, rep.failed), (1, 0), "{:?}", rep.errors);
         let u = get();
-        assert!(u.dest.contains("/2026/Avril/Anniversaire Awa - 26 avril"), "{}", u.dest);
+        // Événement : par client, sans mois ni date.
+        assert!(u.dest.ends_with("/2026/Anniversaire Awa") && u.dest.starts_with("PHOTOS/"), "{}", u.dest);
         assert!(abs(&root, &u.dest).join("a.jpg").is_file() && !abs(&root, &u0.dest).exists());
         let p = projects::load(&abs(&root, &u.dest)).unwrap();
         assert_eq!((p.category.as_str(), p.name.as_str()), ("evenement", "Anniversaire Awa"));
@@ -5518,5 +6284,390 @@ mod tests {
         assert_eq!((p.about.as_str(), p.drives[&drive_key(&root)].len()), ("Photographe à Abidjan.", 1));
         assert_eq!(scan(None, &store, &root, "", false).unwrap().to_classify, 3);
         fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    /// Tout ce qu'il y a sur le disque (sauf les notes de l'application) : dossiers (« / » à la fin)
+    /// et fichiers avec leur contenu.
+    fn tree(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p == root.join(".planche") {
+                    continue;
+                }
+                if p.is_dir() {
+                    out.push(format!("{}/", rel_of(root, &p)));
+                    stack.push(p);
+                } else {
+                    out.push(format!("{} = {}", rel_of(root, &p), String::from_utf8_lossy(&fs::read(&p).unwrap())));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Claude ne doit pas être appelé.
+    async fn nobody(text: String, _t: Vec<(String, PathBuf)>) -> Result<Vec<Verdict>, String> {
+        panic!("Claude appelé pour : {text}")
+    }
+
+    fn at_place<'a>(st: &'a State, rel: &str) -> &'a Unit {
+        st.units.iter().find(|u| u.rel == rel).unwrap_or_else(|| panic!("{rel} absent : {:#?}", st.units.iter().map(|u| (&u.kind, &u.rel, &u.category)).collect::<Vec<_>>()))
+    }
+
+    /// Le disque du photographe, en petit : perso, clients, retouches, mariage, vidéos, livraisons.
+    fn his_drive(root: &Path) {
+        drives::register(root, "Baladeur test", "baladeur").unwrap();
+        for (rel, date) in [
+            ("MR KOBAYASHY 2026/PROJÀET PERSO/2026/DECEMBRE/Lyne/DSC_1.ARW", "2026-12-05"),
+            ("MR KOBAYASHY 2026/PROJÀET PERSO/2026/DECEMBRE/Lyne/ARETOUCHER/DSC_2.ARW", "2026-12-05"),
+            ("MR KOBAYASHY 2026/CLIENT/decembre/JAMANAH/DSC_10.ARW", "2026-12-08"),
+            ("MR KOBAYASHY 2026/CLIENT/decembre/JAMANAH/DSC_10.JPG", "2026-12-08"),
+            ("MR KOBAYASHY 2026/PHOTO RETOUCHE /decembre/stella/st_1.jpg", "2026-12-20"),
+            ("MR KOBAYASHY 2026/PHOTO RETOUCHE /decembre/ub/ub_1.jpg", "2026-12-21"),
+            ("MR KOBAYASHY 2026/PHOTO RETOUCHE /LIVRABLE JOSEY/DJI/DJI_1.mp4", "2026-11-14"),
+            ("MR KOBAYASHY 2026/WEDDING/LAPKA /CIVIL/photo/DSC_20.ARW", "2026-10-03"),
+            ("MR KOBAYASHY 2026/WEDDING/LAPKA /DOT/100SIXTN/DSC_30.ARW", "2026-10-02"),
+            ("MR KOBAYASHY 2026/WEDDING/LAPKA /video/C0001.mp4", "2026-10-03"),
+            ("MR KOBAYASHY 2026/VIDEO/MODELS/C0100.mp4", "2026-09-09"),
+            ("MR KOBAYASHY 2026/LIVRAISON CLIENTS/KENNEDYS/PHOTOS /BRUT /k_1.jpg", "2026-08-15"),
+        ] {
+            put(root, rel, date);
+        }
+    }
+
+    #[test]
+    fn his_whole_drive_from_plan_to_undo() {
+        let (root, store) = tmp("sondisque");
+        his_drive(&root);
+        let before = tree(&root);
+        scan(None, &store, &root, "", false).unwrap();
+        // Tout se décide avec les noms de dossiers : sans Claude.
+        block_on(classify_with(None, &store, &root, "", nobody)).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        let k = "MR KOBAYASHY 2026";
+        let lyne = at_place(&st, &format!("{k}/PROJÀET PERSO/2026/DECEMBRE/Lyne"));
+        assert_eq!((lyne.category.as_str(), lyne.checked, lyne.dest.as_str()), ("perso", true, "PHOTOS/PERSO/2026/Décembre/Shooting perso - Lyne - 05 décembre"));
+        let jam = at_place(&st, &format!("{k}/CLIENT/decembre/JAMANAH"));
+        assert_eq!((jam.category.as_str(), jam.checked, jam.dest.as_str()), ("client", true, "PHOTOS/CLIENTS/2026/Décembre/Shooting - JAMANAH - 08 décembre"));
+        let ret: Vec<(&str, bool)> = st.units.iter().filter(|u| u.category == RETOUCHE).map(|u| (u.dest.as_str(), u.checked)).collect();
+        for d in [
+            "PHOTOS RETOUCHEES/2026/Décembre/Stella - 20 décembre",
+            "PHOTOS RETOUCHEES/2026/Décembre/Ub - 21 décembre",
+            "VIDEOS EXPORTEES/2026/Novembre/JOSEY - 14 novembre",
+            "PHOTOS RETOUCHEES/2026/Août/KENNEDYS - 15 août",
+        ] {
+            assert!(ret.contains(&(d, true)), "{d} : {ret:#?}");
+        }
+        assert_eq!(ret.len(), 4, "{ret:#?}");
+        let wed: Vec<&Unit> = st.units.iter().filter(|u| u.rel.contains("WEDDING")).collect();
+        assert!(!wed.is_empty() && wed.iter().all(|u| u.category == "mariage" && !u.checked && u.held && u.reason.contains("je n'y touche pas")), "{wed:#?}");
+        // « Tout cocher » ne les coche pas.
+        update(&store, &root, &[], Some("checkAll")).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        assert!(st.units.iter().all(|u| u.checked != u.rel.contains("WEDDING")));
+
+        // Il dit à quel client est le mariage : tout va dans son dossier.
+        let edits: Vec<Edit> = st.units.iter().filter(|u| u.held).map(|u| Edit { id: u.id, category: Some("mariage".into()), name: Some("LAPKA".into()), ..Default::default() }).collect();
+        update(&store, &root, &edits, None).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        for u in st.units.iter().filter(|u| u.rel.contains("WEDDING")) {
+            assert!(u.checked && !u.held && u.dest.contains("/MARIAGES/2026/LAPKA") && !u.dest.contains("(2)"), "{u:#?}");
+        }
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!((rep.failed, rep.skipped), (0, 0), "{:?}", rep.errors);
+        let f = |rel: &str| assert!(root.join(rel).is_file(), "{rel} absent : {:#?}", tree(&root));
+        f("PHOTOS/PERSO/2026/Décembre/Shooting perso - Lyne - 05 décembre/DSC_1.ARW");
+        f("PHOTOS/PERSO/2026/Décembre/Shooting perso - Lyne - 05 décembre/ARETOUCHER/DSC_2.ARW");
+        f("PHOTOS/CLIENTS/2026/Décembre/Shooting - JAMANAH - 08 décembre/DSC_10.ARW");
+        f("PHOTOS/CLIENTS/2026/Décembre/Shooting - JAMANAH - 08 décembre/DSC_10.JPG");
+        f("PHOTOS RETOUCHEES/2026/Décembre/Stella - 20 décembre/st_1.jpg");
+        f("VIDEOS EXPORTEES/2026/Novembre/JOSEY - 14 novembre/DJI/DJI_1.mp4");
+        f("PHOTOS/MARIAGES/2026/LAPKA/CIVIL/photo/DSC_20.ARW");
+        f("PHOTOS/MARIAGES/2026/LAPKA/DOT/100SIXTN/DSC_30.ARW");
+        // Une seule fiche par côté, sur le client ; aucun dossier de retouches dans un projet.
+        f(&format!("PHOTOS/MARIAGES/2026/LAPKA/{}", projects::FILE));
+        f(&format!("VIDEOS/MARIAGES/2026/LAPKA/{}", projects::FILE));
+        let after = tree(&root);
+        assert!(after.iter().any(|t| t.starts_with("VIDEOS/MARIAGES/2026/LAPKA/") && t.contains("C0001.mp4")), "{after:#?}");
+        assert!(!after.iter().any(|t| t.contains("LIVRAISON/") || t.contains("EXPORT/") || t.contains("(2)")), "{after:#?}");
+        assert!(!after.iter().any(|t| (t.starts_with("PHOTOS RETOUCHEES") || t.starts_with("VIDEOS EXPORTEES")) && t.contains(projects::FILE)), "{after:#?}");
+        assert_eq!(after.iter().filter(|t| t.contains("/LAPKA/") && t.contains(projects::FILE)).count(), 2, "{after:#?}");
+
+        // Deuxième analyse : tout est à sa place, rien n'est proposé.
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", nobody)).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        let open: Vec<_> = st.units.iter().filter(|u| !u.fixed && u.status != "done").map(|u| (&u.kind, &u.rel, &u.category, &u.dest)).collect();
+        assert!(open.is_empty(), "{open:#?}");
+        update(&store, &root, &[], Some("checkAll")).unwrap();
+
+        // Tout annuler : exactement le disque du départ, dossiers compris.
+        let r = undo_all(None, &store, &root, "").unwrap();
+        assert!(r.failed.is_empty() && r.kept.is_empty() && r.missing.is_empty(), "{r:?}");
+        assert_eq!(tree(&root), before);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn perso_and_retouches_stay_sure_even_when_claude_reads_the_rest() {
+        let (root, store) = tmp("sur");
+        drives::register(&root, "Baladeur test", "baladeur").unwrap();
+        put(&root, "KOBA/PROJET PERSO/k/DSC_1.ARW", "2026-12-05");
+        put(&root, "KOBA/Photo retouchée/anta/a.jpg", "2026-12-06");
+        put(&root, "KOBA/Photo retouchée/brut/DSC_9.ARW", "2026-12-06");
+        put(&root, "KOBA/ARETOUCHER3444/DSC_3.ARW", "2026-12-07");
+        put(&root, "KOBA/À retoucher/b.jpg", "2026-12-09");
+        scan(None, &store, &root, "", false).unwrap();
+        // Il a répondu à une question : Claude lit le plan, mais ne change pas ce qui est sûr.
+        answer(&store, &root, vec![Answer { folder: "KOBA".into(), question: "Qui est-ce ?".into(), answer: "C'est moi, mon travail.".into() }], None).unwrap();
+        block_on(classify_with(None, &store, &root, "", |t: String, _| {
+            let ids: Vec<u32> = t.lines().filter_map(|l| l.strip_prefix('#')).filter_map(|l| l.split(' ').next()?.parse().ok()).collect();
+            async move { Ok(ids.into_iter().map(|id| Verdict { id, category: Cat::Client, name: "Autre".into(), date: String::new(), confidence: 95, reason: "test".into(), keep: false }).collect()) }
+        }))
+        .unwrap();
+        let st = load_state(&store, &root).unwrap();
+        let cat = |rel: &str| at_place(&st, rel).category.clone();
+        assert_eq!(cat("KOBA/PROJET PERSO/k"), "perso");
+        let a = at_place(&st, "KOBA/Photo retouchée/anta");
+        assert_eq!((a.category.as_str(), a.dest.as_str()), (RETOUCHE, "PHOTOS RETOUCHEES/2026/Décembre/Anta - 06 décembre"));
+        for u in st.units.iter().filter(|u| u.raw > 0 || u.rel.contains("À retoucher")) {
+            assert_ne!(u.category, RETOUCHE, "{u:#?}");
+        }
+        // Lui peut tout changer.
+        update(&store, &root, &[Edit { id: a.id, category: Some("client".into()), name: Some("Anta".into()), ..Default::default() }], None).unwrap();
+        assert_eq!(load_state(&store, &root).unwrap().units[a.id as usize].dest, "PHOTOS/CLIENTS/2026/Décembre/Anta - 06 décembre");
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn weddings_found_by_claude_or_already_tracked_stay_in_place() {
+        let (root, store) = tmp("mariage-en-place");
+        drives::register(&root, "Baladeur test", "baladeur").unwrap();
+        put(&root, "Truc/Kone/DSC_1.ARW", "2026-12-12");
+        put(&root, "Suivi/DSC_2.ARW", "2026-12-13");
+        projects::save(&root.join("Suivi"), &projects::Project { id: "m1".into(), name: "Ama".into(), category: "mariage".into(), shoot_date: "2026-12-13".into(), ..Default::default() }).unwrap();
+        let before = tree(&root);
+        scan(None, &store, &root, "", false).unwrap();
+        answer(&store, &root, vec![Answer { folder: "Truc".into(), question: "Quoi ?".into(), answer: "Des photos de clients.".into() }], None).unwrap();
+        block_on(classify_with(None, &store, &root, "", |t: String, _| {
+            let ids: Vec<u32> = t.lines().filter_map(|l| l.strip_prefix('#')).filter_map(|l| l.split(' ').next()?.parse().ok()).collect();
+            async move { Ok(ids.into_iter().map(|id| Verdict { id, category: Cat::Mariage, name: "Koné".into(), date: String::new(), confidence: 95, reason: "Tenue de mariée.".into(), keep: false }).collect()) }
+        }))
+        .unwrap();
+        update(&store, &root, &[], Some("checkAll")).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        for rel in ["Truc", "Suivi"] {
+            let u = at_place(&st, rel);
+            assert!(u.category == "mariage" && u.held && !u.checked && u.reason.contains("je n'y touche pas"), "{u:#?}");
+        }
+        // Corriger la date seule ne dit pas à qui est le mariage : toujours en place.
+        let id = at_place(&st, "Truc").id;
+        update(&store, &root, &[Edit { id, date: Some("2026-12-11".into()), ..Default::default() }], None).unwrap();
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!((rep.done, rep.failed), (0, 0), "{:?}", rep.errors);
+        assert_eq!(tree(&root), before);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn retouches_can_become_a_project_and_come_back() {
+        let (root, store) = tmp("retouche-client");
+        drives::register(&root, "Baladeur test", "baladeur").unwrap();
+        put(&root, "PHOTO RETOUCHE /stella/a.jpg", "2026-12-20");
+        put(&root, "CLIENT/Awa/DSC_1.ARW", "2026-12-12");
+        let before = tree(&root);
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", nobody)).unwrap();
+        apply(None, &store, &root, "").unwrap();
+        let st = load_state(&store, &root).unwrap();
+        let (s, a) = (by_origin(&st, "PHOTO RETOUCHE").id, by_origin(&st, "CLIENT/Awa").id);
+        assert!(root.join("PHOTOS RETOUCHEES/2026/Décembre/Stella - 20 décembre/a.jpg").is_file());
+        // Retouches -> client, et client -> retouches.
+        update(&store, &root, &[Edit { id: s, category: Some("client".into()), ..Default::default() }, Edit { id: a, category: Some(RETOUCHE.into()), ..Default::default() }], None).unwrap();
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!((rep.done, rep.failed), (2, 0), "{:?}", rep.errors);
+        let d = root.join("PHOTOS/CLIENTS/2026/Décembre/Stella - 20 décembre");
+        assert!(d.join("a.jpg").is_file() && d.join(projects::FILE).is_file() && d.join("02_SELECTION").is_dir());
+        let e = root.join("PHOTOS RETOUCHEES/2026/Décembre/Shooting - Awa - 12 décembre");
+        assert!(e.join("DSC_1.ARW").is_file() && !e.join(projects::FILE).exists() && !e.join("02_SELECTION").exists());
+        // Une étape en arrière : la fiche et le dossier de travail d'Awa reviennent.
+        assert!(undo(None, &store, &root, "").unwrap().failed.is_empty());
+        let awa = root.join("PHOTOS/CLIENTS/2026/Décembre/Shooting - Awa - 12 décembre");
+        assert!(awa.join("DSC_1.ARW").is_file() && projects::load(&awa).is_some_and(|p| p.name == "Shooting - Awa") && awa.join("02_SELECTION").is_dir());
+        assert!(undo(None, &store, &root, "").unwrap().failed.is_empty());
+        assert_eq!(tree(&root), before);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn exports_leave_the_project_without_overwriting() {
+        let (root, store) = tmp("exports");
+        drives::register(&root, "Baladeur test", "baladeur").unwrap();
+        // Projet vidéo déjà rangé à l'ancienne : montage et assets restent, l'export part.
+        let v = "VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre";
+        put(&root, &format!("{v}/C0001.MP4"), "2026-12-12");
+        put(&root, &format!("{v}/02_MONTAGE/awa.drp"), "2026-12-13");
+        put(&root, &format!("{v}/03_ASSETS/logo.png"), "2026-12-13");
+        put(&root, &format!("{v}/03_EXPORT/final.mp4"), "2026-12-14");
+        // Déjà un fichier du même nom dans le dossier à part.
+        let out = "VIDEOS EXPORTEES/2026/Décembre/Awa - 12 décembre";
+        put(&root, &format!("{out}/final.mp4"), "2026-12-14");
+        // « Export » qui contient des RAW : ce n'est pas une livraison, il reste.
+        let p = "PHOTOS/CLIENTS/2026/Décembre/Koffi - 10 décembre";
+        put(&root, &format!("{p}/DSC_1.ARW"), "2026-12-10");
+        put(&root, &format!("{p}/Export/DSC_2.ARW"), "2026-12-10");
+        let before = tree(&root);
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!(rep.failed, 0, "{:?}", rep.errors);
+        let read = |rel: String| fs::read_to_string(root.join(&rel)).unwrap_or_else(|_| panic!("{rel} absent : {:#?}", tree(&root)));
+        assert_eq!(read(format!("{out}/final.mp4")), format!("{out}/final.mp4"), "rien d'écrasé");
+        assert_eq!(read(format!("{out}/final (2).mp4")), format!("{v}/03_EXPORT/final.mp4"));
+        assert!(!root.join(v).join("03_EXPORT").exists());
+        assert!(root.join(v).join("02_MONTAGE/awa.drp").is_file() && root.join(v).join("03_ASSETS/logo.png").is_file());
+        assert!(root.join(p).join("Export/DSC_2.ARW").is_file());
+        assert_eq!(projects::export_dir(&root.join(v)), root.join(out), "même dossier que le bouton de l'application");
+        assert!(undo_all(None, &store, &root, "").unwrap().failed.is_empty());
+        assert_eq!(tree(&root), before);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn wedding_blocs_join_an_existing_client() {
+        let (root, store) = tmp("client-la");
+        drives::register(&root, "Baladeur test", "baladeur").unwrap();
+        // Rangé par l'ancienne version : reconnu, laissé où il est.
+        let old = "PHOTOS/MARIAGES/2026/Décembre/Kouamé - 12 décembre";
+        put(&root, &format!("{old}/DSC_1.ARW"), "2026-12-12");
+        // Client déjà créé dans l'application.
+        let stella = "PHOTOS/MARIAGES/2026/Stella";
+        put(&root, &format!("{stella}/RAF/DSC_5.ARW"), "2026-11-01");
+        put(&root, "WEDDING/DOT/DSC_5.ARW", "2026-11-02");
+        put(&root, "WEDDING/DOT/Retouches/DSC_5.jpg", "2026-11-09");
+        put(&root, "WEDDING/RAF/DSC_6.ARW", "2026-11-03");
+        put(&root, "WEDDING/DSC_7.ARW", "2026-11-04");
+        let before = tree(&root);
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", nobody)).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        assert!(at_place(&st, old).fixed && at_place(&st, stella).fixed, "{:#?}", st.units);
+        let edits: Vec<Edit> = st.units.iter().filter(|u| u.rel.starts_with("WEDDING")).map(|u| Edit { id: u.id, category: Some("mariage".into()), name: Some("Stella".into()), ..Default::default() }).collect();
+        assert!(!edits.is_empty() && st.units.iter().filter(|u| u.rel.starts_with("WEDDING")).all(|u| u.held && !u.checked));
+        update(&store, &root, &edits, None).unwrap();
+        let rep = apply(None, &store, &root, "").unwrap();
+        assert_eq!(rep.failed, 0, "{:?}", rep.errors);
+        let t = tree(&root);
+        assert!(!root.join("PHOTOS/MARIAGES/2026/Stella (2)").exists());
+        for want in ["DSC_5.ARW", "DSC_6.ARW", "DSC_7.ARW"] {
+            assert!(t.iter().any(|x| x.starts_with(&format!("{stella}/")) && x.contains(&format!("{want} = WEDDING/"))), "{want} : {t:#?}");
+        }
+        assert!(t.iter().any(|x| x.starts_with(&format!("{stella}/RAF/DSC_5.ARW = PHOTOS/"))), "{t:#?}");
+        assert!(t.iter().any(|x| x.starts_with("PHOTOS RETOUCHEES/2026/Novembre/Stella - ") && x.contains("DOT/DSC_5.jpg")), "{t:#?}");
+        assert!(!t.iter().any(|x| x.starts_with(stella) && x.contains(".jpg")), "{t:#?}");
+        assert_eq!(t.iter().filter(|x| x.starts_with(&format!("{stella}/")) && x.contains(projects::FILE)).count(), 1, "{t:#?}");
+        assert!(root.join(old).join("DSC_1.ARW").is_file());
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", nobody)).unwrap();
+        assert!(load_state(&store, &root).unwrap().units.iter().all(|u| u.fixed || u.status == "done"));
+        let r = undo_all(None, &store, &root, "").unwrap();
+        assert!(r.failed.is_empty(), "{r:?}");
+        assert_eq!(tree(&root), before);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn plans_of_the_previous_version_are_not_applied() {
+        let (root, store) = ranged_drive("ancien-plan");
+        put(&root, "CLIENT/Awa/DSC_1.ARW", "2026-12-12");
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+        let mut st = load_state(&store, &root).unwrap();
+        st.version = 1;
+        save_state(&store, &root, &st).unwrap();
+        assert!(apply(None, &store, &root, "").unwrap_err().contains("analysez de nouveau"));
+        assert!(root.join("CLIENT/Awa/DSC_1.ARW").is_file());
+        // L'annulation, elle, marche toujours.
+        assert!(undo_all(None, &store, &root, "").unwrap().failed.is_empty());
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn a_power_cut_at_any_step_changes_nothing() {
+        // Rangement coupé après chaque ligne du journal, repris, puis annulé : même résultat que
+        // sans coupure, et exactement le disque du départ après l'annulation.
+        // `again` : la coupure tombe pendant un deuxième rangement, qui corrige le premier.
+        let run = |again: bool, cut: Option<usize>| -> (bool, Vec<String>) {
+            let (root, store) = tmp("coupure");
+            his_drive(&root);
+            // En plus : projets rangés à l'ancienne (exports dedans), et une cliente déjà là.
+            put(&root, "PHOTOS/CLIENTS/2024/Mars/Awa - 02 mars/01_RAW/DSC_1.ARW", "2024-03-02");
+            put(&root, "PHOTOS/CLIENTS/2024/Mars/Awa - 02 mars/04_LIVRAISON/Album/DSC_1.jpg", "2024-03-02");
+            put(&root, "PHOTOS/CLIENTS/2024/Mars/Awa - 02 mars/clips/C1.MP4", "2024-03-02");
+            put(&root, "PHOTOS RETOUCHEES/2024/Mars/Awa - 02 mars/Album/DSC_1.jpg", "2024-03-02");
+            put(&root, "PHOTOS/MARIAGES/2026/LAPKA/RAF/DSC_5.ARW", "2026-10-01");
+            put(&root, "Bureau/IMG_1.JPG", "2026-02-02");
+            put(&root, "Bureau/IMG_2.MP4", "2026-02-02");
+            let before = tree(&root);
+            scan(None, &store, &root, "", false).unwrap();
+            block_on(classify_with(None, &store, &root, "", fake)).unwrap();
+            let st = load_state(&store, &root).unwrap();
+            let edits: Vec<Edit> = st.units.iter().filter(|u| u.held).map(|u| Edit { id: u.id, category: Some("mariage".into()), name: Some("LAPKA".into()), ..Default::default() }).collect();
+            update(&store, &root, &edits, None).unwrap();
+            if again {
+                assert_eq!(apply(None, &store, &root, "").unwrap().failed, 0);
+                let st = load_state(&store, &root).unwrap();
+                let fix = |start: &str, category: &str, name: &str| Edit { id: by_origin(&st, start).id, category: Some(category.into()), name: Some(name.into()), ..Default::default() };
+                let edits: Vec<Edit> = edits
+                    .iter()
+                    .map(|e| Edit { id: e.id, name: Some("Stella & Yao".into()), ..Default::default() })
+                    .chain([
+                        fix("MR KOBAYASHY 2026/CLIENT", "evenement", "Jamanah"),
+                        fix("MR KOBAYASHY 2026/PROJ", RETOUCHE, "Lyne"),
+                        fix("MR KOBAYASHY 2026/PHOTO RETOUCHE /decembre/stella", "client", "Stella"),
+                        fix("PHOTOS/CLIENTS/2024", "client", "Awa Koné"),
+                        fix("Bureau", "mariage", "Stella & Yao"),
+                    ])
+                    .collect();
+                let s = update(&store, &root, &edits, None).unwrap();
+                assert!(s.not_found.is_empty() && s.to_move >= 6, "{s:?}");
+            }
+            CRASH.with(|c| c.set(cut));
+            let cut_now = std::panic::catch_unwind(|| apply(None, &store, &root, "").unwrap()).is_err();
+            CRASH.with(|c| c.set(None));
+            if cut_now {
+                let rep = apply(None, &store, &root, "").unwrap();
+                assert_eq!(rep.failed, 0, "coupure {cut:?} : {:?}", rep.errors);
+            }
+            // Les fiches ont un identifiant et une heure différents à chaque fois : le nom suffit.
+            let after = tree(&root).into_iter().map(|t| if t.contains(projects::FILE) { t.split(" = ").next().unwrap().to_string() } else { t }).collect();
+            let r = undo_all(None, &store, &root, "").unwrap();
+            assert!(r.failed.is_empty() && r.kept.is_empty() && r.missing.is_empty(), "coupure {cut:?} : {r:?}");
+            assert_eq!(tree(&root), before, "coupure {cut:?}");
+            fs::remove_dir_all(root.parent().unwrap()).ok();
+            (cut_now, after)
+        };
+        // PLANCHE_TOUT=1 : toutes les lignes du journal, une par une (plus long).
+        let step = if std::env::var("PLANCHE_TOUT").is_ok() { 1 } else { 5 };
+        for again in [false, true] {
+            let (_, whole) = run(again, None);
+            if std::env::var("PLANCHE_TOUT").is_ok() {
+                println!("{whole:#?}");
+            }
+            let mut k = 0;
+            loop {
+                let (cut, after) = run(again, Some(k));
+                if !cut {
+                    break;
+                }
+                assert_eq!(after, whole, "coupure après {k} lignes");
+                k += step;
+            }
+            assert!(k > 30, "{k}");
+        }
     }
 }
