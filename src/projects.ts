@@ -249,7 +249,7 @@ export class Projects {
     let folder = "", cat: Category = "perso", nameAuto = true;
     let days: number | null = defaultDeadline(cat);
     const path = h("div.path.grow", "Aucun dossier choisi");
-    const name = h("input", { id: "np-name", type: "text", placeholder: "Shooting perso - Awa" }) as HTMLInputElement;
+    const name = h("input", { id: "np-name", type: "text", placeholder: "Awa" }) as HTMLInputElement;
     const person = h("input", { id: "np-person", type: "text" }) as HTMLInputElement;
     const personSpan = h("span");
     const daysIn = h("input.num", { id: "np-days", type: "number", min: 1, max: 730 }) as HTMLInputElement;

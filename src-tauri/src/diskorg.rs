@@ -416,7 +416,7 @@ pub struct Verdict {
     /// Numéro du bloc (après « # » dans l'inventaire).
     pub id: u32,
     pub category: Cat,
-    /// Nom de dossier propre, sans date : « Mariage Kouamé & Ama », « Shooting perso - Awa ».
+    /// Nom de dossier propre, sans date : « Mariage Kouamé & Ama », « Awa ».
     pub name: String,
     /// Jour du shooting AAAA-MM-JJ (celui de l'inventaire, sauf meilleur indice).
     pub date: String,
@@ -642,7 +642,7 @@ téléchargements, des images de logiciels), un nom de dossier propre et clair (
 chemin), le jour du shooting et ta confiance.
 
 Noms : courts, en français, compréhensibles par n'importe qui. Exemples : « Mariage Kouamé & Ama », \
-« Shooting perso - Awa », « Anniversaire 30 ans Fatou », « Shooting studio - Société Ivoire Café », \
+« Awa », « Anniversaire 30 ans Fatou », « Shooting studio - Société Ivoire Café », \
 « Baptême bébé Koffi ». Reprends les noms de personnes ou d'entreprises trouvés dans les chemins. Sans indice, \
 décris ce que montrent les vignettes (« Portraits en extérieur ») ou mets « Séance photo ». Jamais de / \\ : * ? \" < > |.
 
@@ -1024,6 +1024,12 @@ fn is_name(c: &str) -> bool {
     matches!(classify(c), Kind::Name | Kind::Mixed) && !generic_container(c) && l.chars().any(char::is_alphabetic) && (meaningful(c) || l.chars().filter(|c| c.is_alphabetic()).count() < 3)
 }
 
+/// Rangement par mois avec un mot en plus : « anv juillet », « 2026 aout ». Pas « Awa juillet ».
+fn month_shelf(name: &str) -> bool {
+    let ws = role_words(name);
+    ws.iter().any(|w| crate::shoots::is_month(w)) && ws.iter().all(|w| crate::shoots::is_month(w) || w.len() == 4 && w.chars().all(|c| c.is_ascii_digit()) || ["anv", "anniv", "photo", "photos", "shoot", "shooting", "shootings"].contains(&w.as_str()))
+}
+
 /// Mariage ou événement : jamais rangé tout seul (voir `hold`).
 fn is_event(cat: &str) -> bool {
     matches!(cat, "mariage" | "evenement")
@@ -1049,7 +1055,7 @@ fn in_videos(l: &drives::Layout, rel: &str) -> bool {
 fn meaningful(name: &str) -> bool {
     let l = name.trim().to_lowercase();
     let letters = l.chars().filter(|c| c.is_alphabetic()).count();
-    let camera = l == "dcim" || (l.len() >= 5 && l[..3].chars().all(|c| c.is_ascii_digit()) && l[3..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    let camera = l == "dcim" || (l.len() >= 5 && l.is_ascii() && l[..3].chars().all(|c| c.is_ascii_digit()) && l[3..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
     let default = ["nouveau dossier", "new folder", "untitled", "sans titre", "dossier sans titre"].iter().any(|d| l.starts_with(d));
     let device = l.starts_with("dsc") || l.starts_with("img_") || l.starts_with("_dsc") || l.starts_with("mvi_");
     letters >= 3 && !camera && !default && !device && !generic_container(name)
@@ -1065,7 +1071,7 @@ fn strip_date_prefix(name: &str) -> String {
     }
 }
 
-/// Nom propre d'après le dossier : « Awa » rangé dans CLIENTS -> « Shooting - Awa ».
+/// Nom propre d'après le dossier : « 2023-04-02 Awa » rangé dans CLIENTS -> « Awa ».
 fn tidy_name(cat: &str, own: &str) -> String {
     let base = strip_date_prefix(own);
     let n = if clue_category(&base).is_some() || cat == "divers" { base } else { projects::default_name(cat, &base) };
@@ -1631,8 +1637,10 @@ fn loose_days(files: &mut [FRec]) {
 
 /// Jours des photos et vidéos d'un dossier (sans sous-dossiers), pondérés : les dates lues
 /// sur l'échantillon valent pour toutes les photos du dossier.
-fn dir_days(r: &DRec, out: &mut Vec<(i32, f64)>) {
-    let photos: Vec<&FRec> = r.files.iter().filter(|f| f.kind == K_RAW || f.kind == K_IMG).collect();
+/// Jours des photos et vidéos d'un dossier. `raw_only` : le shooting a des RAW, ce sont eux qui
+/// donnent sa date (les exports et retouches sont faits des jours ou des semaines après).
+fn dir_days(r: &DRec, raw_only: bool, out: &mut Vec<(i32, f64)>) {
+    let photos: Vec<&FRec> = r.files.iter().filter(|f| f.kind == K_RAW || (!raw_only && f.kind == K_IMG)).collect();
     let ex: Vec<i32> = photos.iter().filter(|f| f.day >= 0).map(|f| f.day).collect();
     if ex.is_empty() {
         out.extend(photos.iter().map(|f| (ms_day(f.mtime), 1.0)));
@@ -1640,7 +1648,9 @@ fn dir_days(r: &DRec, out: &mut Vec<(i32, f64)>) {
         let w = photos.len() as f64 / ex.len() as f64;
         out.extend(ex.into_iter().map(|d| (d, w)));
     }
-    out.extend(r.files.iter().filter(|f| f.kind == K_VID).map(|f| (fday(f), 1.0)));
+    if !raw_only {
+        out.extend(r.files.iter().filter(|f| f.kind == K_VID).map(|f| (fday(f), 1.0)));
+    }
 }
 
 fn subtree(recs: &[DRec], d: usize) -> Vec<usize> {
@@ -1739,7 +1749,14 @@ fn decide(l: &drives::Layout, recs: &[DRec], below: &Below, d: usize, out: &mut 
         // Rangements écrits avec une faute (« PROJÀET PERSO », « JUIELLET »), et dossier qui
         // contient « CLIENT » ou « PROJET PERSO » : jamais un seul shooting.
         let main = |n: &str| matches!(classify(n), Kind::Category("client" | "perso"));
-        let holder = main(name) || kid(&main) || (named && matches!(classify(name), Kind::Month | Kind::Year));
+        let own_media = r.files.iter().any(|f| is_media(f.kind));
+        // Un mois (« decembre », « anv juillet ») range des shootings, même s'il n'y reste qu'un
+        // dossier « ext ». « Avril/RAW » : là, c'est une personne.
+        let period = matches!(classify(name), Kind::Month | Kind::Year);
+        let holder = main(name)
+            || kid(&main)
+            || (period && (named || (!own_media && !kid(&|n| sub_role(n, false) == SubRole::Raw))))
+            || (named && !own_media && month_shelf(name));
         // « PHOTO RETOUCHE », « LIVRAISON CLIENTS » : un bloc par client, pas un bloc pour tout.
         let shelf = retouch_dir(name) && retouch_who(name).is_none();
         if !special_below[d] && !tree && !holder && !below.raw[d] && under_retouch(&r.rel) && !((shelf || !is_name(name)) && named) {
@@ -1748,6 +1765,23 @@ fn decide(l: &drives::Layout, recs: &[DRec], below: &Below, d: usize, out: &mut 
             return;
         }
         let forced = generic_container(name) || tree || holder || (shelf && named);
+        // « CLIENT/aout/dalia », « PROJET PERSO/2026/AVRIL/VIVIANNE » : dans ses rangements, un
+        // dossier = un shooting. Ce qu'il contient (« Ori_Evoto », « ARETOUCHER3 », « ext »,
+        // « photos sélectionnées ») reste avec lui, même travaillé des semaines après.
+        // Un dossier posé directement dans le mois (« decembre/ext ») aussi, quel que soit son nom.
+        let up = parent_rel(&r.rel);
+        let shelved = up.split('/').any(|c| matches!(classify(c), Kind::Category("client" | "perso")));
+        let in_month = classify(last_comp(up)) == Kind::Month;
+        if !special_below[d] && !forced && !named && shelved && below.raw[d] && (is_name(name) || in_month) {
+            out.push(Draft::Folder(d, "dossier"));
+            return;
+        }
+        // « WEDDING/LAPKA » (DOT, CIVIL, photo, video) : un mariage entier, une seule question.
+        let event = up.split('/').any(|c| matches!(classify(c), Kind::Category("mariage" | "evenement")));
+        if !special_below[d] && !generic_container(name) && !tree && event && is_name(name) && !kid(&is_name) {
+            out.push(Draft::Folder(d, "dossier"));
+            return;
+        }
         if !special_below[d] && !forced {
             // « Awa/RAW », « Awa/Retouches », « Awa/Sélection » : un seul shooting, même si les
             // retouches ont été faites des semaines après (sinon chaque sous-dossier deviendrait
@@ -1755,7 +1789,6 @@ fn decide(l: &drives::Layout, recs: &[DRec], below: &Below, d: usize, out: &mut 
             let with_media: Vec<usize> = r.kids.iter().copied().filter(|&k| media_below[k] > 0).collect();
             let roles = with_media.iter().filter(|&&k| sub_role(last_comp(&recs[k].rel), false) != SubRole::Keep).count();
             let work = with_media.iter().any(|&k| matches!(sub_role(last_comp(&recs[k].rel), false), SubRole::Selection | SubRole::Delivery | SubRole::Old));
-            let own_media = r.files.iter().any(|f| is_media(f.kind));
             let raw = own_media || with_media.iter().any(|&k| sub_role(last_comp(&recs[k].rel), false) == SubRole::Raw);
             // La plupart des sous-dossiers ont un rôle (« Making of » en plus ne gêne pas).
             if work && raw && roles * 2 >= with_media.len() && meaningful(name) {
@@ -1764,7 +1797,7 @@ fn decide(l: &drives::Layout, recs: &[DRec], below: &Below, d: usize, out: &mut 
             }
             let mut days = Vec::new();
             for s in subtree(recs, d) {
-                dir_days(&recs[s], &mut days);
+                dir_days(&recs[s], false, &mut days);
             }
             if span(&mut days).is_some_and(|s| s.1) {
                 out.push(Draft::Folder(d, "dossier"));
@@ -1803,7 +1836,9 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
     // Échantillon de dates de prise de vue dans chaque dossier.
     let mut todo = Vec::new();
     for (d, r) in recs.iter().enumerate() {
-        let photos: Vec<usize> = (0..r.files.len()).filter(|&f| r.files[f].kind == K_RAW || r.files[f].kind == K_IMG).collect();
+        // À côté des RAW, les images sont des exports : leur date n'est pas toujours celle du shooting.
+        let has_raw = r.files.iter().any(|f| f.kind == K_RAW);
+        let photos: Vec<usize> = (0..r.files.len()).filter(|&f| r.files[f].kind == K_RAW || (!has_raw && r.files[f].kind == K_IMG)).collect();
         let step = (photos.len() / SAMPLE_PER_DIR).max(1);
         todo.extend(photos.iter().step_by(step).take(SAMPLE_PER_DIR).map(|&f| (d, f)));
     }
@@ -1917,7 +1952,9 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
             Draft::Folder(d, kind) => {
                 u.kind = (*kind).into();
                 u.rel = recs[*d].rel.clone();
-                for s in subtree(&recs, *d) {
+                let subs = subtree(&recs, *d);
+                let raw_only = subs.iter().any(|&s| recs[s].files.iter().any(|f| f.kind == K_RAW));
+                for s in subs {
                     in_unit[s] = true;
                     let base = recs[s].rel.strip_prefix(&u.rel).unwrap_or("").trim_start_matches('/').to_string();
                     u.has_c1 |= recs[s].has_c1;
@@ -1927,7 +1964,7 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
                     for f in 0..recs[s].files.len() {
                         add(&mut u, s, f, &base);
                     }
-                    dir_days(&recs[s], &mut days);
+                    dir_days(&recs[s], raw_only, &mut days);
                 }
             }
             Draft::Loose(d, list) => {
@@ -2223,7 +2260,9 @@ fn chain_clue(u: &Unit) -> Option<(&'static str, String)> {
 fn label_of(u: &Unit) -> Option<String> {
     use crate::shoots::{classify, Kind};
     let comps: Vec<&str> = u.rel.split('/').filter(|c| !c.is_empty()).collect();
-    comps.iter().rev().take_while(|c| !matches!(classify(c), Kind::Category(_))).find(|c| is_name(c)).map(|c| clean_name(&strip_date_prefix(c))).filter(|n| !n.is_empty())
+    // Sous son premier rangement : « WEDDING/LAPKA/DOT/mariage » -> « LAPKA ».
+    let from = comps.iter().position(|c| matches!(classify(c), Kind::Category(_))).map_or(0, |i| i + 1);
+    comps[from..].iter().rev().find(|c| is_name(c)).map(|c| clean_name(&strip_date_prefix(c))).filter(|n| !n.is_empty())
 }
 
 /// Nom d'un bloc de retouches : « stella » -> « Stella », « LIVRABLE JOSEY » -> « JOSEY ».
@@ -5227,7 +5266,7 @@ mod tests {
         assert_eq!(clean_name("CON"), "CON _");
         assert_eq!(clean_name("...."), "");
         assert_eq!(clean_name(&"x".repeat(200)).chars().count(), 80);
-        assert_eq!(tidy_name("client", "2023-04-02 Awa"), "Shooting - Awa");
+        assert_eq!(tidy_name("client", "2023-04-02 Awa"), "Awa");
         assert_eq!(tidy_name("mariage", "Mariage Kouamé"), "Mariage Kouamé");
         assert_eq!(clue_category("anniv 30 ans Fatou"), Some("evenement"));
         assert_eq!(clue_category("La dot de Mariam"), Some("mariage"));
@@ -6350,9 +6389,9 @@ mod tests {
         let st = load_state(&store, &root).unwrap();
         let k = "MR KOBAYASHY 2026";
         let lyne = at_place(&st, &format!("{k}/PROJÀET PERSO/2026/DECEMBRE/Lyne"));
-        assert_eq!((lyne.category.as_str(), lyne.checked, lyne.dest.as_str()), ("perso", true, "PHOTOS/PERSO/2026/Décembre/Shooting perso - Lyne - 05 décembre"));
+        assert_eq!((lyne.category.as_str(), lyne.checked, lyne.dest.as_str()), ("perso", true, "PHOTOS/PERSO/2026/Décembre/Lyne - 05 décembre"));
         let jam = at_place(&st, &format!("{k}/CLIENT/decembre/JAMANAH"));
-        assert_eq!((jam.category.as_str(), jam.checked, jam.dest.as_str()), ("client", true, "PHOTOS/CLIENTS/2026/Décembre/Shooting - JAMANAH - 08 décembre"));
+        assert_eq!((jam.category.as_str(), jam.checked, jam.dest.as_str()), ("client", true, "PHOTOS/CLIENTS/2026/Décembre/JAMANAH - 08 décembre"));
         let ret: Vec<(&str, bool)> = st.units.iter().filter(|u| u.category == RETOUCHE).map(|u| (u.dest.as_str(), u.checked)).collect();
         for d in [
             "PHOTOS RETOUCHEES/2026/Décembre/Stella - 20 décembre",
@@ -6380,10 +6419,10 @@ mod tests {
         let rep = apply(None, &store, &root, "").unwrap();
         assert_eq!((rep.failed, rep.skipped), (0, 0), "{:?}", rep.errors);
         let f = |rel: &str| assert!(root.join(rel).is_file(), "{rel} absent : {:#?}", tree(&root));
-        f("PHOTOS/PERSO/2026/Décembre/Shooting perso - Lyne - 05 décembre/DSC_1.ARW");
-        f("PHOTOS/PERSO/2026/Décembre/Shooting perso - Lyne - 05 décembre/ARETOUCHER/DSC_2.ARW");
-        f("PHOTOS/CLIENTS/2026/Décembre/Shooting - JAMANAH - 08 décembre/DSC_10.ARW");
-        f("PHOTOS/CLIENTS/2026/Décembre/Shooting - JAMANAH - 08 décembre/DSC_10.JPG");
+        f("PHOTOS/PERSO/2026/Décembre/Lyne - 05 décembre/DSC_1.ARW");
+        f("PHOTOS/PERSO/2026/Décembre/Lyne - 05 décembre/ARETOUCHER/DSC_2.ARW");
+        f("PHOTOS/CLIENTS/2026/Décembre/JAMANAH - 08 décembre/DSC_10.ARW");
+        f("PHOTOS/CLIENTS/2026/Décembre/JAMANAH - 08 décembre/DSC_10.JPG");
         f("PHOTOS RETOUCHEES/2026/Décembre/Stella - 20 décembre/st_1.jpg");
         f("VIDEOS EXPORTEES/2026/Novembre/JOSEY - 14 novembre/DJI/DJI_1.mp4");
         f("PHOTOS/MARIAGES/2026/LAPKA/CIVIL/photo/DSC_20.ARW");
@@ -6492,12 +6531,12 @@ mod tests {
         assert_eq!((rep.done, rep.failed), (2, 0), "{:?}", rep.errors);
         let d = root.join("PHOTOS/CLIENTS/2026/Décembre/Stella - 20 décembre");
         assert!(d.join("a.jpg").is_file() && d.join(projects::FILE).is_file() && d.join("02_SELECTION").is_dir());
-        let e = root.join("PHOTOS RETOUCHEES/2026/Décembre/Shooting - Awa - 12 décembre");
+        let e = root.join("PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre");
         assert!(e.join("DSC_1.ARW").is_file() && !e.join(projects::FILE).exists() && !e.join("02_SELECTION").exists());
         // Une étape en arrière : la fiche et le dossier de travail d'Awa reviennent.
         assert!(undo(None, &store, &root, "").unwrap().failed.is_empty());
-        let awa = root.join("PHOTOS/CLIENTS/2026/Décembre/Shooting - Awa - 12 décembre");
-        assert!(awa.join("DSC_1.ARW").is_file() && projects::load(&awa).is_some_and(|p| p.name == "Shooting - Awa") && awa.join("02_SELECTION").is_dir());
+        let awa = root.join("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre");
+        assert!(awa.join("DSC_1.ARW").is_file() && projects::load(&awa).is_some_and(|p| p.name == "Awa") && awa.join("02_SELECTION").is_dir());
         assert!(undo(None, &store, &root, "").unwrap().failed.is_empty());
         assert_eq!(tree(&root), before);
         fs::remove_dir_all(root.parent().unwrap()).ok();
@@ -6669,5 +6708,106 @@ mod tests {
             }
             assert!(k > 30, "{k}");
         }
+    }
+
+    /// Un dossier de ses rangements = un shooting, avec ses dossiers de travail (vu sur une réplique).
+    #[test]
+    fn one_folder_is_one_shoot() {
+        let (root, store) = tmp("unshooting");
+        drives::register(&root, "Disque", "baladeur").unwrap();
+        for (rel, date) in [
+            ("KO/CLIENT/aout/dalia/A1.CR3", "2026-08-11"), ("KO/CLIENT/aout/dalia/A2.CR3", "2026-08-11"),
+            ("KO/CLIENT/aout/dalia/A9.CR3", "2026-08-22"), ("KO/CLIENT/aout/dalia/Ori_Evoto/E1.jpg", "2026-08-31"),
+            ("KO/CLIENT/aout/dalia/photos sélectionnées/ARETOUCHER/E2.tif", "2026-09-21"),
+            ("KO/CLIENT/decembre/ext/B1.CR3", "2026-12-03"), ("KO/CLIENT/decembre/ext/ARETOUCHER344445/B1.tif", "2026-12-12"),
+            ("KO/CLIENT/anv juillet/JANNAH/J1.jpg", "2026-04-26"),
+            ("KO/PROJÀET PERSO/2026/JUILLET/AI\u{308}da/D1.CR3", "2026-06-27"), ("KO/PROJÀET PERSO/2026/JUILLET/AI\u{308}da/Ori_Evoto3/D1.jpg", "2026-07-23"),
+            ("KO/WEDDING/LAPKA /CIVIL/photo/W1.CR3", "2026-12-19"), ("KO/WEDDING/LAPKA /DOT/100SIXTN/W2.CR3", "2026-12-12"),
+            ("KO/WEDDING/LAPKA /DOT/mariage/W3.CR3", "2026-12-12"), ("KO/WEDDING/LAPKA /video/C1.MP4", "2026-12-19"),
+        ] {
+            put(&root, rel, date);
+        }
+        let before = tree(&root);
+        let dests = |st: &State| st.units.iter().map(|u| (u.rel.clone(), u.dest.clone(), u.held)).collect::<Vec<_>>();
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", nobody)).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        let want: Vec<(String, String, bool)> = [
+            ("KO/CLIENT/anv juillet/JANNAH", "PHOTOS/CLIENTS/2026/Avril/JANNAH - 26 avril", false),
+            ("KO/CLIENT/aout/dalia", "PHOTOS/CLIENTS/2026/Août/dalia - 11 août", false),
+            ("KO/CLIENT/decembre/ext", "PHOTOS/CLIENTS/2026/Décembre/ext - 03 décembre", false),
+            ("KO/PROJÀET PERSO/2026/JUILLET/AI\u{308}da", "PHOTOS/PERSO/2026/Juin/AÏda - 27 juin", false),
+            ("KO/WEDDING/LAPKA ", "PHOTOS/MARIAGES/2026/LAPKA", true),
+        ].map(|(a, b, h)| (a.to_string(), b.to_string(), h)).to_vec();
+        let got: Vec<_> = dests(&st).into_iter().map(|(a, b, h)| (a, { use unicode_normalization::UnicodeNormalization; b.nfc().collect::<String>() }, h)).collect();
+        assert_eq!(got, want);
+        // Rangé, puis réanalysé : plus rien à faire, sauf le mariage qui attend son client.
+        apply(None, &store, &root, "").unwrap();
+        scan(None, &store, &root, "", false).unwrap();
+        block_on(classify_with(None, &store, &root, "", nobody)).unwrap();
+        let st = load_state(&store, &root).unwrap();
+        assert!(st.units.iter().all(|u| u.fixed || u.held), "{:#?}", dests(&st));
+        undo_all(None, &store, &root, "").unwrap();
+        assert_eq!(before, tree(&root));
+    }
+
+    /// Réplique d'un vrai disque, d'après un relevé (hors du dépôt) : « /dossier|r12i3v1C|261205 ».
+    /// REPLIQUE=arbre.txt cargo test --lib replica -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn replica_of_a_real_drive() {
+        let (root, store) = tmp("replique");
+        drives::register(&root, "Réplique", "baladeur").unwrap();
+        let mut n = 0;
+        for line in fs::read_to_string(std::env::var("REPLIQUE").unwrap()).unwrap().lines() {
+            let mut it = line.rsplitn(3, '|');
+            let (dates, counts, dir) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
+            let dir = format!("DISQUE{dir}").replace(':', "-");
+            fs::create_dir_all(abs(&root, &dir)).unwrap();
+            let d = dates.split(',').next().unwrap();
+            let date = if d.len() == 6 { format!("20{}-{}-{}", &d[..2], &d[2..4], &d[4..]) } else { "2026-06-01".into() };
+            let mut kind = ' ';
+            for part in counts.split_inclusive(|c: char| !c.is_ascii_digit()) {
+                let digits: usize = part.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0);
+                for k in 0..digits.min(8) {
+                    n += 1;
+                    let ext = match kind { 'r' => "CR3", 'i' => "jpg", 'v' => "MP4", 'a' => "wav", _ => "txt" };
+                    put(&root, &format!("{dir}/F{n:05}_{k}.{ext}"), &date);
+                }
+                kind = part.chars().last().unwrap();
+                if kind == 'C' {
+                    put(&root, &format!("{dir}/CaptureOne/Settings1670/F.cos"), &date);
+                }
+            }
+            let digits: usize = counts.chars().rev().take_while(char::is_ascii_digit).collect::<String>().chars().rev().collect::<String>().parse().unwrap_or(0);
+            for k in 0..digits.min(8) {
+                n += 1;
+                let ext = match kind { 'r' => "CR3", 'i' => "jpg", 'v' => "MP4", 'a' => "wav", _ => "txt" };
+                put(&root, &format!("{dir}/F{n:05}_{k}.{ext}"), &date);
+            }
+        }
+        let before = tree(&root);
+        let show = |titre: &str| {
+            let st = load_state(&store, &root).unwrap();
+            println!("== {titre} : {} blocs", st.units.len());
+            for u in &st.units {
+                println!("{}|{}|{}|{}|{}|{}|{}", if u.fixed { "fixe" } else if u.checked { "OUI" } else { "non" }, u.category, u.kind, u.rel, u.dest, u.dest_video, if u.checked { "" } else { u.reason.as_str() });
+            }
+        };
+        scan(None, &store, &root, "", false).unwrap();
+        // Claude absent : ce qui lui serait demandé reste « divers », décoché.
+        let _ = block_on(classify_with(None, &store, &root, "", |_t: String, _| std::future::ready(Err("hors ligne".to_string()))));
+        show("PLAN");
+        let r = apply(None, &store, &root, "").unwrap();
+        println!("== RANGÉ {} échecs {:?}", r.done, r.errors);
+        let after = tree(&root);
+        assert_eq!(before.iter().filter(|f| f.contains(".CR3") || f.contains(".jpg") || f.contains(".MP4")).count(), after.iter().filter(|f| f.contains(".CR3") || f.contains(".jpg") || f.contains(".MP4")).count());
+        for f in &after { println!("+{f}"); }
+        scan(None, &store, &root, "", false).unwrap();
+        let _ = block_on(classify_with(None, &store, &root, "", |_t: String, _| std::future::ready(Err("hors ligne".to_string()))));
+        show("DEUXIÈME ANALYSE");
+        undo_all(None, &store, &root, "").unwrap();
+        assert_eq!(before, tree(&root));
+        println!("== RETOUR EXACT AU DÉPART");
     }
 }

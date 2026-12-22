@@ -163,7 +163,7 @@ export class Studio {
       const lay = driveV?.config?.layout;
       destBox = h("div",
         h("div.types.small-types", ...(["client", "evenement", "mariage", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { disabled: dis, onclick: () => { this.category = c; this.renderSetup(); } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c])))),
-        field("Nom du projet", h("input", { type: "text", value: this.name, disabled: dis, placeholder: this.category === "perso" ? defaultProjectName("perso", this.client || "Awa") : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
+        field("Nom du projet", h("input", { type: "text", value: this.name, disabled: dis, placeholder: this.category === "perso" ? defaultProjectName("perso", this.client || "Awa") : "Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
         field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } })),
         field(personLabel(this.category), h("input", { type: "text", value: this.client, disabled: dis, placeholder: personPlaceholder(this.category), oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
         balad.length
@@ -227,7 +227,7 @@ export class Studio {
       i.error ? h("div.muted.small", i.error) : null);
   }
 
-  /** Nom tapé, sinon (shooting perso) « Shooting perso - <modèle> ». */
+  /** Nom tapé, sinon (shooting perso) le nom du modèle. */
   projName(): string {
     return this.name.trim() || (this.category === "perso" && this.client.trim() ? defaultProjectName("perso", this.client) : "");
   }

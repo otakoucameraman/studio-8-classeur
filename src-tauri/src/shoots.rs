@@ -223,6 +223,7 @@ pub fn day_of(name: &str) -> Option<(u32, u32)> {
 /// « Semaine 3 - 15 au 21 déc » ou « 2026 - 12 décembre » n'en sont pas.
 pub fn project_date(name: &str) -> Option<(String, u32, u32)> {
     let t = name.trim();
+    let t = without_copy_number(t);
     let (base, date) = [" - ", " – ", " — "].iter().filter_map(|sep| t.rsplit_once(sep)).max_by_key(|(b, _)| b.len())?;
     let base = base.trim();
     let date = date.trim();
@@ -238,16 +239,30 @@ pub fn project_date(name: &str) -> Option<(String, u32, u32)> {
     Some((base.to_string(), d, m))
 }
 
+/// Deuxième dossier du même nom : « Awa - 12 décembre (2) » -> « Awa - 12 décembre ».
+pub fn without_copy_number(t: &str) -> &str {
+    match t.rsplit_once(" (") {
+        Some((b, n)) if n.strip_suffix(')').is_some_and(|n| !n.is_empty() && n.len() <= 3 && n.chars().all(|c| c.is_ascii_digit())) => b.trim_end(),
+        _ => t,
+    }
+}
+
 /// Le nom devant la date peut-il être celui d'un projet ? Pas une année, une semaine, un jour, une
-/// date, un dossier de travail, ni un mois écrit avec un nombre ou plusieurs mots (« Décembre 2026 »,
+/// date, ni un mois écrit avec un nombre ou plusieurs mots (« Décembre 2026 »,
 /// « 12 - Décembre »). Un mot seul qui est aussi un mois est un prénom : « Avril - 12 décembre ».
 fn project_base(base: &str) -> bool {
     let base = base.trim();
     if base.is_empty() {
         return false;
     }
+    // « 02_SELECTION » : dossier de travail de l'appli, jamais un projet. « SELECTION » tapé par le
+    // photographe, si.
+    let b = base.as_bytes();
+    if b.len() > 3 && b[..2].iter().all(u8::is_ascii_digit) && b[2] == b'_' {
+        return false;
+    }
     match classify(base) {
-        Kind::Year | Kind::Week | Kind::Day | Kind::Date | Kind::Work => false,
+        Kind::Year | Kind::Week | Kind::Day | Kind::Date => false,
         Kind::Month => {
             let ws = words(base);
             ws.len() == 1 && ws[0].chars().all(|c| c.is_ascii_alphabetic())
@@ -680,6 +695,8 @@ mod tests {
         for n in ["12 - Décembre", "Semaine 3 - 15 au 21 déc", "2026 - 12 décembre", "Awa", "12 décembre", "Shooting perso - Awa", "Awa - 12 décembre 2026", "Awa - 40 décembre", " - 12 décembre", "02_SELECTION - 12 décembre", "Décembre 2026 - 12 décembre", "12 Décembre - 14 décembre"] {
             assert_eq!(project_date(n), None, "{n}");
         }
+        assert_eq!(project_date("SELECTION - 06 décembre"), Some(("SELECTION".into(), 6, 12)));
+        assert_eq!(project_date("Awa - 12 décembre (2)"), Some(("Awa".into(), 12, 12)));
         // Prénom qui est aussi un mois : c'est bien un projet.
         for (n, b) in [("Avril - 12 décembre", "Avril"), ("Maï - 05 mai", "Maï"), ("Juin - 01 juin", "Juin")] {
             assert_eq!(project_date(n).map(|p| p.0), Some(b.to_string()), "{n}");

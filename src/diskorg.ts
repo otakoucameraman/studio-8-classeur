@@ -1423,19 +1423,19 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
 type DemoRow = [string, DkKind, number, number, number, number, number, string | null, string | null, string, DkCategory, DkMedia, string, number, string, DkItem["by"], boolean, number];
 
 const DEMO: DemoRow[] = [
-  ["DCIM/100NZ6_2", "seance", 412, 0, 0, 0, 18.4, "2026-11-08", "2026-11-08", "Nikon Z 6_2", "client", "photo", "Shooting - Awa Koné", 0.82, "Dossier d'appareil ; vignettes : portraits en studio, même tenue.", "claude", false, 3],
+  ["DCIM/100NZ6_2", "seance", 412, 0, 0, 0, 18.4, "2026-11-08", "2026-11-08", "Nikon Z 6_2", "client", "photo", "Awa Koné", 0.82, "Dossier d'appareil ; vignettes : portraits en studio, même tenue.", "claude", false, 3],
   ["DCIM/101NZ6_2", "seance", 268, 0, 6, 0, 14.1, "2026-11-22", "2026-11-22", "Nikon Z 6_2", "evenement", "mixte", "Baptême - Famille Yao", 0.71, "Église, robe blanche, nombreux invités.", "claude", false, 0],
   ["Nouveau dossier", "seance", 1840, 0, 24, 0, 92.6, "2026-05-16", "2026-05-17", "Nikon Z 6_2, DJI Mini 4", "mariage", "mixte", "Mariage Kouamé & Ama", 0.91, "Robe de mariée, mairie puis réception ; drone.", "claude", false, 12],
   ["Capture One/Session Yao & Mireille", "captureone", 1210, 340, 0, 2, 61.2, "2026-04-11", "2026-04-11", "Nikon Z 6_2", "mariage", "photo", "Mariage Yao & Mireille", 0.95, "Session Capture One nommée d'après les mariés.", "regle", false, 0],
   ["Capture One/Catalogue Studio 2025.cocatalog", "captureone", 0, 0, 0, 1, 3.4, "2025-01-03", "2025-12-30", "", "divers", "photo", "Catalogue Studio 2025", 0.5, "Catalogue Capture One : bouge en entier ; type incertain.", "regle", false, 0],
   ["Lightroom/Catalogue 2024", "lightroom", 0, 0, 0, 3, 2.1, "2024-02-01", "2024-12-20", "", "divers", "photo", "Catalogue Lightroom 2024", 0.45, "Catalogue Lightroom et ses aperçus : bougent ensemble.", "regle", false, 0],
-  ["PHOTOS/CLIENTS/2026/Mars/Shooting - Fatou - 12 mars", "projet", 240, 60, 0, 1, 11.8, "2026-03-12", "2026-03-12", "Nikon Z 6_2", "client", "photo", "Shooting - Fatou", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
+  ["PHOTOS/CLIENTS/2026/Mars/Fatou - 12 mars", "projet", 240, 60, 0, 1, 11.8, "2026-03-12", "2026-03-12", "Nikon Z 6_2", "client", "photo", "Fatou", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
   ["PHOTOS/MARIAGES/2026/Mariage Diallo", "projet", 1530, 410, 0, 0, 74.5, "2026-02-21", "2026-02-21", "Nikon Z 6_2", "mariage", "photo", "Mariage Diallo", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
-  ["PHOTOS/PERSO/2026/Juin/Shooting perso - Awa - 03 juin", "projet", 180, 20, 0, 0, 8.2, "2026-06-03", "2026-06-03", "Nikon Z 6_2", "perso", "photo", "Shooting perso - Awa", 1, "Déjà à sa place.", "regle", true, 0],
+  ["PHOTOS/PERSO/2026/Juin/Awa - 03 juin", "projet", 180, 20, 0, 0, 8.2, "2026-06-03", "2026-06-03", "Nikon Z 6_2", "perso", "photo", "Awa", 1, "Déjà à sa place.", "regle", true, 0],
   ["VIDEOS/CLIENTS/2026/Juillet/Clip - Didi B - 02 juillet", "projet", 0, 0, 86, 4, 212.0, "2026-07-02", "2026-07-03", "Sony FX3", "client", "video", "Clip - Didi B", 1, "Déjà à sa place.", "regle", true, 0],
   ["Bureau/photos anniv fatou", "seance", 0, 320, 0, 0, 2.9, "2025-12-20", "2025-12-20", "iPhone 15 Pro", "evenement", "photo", "Anniversaire 30 ans Fatou", 0.88, "Nom du dossier : « anniv fatou » ; gâteau, ballons « 30 ».", "claude", false, 0],
   ["Séance du 2026-02-14", "vrac", 0, 46, 0, 0, 0.4, "2026-02-14", "2026-02-14", "iPhone 15 Pro", "perso", "photo", "Séance du 14 février 2026", 0.42, "Photos en vrac à la racine, sans indice clair.", "claude", false, 46],
-  ["Séance du 2025-08-30", "vrac", 88, 0, 0, 0, 3.8, "2025-08-30", "2025-08-30", "Nikon D750", "client", "photo", "Shooting - Entreprise Sotra", 0.55, "Portraits en costume, fond gris : sans doute une entreprise.", "claude", false, 0],
+  ["Séance du 2025-08-30", "vrac", 88, 0, 0, 0, 3.8, "2025-08-30", "2025-08-30", "Nikon D750", "client", "photo", "Entreprise Sotra", 0.55, "Portraits en costume, fond gris : sans doute une entreprise.", "claude", false, 0],
   ["RUSH/Mariage Bamba drone", "seance", 0, 0, 38, 0, 96.0, "2025-11-29", "2025-11-29", "DJI Mavic 3", "mariage", "video", "Mariage Bamba", 0.86, "« Mariage Bamba » dans le nom ; vidéos de drone.", "regle", false, 0],
   ["RUSH/clip didi b bonus", "seance", 0, 0, 12, 0, 31.0, "2026-07-03", "2026-07-03", "Sony FX3", "client", "video", "Clip - Didi B", 0.77, "Même date et même caméra que le clip déjà rangé.", "claude", false, 4],
   ["Documents/Contrats 2026", "divers", 0, 0, 0, 34, 0.02, null, null, "", "divers", "photo", "Contrats 2026", 0.9, "Pas de photo ni de vidéo : reste en place.", "regle", false, 0],
@@ -1445,12 +1445,12 @@ const DEMO: DemoRow[] = [
   ["Kader/shooting mode", "seance", 330, 0, 0, 0, 15.2, "2026-10-04", "2026-10-04", "Nikon Z 6_2", "perso", "photo", "Shooting mode - Kader", 0.8, "Shooting perso, mannequins, collection mode.", "claude", false, 0],
   ["WEDDING/Kone & Sarah", "seance", 2100, 0, 0, 0, 98.1, "2025-06-14", "2025-06-14", "Nikon Z 6_2", "mariage", "photo", "Mariage Koné & Sarah", 0.97, "Dossier « WEDDING » au nom des mariés.", "regle", false, 0],
   ["WEDDING/Kone & Sarah copie", "seance", 2100, 0, 0, 0, 98.1, "2025-06-14", "2025-06-14", "Nikon Z 6_2", "mariage", "photo", "Mariage Koné & Sarah (copie)", 0.62, "Copie complète du dossier précédent : doublons signalés.", "claude", false, 2100],
-  ["CLIENT/Hotel Ivoire", "seance", 140, 30, 0, 2, 7.6, "2026-01-20", "2026-01-21", "Nikon Z 6_2", "client", "photo", "Shooting - Hôtel Ivoire", 0.93, "Photos d'architecture et d'intérieur, nom du client.", "regle", false, 0],
-  ["CLIENT/Orange CI corporate", "seance", 220, 0, 0, 0, 10.1, "2026-08-12", "2026-08-12", "Nikon Z 6_2", "client", "photo", "Shooting - Orange CI corporate", 0.9, "Portraits corporate, nom du client.", "regle", false, 0],
+  ["CLIENT/Hotel Ivoire", "seance", 140, 30, 0, 2, 7.6, "2026-01-20", "2026-01-21", "Nikon Z 6_2", "client", "photo", "Hôtel Ivoire", 0.93, "Photos d'architecture et d'intérieur, nom du client.", "regle", false, 0],
+  ["CLIENT/Orange CI corporate", "seance", 220, 0, 0, 0, 10.1, "2026-08-12", "2026-08-12", "Nikon Z 6_2", "client", "photo", "Orange CI corporate", 0.9, "Portraits corporate, nom du client.", "regle", false, 0],
   ["CLIENT/sans nom 3", "seance", 96, 0, 0, 0, 4.4, null, null, "Nikon D750", "client", "photo", "Shooting du 2024-03", 0.3, "Pas de date lisible ; date des fichiers incertaine.", "claude", false, 0],
   ["EVENEMENTS/Gala Rotary", "seance", 640, 0, 14, 0, 33.0, "2025-10-18", "2025-10-18", "Nikon Z 6_2, Sony FX3", "evenement", "mixte", "Gala Rotary Abidjan", 0.92, "Gala, discours, remise de prix.", "claude", false, 0],
   ["EVENEMENTS/Concert", "seance", 410, 0, 22, 0, 52.0, "2026-04-25", "2026-04-26", "Nikon Z 6_2, Sony FX3", "evenement", "mixte", "Concert - Palais de la Culture", 0.74, "Scène, public, éclairages.", "claude", false, 0],
-  ["PROJET PERSO/Awa studio noir", "seance", 120, 10, 0, 0, 5.6, "2026-05-02", "2026-05-02", "Nikon Z 6_2", "perso", "photo", "Shooting perso - Awa (fond noir)", 0.85, "Projet perso, modèle Awa, fond noir.", "regle", false, 0],
+  ["PROJET PERSO/Awa studio noir", "seance", 120, 10, 0, 0, 5.6, "2026-05-02", "2026-05-02", "Nikon Z 6_2", "perso", "photo", "Awa (fond noir)", 0.85, "Projet perso, modèle Awa, fond noir.", "regle", false, 0],
   ["PROJET PERSO/test flash", "seance", 24, 0, 0, 0, 1.1, "2026-03-02", "2026-03-02", "Nikon Z 6_2", "perso", "photo", "Test flash studio", 0.66, "Quelques essais d'éclairage.", "claude", false, 0],
   ["PHOTO RETOUCHE/Mariage Kouamé retouches", "seance", 0, 180, 0, 6, 9.4, "2026-05-16", "2026-05-17", "Nikon Z 6_2", "retouche", "photo", "Mariage Kouamé & Ama", 0.95, "Dossier « PHOTO RETOUCHE » : photos retouchées, à part des photos brutes.", "regle", false, 0],
   ["LIVRAISON CLIENTS/Awa Koné", "seance", 0, 60, 0, 0, 0.8, "2026-11-08", "2026-11-08", "Nikon Z 6_2", "retouche", "photo", "Awa Koné", 0.95, "Dossier « LIVRAISON CLIENTS » : photos livrées, à part des photos brutes.", "regle", false, 60],
@@ -1459,7 +1459,7 @@ const DEMO: DemoRow[] = [
   ["Séance du 2026-12-18", "vrac", 0, 0, 9, 0, 18.0, "2026-12-18", "2026-12-18", "Sony FX3", "client", "video", "Séance vidéo du 18 décembre 2026", 0.44, "Rushes vidéo en vrac.", "claude", false, 0],
   ["7 jours/Fête Tabaski", "seance", 0, 210, 18, 0, 6.8, "2026-05-27", "2026-05-27", "iPhone 15 Pro", "perso", "mixte", "Tabaski 2026 en famille", 0.79, "Photos de famille, fête.", "claude", false, 0],
   ["SEDJRAU/Defile", "seance", 560, 0, 0, 0, 25.9, "2026-09-27", "2026-09-27", "Nikon Z 6_2", "evenement", "photo", "Défilé de mode - Sedjrau", 0.83, "Podium, mannequins ; nom du dossier.", "claude", false, 0],
-  ["DCIM/102NZ6_2", "seance", 96, 0, 0, 0, 4.3, "2026-12-02", "2026-12-02", "Nikon Z 6_2", "client", "photo", "Shooting - Famille Traoré", 0.61, "Portrait de famille en extérieur.", "claude", false, 0],
+  ["DCIM/102NZ6_2", "seance", 96, 0, 0, 0, 4.3, "2026-12-02", "2026-12-02", "Nikon Z 6_2", "client", "photo", "Famille Traoré", 0.61, "Portrait de famille en extérieur.", "claude", false, 0],
   ["Ancien Mac/Images", "seance", 0, 880, 40, 12, 7.9, "2019-03-01", "2022-08-14", "Canon EOS 600D", "divers", "mixte", "Ancien Mac - Images", 0.25, "Photos de plusieurs années mélangées : à trier à la main.", "claude", false, 120],
   ["Clients 2023/Mariage Konan", "seance", 1720, 0, 0, 0, 79.0, "2023-08-19", "2023-08-19", "Nikon D750", "mariage", "photo", "Mariage Konan", 0.94, "Nom du dossier et robe de mariée.", "regle", false, 0],
   ["Clients 2023/Bapteme Grace", "seance", 300, 0, 0, 0, 13.0, "2023-09-09", "2023-09-09", "Nikon D750", "evenement", "photo", "Baptême - Grâce", 0.87, "Nom du dossier.", "regle", false, 0],
@@ -1499,7 +1499,7 @@ export function diskorgMock(root = "/Volumes/Baladeur 1", extra = 0): { inventor
     const c = cats[k % 5], y = 2018 + (k % 9), mo = 1 + (k % 12), d = 1 + (k % 28);
     const date = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
     const who = first[k % first.length];
-    const name = c === "mariage" ? `Mariage ${who} & ${first[(k + 3) % first.length]}` : c === "perso" ? `Shooting perso - ${who}` : c === "evenement" ? `Anniversaire ${who}` : c === "client" ? `Shooting - ${who}` : `Séance du ${date}`;
+    const name = c === "mariage" ? `Mariage ${who} & ${first[(k + 3) % first.length]}` : c === "perso" ? `${who}` : c === "evenement" ? `Anniversaire ${who}` : c === "client" ? `${who}` : `Séance du ${date}`;
     rows.push([`Archives ${y}/Dossier ${k}`, k % 7 === 0 ? "vrac" : "seance", 50 + (k % 400), k % 3 ? 0 : 20, k % 11 ? 0 : 5, 0, 1 + (k % 40), date, date, "Nikon D750",
       c, k % 11 ? "photo" : "mixte", name, ((k * 37) % 100) / 100, "Généré pour l'essai.", "claude", k % 13 === 0, k % 17 === 0 ? 2 : 0]);
   }

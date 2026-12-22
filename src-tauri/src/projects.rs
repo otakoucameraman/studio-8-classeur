@@ -603,8 +603,8 @@ pub fn default_deadline(cat: &str) -> Option<u32> {
     }
 }
 
-/// Nom de dossier proposé quand seul le client (ou le modèle) est donné :
-/// « Shooting perso - Awa », « Shooting - Awa », « Mariage - Kouamé & Ama ».
+/// Nom proposé quand seul le client (ou le modèle) est donné : son nom tel quel, « Awa », comme
+/// le photographe nomme ses dossiers (le type se lit déjà dans PERSO, CLIENTS…). Sans nom : le type.
 pub fn default_name(category: &str, who: &str) -> String {
     let who = who.trim();
     let base = match category {
@@ -613,7 +613,7 @@ pub fn default_name(category: &str, who: &str) -> String {
         "evenement" => "Événement",
         _ => "Shooting",
     };
-    if who.is_empty() { base.into() } else { format!("{base} - {who}") }
+    if who.is_empty() { base.into() } else { who.into() }
 }
 
 /// Nom du projet : celui tapé, sinon d'après le client ou le modèle.
@@ -1136,9 +1136,9 @@ mod auto_tests {
         assert_eq!(default_deadline("perso"), None);
         assert_eq!(default_deadline("client"), Some(7));
         assert_eq!(default_deadline("autre"), None);
-        assert_eq!(default_name("perso", " Awa "), "Shooting perso - Awa");
+        assert_eq!(default_name("perso", " Awa "), "Awa");
         assert_eq!(default_name("perso", ""), "Shooting perso");
-        assert_eq!(default_name("client", "Orange CI"), "Shooting - Orange CI");
+        assert_eq!(default_name("client", "Orange CI"), "Orange CI");
         // Import perso sans nom tapé : dossier au nom du modèle, délai et modèle gardés.
         let base = std::env::temp_dir().join(format!("s8-perso-{}", now()));
         let card = base.join("card");
@@ -1166,20 +1166,20 @@ mod auto_tests {
         let req_clone = req.clone();
         let res = import(None, req).unwrap();
         let pd = PathBuf::from(res.photo_dir.unwrap());
-        assert!(pd.ends_with("PHOTOS/PERSO/2026/Décembre/Shooting perso - Awa - 21 décembre"), "{}", pd.display());
+        assert!(pd.ends_with("PHOTOS/PERSO/2026/Décembre/Awa - 21 décembre"), "{}", pd.display());
         // Par client et date : les photos directement dans le dossier du projet, Sélection prête à
         // côté. Jamais de livraison dedans : les retouches ont leur dossier à part.
         assert!(pd.join("DSC_0001.NEF").exists());
         assert!(pd.join("02_SELECTION").is_dir() && !pd.join("04_LIVRAISON").exists());
-        assert_eq!(export_dir(&pd), drive.join("PHOTOS RETOUCHEES/2026/Décembre/Shooting perso - Awa - 21 décembre"));
+        assert_eq!(export_dir(&pd), drive.join("PHOTOS RETOUCHEES/2026/Décembre/Awa - 21 décembre"));
         assert!(!pd.join("01_RAW").exists() && !pd.join("03_A_RETOUCHER").exists());
         // Shooting en connecté : même dossier, les photos arrivent dedans.
         let mut again = ImportReq { files: Vec::new(), ..req_clone };
-        again.name = "Shooting perso - Awa".into();
+        again.name = "Awa".into();
         let (pdir, dest) = prepare(&again).unwrap();
         assert_eq!((PathBuf::from(&pdir), PathBuf::from(&dest)), (pd.clone(), pd.clone()));
         let p = load(&pd).unwrap();
-        assert_eq!((p.name.as_str(), p.client.as_str(), p.deadline_days, p.deliver_count), ("Shooting perso - Awa", "Awa", Some(14), Some(5)));
+        assert_eq!((p.name.as_str(), p.client.as_str(), p.deadline_days, p.deliver_count), ("Awa", "Awa", Some(14), Some(5)));
         // Un dossier perso suivi sans réglage n'a pas de délai (l'appli le propose à part).
         let own = base.join("Série Awa");
         fs::create_dir_all(&own).unwrap();

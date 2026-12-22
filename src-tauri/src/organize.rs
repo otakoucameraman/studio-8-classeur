@@ -200,7 +200,7 @@ fn suspicious(name: &str) -> Option<&'static str> {
         Some("nom par défaut")
     } else if is_copy_name(&l) {
         Some("copie probable")
-    } else if l == "dcim" || (l.len() >= 5 && l[..3].chars().all(|c| c.is_ascii_digit()) && l[3..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+    } else if l == "dcim" || (l.len() >= 5 && l.is_ascii() && l[..3].chars().all(|c| c.is_ascii_digit()) && l[3..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
         Some("dossier de carte mémoire")
     } else if l.starts_with("dsc") || l.starts_with("img_") || l.starts_with("_dsc") {
         Some("nom d'appareil")

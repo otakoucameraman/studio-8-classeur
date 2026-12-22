@@ -450,6 +450,11 @@ pub fn project_folder_name(name: &str, y: i32, m: u32, d: u32) -> String {
     let name = name.trim();
     let dim = days_in_month(y, m);
     let shoot_day = d.clamp(1, dim);
+    // « Awa - 12 décembre (2) » : deuxième dossier du même nom, déjà daté.
+    let single = crate::shoots::without_copy_number(name);
+    if single != name && crate::shoots::project_date(name).is_some_and(|(_, dd, dm)| dm == m && dd <= dim) {
+        return name.to_string();
+    }
     if let Some(t) = crate::shoots::trailing_date(name) {
         let same_month = t.month == m && t.day <= dim && t.year.is_none_or(|ty| ty == y);
         if t.exact || (same_month && t.day == shoot_day) {
@@ -989,6 +994,7 @@ pub(crate) mod tests {
         assert_eq!(project_folder_name("Avril", 2026, 12, 12), "Avril - 12 décembre");
         assert_eq!(project_folder_name("Avril - 12 décembre", 2026, 12, 12), "Avril - 12 décembre");
         // Un tiret dans le nom n'est pas une date.
+        assert_eq!(project_folder_name("Awa - 12 décembre (2)", 2026, 12, 21), "Awa - 12 décembre (2)");
         assert_eq!(project_folder_name("Shooting perso - Awa", 2026, 12, 21), "Shooting perso - Awa - 21 décembre");
         assert_eq!(project_folder_name("", 2026, 2, 30), "28 février");
     }
