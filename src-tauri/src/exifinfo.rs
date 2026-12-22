@@ -16,6 +16,21 @@ pub struct Shot {
     pub aperture: Option<f32>,
     pub shutter: Option<String>,
     pub taken: Option<String>,
+    /// Temps de pose en secondes.
+    pub shutter_sec: Option<f32>,
+    pub bias: Option<f32>,
+    pub make: Option<String>,
+    pub serial: Option<String>,
+    pub owner: Option<String>,
+    pub program: Option<&'static str>,
+    pub mode: Option<&'static str>,
+    pub metering: Option<&'static str>,
+    pub flash: Option<&'static str>,
+    pub wb: Option<&'static str>,
+    pub gps: bool,
+    /// Dimensions telles qu'on voit la photo (une fois redressée).
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 /// Les champs EXIF de l'image principale, quel que soit le fichier d'où ils viennent.
@@ -61,15 +76,19 @@ fn cr3(path: &Path) -> Option<Ex> {
                 continue;
             }
             for (t3, c3, end3) in boxes(&mut s, c2 + 16, end2) {
-                if &t3 != b"CMT1" && &t3 != b"CMT2" {
+                if !matches!(&t3, b"CMT1" | b"CMT2" | b"CMT4") {
                     continue;
                 }
                 let Ok(b) = s.bytes(c3, (end3 - c3).min(4 << 20) as usize) else { continue };
                 let Some(ex) = raw(b) else { continue };
                 for mut f in primary(&ex) {
                     // Dans CMT2, kamadak range les champs EXIF comme des champs TIFF.
-                    if &t3 == b"CMT2" && f.tag.context() == exif::Context::Tiff {
-                        f.tag = exif::Tag(exif::Context::Exif, f.tag.number());
+                    if f.tag.context() == exif::Context::Tiff {
+                        match &t3 {
+                            b"CMT2" => f.tag = exif::Tag(exif::Context::Exif, f.tag.number()),
+                            b"CMT4" => f.tag = exif::Tag(exif::Context::Gps, f.tag.number()),
+                            _ => {}
+                        }
                     }
                     out.push(f);
                 }
@@ -177,9 +196,79 @@ fn taken(ex: &Ex) -> Option<String> {
     })
 }
 
+fn uint(ex: &Ex, t: exif::Tag) -> Option<u32> {
+    ex.get(t).and_then(|f| f.value.get_uint(0))
+}
+
+/// Largeur et hauteur de la photo, redressée.
+fn size(path: &Path, ex: Option<&Ex>) -> Option<(u32, u32)> {
+    use exif::Tag as T;
+    let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let (w, h) = if crate::scan::kind_of(&ext) == Some("raw") {
+        // Certains RAW n'annoncent que leur vignette : on prend alors leur plus grand aperçu.
+        ex.and_then(|e| Some((uint(e, T::PixelXDimension)?, uint(e, T::PixelYDimension)?)))
+            .filter(|(w, h)| w.max(h) > &1000)
+            .or_else(|| crate::preview::analyze(path).ok()?.1.pick(0).map(|j| (j.w, j.h)))
+    } else {
+        image::image_dimensions(path)
+            .ok()
+            .or_else(|| ex.and_then(|e| Some((uint(e, T::PixelXDimension)?, uint(e, T::PixelYDimension)?))))
+    }
+    .filter(|(w, h)| *w > 0 && *h > 0)?;
+    let o = crate::xmp::orientation(path).map(u32::from).or_else(|| ex.and_then(|e| uint(e, T::Orientation))).unwrap_or(1);
+    Some(if (5..=8).contains(&o) { (h, w) } else { (w, h) })
+}
+
 pub fn shot(path: &Path) -> Shot {
-    let Some(ex) = read_exif(path) else { return Shot::default() };
+    use exif::Tag as T;
+    let ex = read_exif(path);
+    let (width, height) = size(path, ex.as_ref()).unzip();
+    let Some(ex) = ex else { return Shot { width, height, ..Default::default() } };
+    let get = |t| uint(&ex, t);
     Shot {
+        shutter_sec: rational(&ex, T::ExposureTime).filter(|&v| v > 0.0),
+        bias: match ex.get(T::ExposureBiasValue).map(|f| &f.value) {
+            Some(exif::Value::SRational(v)) if !v.is_empty() && v[0].denom != 0 => Some(v[0].to_f64() as f32),
+            _ => None,
+        },
+        make: text(&ex, T::Make),
+        serial: text(&ex, T::BodySerialNumber),
+        owner: text(&ex, T::CameraOwnerName).or_else(|| text(&ex, T::Artist)),
+        program: get(T::ExposureProgram).and_then(|v| Some(match v {
+            1 => "Manuel",
+            2 => "Programme",
+            3 => "Priorité ouverture",
+            4 => "Priorité vitesse",
+            5 => "Créatif",
+            6 => "Action",
+            7 => "Portrait",
+            8 => "Paysage",
+            _ => return None,
+        })),
+        mode: get(T::ExposureMode).and_then(|v| Some(match v {
+            0 => "Auto",
+            1 => "Manuel",
+            2 => "Bracketing auto",
+            _ => return None,
+        })),
+        metering: get(T::MeteringMode).and_then(|v| Some(match v {
+            1 => "Moyenne",
+            2 => "Pondérée centrale",
+            3 => "Spot",
+            4 => "Multi-spot",
+            5 => "Matricielle",
+            6 => "Partielle",
+            _ => return None,
+        })),
+        flash: get(T::Flash).map(|v| if v & 1 == 1 { "Déclenché" } else { "Non déclenché" }),
+        wb: get(T::WhiteBalance).and_then(|v| Some(match v {
+            0 => "Auto",
+            1 => "Manuelle",
+            _ => return None,
+        })),
+        gps: ex.get(T::GPSLatitude).is_some(),
+        width,
+        height,
         camera: camera(&ex),
         lens: text(&ex, exif::Tag::LensModel),
         iso: iso(&ex),
@@ -300,6 +389,40 @@ mod tests {
         // DateTimeOriginal à zéro : ignorée, on prend la suivante.
         assert_eq!(s.taken.as_deref(), Some("2026-03-04 10:11:12"));
         assert!(info(&p).iter().any(|(k, v)| k == "ISO" && v == "102400"));
+    }
+
+    #[test]
+    fn exposure_and_size_for_filters() {
+        let r = |a: i32, b: i32| [a.to_le_bytes(), b.to_le_bytes()].concat();
+        let (oc, md) = ascii("Test");
+        let b = tiff(
+            &[(0x0110, 2, oc, md), (0x0112, 3, 1, 6u16.to_le_bytes().to_vec())],
+            &[
+                (0x829a, 5, 1, r(1, 200)),
+                (0x8822, 3, 1, 3u16.to_le_bytes().to_vec()),
+                (0x9204, 10, 1, r(-2, 3)),
+                (0x9207, 3, 1, 5u16.to_le_bytes().to_vec()),
+                (0x9209, 3, 1, 16u16.to_le_bytes().to_vec()),
+                (0xa002, 4, 1, 6000u32.to_le_bytes().to_vec()),
+                (0xa003, 4, 1, 4000u32.to_le_bytes().to_vec()),
+                (0xa402, 3, 1, 1u16.to_le_bytes().to_vec()),
+                (0xa403, 3, 1, 0u16.to_le_bytes().to_vec()),
+            ],
+        );
+        let p = write("expo.nef", &b);
+        let s = shot(&p);
+        assert_eq!((s.width, s.height), (Some(4000), Some(6000)), "prise en portrait");
+        assert!((s.shutter_sec.unwrap() - 0.005).abs() < 1e-6 && (s.bias.unwrap() + 0.6667).abs() < 1e-3);
+        assert_eq!((s.program, s.mode, s.metering), (Some("Priorité ouverture"), Some("Manuel"), Some("Matricielle")));
+        assert_eq!((s.flash, s.wb, s.gps), (Some("Non déclenché"), Some("Auto"), false));
+        // Tournée dans l'application : le XMP l'emporte.
+        crate::xmp::set_orientation(&p, 1).unwrap();
+        assert_eq!((shot(&p).width, shot(&p).height), (Some(6000), Some(4000)));
+        // Une image ordinaire sans EXIF a quand même ses dimensions.
+        let j = p.with_file_name("sans_exif.png");
+        image::RgbImage::new(30, 20).save(&j).unwrap();
+        assert_eq!((shot(&j).width, shot(&j).height), (Some(30), Some(20)));
+        let _ = std::fs::remove_file(crate::xmp::sidecar(&p));
     }
 
     #[test]

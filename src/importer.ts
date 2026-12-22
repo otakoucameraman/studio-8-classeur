@@ -348,8 +348,8 @@ export class Importer {
       notify("Studio 8 Sélection", `Import « ${c.name} » terminé : ${plural(rep.copied, "fichier copié", "fichiers copiés")}`);
       if (!box.isConnected) return; // l'utilisateur prépare déjà un autre import
       const exportNow = async () => {
-        const list = (await api.listFolder(rawDir, false)).filter((e) => e.kind !== "video").map((e) => e.path);
-        openExport(list, photoDir!, c.name);
+        const list = (await api.listFolder(rawDir, false)).filter((e) => e.kind !== "video");
+        openExport(list, list.map((e) => e.path), photoDir!, c.name);
       };
       box.replaceChildren(
         h("div.done-ico", rep.failed.length ? "!" : "✓"),

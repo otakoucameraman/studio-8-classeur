@@ -53,6 +53,8 @@ function shotOf(path: string) {
   return {
     camera: CAMERAS[lens === 2 ? 1 : (h >> 3) % 2], lens: LENSES[lens], iso: [100, 200, 400, 800, 1600, 3200, 6400][(h >> 5) % 7],
     focal, aperture: [1.8, 2.8, 4, 5.6][(h >> 7) % 4], shutter: ["1/125", "1/250", "1/500", "1/1000"][(h >> 9) % 4],
+    shutterSec: [1 / 125, 1 / 250, 1 / 500, 1 / 1000][(h >> 9) % 4], bias: [0, 0, -0.6666667, 1][(h >> 11) % 4], make: lens === 2 ? "SONY" : "NIKON CORPORATION", program: "Manuel", metering: "Matricielle",
+    flash: h % 5 ? "Non déclenché" : "Déclenché", wb: "Auto", gps: false, width: h % 3 ? 6000 : 4000, height: h % 3 ? 4000 : 6000,
     taken: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`,
   };
 }

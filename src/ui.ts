@@ -406,7 +406,13 @@ export interface Settings {
   libInfo: boolean;
   libSize: number;
   libLast: string;
-  libFacets: boolean;
+  /** Tri de Trier et de la Bibliothèque : critère et sens (1 = croissant). */
+  trierSort: { key: string; dir: number };
+  libSort: { key: string; dir: number };
+  /** Panneau Filtres : rubriques choisies (vide = celles de départ), rubriques repliées, recherches enregistrées. */
+  filterShown: string[];
+  filterClosed: string[];
+  filterPresets: { name: string; rules: import("./filters").Group }[];
   libPairs: boolean;
   libSearches: { name: string; query: string }[];
   libRename: string;
@@ -463,7 +469,11 @@ export const DEFAULTS: Settings = {
   libInfo: true,
   libSize: 150,
   libLast: "",
-  libFacets: false,
+  trierSort: { key: "name", dir: 1 },
+  libSort: { key: "name", dir: 1 },
+  filterShown: [],
+  filterClosed: [],
+  filterPresets: [],
   libPairs: false,
   libSearches: [],
   libRename: "{nom}_{n}",

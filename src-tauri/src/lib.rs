@@ -128,7 +128,9 @@ async fn shot_infos(paths: Vec<String>) -> R<std::collections::HashMap<String, e
                     continue;
                 }
                 let Ok(md) = std::fs::metadata(path) else { continue };
-                let key = format!("{p}|{}|{}", md.len(), scan::ms(md.modified()));
+                // Le XMP compte aussi : une photo tournée y garde son sens.
+                let side = std::fs::metadata(xmp::sidecar(path)).map(|m| scan::ms(m.modified())).unwrap_or(0);
+                let key = format!("{p}|{}|{}|{side}", md.len(), scan::ms(md.modified()));
                 match c.get(&key) {
                     Some(s) => {
                         out.insert(p, s.clone());

@@ -1,15 +1,69 @@
+// Fenêtre « Exporter des JPEG pour le client » : choix des photos, réglages tout prêts, filigrane, aperçu.
 import { runJob } from "./jobs";
-// Fenêtre « Exporter des JPEG pour le client » : réglages tout prêts, filigrane, aperçu.
-import { api, fileUrl, pickFile, pickFolder, reveal } from "./api";
+import { api, COLORS, fileUrl, pickFile, pickFolder, reveal } from "./api";
+import { activeChips, Filters, Host, openAdvanced, Photo, rateBar, Shots, sortControl, sorter } from "./filters";
 import { exportDest, finishedHint, h, isExportFolder, isExportsPlace, modal, plural, saveSettings, settings, toast } from "./ui";
 
-export function openExport(files: string[], baseFolder: string, projectName: string) {
-  const m = modal(`Exporter ${plural(files.length, "photo")} en JPEG`, { wide: true });
+/** Première étape : cocher les photos, avec les mêmes étoiles, couleurs et tris que dans Trier. */
+function picker(pool: Photo[], chosen: Set<string>, changed: () => void) {
+  const f = new Filters(), shots = new Shots(), sort = { ...settings.trierSort };
+  let onlyChosen = false, shown: Photo[] = [], anchor = -1;
+  const bar = h("div.exp-bar"), chips = h("div.factive"), grid = h("div.exp-grid"), count = h("div.exp-count");
+  const tiles = new Map<string, HTMLElement>();
+  const order = () => [...pool].sort(sorter<Photo>(sort.key, sort.dir, (x) => shots.get(x)));
+  const host: Host<Photo> = { f, pool: () => pool, shot: (x) => shots.get(x), progress: () => shots.progress, change: () => draw(), found: () => shown.length };
+  const paint = () => {
+    for (const [p, el] of tiles) el.classList.toggle("on", chosen.has(p));
+    const vis = new Set(shown.map((x) => x.path)), hidden = [...chosen].filter((p) => !vis.has(p)).length;
+    count.replaceChildren(h("strong", plural(chosen.size, "photo choisie", "photos choisies")), h("span.muted", `sur ${pool.length}`),
+      // Une photo cochée puis masquée par un filtre partirait quand même : on le dit.
+      ...(hidden ? [h("span.warn", `dont ${hidden} que le filtre cache`), h("button.mini", { onclick: () => { for (const p of [...chosen]) if (!vis.has(p)) chosen.delete(p); paint(); } }, "Ne garder que les photos affichées")] : []));
+    changed();
+  };
+  const tile = (x: Photo) => {
+    let el = tiles.get(x.path);
+    if (!el) {
+      el = h("div.exp-ph", { title: x.name, onclick: (e: MouseEvent) => {
+        const i = shown.indexOf(x), on = !chosen.has(x.path);
+        // Maj + clic : toute la suite depuis la dernière photo touchée.
+        const list = e.shiftKey && anchor >= 0 ? shown.slice(Math.min(anchor, i), Math.max(anchor, i) + 1) : [x];
+        for (const y of list) if (on) chosen.add(y.path); else chosen.delete(y.path);
+        anchor = i; paint();
+      } }, h("img", { loading: "lazy", draggable: false, src: fileUrl("thumb", x.path, x.mtime) }), h("div.mk", x.label ? h("span.dot." + x.label) : null, x.rating > 0 ? "★".repeat(x.rating) : x.rating < 0 ? "Rejetée" : ""), h("div.nm", x.name), h("span.ck", "✓"));
+      tiles.set(x.path, el);
+    }
+    return el;
+  };
+  const draw = () => {
+    const redraw = () => draw();
+    shown = order().filter((x) => f.test(x, shots.get(x)) && (!onlyChosen || chosen.has(x.path)));
+    anchor = -1;
+    const all = shown.length > 0 && shown.every((x) => chosen.has(x.path));
+    bar.replaceChildren(rateBar(f, redraw),
+      h("div.grp", ...COLORS.map((c) => h("button.dotbtn" + (f.get("label").has(c) ? ".on" : ""), { title: settings.labels[c].name, onclick: () => { f.toggle("label", c, true); draw(); } }, h("span.dot." + c)))),
+      sortControl(sort, redraw),
+      h("button.small", { onclick: () => openAdvanced(host) }, "Recherche avancée…"), h("div.grow"),
+      h("label.check", h("input", { type: "checkbox", checked: onlyChosen, onchange: (e: Event) => { onlyChosen = (e.target as HTMLInputElement).checked; draw(); } }), "Voir les choisies"),
+      h("button.small.pick-all", { title: "Agit sur les photos affichées", onclick: () => { for (const x of shown) if (all) chosen.delete(x.path); else chosen.add(x.path); draw(); } }, all ? "Tout décocher" : "Tout cocher"));
+    chips.replaceChildren(...activeChips(f, redraw));
+    grid.replaceChildren(...(shown.length ? shown.map(tile) : [h("p.muted", "Aucune photo ne correspond.")]));
+    paint();
+    if (f.needs("shot", sort.key, false)) void shots.load(pool, redraw);
+  };
+  draw();
+  return { el: h("div", bar, chips, grid, count), files: () => order().filter((x) => chosen.has(x.path)).map((x) => x.path), stop: () => shots.stop() };
+}
+
+/** `pool` : les photos proposées ; `initial` : celles déjà cochées. */
+export function openExport(pool: Photo[], initial: string[], baseFolder: string, projectName: string) {
+  if (!pool.length) return void toast("Aucune photo à exporter ici.");
+  const chosen = new Set(initial);
+  const m = modal("Exporter en JPEG", { wide: true, onClose: () => pick.stop() });
   const wm = settings.watermark;
   const st = { preset: settings.presets[0], maxEdge: settings.presets[0].maxEdge as number | null, quality: settings.presets[0].quality, useWm: settings.presets[0].watermark, dest: "" };
   wm.position = settings.presets[0].position; wm.opacity = settings.presets[0].opacity; wm.scale = settings.presets[0].scale;
 
-  const prevImg = h("img", { src: fileUrl("preview", files[0]) }) as HTMLImageElement;
+  const prevImg = h("img", { src: fileUrl("preview", pool[0].path) }) as HTMLImageElement;
   const overlay = h("div.wm-layer");
   const preview = h("div.wm-preview", prevImg, overlay);
 
@@ -51,7 +105,8 @@ export function openExport(files: string[], baseFolder: string, projectName: str
     setPath(d);
   };
   const hintFor = (d: string) => (isExportsPlace(d) || isExportFolder(st.preset.folder) ? finishedHint(d) : "");
-  const setPath = (d: string) => { st.dest = d; destLabel.textContent = d || "Choisissez un dossier avec « Changer… »"; destHint.textContent = hintFor(d); go.disabled = !d; };
+  const ready = () => { go.disabled = !st.dest || !chosen.size; go.textContent = chosen.size ? `Exporter ${plural(chosen.size, "photo")}` : "Exporter"; };
+  const setPath = (d: string) => { st.dest = d; destLabel.textContent = d || "Choisissez un dossier avec « Changer… »"; destHint.textContent = hintFor(d); ready(); };
   const rename = h("input", { type: "text", placeholder: "Garder les noms d'origine", value: "" }) as HTMLInputElement;
 
   const presetBtns = settings.presets.map((p) => h("button.preset" + (p === st.preset ? ".on" : ""), { onclick: (e: Event) => {
@@ -65,10 +120,13 @@ export function openExport(files: string[], baseFolder: string, projectName: str
     drawOverlay();
   } }, h("strong", p.name), h("span.small.muted", p.desc)));
 
-  m.body.append(
+  const go = h("button.primary", { disabled: true }, "Exporter") as HTMLButtonElement;
+  const step1 = h("button", { onclick: () => step(1) }, ""), step2 = h("button", { onclick: () => step(2) }, "2. Taille, filigrane, destination");
+  const pick = picker(pool, chosen, () => { step1.textContent = `1. Photos (${chosen.size})`; ready(); });
+  const settingsBox = h("div",
     h("div.presets", ...presetBtns),
     h("div.export-grid",
-      h("div", preview, h("p.muted.small", "Aperçu indicatif du filigrane sur la première photo.")),
+      h("div", preview, h("p.muted.small", "Aperçu indicatif du filigrane sur la première photo choisie.")),
       h("div.export-form",
         h("label.field", h("span", "Taille"), sizeSel),
         h("label.field", h("span", "Qualité JPEG ", qLabel), q),
@@ -78,8 +136,16 @@ export function openExport(files: string[], baseFolder: string, projectName: str
       )),
     h("p.muted.small", "Les RAW sont exportés à partir de l'aperçu JPEG de l'appareil (rendu boîtier) : parfait pour une sélection. Pour une livraison retouchée, exportez depuis Lightroom ou Capture One."),
   );
+  const step = (n: 1 | 2) => {
+    step1.classList.toggle("on", n === 1); step2.classList.toggle("on", n === 2);
+    pick.el.style.display = n === 1 ? "" : "none"; settingsBox.style.display = n === 2 ? "" : "none";
+    if (n === 2 && chosen.size) { const src = fileUrl("preview", pick.files()[0]); if (prevImg.getAttribute("src") !== src) prevImg.src = src; }
+  };
+  m.body.append(h("div.seg.exp-steps", step1, step2), pick.el, settingsBox);
+  step(1);
   drawOverlay();
-  const go = h("button.primary", { onclick: async () => {
+  go.addEventListener("click", async () => {
+    const files = pick.files();
     saveSettings();
     m.close();
     try {
@@ -91,7 +157,7 @@ export function openExport(files: string[], baseFolder: string, projectName: str
       else toast(plural(r.exported, "photo exportée", "photos exportées"), "ok");
       reveal(r.dest);
     } catch (e) { toast("Échec de l'export : " + e, "err"); }
-  } }, "Exporter") as HTMLButtonElement;
+  });
   m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
   void setDest(st.preset);
 }

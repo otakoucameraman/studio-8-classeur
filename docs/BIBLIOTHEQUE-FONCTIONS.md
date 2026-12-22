@@ -53,6 +53,7 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 | Panneau Filtres avec les nombres (type, note, couleur, jour) | Br, LR, C1 | ✅ |
 | Filtres par appareil, objectif, ISO, focale | Br, LR, C1 | ✅ (avec les nombres, lus en arrière-plan) |
 | Tri par date de prise de vue | Br, LR, FS, C1 | ✅ (Tri : Prise de vue) |
+| Étoiles ≥, =, ≤, >, <, ≠ ; tris et filtres de Capture One ; recherche avancée (règles, groupes, recherches enregistrées) | C1 | ✅ (Trier et Bibliothèque ; pas de tri manuel ni de numéro de séquence) |
 | Recherche texte | Br, LR, FS, C1 | ✅ « recherche qui comprend » : « vidéos semaine », « 5 étoiles rouge », « gros » |
 | Collections intelligentes (recherches enregistrées) | Br, LR, C1 | ✅ (☆ à côté de la recherche) |
 | Collections et albums manuels | Br, LR, C1 | ✅ (paniers de couleur) · ⏭ albums nommés |
@@ -86,6 +87,7 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 | Fonction | Où | Chez nous |
 |---|---|---|
 | Export JPEG avec filigrane et réglages enregistrés | Br, LR, FS, C1 | ✅ |
+| Choisir, trier et filtrer les photos dans la fenêtre d'export | C1 | ✅ |
 | Galerie de sélection en ligne pour le client | LR (Web), C1 (Live) | ✅ (en attente de la clé Cloudflare) |
 | Planche contact PDF | Br, FS | 🆕 (bouton « ▦ Planche » : colonnes, A4 / A3, noms, étoiles, bas de page) |
 | Conversion et redimensionnement en série | FS, Br | ✅ (export JPEG) · ⏭ autres formats |

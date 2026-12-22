@@ -89,7 +89,9 @@ export interface ImportResult { photoDir: string | null; videoDir: string | null
 /** Photo reçue en prise de vue connectée. */
 export interface TetherShot { path: string; name: string; kind: Entry["kind"]; size: number; mtime: number; count: number; backup: boolean | null; error: string | null }
 /** Infos de prise de vue d'une photo (lues dans l'EXIF). */
-export interface Shot { camera?: string | null; lens?: string | null; iso?: number | null; focal?: number | null; aperture?: number | null; shutter?: string | null; taken?: string | null }
+export interface Shot { camera?: string | null; lens?: string | null; iso?: number | null; focal?: number | null; aperture?: number | null; shutter?: string | null; taken?: string | null;
+  shutterSec?: number | null; bias?: number | null; make?: string | null; serial?: string | null; owner?: string | null; program?: string | null; mode?: string | null;
+  metering?: string | null; flash?: string | null; wb?: string | null; gps?: boolean; width?: number | null; height?: number | null }
 /** Fiche IPTC, écrite dans le XMP. */
 export interface Iptc { title: string; description: string; creator: string; rights: string; city: string; country: string; keywords: string[] }
 /** Champ absent = inchangé ; "" = retirer. */
