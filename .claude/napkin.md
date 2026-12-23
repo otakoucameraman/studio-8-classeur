@@ -1,0 +1,47 @@
+# Napkin Runbook
+
+## Curation Rules
+- Re-prioritize on every read.
+- Keep recurring, high-value notes only.
+- Max 10 items per category.
+- Each item includes date + "Do instead".
+
+## Execution & Validation (Highest Priority)
+1. **[2026-12-23] Un push sur `main` publie une version (1 à 2 h, Mac + Windows)**
+   Do instead: travailler sur la branche ; ne pousser sur `main` que sur un « oui » explicite pour cette version.
+2. **[2026-12-23] La CI ne lance pas les tests Rust**
+   Do instead: lancer `cargo test --lib` dans `src-tauri` (et `npx tsc --noEmit`, `npm run build`) avant chaque commit qui touche le moteur.
+3. **[2026-12-23] `public/studio8/index.html` est modifié ici (478 Ko, un seul fichier)**
+   Do instead: l'éditer par remplacement exact vérifié (une seule occurrence) ; ne jamais relancer `scripts/sync-studio8.mjs` sans `--ecraser` voulu.
+4. **[2026-12-23] Un rendu ne se juge pas sur le code**
+   Do instead: rendre l'image de démonstration avant/après à 100 % et regarder les captures avant de dire qu'un outil est amélioré.
+5. **[2026-12-23] Le job macos-latest peut être annulé faute de machine**
+   Do instead: relancer les jobs en échec (`rerun-failed-jobs`) ; la version reste en brouillon tant que tous les builds ne sont pas verts.
+
+## Shell & Command Reliability
+1. **[2026-12-23] Ne pas modifier les sources pendant un essai navigateur ou un build**
+   Do instead: finir l'essai, puis éditer ; pour un essai en parallèle, servir une copie du fichier sur un autre port.
+2. **[2026-12-23] GraphQL GitHub est bloqué ; suppression/édition de releases aussi**
+   Do instead: `gh api` en REST uniquement ; ne pas tenter de modifier une release.
+3. **[2026-12-23] `innerText` d'un `<select>` ne contient pas le texte des options sous WebKit**
+   Do instead: lire `selectedOptions[0].textContent`.
+
+## Domain Behavior Guardrails
+1. **[2026-12-23] Aucune clé, aucun jeton, aucune donnée personnelle dans le dépôt (il est public)**
+   Do instead: clés uniquement dans les réglages de l'application ; relire chaque fichier ajouté avant commit.
+2. **[2026-12-23] Tout réglage à zéro doit laisser l'image inchangée**
+   Do instead: contrôler le neutre par le calcul ou par capture à chaque nouvel outil (DCTL, Looks, Développer).
+3. **[2026-12-23] Le DCTL exporté par Looks doit suivre le rendu de l'application**
+   Do instead: quand un outil de Looks change (halation, grain…), accorder les paramètres exportés (`p_Hal…`) dans la même passe.
+
+## User Directives
+1. **[2026-12-23] Tout en français, court, niveau débutant, une étape et une question à la fois**
+   Do instead: réponses brèves en français ; recommander au lieu de lister des options.
+2. **[2026-12-23] Économiser le crédit : modèle le plus coûteux seulement quand c'est nécessaire**
+   Do instead: confier les tâches routinières (relectures, inventaires, corrections cadrées) à des assistants Opus en effort élevé ; garder le modèle principal pour la science des couleurs et les décisions.
+3. **[2026-12-23] Tous les outils de Studio 8 doivent être revus et améliorés, sans exception**
+   Do instead: suivre la liste des 16 outils + masques, un par un, avec capture avant/après.
+4. **[2026-12-23] Le but final de l'émulation de film : un plugin Resolve et Premiere Pro**
+   Do instead: garder le calcul de Looks portable (pas de dépendance à l'interface) ; ne pas commencer le plugin avant la fin du logiciel.
+5. **[2026-12-23] Prévenir dès qu'une version est en ligne**
+   Do instead: surveiller le build en arrière-plan et l'annoncer en une phrase.
