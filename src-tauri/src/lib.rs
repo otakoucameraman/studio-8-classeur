@@ -705,6 +705,24 @@ async fn ia_key_test(key: String, model: String) -> R<String> {
     blocking(move || ia::key_test(&key, &model)).await
 }
 
+/// Envoie une zone de la photo à l'IA et range le résultat à côté de la photo. Un envoi = un paiement à Google.
+#[tauri::command]
+async fn ia_run(req: ia::RunReq) -> R<ia::RunOut> {
+    blocking(move || ia::run(&req)).await
+}
+
+/// Les retouches IA rangées à côté de cette photo (sans leurs images).
+#[tauri::command]
+async fn ia_list(path: String) -> R<Vec<Value>> {
+    blocking(move || ia::list(&path)).await
+}
+
+/// Retire des retouches IA du fichier rangé à côté de la photo.
+#[tauri::command]
+async fn ia_remove(path: String, ids: Vec<String>) -> R<()> {
+    blocking(move || ia::remove(&path, &ids)).await
+}
+
 // ---------- sélection client en ligne ----------
 
 #[tauri::command]
@@ -796,13 +814,13 @@ async fn contact_sheet(app: AppHandle, paths: Vec<String>, dest: String, opts: c
 // ---------- développer ----------
 
 #[tauri::command]
-async fn develop_open(path: String, edge: usize) -> R<tauri::ipc::Response> {
-    blocking(move || develop::open(&path, edge)).await.map(tauri::ipc::Response::new)
+async fn develop_open(path: String, edge: usize, ia: Option<Value>) -> R<tauri::ipc::Response> {
+    blocking(move || develop::open(&path, edge, &ia.unwrap_or(Value::Null))).await.map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
-async fn develop_region(path: String, x: usize, y: usize, w: usize, h: usize, heals: Value) -> R<tauri::ipc::Response> {
-    blocking(move || develop::region(&path, x, y, w, h, &heals)).await.map(tauri::ipc::Response::new)
+async fn develop_region(path: String, x: usize, y: usize, w: usize, h: usize, heals: Value, ia: Option<Value>) -> R<tauri::ipc::Response> {
+    blocking(move || develop::region(&path, x, y, w, h, &heals, &ia.unwrap_or(Value::Null))).await.map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
@@ -1043,6 +1061,9 @@ pub fn run() {
             archive_project,
             export_jpeg,
             ia_key_test,
+            ia_run,
+            ia_list,
+            ia_remove,
             online_ping,
             move_paths,
             copy_paths,

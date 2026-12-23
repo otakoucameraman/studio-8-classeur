@@ -358,7 +358,7 @@ fn count(n: &mut Node) {
 }
 
 /// Réglages, sous-titres, aperçus de caméra : ils suivent leur photo ou leur vidéo.
-const SIDE_EXT: &[&str] = &["xmp", "cos", "cop", "cof", "cot", "pp3", "dop", "on1", "nksc", "acr", "thm", "srt", "vtt", "lrf", "lrv", "xml", "sav", "ancien", "s8dev"];
+const SIDE_EXT: &[&str] = &["xmp", "cos", "cop", "cof", "cot", "pp3", "dop", "on1", "nksc", "acr", "thm", "srt", "vtt", "lrf", "lrv", "xml", "sav", "ancien", "s8dev", "s8ia"];
 /// Musique, sons, étalonnage, titres : dans 03_ASSETS.
 const ASSET_EXT: &[&str] = &["wav", "mp3", "aac", "aif", "aiff", "m4a", "flac", "ogg", "wma", "cube", "3dl", "look", "mogrt", "ffx", "prfpset"];
 /// Fichiers de projet de montage : dans 02_MONTAGE.

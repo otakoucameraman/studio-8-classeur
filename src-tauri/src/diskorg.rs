@@ -73,7 +73,7 @@ const K_XMP: u8 = 4;
 /// « lrdata » : aperçus Lightroom (des centaines de milliers de petits fichiers), jamais lus un par un.
 pub(crate) const PACKAGES: &[&str] = &["lrdata", "photoslibrary", "fcpbundle", "lrlibrary", "aplibrary", "imovielibrary", "app", "tvlibrary", "musiclibrary", "dvr", "cocatalog"];
 /// Fichiers compagnons d'une photo (même nom) : XMP, RawTherapee, DxO, ON1, vignettes vidéo.
-pub(crate) const SIDECAR_EXT: &[&str] = &[".xmp", ".pp3", ".dop", ".on1", ".thm", ".lrv", ".s8dev"];
+pub(crate) const SIDECAR_EXT: &[&str] = &[".xmp", ".pp3", ".dop", ".on1", ".thm", ".lrv", ".s8dev", ".s8ia"];
 /// Dossiers système ignorés (en plus des dossiers cachés).
 const SKIP_DIRS: &[&str] = &["$RECYCLE.BIN", "System Volume Information", "RECYCLER", "Recycled", "lost+found", "Backups.backupdb", "msdownld.tmp", "node_modules"];
 

@@ -3,11 +3,14 @@
 //! La clé ne part que dans l'en-tête de la demande envoyée à Google. Elle n'est jamais écrite à
 //! côté des photos, ni dans un message d'erreur, ni dans un journal.
 
-use crate::develop::{Img, CURVE_N};
+use crate::develop::{Img, Px, CURVE_N};
 use base64::Engine;
 use rayon::prelude::*;
 use serde_json::{json, Value};
+use std::fs;
 use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 type R<T> = Result<T, String>;
@@ -321,8 +324,9 @@ pub fn mask_png(m: &[u8], w: usize, h: usize) -> R<Vec<u8>> {
     png(image::DynamicImage::ImageLuma8(image::GrayImage::from_raw(w as u32, h as u32, m.to_vec()).ok_or("masque")?))
 }
 
-/// L'image rendue par l'IA -> lumière de la photo, à la taille `w`×`h` attendue.
-pub fn decode_reply(bytes: &[u8], w: usize, h: usize, tone: &Tone) -> R<Vec<[f32; 3]>> {
+/// L'image rendue par l'IA -> lumière de la photo, à la taille `w`×`h` attendue (essais).
+#[cfg(test)]
+fn decode_reply(bytes: &[u8], w: usize, h: usize, tone: &Tone) -> R<Vec<[f32; 3]>> {
     let img = image::load_from_memory(bytes).map_err(|_| "L'image rendue par l'IA est illisible.".to_string())?;
     let (gw, gh) = (img.width() as f64, img.height() as f64);
     if ((gw / gh) / (w as f64 / h as f64) - 1.0).abs() > 0.02 {
@@ -563,32 +567,34 @@ fn at1(p: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
     (p[y0 * w + x0] * (1.0 - fx) + p[y0 * w + x1] * fx) * (1.0 - fy) + (p[y1 * w + x0] * (1.0 - fx) + p[y1 * w + x1] * fx) * fy
 }
 
-/// Une retouche IA prête à être posée sur la photo, à la taille de l'image envoyée.
+/// Une retouche IA prête à être posée sur la photo.
 pub struct Patch {
     pub zone: Zone,
     pub pw: usize,
     pub ph: usize,
+    /// Taille de la photo quand la retouche a été faite : si elle a changé, la retouche ne s'applique plus.
+    pub full: [usize; 2],
     /// Résultat de l'IA, recalé et remis aux couleurs de la photo (lumière de la photo).
     pub p: Vec<[f32; 3]>,
     /// Où le poser : 0 = la photo d'origine, 1 = le résultat. Nul hors de la zone et de son bord doux.
     pub alpha: Vec<f32>,
     /// Où reprendre le grain fin de la photo d'origine : 1 = l'IA a peu changé, 0 = elle a refait.
     pub keep: Vec<f32>,
+}
+
+/// Ce que le recollage a mesuré, gardé avec la retouche pour la reconstruire sans rien recalculer.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Recipe {
     pub aff: [f32; 6],
-    pub reg: &'static str,
+    pub reg: String,
     /// Correction de couleur appliquée au résultat (rouge, vert, bleu).
     pub cg: [f32; 3],
     /// Écart de la zone retouchée avec l'origine : luminosité (en diaphragmes), rouge/vert, bleu/vert.
     pub shift: [f32; 3],
 }
 
-/// Transforme l'image rendue par l'IA en retouche posable. `sent` : la zone envoyée (lumière de la
-/// photo), `got` : PNG ou JPEG rendu, `mask` : 255 = zone retouchable, tous à `pw`×`ph`.
-pub fn process(sent: &[[f32; 3]], got: &[u8], mask: &[u8], zone: Zone, pw: usize, ph: usize, tone: &Tone) -> R<Patch> {
-    let n = pw * ph;
-    if sent.len() != n || mask.len() != n {
-        return Err("Tailles incohérentes.".into());
-    }
+/// L'image rendue (PNG ou JPEG) en valeurs affichées linéaires, à la taille voulue.
+fn decode_lin(got: &[u8], pw: usize, ph: usize) -> R<Vec<[f32; 3]>> {
     let img = image::load_from_memory(got).map_err(|_| "L'image rendue par l'IA est illisible.".to_string())?;
     if ((img.width() as f64 / img.height() as f64) / (pw as f64 / ph as f64) - 1.0).abs() > 0.02 {
         return Err("L'IA a rendu une image d'une autre forme que la zone envoyée. Rien n'a été modifié.".into());
@@ -596,8 +602,33 @@ pub fn process(sent: &[[f32; 3]], got: &[u8], mask: &[u8], zone: Zone, pw: usize
     let img = if img.width() as usize != pw || img.height() as usize != ph { img.resize_exact(pw as u32, ph as u32, image::imageops::FilterType::CatmullRom) } else { img };
     let rgb = img.to_rgb8();
     let lut: Vec<f32> = (0..256).map(|i| eotf(i as f32 / 255.0)).collect();
-    // Les deux images en valeurs affichées linéaires.
-    let g: Vec<[f32; 3]> = rgb.as_raw().par_chunks(3).map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]]).collect();
+    Ok(rgb.as_raw().par_chunks(3).map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]]).collect())
+}
+
+/// Recale l'image rendue et la remet aux couleurs de l'envoi (valeurs affichées linéaires).
+fn settle(g: Vec<[f32; 3]>, pw: usize, ph: usize, r: &Recipe) -> Vec<[f32; 3]> {
+    let (a, cg) = (r.aff, r.cg);
+    if r.reg == "aucun" {
+        return g.par_iter().map(|p| [p[0] * cg[0], p[1] * cg[1], p[2] * cg[2]]).collect();
+    }
+    (0..pw * ph)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % pw) as f32, (i / pw) as f32);
+            let p = at3(&g, pw, ph, a[0] * x + a[1] * y + a[2], a[3] * x + a[4] * y + a[5]);
+            [p[0] * cg[0], p[1] * cg[1], p[2] * cg[2]]
+        })
+        .collect()
+}
+
+/// Transforme l'image rendue par l'IA en retouche posable. `sent` : la zone envoyée (lumière de la
+/// photo), `got` : PNG ou JPEG rendu, `mask` : 255 = zone retouchable, tous à `pw`×`ph`.
+pub fn process(sent: &[[f32; 3]], got: &[u8], mask: &[u8], zone: Zone, pw: usize, ph: usize, full: [usize; 2], tone: &Tone) -> R<(Patch, Recipe)> {
+    let n = pw * ph;
+    if sent.len() != n || mask.len() != n {
+        return Err("Tailles incohérentes.".into());
+    }
+    let g = decode_lin(got, pw, ph)?;
     let s: Vec<[f32; 3]> = sent.par_iter().map(|p| tone.fwd(*p)).collect();
     let enc = |v: &[[f32; 3]]| -> Vec<f32> { v.par_iter().map(|c| oetf(lum(*c))).collect() };
     // Pixels sûrs : loin de la zone retouchée. S'il n'en reste presque pas, on prend tout.
@@ -608,45 +639,56 @@ pub fn process(sent: &[[f32; 3]], got: &[u8], mask: &[u8], zone: Zone, pw: usize
         ctrl.iter_mut().for_each(|c| *c = true);
     }
     let (aff, reg) = register(&enc(&s), &enc(&g), &ctrl, pw, ph);
-    let g: Vec<[f32; 3]> = if reg == "aucun" {
-        g
-    } else {
-        (0..n).into_par_iter().map(|i| { let (x, y) = ((i % pw) as f32, (i / pw) as f32); at3(&g, pw, ph, aff[0] * x + aff[1] * y + aff[2], aff[3] * x + aff[4] * y + aff[5]) }).collect()
-    };
+    let mut rec = Recipe { aff, reg: reg.to_string(), cg: [1.0; 3], shift: [0.0; 3] };
+    let g0 = settle(g, pw, ph, &rec);
     // Couleur : sur les pixels sûrs et non écrêtés, le résultat doit égaler l'envoi.
     let ok = |v: f32| v > 0.002 && v < 0.95;
     let step = (n / 60_000).max(1);
-    let mut cg = [1f32; 3];
     if !few {
         for c in 0..3 {
-            let mut d: Vec<f32> = (0..n).step_by(step).filter(|&i| ctrl[i] && (0..3).all(|k| ok(s[i][k]) && ok(g[i][k]))).map(|i| (s[i][c] + 0.004).ln() - (g[i][c] + 0.004).ln()).collect();
+            let mut d: Vec<f32> = (0..n).step_by(step).filter(|&i| ctrl[i] && (0..3).all(|k| ok(s[i][k]) && ok(g0[i][k]))).map(|i| (s[i][c] + 0.004).ln() - (g0[i][c] + 0.004).ln()).collect();
             if d.len() >= 2000 {
-                cg[c] = median(&mut d).exp().clamp(0.8, 1.25);
+                rec.cg[c] = median(&mut d).exp().clamp(0.8, 1.25);
             }
         }
     }
-    let g: Vec<[f32; 3]> = g.par_iter().map(|p| [p[0] * cg[0], p[1] * cg[1], p[2] * cg[2]]).collect();
-    // Où poser : la zone un peu élargie, à bord doux.
-    let alpha = blur(&dilate(mask, pw, ph, 8).iter().map(|v| *v as f32 / 255.0).collect::<Vec<_>>(), pw, ph, 8);
+    let cg = rec.cg;
+    let g: Vec<[f32; 3]> = g0.par_iter().map(|p| [p[0] * cg[0], p[1] * cg[1], p[2] * cg[2]]).collect();
+    // Où poser : la zone un peu élargie, à bord doux. Là où l'envoi et le résultat sont tous deux
+    // brûlés, on garde l'origine (le RAW y a plus de matière que l'image envoyée).
+    let burnt: Vec<f32> = (0..n).into_par_iter().map(|i| if (0..3).any(|c| s[i][c] > 0.955 && g[i][c] > 0.955) { 1.0 } else { 0.0 }).collect();
+    let burnt = blur(&burnt, pw, ph, 2);
+    let alpha: Vec<f32> = blur(&dilate(mask, pw, ph, 8).iter().map(|v| *v as f32 / 255.0).collect::<Vec<_>>(), pw, ph, 8).iter().zip(&burnt).map(|(a, b)| a * (1.0 - b)).collect();
     // Où garder le grain d'origine : là où l'IA a peu changé l'image.
     let e = 0.0018f32;
     let diff: Vec<f32> = (0..n).into_par_iter().map(|i| (0..3).map(|c| ((g[i][c] + e) / (s[i][c] + e)).log2().abs()).fold(0f32, f32::max)).collect();
     let keep: Vec<f32> = blur(&diff, pw, ph, 3).iter().map(|d| { let t = ((d - 0.2) / 0.4).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) }).collect();
-    // Retour à la lumière de la photo. Là où l'envoi et le résultat sont tous deux brûlés, on garde l'origine.
-    let p: Vec<[f32; 3]> = (0..n).into_par_iter().map(|i| if (0..3).any(|c| s[i][c] > 0.955 && g[i][c] > 0.955) { sent[i] } else { tone.inv(g[i].map(|v| v.min(1.0))) }).collect();
     // Écart de teinte et de luminosité dans la zone retouchée.
     let inside: Vec<usize> = (0..n).step_by(step).filter(|&i| alpha[i] > 0.5 && (0..3).all(|k| ok(s[i][k]) && ok(g[i][k]))).collect();
-    let mut shift = [0f32; 3];
     if inside.len() >= 200 {
         let m = |f: &dyn Fn(usize) -> f32| median(&mut inside.iter().map(|&i| f(i)).collect::<Vec<_>>());
-        shift = [m(&|i| (lum(g[i]) / lum(s[i])).log2()), m(&|i| ((g[i][0] / g[i][1]) / (s[i][0] / s[i][1])).log2()), m(&|i| ((g[i][2] / g[i][1]) / (s[i][2] / s[i][1])).log2())];
+        rec.shift = [m(&|i| (lum(g[i]) / lum(s[i])).log2()), m(&|i| ((g[i][0] / g[i][1]) / (s[i][0] / s[i][1])).log2()), m(&|i| ((g[i][2] / g[i][1]) / (s[i][2] / s[i][1])).log2())];
     }
-    Ok(Patch { zone, pw, ph, p, alpha, keep, aff, reg, cg, shift })
+    let p: Vec<[f32; 3]> = g.par_iter().map(|c| tone.inv(c.map(|v| v.min(1.0)))).collect();
+    Ok((Patch { zone, pw, ph, full, p, alpha, keep }, rec))
+}
+
+/// Reconstruit une retouche rangée : l'image de l'IA telle que reçue, plus la recette mesurée à l'époque.
+fn rebuild(got: &[u8], alpha: &[u8], keep: &[u8], zone: Zone, pw: usize, ph: usize, full: [usize; 2], tone: &Tone, rec: &Recipe) -> R<Patch> {
+    let gray = |b: &[u8]| -> R<Vec<f32>> {
+        let i = image::load_from_memory(b).map_err(|_| "Retouche IA illisible.".to_string())?.to_luma8();
+        if i.width() as usize != pw || i.height() as usize != ph {
+            return Err("Retouche IA illisible.".into());
+        }
+        Ok(i.as_raw().iter().map(|v| *v as f32 / 255.0).collect())
+    };
+    let g = settle(decode_lin(got, pw, ph)?, pw, ph, rec);
+    Ok(Patch { zone, pw, ph, full, p: g.par_iter().map(|c| tone.inv(c.map(|v| v.min(1.0)))).collect(), alpha: gray(alpha)?, keep: gray(keep)? })
 }
 
 /// Pose la retouche sur une image de la photo à n'importe quelle taille (`tw`×`th` pour une photo
 /// de `fw`×`fh`), avec l'intensité `k` (0 à 1). Hors de la zone, aucun pixel n'est touché.
-pub fn apply(patch: &Patch, px: &mut [crate::develop::Px], tw: usize, th: usize, fw: usize, fh: usize, k: f32) {
+pub fn apply(patch: &Patch, px: &mut [Px], tw: usize, th: usize, fw: usize, fh: usize, k: f32) {
     use half::f16;
     let (sx, sy) = (tw as f64 / fw as f64, th as f64 / fh as f64);
     let z = patch.zone;
@@ -705,6 +747,325 @@ pub fn apply(patch: &Patch, px: &mut [crate::develop::Px], tw: usize, th: usize,
             row[x] = [0, 1, 2].map(|c| f16::from_f32(o[c] + a * (d[c] - o[c])));
         }
     });
+}
+
+// ---------- rangement à côté de la photo ----------
+
+/// Retouches IA d'une photo : « DSC_1.NEF » -> « DSC_1.NEF.s8ia », à côté d'elle. Ce fichier la suit
+/// quand on la copie, la déplace, la renomme ou la supprime, comme ses réglages.
+pub fn store_path(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".s8ia");
+    PathBuf::from(s)
+}
+
+const MAGIC: &[u8] = b"S8IA1\n";
+
+/// Une retouche rangée : ce qu'il faut pour la reposer, et d'où elle vient. Les trois images
+/// (résultat de l'IA tel que reçu, masque de pose, masque de grain) suivent dans le fichier.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Entry {
+    pub id: String,
+    pub zone: Zone,
+    pub pw: usize,
+    pub ph: usize,
+    pub full: [usize; 2],
+    pub raw: bool,
+    pub gain: f32,
+    pub ev: f32,
+    #[serde(flatten)]
+    pub rec: Recipe,
+    pub tool: String,
+    pub label: String,
+    pub prompt: String,
+    pub model: String,
+    pub size: String,
+    pub usage: [u64; 3],
+    /// Date de l'envoi (secondes depuis 1970).
+    pub t: u64,
+    /// Place de chaque image dans le fichier : début et longueur, après l'en-tête.
+    img: [usize; 2],
+    alpha: [usize; 2],
+    keep: [usize; 2],
+}
+
+#[derive(Default)]
+struct Store {
+    entries: Vec<Entry>,
+    blobs: Vec<u8>,
+}
+
+impl Store {
+    fn blob(&self, at: [usize; 2]) -> R<&[u8]> {
+        self.blobs.get(at[0]..at[0].saturating_add(at[1])).ok_or_else(|| "Fichier de retouches IA abîmé.".to_string())
+    }
+
+    fn push(&mut self, mut e: Entry, img: &[u8], alpha: &[u8], keep: &[u8]) {
+        let mut add = |b: &[u8]| {
+            let at = [self.blobs.len(), b.len()];
+            self.blobs.extend_from_slice(b);
+            at
+        };
+        e.img = add(img);
+        e.alpha = add(alpha);
+        e.keep = add(keep);
+        self.entries.push(e);
+    }
+}
+
+fn read_store(photo: &Path) -> R<Store> {
+    let Ok(b) = fs::read(store_path(photo)) else { return Ok(Store::default()) };
+    let bad = || "Fichier de retouches IA abîmé.".to_string();
+    if b.len() < MAGIC.len() + 4 || &b[..MAGIC.len()] != MAGIC {
+        return Err(bad());
+    }
+    let n = u32::from_le_bytes(b[MAGIC.len()..MAGIC.len() + 4].try_into().unwrap()) as usize;
+    let head = b.get(MAGIC.len() + 4..MAGIC.len() + 4 + n).ok_or_else(bad)?;
+    let entries: Vec<Entry> = serde_json::from_slice(head).map_err(|_| bad())?;
+    Ok(Store { entries, blobs: b[MAGIC.len() + 4 + n..].to_vec() })
+}
+
+/// Écrit le fichier d'un coup (fichier provisoire puis renommage). Sans retouche, le fichier disparaît.
+fn write_store(photo: &Path, s: &Store) -> R<()> {
+    let p = store_path(photo);
+    if s.entries.is_empty() {
+        let _ = fs::remove_file(&p);
+        return Ok(());
+    }
+    if !photo.is_file() {
+        return Err("La photo est introuvable : le disque est-il branché ?".into());
+    }
+    let head = serde_json::to_vec(&s.entries).map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(MAGIC.len() + 4 + head.len() + s.blobs.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&(head.len() as u32).to_le_bytes());
+    out.extend_from_slice(&head);
+    out.extend_from_slice(&s.blobs);
+    let mut t = p.as_os_str().to_owned();
+    t.push(".planche-part");
+    let tmp = PathBuf::from(t);
+    fs::write(&tmp, &out).and_then(|_| fs::rename(&tmp, &p)).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Impossible d'enregistrer la retouche IA à côté de la photo : {e}")
+    })
+}
+
+/// Change quand le fichier des retouches change (pour savoir si une image gardée en mémoire est encore bonne).
+pub fn stamp(path: &str) -> String {
+    fs::metadata(store_path(Path::new(path))).map(|m| format!("{}-{:?}", m.len(), m.modified().ok())).unwrap_or_default()
+}
+
+/// Les retouches IA de cette photo, sans leurs images.
+pub fn list(path: &str) -> R<Vec<Value>> {
+    Ok(read_store(Path::new(path))?.entries.iter().map(|e| {
+        let mut v = serde_json::to_value(e).unwrap_or_default();
+        for k in ["img", "alpha", "keep"] {
+            v.as_object_mut().map(|o| o.remove(k));
+        }
+        v
+    }).collect())
+}
+
+/// Retire des retouches du fichier (les autres gardent leurs images).
+pub fn remove(path: &str, ids: &[String]) -> R<()> {
+    let photo = Path::new(path);
+    let old = read_store(photo)?;
+    let mut new = Store::default();
+    for e in old.entries.iter().filter(|e| !ids.contains(&e.id)) {
+        new.push(e.clone(), old.blob(e.img)?, old.blob(e.alpha)?, old.blob(e.keep)?);
+    }
+    write_store(photo, &new)
+}
+
+/// Une ligne des réglages de la photo : quelle retouche, posée ou non, à quelle intensité.
+#[derive(serde::Deserialize)]
+struct Ref {
+    id: String,
+    #[serde(default = "yes")]
+    on: bool,
+    #[serde(default = "one")]
+    k: f32,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn refs(v: &Value) -> Vec<Ref> {
+    serde_json::from_value::<Vec<Ref>>(v.clone()).unwrap_or_default().into_iter().filter(|r| r.on && r.k > 0.0).collect()
+}
+
+/// Y a-t-il au moins une retouche IA à poser ?
+pub fn any_on(v: &Value) -> bool {
+    !refs(v).is_empty()
+}
+
+/// Retouches reconstruites gardées en mémoire (les dernières, dans la limite de 40 millions de pixels).
+fn patch_of(path: &str, id: &str) -> R<Arc<Patch>> {
+    static C: Mutex<Vec<(String, Arc<Patch>)>> = Mutex::new(Vec::new());
+    let key = format!("{path}|{id}|{}", stamp(path));
+    if let Some((_, p)) = C.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key) {
+        return Ok(p.clone());
+    }
+    let s = read_store(Path::new(path))?;
+    let e = s.entries.iter().find(|e| e.id == id).ok_or_else(|| "Retouche IA introuvable à côté de la photo.".to_string())?;
+    let tone = Tone::new(e.raw, e.gain, e.ev);
+    let p = Arc::new(rebuild(s.blob(e.img)?, s.blob(e.alpha)?, s.blob(e.keep)?, e.zone, e.pw, e.ph, e.full, &tone, &e.rec)?);
+    let mut c = C.lock().unwrap_or_else(|e| e.into_inner());
+    c.insert(0, (key, p.clone()));
+    let mut total = 0;
+    c.retain(|(_, p)| {
+        total += p.pw * p.ph;
+        total <= 40_000_000 || total == p.pw * p.ph
+    });
+    Ok(p)
+}
+
+/// Pose sur une image de la photo (`tw`×`th`) les retouches IA listées dans ses réglages, dans l'ordre.
+/// Ne fait jamais échouer l'ouverture : ce qui n'a pas pu être posé est dit dans la note rendue.
+pub fn apply_refs(path: &str, list: &Value, px: &mut [Px], tw: usize, th: usize, fw: usize, fh: usize) -> String {
+    let mut note = String::new();
+    for r in refs(list) {
+        match patch_of(path, &r.id) {
+            Ok(p) if p.full == [fw, fh] => apply(&p, px, tw, th, fw, fh, r.k),
+            Ok(_) => note = "La photo a été tournée ou remplacée : ses retouches IA ne sont pas appliquées.".into(),
+            Err(e) => note = e,
+        }
+    }
+    note
+}
+
+// ---------- une retouche, du clic au fichier ----------
+
+/// Demande venue de l'interface.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunReq {
+    pub path: String,
+    /// Clé Google : ne sert qu'à l'envoi, n'est ni rangée ni affichée.
+    pub key: String,
+    /// Modèle Google, ou « demo » : aucune photo n'est envoyée, le résultat est fabriqué sur place.
+    pub model: String,
+    pub size: String,
+    pub prompt: String,
+    /// Zone peinte : PNG gris couvrant toute la photo, en base64. Absente = toute la photo.
+    pub mask: Option<String>,
+    /// Le modèle sait-il ne toucher que la zone peinte ?
+    #[serde(default)]
+    pub strict: bool,
+    #[serde(default)]
+    pub ev: f32,
+    /// Retouches IA déjà posées (liste des réglages) : la nouvelle part de leur résultat.
+    #[serde(default)]
+    pub prior: Value,
+    #[serde(default)]
+    pub tool: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct RunOut {
+    pub id: String,
+    pub reg: String,
+    pub shift: [f32; 3],
+    pub usage: [u64; 3],
+    pub text: String,
+}
+
+/// Résultat fabriqué sur place pour la démonstration et les essais : la zone est adoucie et
+/// l'image glisse d'un pixel, comme le ferait une vraie réponse.
+fn demo_reply(base: &[u8], mask: &[u8], pw: usize, ph: usize) -> R<Reply> {
+    let g = decode_lin(base, pw, ph)?;
+    let soft = |c: usize| blur(&g.iter().map(|p| p[c]).collect::<Vec<_>>(), pw, ph, 5);
+    let (r, gg, b) = (soft(0), soft(1), soft(2));
+    let m = blur(&mask.iter().map(|v| *v as f32 / 255.0).collect::<Vec<_>>(), pw, ph, 3);
+    let mut out = vec![0u8; pw * ph * 3];
+    out.par_chunks_mut(3).enumerate().for_each(|(i, o)| {
+        let (x, y) = (i % pw, i / pw);
+        let j = y * pw + x.saturating_sub(1);
+        let c = [g[j][0] + m[j] * (r[j] - g[j][0]), g[j][1] + m[j] * (gg[j] - g[j][1]), g[j][2] + m[j] * (b[j] - g[j][2])];
+        for k in 0..3 {
+            o[k] = (oetf(c[k]) * 255.0).round() as u8;
+        }
+    });
+    Ok(Reply { image: png(image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(pw as u32, ph as u32, out).ok_or("image")?))?, text: "Démonstration : rien n'a été envoyé.".into(), usage: [0; 3] })
+}
+
+fn gray_png(v: &[f32], w: usize, h: usize) -> R<Vec<u8>> {
+    mask_png(&v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8).collect::<Vec<_>>(), w, h)
+}
+
+/// Envoie la zone à l'IA, recolle le résultat et le range à côté de la photo.
+pub fn run(r: &RunReq) -> R<RunOut> {
+    let photo = Path::new(&r.path);
+    if r.prompt.trim().is_empty() {
+        return Err("Consigne vide.".into());
+    }
+    let demo = r.model == "demo";
+    if !demo && r.key.trim().is_empty() {
+        return Err("Ajoutez d'abord votre clé Google dans Réglages → Retouche IA.".into());
+    }
+    if read_store(photo)?.entries.len() >= 8 {
+        return Err("Cette photo a déjà 8 retouches IA : retirez-en une avant d'en ajouter.".into());
+    }
+    let img = crate::develop::patched(&r.path, &r.prior)?;
+    let (fw, fh) = (img.w, img.h);
+    // La zone peinte, ou toute la photo.
+    let (mask, mw, mh) = match &r.mask {
+        Some(b) => {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(b.trim()).map_err(|_| "Zone illisible.".to_string())?;
+            let m = image::load_from_memory(&bytes).map_err(|_| "Zone illisible.".to_string())?.to_luma8();
+            let (w, h) = (m.width() as usize, m.height() as usize);
+            (m.into_raw(), w, h)
+        }
+        None => (vec![255u8; 4], 2, 2),
+    };
+    let zone = if r.mask.is_some() {
+        crop_rect(&mask, mw, mh, fw, fh)?
+    } else if fw.min(fh) < MIN_SIDE || fw.max(fh) > 8 * fw.min(fh) {
+        return Err("Photo trop petite ou trop allongée pour la retouche IA.".into());
+    } else {
+        Zone { x: 0, y: 0, w: fw, h: fh }
+    };
+    let (pw, ph) = patch_size(&zone);
+    let tone = Tone::new(img.raw, img.gain, r.ev);
+    let sent = crop_reduce(&img, &zone, pw, ph);
+    let m = if r.mask.is_some() { mask_patch(&mask, mw, mh, fw, fh, &zone, pw, ph) } else { vec![255u8; pw * ph] };
+    let base = base_png(&sent, pw, ph, &tone)?;
+    let mpng = mask_png(&m, pw, ph)?;
+    let strict = r.mask.is_some() && r.strict;
+    // Avec une zone stricte, Google rend l'image à la taille envoyée.
+    let size = if strict { if pw.max(ph) <= 1024 { "1K" } else { "2K" } } else { r.size.as_str() };
+    let reply = if demo { demo_reply(&base, &m, pw, ph)? } else { google(&r.key, &Ask { model: &r.model, prompt: &r.prompt, base_png: &base, mask_png: strict.then_some(&mpng[..]), size })? };
+    // L'IA a pu rendre plus grand que l'envoi (4K, 8K) : on travaille alors à sa taille, sans dépasser la photo.
+    let got = image::load_from_memory(&reply.image).map_err(|_| "L'image rendue par l'IA est illisible.".to_string())?;
+    let (gw, big) = (got.width() as usize, got.width() as usize > pw + pw / 20 && zone.w > pw);
+    drop(got);
+    let (pw, ph, sent, m) = if big {
+        let w2 = gw.min(zone.w);
+        let h2 = ((w2 as f64 * zone.h as f64 / zone.w as f64).round() as usize).max(1);
+        let m2 = if r.mask.is_some() { mask_patch(&mask, mw, mh, fw, fh, &zone, w2, h2) } else { vec![255u8; w2 * h2] };
+        (w2, h2, crop_reduce(&img, &zone, w2, h2), m2)
+    } else {
+        (pw, ph, sent, m)
+    };
+    let (patch, rec) = process(&sent, &reply.image, &m, zone, pw, ph, [fw, fh], &tone)?;
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let id = format!("{:08x}", (t ^ (t >> 32)) as u32);
+    let e = Entry {
+        id: id.clone(), zone, pw, ph, full: [fw, fh], raw: img.raw, gain: img.gain, ev: r.ev, rec: rec.clone(),
+        tool: r.tool.clone(), label: r.label.clone(), prompt: r.prompt.clone(), model: r.model.clone(), size: size.to_string(), usage: reply.usage, t: (t / 1_000_000_000) as u64,
+        img: [0; 2], alpha: [0; 2], keep: [0; 2],
+    };
+    let mut s = read_store(photo)?;
+    s.push(e, &reply.image, &gray_png(&patch.alpha, pw, ph)?, &gray_png(&patch.keep, pw, ph)?);
+    write_store(photo, &s)?;
+    Ok(RunOut { id, reg: rec.reg, shift: rec.shift, usage: reply.usage, text: reply.text.chars().take(300).collect() })
 }
 
 // ---------- Google ----------
@@ -1027,13 +1388,13 @@ mod tests {
         let m = mask_patch(&mask, 300, 200, w, h, &z, pw, ph);
         let base = base_png(&sent, pw, ph, &tone).unwrap();
         let got = fausse_reponse(&base, &m, pw, ph, 0.9);
-        let p = process(&sent, &got, &m, z, pw, ph, &tone).unwrap();
-        assert_eq!(p.reg, "complet");
-        assert!((p.aff[0] - 1.003).abs() < 0.0007 && (p.aff[4] - 1.003).abs() < 0.0007, "{:?}", p.aff);
-        assert!((p.aff[2] - 1.5).abs() < 0.25 && (p.aff[5] + 0.75).abs() < 0.25, "{:?}", p.aff);
-        assert!((p.cg[0] - 1.0 / 1.06).abs() < 0.01 && (p.cg[1] - 1.0).abs() < 0.01, "{:?}", p.cg);
+        let (p, r) = process(&sent, &got, &m, z, pw, ph, [w, h], &tone).unwrap();
+        assert_eq!(r.reg, "complet");
+        assert!((r.aff[0] - 1.003).abs() < 0.0007 && (r.aff[4] - 1.003).abs() < 0.0007, "{:?}", r.aff);
+        assert!((r.aff[2] - 1.5).abs() < 0.25 && (r.aff[5] + 0.75).abs() < 0.25, "{:?}", r.aff);
+        assert!((r.cg[0] - 1.0 / 1.06).abs() < 0.01 && (r.cg[1] - 1.0).abs() < 0.01, "{:?}", r.cg);
         // La zone a été assombrie de 10 % : c'est mesuré, sans dérive de teinte.
-        assert!((p.shift[0] - 0.9f32.log2()).abs() < 0.03 && p.shift[1].abs() < 0.02 && p.shift[2].abs() < 0.02, "{:?}", p.shift);
+        assert!((r.shift[0] - 0.9f32.log2()).abs() < 0.03 && r.shift[1].abs() < 0.02 && r.shift[2].abs() < 0.02, "{:?}", r.shift);
         // Loin de la zone, la retouche recalée égale l'envoi.
         // Loin de la zone, la retouche recalée égale l'envoi (en moyenne locale : le grain d'un pixel est lissé par le recalage).
         let avg = |v: &[[f32; 3]]| { let mut a = [0f32; 3]; for y in 40..56 { for x in 40..56 { for c in 0..3 { a[c] += v[y * pw + x][c] / 256.0; } } } a };
@@ -1078,12 +1439,74 @@ mod tests {
         let base = base_png(&sent, pw, ph, &tone).unwrap();
         // L'IA éclaircit un peu (+8 %) sans rien redessiner.
         let got = fausse_reponse(&base, &m, pw, ph, 1.08);
-        let p = process(&sent, &got, &m, z, pw, ph, &tone).unwrap();
+        let (p, _) = process(&sent, &got, &m, z, pw, ph, [w, h], &tone).unwrap();
         let mut full = img.px.clone();
         apply(&p, &mut full, w, h, w, h, 1.0);
         // Le relief fin (d'un pixel au suivant) est le même qu'avant, à la luminosité près.
         let rough = |b: &[crate::develop::Px]| (2000..2400).flat_map(|x| (1400..1600).map(move |y| (x, y))).map(|(x, y)| (b[y * w + x][1].to_f32() - b[y * w + x + 1][1].to_f32()).abs()).sum::<f32>();
         let r = rough(&full) / rough(&img.px);
         assert!((r - 1.08).abs() < 0.06, "grain {r}");
+    }
+
+    #[test]
+    fn du_clic_au_fichier() {
+        let d = std::env::temp_dir().join(format!("s8ia-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("portrait.png");
+        // Photo d'essai 1600×1200 enregistrée en PNG 8 bits.
+        let src = photo(1600, 1200);
+        let bytes: Vec<u8> = src.px.iter().flat_map(|c| c.map(|v| (oetf(v.to_f32()) * 255.0).round() as u8)).collect();
+        fs::write(&p, png(image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(1600, 1200, bytes).unwrap())).unwrap()).unwrap();
+        let path = p.to_string_lossy().to_string();
+        let mask = base64::engine::general_purpose::STANDARD.encode(mask_png(&blob(160, 120, 60, 40, 100, 80), 160, 120).unwrap());
+        let req = |mask: Option<String>, prior: Value| RunReq { path: path.clone(), key: String::new(), model: "demo".into(), size: "2K".into(), prompt: "Smooth the skin.".into(), mask, strict: true, ev: 0.0, prior, tool: "peau".into(), label: "Lisser".into() };
+        let out = run(&req(Some(mask.clone()), Value::Null)).unwrap();
+        assert!(out.id.len() == 8 && out.reg != "aucun" && out.shift[0].abs() < 0.05, "{} {:?}", out.reg, out.shift);
+        assert!(store_path(&p).exists() && !d.join("portrait.png.s8ia.planche-part").exists());
+        let l = list(&path).unwrap();
+        assert!(l.len() == 1 && l[0]["id"] == out.id.as_str() && l[0]["label"] == "Lisser" && l[0].get("img").is_none() && l[0]["reg"] == out.reg.as_str(), "{l:?}");
+        // La clé n'est écrite nulle part ; la consigne, si.
+        let raw = fs::read(store_path(&p)).unwrap();
+        assert!(raw.windows(16).any(|w| w == b"Smooth the skin."));
+
+        // Posée sur l'aperçu : la zone est adoucie, le reste est intact au bit près.
+        let one = json!([{ "id": out.id, "on": true, "k": 1 }]);
+        let read = |ia: &Value| -> Vec<Px> {
+            let b = crate::develop::open(&path, 1600, ia).unwrap();
+            let n = u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;
+            b[4 + n..].chunks(6).map(|c| [0, 1, 2].map(|k| half::f16::from_le_bytes([c[k * 2], c[k * 2 + 1]]))).collect()
+        };
+        let (plain, with) = (read(&Value::Null), read(&one));
+        let rough = |b: &[Px], x0: usize, y0: usize| (x0..x0 + 100).flat_map(|x| (y0..y0 + 100).map(move |y| (x, y))).map(|(x, y)| (b[y * 1600 + x][1].to_f32() - b[y * 1600 + x + 1][1].to_f32()).abs()).sum::<f32>();
+        assert!(rough(&with, 750, 550) < 0.5 * rough(&plain, 750, 550), "zone adoucie");
+        assert!(with[5 * 1600 + 5] == plain[5 * 1600 + 5] && with[1190 * 1600 + 1590] == plain[1190 * 1600 + 1590]);
+        // Éteinte, ou à intensité nulle : rien ne change.
+        assert!(read(&json!([{ "id": out.id, "on": false, "k": 1 }])) == plain && read(&json!([{ "id": out.id, "k": 0 }])) == plain);
+        // Retouche inconnue : la photo s'ouvre quand même, avec une note.
+        let b = crate::develop::open(&path, 800, &json!([{ "id": "absente" }])).unwrap();
+        let n = u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;
+        assert!(String::from_utf8_lossy(&b[4..4 + n]).contains("introuvable"));
+        // En pleine définition (export) : même résultat que l'aperçu à la même taille.
+        let reg = crate::develop::region(&path, 700, 500, 200, 200, &json!([]), &one).unwrap();
+        let n = u32::from_le_bytes(reg[..4].try_into().unwrap()) as usize;
+        let first = half::f16::from_le_bytes([reg[4 + n + 2], reg[4 + n + 3]]);
+        assert_eq!(first, with[500 * 1600 + 700][1]);
+
+        // Une deuxième retouche part du résultat de la première ; puis on retire la première.
+        let out2 = run(&req(None, one.clone())).unwrap();
+        assert_eq!(list(&path).unwrap().len(), 2);
+        remove(&path, &[out.id.clone()]).unwrap();
+        let l = list(&path).unwrap();
+        assert!(l.len() == 1 && l[0]["id"] == out2.id.as_str());
+        assert!(read(&json!([{ "id": out2.id }])) != plain);
+        remove(&path, &[out2.id]).unwrap();
+        assert!(!store_path(&p).exists());
+        // Fichier abîmé : erreur claire, pas de plantage ; photo absente : rien n'est écrit.
+        fs::write(store_path(&p), b"n'importe quoi").unwrap();
+        assert!(list(&path).unwrap_err().contains("abîmé"));
+        fs::remove_file(store_path(&p)).unwrap();
+        assert!(run(&RunReq { prompt: " ".into(), ..req(None, Value::Null) }).unwrap_err().contains("vide"));
+        let _ = fs::remove_dir_all(&d);
     }
 }

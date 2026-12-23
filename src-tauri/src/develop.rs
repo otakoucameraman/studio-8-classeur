@@ -351,10 +351,12 @@ fn pack(head: Value, px: &[Px]) -> Vec<u8> {
     out
 }
 
-pub fn open(path: &str, edge: usize) -> R<Vec<u8>> {
+/// Aperçu de la photo. `ia` : les retouches IA à poser dessus (liste `{id, on, k}` des réglages).
+pub fn open(path: &str, edge: usize, ia: &Value) -> R<Vec<u8>> {
     let i = get(path)?;
-    let (w, h, px) = reduce(&i, edge.clamp(256, 6000));
-    Ok(pack(json!({ "w": w, "h": h, "fullW": i.w, "fullH": i.h, "raw": i.raw, "gain": i.gain, "note": i.note }), &px))
+    let (w, h, mut px) = reduce(&i, edge.clamp(256, 6000));
+    let ia_note = crate::ia::apply_refs(path, ia, &mut px, w, h, i.w, i.h);
+    Ok(pack(json!({ "w": w, "h": h, "fullW": i.w, "fullH": i.h, "raw": i.raw, "gain": i.gain, "note": i.note, "iaNote": ia_note }), &px))
 }
 
 // ---------- réparation et clonage ----------
@@ -448,9 +450,31 @@ fn heal(w: usize, h: usize, px: &mut [Px], list: &[Heal]) {
     }
 }
 
-/// Photo retouchée en pleine définition : une seule gardée, refaite si les retouches changent.
-fn healed(path: &str, heals: &Value) -> R<Arc<Img>> {
+/// Photo en pleine définition avec ses retouches IA : une seule gardée, refaite si la liste change.
+pub(crate) fn patched(path: &str, ia: &Value) -> R<Arc<Img>> {
     let i = get(path)?;
+    if !crate::ia::any_on(ia) {
+        return Ok(i);
+    }
+    static LAST: Mutex<Option<(String, Arc<Img>)>> = Mutex::new(None);
+    let key = format!("{path}|{:p}|{ia}|{}", Arc::as_ptr(&i), crate::ia::stamp(path));
+    let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((k, v)) = l.as_ref() {
+        if *k == key {
+            return Ok(v.clone());
+        }
+    }
+    *l = None;
+    let mut px = i.px.clone();
+    crate::ia::apply_refs(path, ia, &mut px, i.w, i.h, i.w, i.h);
+    let v = Arc::new(Img { w: i.w, h: i.h, px, raw: i.raw, gain: i.gain, note: String::new() });
+    *l = Some((key, v.clone()));
+    Ok(v)
+}
+
+/// Photo retouchée en pleine définition (retouches IA, puis réparations) : une seule gardée, refaite si les retouches changent.
+fn healed(path: &str, heals: &Value, ia: &Value) -> R<Arc<Img>> {
+    let i = patched(path, ia)?;
     let list: Vec<Heal> = serde_json::from_value(heals.clone()).unwrap_or_default();
     if list.is_empty() {
         return Ok(i);
@@ -463,6 +487,7 @@ fn healed(path: &str, heals: &Value) -> R<Arc<Img>> {
             return Ok(v.clone());
         }
     }
+    *l = None;
     let mut px = i.px.clone();
     heal(i.w, i.h, &mut px, &list);
     let v = Arc::new(Img { w: i.w, h: i.h, px, raw: i.raw, gain: i.gain, note: String::new() });
@@ -471,8 +496,8 @@ fn healed(path: &str, heals: &Value) -> R<Arc<Img>> {
 }
 
 /// Morceau en pleine définition (zoom à 100 % et export).
-pub fn region(path: &str, x: usize, y: usize, w: usize, h: usize, heals: &Value) -> R<Vec<u8>> {
-    let i = healed(path, heals)?;
+pub fn region(path: &str, x: usize, y: usize, w: usize, h: usize, heals: &Value, ia: &Value) -> R<Vec<u8>> {
+    let i = healed(path, heals, ia)?;
     let (x, y) = (x.min(i.w.saturating_sub(1)), y.min(i.h.saturating_sub(1)));
     let (w, h) = (w.min(i.w - x).max(1), h.min(i.h - y).max(1));
     let mut px = Vec::with_capacity(w * h);
@@ -704,11 +729,11 @@ mod tests {
         let p = d.join("a.png");
         image::RgbImage::from_fn(1200, 800, |x, _| image::Rgb(if x < 600 { [255, 0, 0] } else { [0, 0, 255] })).save(&p).unwrap();
         let p = p.to_string_lossy().into_owned();
-        let (h, v) = head(&open(&p, 600).unwrap());
+        let (h, v) = head(&open(&p, 600, &json!([])).unwrap());
         assert_eq!((h["w"].as_u64(), h["h"].as_u64(), h["fullW"].as_u64(), h["raw"].as_bool()), (Some(600), Some(400), Some(1200), Some(false)));
         assert_eq!(v.len(), 600 * 400 * 3);
         assert!(v[0] > 0.99 && v[2] < 0.01);
-        let (h, v) = head(&region(&p, 1190, 790, 50, 50, &json!([])).unwrap());
+        let (h, v) = head(&region(&p, 1190, 790, 50, 50, &json!([]), &json!([])).unwrap());
         assert_eq!((h["w"].as_u64(), h["h"].as_u64()), (Some(10), Some(10)));
         assert!(v[0] < 0.01 && v[2] > 0.99);
         let _ = fs::remove_dir_all(&d);
@@ -778,7 +803,7 @@ mod tests {
                 continue;
             }
             let t = std::time::Instant::now();
-            let b = open(&p.to_string_lossy(), 1600).unwrap();
+            let b = open(&p.to_string_lossy(), 1600, &json!([])).unwrap();
             let (h, v) = head(&b);
             println!("{} {:?} {}", p.display(), t.elapsed(), h);
             let (w, hh, g) = (h["w"].as_u64().unwrap() as u32, h["h"].as_u64().unwrap() as u32, h["gain"].as_f64().unwrap() as f32);
