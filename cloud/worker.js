@@ -5,12 +5,23 @@
 // Stockage R2 :
 //   g/<id>/manifest.json   titre, studio, nombre à choisir, liste des photos, expiration, PIN (haché)
 //   g/<id>/img/<nom>.jpg   photos en petite qualité, avec filigrane (préparées par Planche)
-//   g/<id>/selection.json  { picked: [...], validated, updated, comment }
+//   g/<id>/selection.json  { picked: [...], validated, updated, comment, opened, downloaded }
+//   g/<id>/full/<nom>.jpg  album de livraison : photos en haute définition, sans filigrane
+//
+// Un album de livraison (/a/<code>) est une galerie dont le manifeste porte kind: "album" :
+// rien à choisir, le client regarde et télécharge.
 import PAGE from "./gallery.html";
+import ALBUM from "./album.html";
+import BODONI from "./fonts/bodoni.woff2";
+import BODONI_I from "./fonts/bodoni-italique.woff2";
+import { zipSize, zipStream } from "./zip.js";
 
 const ID = /^[A-Za-z0-9]{10,40}$/;
 const NAME = /^[^/\\]{1,180}\.jpg$/;
 const MAX_IMG = 25 * 1024 * 1024; // une photo en ligne fait quelques centaines de Ko
+
+const MAX_FULL = 95 * 1024 * 1024; // limite d'un envoi chez Cloudflare (100 Mo) avec une marge
+const FREE = 10 * 1024 ** 3; // stockage R2 gratuit
 
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
@@ -53,11 +64,25 @@ async function removeGallery(env, id) {
   } while (cursor);
 }
 
+/** Tous les fichiers rangés sous un préfixe. */
+async function listAll(env, prefix, include) {
+  const out = [];
+  let cursor;
+  do {
+    const l = await env.BUCKET.list({ prefix, cursor, include });
+    out.push(...l.objects);
+    cursor = l.truncated ? l.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
 async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true });
+  if (parts[0] === "ping") return json({ ok: true, album: 1 });
+  // Place prise sur le stockage gratuit.
+  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE });
   // /api/admin/g/<id>/...
   const [g, id, what, name] = parts;
   if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
@@ -72,6 +97,19 @@ async function admin(req, env, parts) {
     await env.BUCKET.put(base + "img/" + name, buf, { httpMetadata: { contentType: "image/jpeg" } });
     return json({ ok: true });
   }
+  // Photo en haute définition : écrite au fil de l'eau, elle ne tient pas toujours en mémoire.
+  if (what === "full" && req.method === "PUT") {
+    const len = +(req.headers.get("content-length") || 0), crc = +(req.headers.get("x-crc") || -1);
+    if (!NAME.test(name || "") || !len || !(crc >= 0)) return json({ error: "envoi invalide" }, 400);
+    if (len > MAX_FULL) return json({ error: "photo trop lourde" }, 413);
+    await env.BUCKET.put(base + "full/" + name, req.body, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: { crc: String(crc) } });
+    return json({ ok: true });
+  }
+  // Ce qui est déjà en ligne : un envoi coupé reprend où il s'était arrêté.
+  if (what === "have" && req.method === "GET") {
+    const l = await listAll(env, base + "full/", ["customMetadata"]);
+    return json({ files: Object.fromEntries(l.map((o) => [o.key.slice(base.length + 5), { size: o.size, crc: +(o.customMetadata?.crc ?? -1) }])) });
+  }
   if (what === "manifest" && req.method === "PUT") {
     const m = await req.json().catch(() => null);
     if (!m || typeof m !== "object") return json({ error: "contenu invalide" }, 400);
@@ -81,16 +119,28 @@ async function admin(req, env, parts) {
       studio: String(m.studio || "").slice(0, 120),
       message: String(m.message || "").slice(0, 600),
       target: Math.max(0, Math.min(5000, m.target | 0)),
-      photos: (Array.isArray(m.photos) ? m.photos : []).filter((p) => p && NAME.test(p.n)).map((p) => ({ n: p.n, w: p.w | 0, h: p.h | 0 })),
+      photos: (Array.isArray(m.photos) ? m.photos : []).filter((p) => p && NAME.test(p.n)).map((p) => (m.kind === "album" ? { n: p.n, w: p.w | 0, h: p.h | 0, s: +p.s || 0, c: +p.c || 0 } : { n: p.n, w: p.w | 0, h: p.h | 0 })),
       expires: m.expires ? +m.expires : 0,
       created: old?.created || Date.now(),
       updated: Date.now(),
       salt: old?.salt || crypto.randomUUID(),
       pinHash: null,
     };
+    if (m.kind === "album") {
+      out.kind = "album";
+      out.client = String(m.client || "").slice(0, 120);
+      out.date = String(m.date || "").slice(0, 60);
+      out.thanks = String(m.thanks || "").slice(0, 1200);
+    }
     if (m.pin === undefined && old) out.pinHash = old.pinHash; // PIN inchangé
     else if (m.pin) out.pinHash = await sha256(out.salt + ":" + String(m.pin));
     await env.BUCKET.put(base + "manifest.json", JSON.stringify(out), { httpMetadata: { contentType: "application/json" } });
+    if (out.kind === "album") {
+      // Photos retirées de l'album : effacées, elles prendraient de la place pour rien.
+      const keep = new Set(out.photos.map((p) => p.n));
+      const dead = (await listAll(env, base)).map((o) => o.key).filter((k) => /\/(img|full)\/[^/]+$/.test(k) && !keep.has(k.slice(k.lastIndexOf("/") + 1)));
+      for (let i = 0; i < dead.length; i += 1000) await env.BUCKET.delete(dead.slice(i, i + 1000));
+    }
     return json({ ok: true });
   }
   if (what === "selection" && req.method === "GET") {
@@ -128,9 +178,11 @@ async function client(req, env, parts, url) {
   if (!what && req.method === "GET") {
     // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
     if (!s.opened && !url.searchParams.has("apercu")) { s.opened = Date.now(); await env.BUCKET.put(key, JSON.stringify(s)); }
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, photos: m.photos.map(({ n, w, h, s }) => ({ n, w, h, s })), expires: m.expires });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   if (what === "selection" && req.method === "POST") {
+    if (m.kind === "album") return json({ error: "action inconnue" }, 404);
     if (s.validated) return json({ error: "Sélection déjà validée. Contactez le studio pour la modifier." }, 409);
     const b = await req.json().catch(() => ({}));
     const names = new Set(m.photos.map((p) => p.n));
@@ -167,8 +219,55 @@ async function image(req, env, id, name, url) {
   });
 }
 
+/** Le photographe voit dans l'application que son client a téléchargé ses photos. */
+async function markDownloaded(env, id) {
+  const key = `g/${id}/selection.json`, s = (await readJson(env, key)) || {};
+  if (!s.downloaded) await env.BUCKET.put(key, JSON.stringify({ ...s, downloaded: Date.now() }));
+}
+
+const attached = (name) => `attachment; filename="${name.normalize("NFD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+
+/** /full/<id>/<nom>.jpg : une photo ; /zip/<id>/<nom>.zip : tout l'album. */
+async function download(env, ctx, what, id, name, url) {
+  // « Voir comme le client » (?apercu) ne compte pas comme un téléchargement.
+  const seen = () => (url.searchParams.has("apercu") ? null : markDownloaded(env, id));
+  const no = () => new Response("Introuvable", { status: 404 });
+  const m = ID.test(id) ? await manifest(env, id) : null;
+  if (!m || m.kind !== "album" || !(await pinOk(m, url.searchParams.get("p") || ""))) return no();
+  const headers = { "cache-control": "private, no-store", "x-robots-tag": "noindex" };
+  const open = (n) => env.BUCKET.get(`g/${id}/full/${n}`);
+  if (what === "full") {
+    const o = m.photos.some((p) => p.n === name) ? await open(name) : null;
+    if (!o) return no();
+    ctx.waitUntil(Promise.resolve(seen()));
+    return new Response(o.body, { headers: { ...headers, "content-type": "image/jpeg", "content-length": String(o.size), "content-disposition": attached(name) } });
+  }
+  if (!m.photos.length) return no();
+  const { readable, writable } = new FixedLengthStream(zipSize(m.photos));
+  ctx.waitUntil(Promise.all([zipStream(m.photos, m.created, async (p) => (await open(p.n))?.body, writable).catch((e) => writable.abort(e).catch(() => {})), seen()]));
+  return new Response(readable, { headers: { ...headers, "content-type": "application/zip", "content-disposition": attached(name) } });
+}
+
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/** Page de l'album : son titre et sa couverture apparaissent quand le lien est collé dans WhatsApp (sauf code d'accès). */
+async function albumPage(env, id, url) {
+  const m = await manifest(env, id);
+  const t = m && m.kind === "album" ? [m.client || m.title, m.studio].filter(Boolean).join(" · ") : "Album";
+  const img = m && m.kind === "album" && !m.pinHash && m.photos[0] ? `<meta property="og:image" content="${esc(`${url.origin}/img/${id}/${encodeURIComponent(m.photos[0].n)}`)}">` : "";
+  return ALBUM.replace("<title>Album</title>", () => `<title>${esc(t)}</title>\n<meta property="og:title" content="${esc(t)}">\n<meta property="og:description" content="Vos photos sont prêtes.">\n${img}`);
+}
+
+const PAGE_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-cache",
+  "x-robots-tag": "noindex",
+  "referrer-policy": "no-referrer",
+  "content-security-policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
+};
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     let parts;
     try {
@@ -181,15 +280,12 @@ export default {
       if (parts[0] === "api") return await client(req, env, parts.slice(1), url);
       if (parts[0] === "img" && parts.length === 3) return await image(req, env, parts[1], parts[2], url);
       if (parts[0] === "g" && ID.test(parts[1] || "")) {
-        return new Response(PAGE, {
-          headers: {
-            "content-type": "text/html; charset=utf-8",
-            "cache-control": "no-cache",
-            "x-robots-tag": "noindex",
-            "referrer-policy": "no-referrer",
-            "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'",
-          },
-        });
+        return new Response(PAGE, { headers: PAGE_HEADERS });
+      }
+      if (parts[0] === "a" && ID.test(parts[1] || "")) return new Response(await albumPage(env, parts[1], url), { headers: PAGE_HEADERS });
+      if ((parts[0] === "full" || parts[0] === "zip") && parts.length === 3) return await download(env, ctx, parts[0], parts[1], parts[2], url);
+      if (parts[0] === "font" && parts.length === 2) {
+        return new Response(parts[1] === "italique.woff2" ? BODONI_I : BODONI, { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable" } });
       }
       return new Response("Planche · sélection client", { headers: { "content-type": "text/plain; charset=utf-8" } });
     } catch (e) {

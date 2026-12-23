@@ -79,6 +79,8 @@ export interface Project {
   assignee: string;
   /** Galerie de sélection en ligne envoyée au client. */
   gallery?: Gallery | null;
+  /** Album de livraison en ligne (photos finies, haute définition). */
+  album?: Gallery | null;
 }
 export interface Gallery { id: string; url: string; published: number; count: number; pin: string; expires: number; files: Record<string, string>; appliedAt: number | null; appliedCount: number;
   /** Noms en ligne choisis par le client à la dernière récupération. */
@@ -87,7 +89,7 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   notes?: Record<string, Remark> }
 /** Ce que le client dit d'une photo dans sa galerie. */
 export interface Remark { love: boolean; text: string }
-export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null }
+export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null; downloaded?: number | null }
 export interface OnlineCfg { url: string; token: string }
 export interface PublishReport { gallery: Gallery; uploaded: number; failed: [string, string][] }
 export interface ApplyReport { copied: number; already: number; missing: string[]; dest: string }
@@ -251,6 +253,10 @@ export const api = {
   peopleDiffer: (a: string, b: string) => call<void>("people_differ", { a, b }),
   peopleCorrect: (kind: "p" | "d", paths: string[], id: string, yes: boolean) => call<string>("people_correct", { kind, paths, id, yes }),
   peopleForget: (id: string | null) => call<void>("people_forget", { id }),
+  albumPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job: string) => call<Gallery>("album_publish", { cfg, req, job }),
+  albumState: (cfg: OnlineCfg, project: string) => call<Selection>("album_state", { cfg, project }),
+  albumRemove: (cfg: OnlineCfg, project: string) => call<void>("album_remove", { cfg, project }),
+  onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number }>("online_usage", { cfg }),
   aiPlaces: (key: string, covers: string[]) => call<{ places: { index: number; name: string }[] }>("ai_places", { key, covers }),
   openDiskAccessSettings: () => call<void>("open_disk_access_settings"),
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),

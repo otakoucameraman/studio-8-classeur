@@ -7,6 +7,7 @@ import { openNewClient } from "./client-dialog";
 import { exportsHint, exportsLabel, openExports } from "./retouches";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
+import { openAlbum } from "./album";
 import { applyValidated, fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, defaultDeadline, defaultProjectName, fmtDate, h, modal, personLabel, personPlaceholder, plural, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
@@ -160,6 +161,7 @@ export class Projects {
           h("button.small", { title: "Ouvrir pour trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path })) }, "Ouvrir"),
           h("button.small", { title: `${personLabel(p.category)}, photos à livrer et personne qui retouche`, onclick: () => this.editFollow(g) }, "Suivi"),
           p.media !== "video" ? h("button.small" + (p.gallery?.id ? ".on" : ""), { title: `Envoyer un lien au ${personLabel(p.category).toLowerCase()} pour choisir ses photos`, onclick: () => openGallery(p, () => this.render()) }, "En ligne") : null,
+          p.media !== "video" ? h("button.small" + (p.album?.url ? ".on" : ""), { title: `Livrer les photos finies au ${personLabel(p.category).toLowerCase()} : un album en ligne, à télécharger en haute définition`, onclick: () => void openAlbum(p.path, [], () => this.refresh()) }, "Album") : null,
           p.media !== "video" ? h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(p.path, p.name, async () => {
             await api.updateProject(p.path, { status: "livre", deliveredAt: Date.now() }).then(() => toast("Projet marqué livré", "ok"), (e) => toast("Échec : " + e, "err"));
             this.refresh();

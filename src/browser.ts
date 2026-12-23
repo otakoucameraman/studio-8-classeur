@@ -13,6 +13,7 @@ import { openOrganizer } from "./organize";
 import { openReview } from "./review";
 import { activeChips, Filters, Host, rateBar, renderPanel, Shots, sideTabs, sortControl, sorter } from "./filters";
 import { clientPicks, clientRemarks, pickKey, remarkBadges, remarkCard, recoverSelection, sendToClient } from "./online";
+import { openAlbum } from "./album";
 import { Who } from "./people";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
@@ -840,6 +841,7 @@ export class Browser {
       { label: "Copier vers…", key: "Ctrl+Maj+C", action: () => this.copyDialog(list) },
       list.some((x) => x.kind !== "video") ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(list) } : null,
       { label: "C'est pour un client…", action: () => openAssignClient(paths) },
+      { label: "Livrer au client (album en ligne)…", disabled: !list.some((e) => e.kind !== "video"), action: () => void openAlbum(list[0].dir, paths, () => this.afterSend()) },
       ...this.who.menu(list),
       ...(this.who.data ? ["-"] : []),
       { label: "Renommer…", key: "F2", disabled: n !== 1, action: () => this.renameItem(e.path) },
@@ -871,6 +873,7 @@ export class Browser {
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
       { label: "C'est pour un client…", action: () => openAssignClient([path]) },
       { label: "Envoyer au client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
+      { label: "Livrer au client (album en ligne)…", action: () => void openAlbum(path, [], () => this.afterSend()) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
       { label: "✦ Ranger avec Claude…", action: () => openOrganizer(path, { refresh: () => { this.refreshTreeIcons(); void this.reload([path, dirname(path)]); } }) },
       "-",
@@ -1206,7 +1209,7 @@ export class Browser {
       this.hasC1 ? this.c1Line() : null,
       this.followBox(path, p),
       h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
-      h("div.row", p.media !== "video" ? this.sendButton() : null, h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
+      h("div.row.wrap", p.media !== "video" ? this.sendButton() : null, p.media !== "video" ? h("button.small" + (p.album?.url ? ".on" : ""), { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition", onclick: () => void openAlbum(path, [], () => this.afterSend()) }, "Album") : null, h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
         p.status = "livre"; p.deliveredAt = Date.now();
         await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt }); toast("Projet marqué livré", "ok"); this.renderInfo();
       }) }, "Vérifier la livraison")),

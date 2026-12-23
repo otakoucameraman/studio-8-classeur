@@ -442,6 +442,17 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       if (p) p.gallery = gallery;
       return { gallery, uploaded: total, failed: [] };
     }
+    case "album_publish": {
+      const r = args.req as { files: string[]; project: string; pin: string }, total = r.files.length;
+      for (let i = 1; i <= total; i++) { emit("copy-progress", { done: i, total, name: `Awa_${i}.jpg`, job: args.job }); await new Promise((ok) => setTimeout(ok, 40)); }
+      const album = { id: "A1bumDem0Pq7xYz2", url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xYz2", published: now, count: total, pin: r.pin, expires: now + 365 * DAY, files: {}, appliedAt: null, appliedCount: 0 };
+      const p = projects.find((x) => x.path === r.project) as Record<string, unknown> | undefined;
+      if (p) p.album = album;
+      return album;
+    }
+    case "album_state": return { picked: [], validated: false, updated: now, comment: "", opened: now - 7200_000, validatedAt: null, downloaded: now - 3600_000 };
+    case "album_remove": return null;
+    case "online_usage": return { used: 1.3e9, free: 10 * 1024 ** 3 };
     case "gallery_notes": case "gallery_mark": case "gallery_reopen": case "gallery_remove": return null;
     case "team_publish": return null;
     case "team_read": return [

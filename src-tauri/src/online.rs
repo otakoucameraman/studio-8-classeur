@@ -72,6 +72,30 @@ pub struct Selection {
     pub comment: String,
     pub opened: u64,
     pub validated_at: Option<u64>,
+    /// Album de livraison : première fois que le client a téléchargé une photo.
+    pub downloaded: Option<u64>,
+}
+
+/// Album de livraison : la première photo est la couverture.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumReq {
+    pub project: String,
+    pub files: Vec<String>,
+    pub client: String,
+    pub date: String,
+    pub studio: String,
+    pub message: String,
+    pub thanks: String,
+    pub pin: String,
+    /// 0 = sans limite.
+    pub expires_days: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
+pub struct Usage {
+    pub used: u64,
+    pub free: u64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -114,8 +138,12 @@ pub struct ApplyReport {
 }
 
 fn http() -> Result<reqwest::blocking::Client, String> {
+    http_for(120)
+}
+
+fn http_for(secs: u64) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(120))
+        .timeout(Duration::from_secs(secs))
         .connect_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())
@@ -290,6 +318,161 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
     }
     projects::save(&root, &proj)?;
     Ok(PublishReport { gallery: g, uploaded: sizes.len(), failed })
+}
+
+pub fn usage(cfg: &Cfg) -> Result<Usage, String> {
+    let base = cfg.base()?;
+    check(http()?.get(format!("{base}/api/admin/usage")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())
+}
+
+/// Le JPEG livré : le fichier d'origine tel quel, sinon (TIFF, PSD, RAW) un JPEG en pleine définition.
+fn original(p: &Path) -> Result<Vec<u8>, String> {
+    let jpg = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
+    if jpg {
+        let b = fs::read(p).map_err(|e| e.to_string())?;
+        if b.starts_with(&[0xff, 0xd8, 0xff]) {
+            return Ok(b);
+        }
+    }
+    render_jpeg(p, None, 95, None).map(|r| r.0)
+}
+
+/// Met l'album de livraison en ligne. L'album n'est montré au client que complet : si une photo ne passe pas,
+/// rien ne change pour lui, et un nouvel essai ne renvoie que ce qui manque.
+pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Result<Gallery, String> {
+    let base = cfg.base()?;
+    let root = PathBuf::from(&req.project);
+    let mut proj = projects::load(&root).ok_or("projet introuvable (.planche.json)")?;
+    let mut names = std::collections::HashSet::new();
+    let plan: Vec<(String, PathBuf)> = pairs(&req.files)
+        .into_iter()
+        .map(|(_, show)| {
+            let stem = safe_name(&show.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+            let name = (1..).map(|i| if i == 1 { format!("{stem}.jpg") } else { format!("{stem}-{i}.jpg") }).find(|n| !names.contains(&n.to_lowercase())).unwrap_or_default();
+            names.insert(name.to_lowercase());
+            (name, show)
+        })
+        .collect();
+    if plan.is_empty() {
+        return Err("aucune photo à livrer".into());
+    }
+    let client = http_for(1800)?; // une photo de 40 Mo sur une petite connexion prend plusieurs minutes
+    let ping: serde_json::Value = check(client.get(format!("{base}/api/admin/ping")).bearer_auth(cfg.token.trim()).send())?.json().unwrap_or_default();
+    if ping["album"].as_u64().is_none() {
+        return Err("la page en ligne du studio n'est pas encore à jour pour les albums".into());
+    }
+    let mut g = proj.album.clone().unwrap_or_default();
+    if g.id.is_empty() {
+        g.id = new_id()?;
+        // Gardé tout de suite : si l'envoi est coupé, le suivant reprend au même endroit.
+        proj.album = Some(g.clone());
+        projects::save(&root, &proj)?;
+    }
+    #[derive(Deserialize, Default)]
+    struct Have {
+        files: BTreeMap<String, Kept>,
+    }
+    #[derive(Deserialize, Clone, Copy)]
+    struct Kept {
+        size: u64,
+        crc: i64,
+    }
+    let here = format!("{base}/api/admin/g/{}", g.id);
+    let have: Have = check(client.get(format!("{here}/have")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())?;
+    // Jamais au-delà du stockage gratuit : l'album ne doit rien coûter au studio.
+    let weight: u64 = plan.iter().filter_map(|(_, p)| fs::metadata(p).ok()).map(|m| m.len()).sum();
+    let u = usage(cfg)?;
+    let mine: u64 = have.files.values().map(|k| k.size).sum();
+    if u.used.saturating_sub(mine) + weight > u.free / 100 * 97 {
+        return Err(format!("le stockage gratuit en ligne est plein ({:.1} Go sur {:.0}). Supprimez d'anciens albums ou d'anciennes galeries.", u.used as f64 / 1e9, u.free as f64 / 1e9));
+    }
+
+    let total = plan.len();
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let photos = Mutex::new(vec![serde_json::Value::Null; total]);
+    let failed = Mutex::new(Vec::<(String, String)>::new());
+    let job = crate::files::job();
+    let put = |url: String, crc: Option<u32>, body: Vec<u8>| {
+        let mut last = Ok(());
+        for _ in 0..2 {
+            let mut r = client.put(&url).bearer_auth(cfg.token.trim()).header("content-type", "image/jpeg");
+            if let Some(c) = crc {
+                r = r.header("x-crc", c.to_string());
+            }
+            last = check(r.body(body.clone()).send()).map(|_| ());
+            if last.is_ok() {
+                break;
+            }
+        }
+        last
+    };
+    std::thread::scope(|sc| {
+        for _ in 0..2 {
+            sc.spawn(|| loop {
+                crate::files::set_job(&job);
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                let Some((name, src)) = plan.get(i) else { break };
+                let one = || -> Result<serde_json::Value, String> {
+                    let big = original(src)?;
+                    let (size, crc) = (big.len() as u64, crc32fast::hash(&big));
+                    let (web, w, h) = render_jpeg(src, Some(2200), 84, None)?;
+                    if !have.files.get(name).is_some_and(|k| k.size == size && k.crc == crc as i64) {
+                        put(format!("{here}/img/{}", urlencode(name)), None, web)?;
+                        put(format!("{here}/full/{}", urlencode(name)), Some(crc), big)?;
+                    }
+                    Ok(serde_json::json!({ "n": name, "w": w, "h": h, "s": size, "c": crc }))
+                };
+                match one() {
+                    Ok(v) => photos.lock().unwrap()[i] = v,
+                    Err(e) => failed.lock().unwrap().push((name.clone(), e)),
+                }
+                let d = done.fetch_add(1, Ordering::SeqCst) + 1;
+                if let Some(app) = app {
+                    let _ = app.emit("copy-progress", Progress::new(d, total, name.clone()));
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    if let Some((n, e)) = failed.first() {
+        return Err(format!("{} sur {total} envoyées. « {n} » : {e}. Réessayez : seules les photos manquantes repartiront.", total - failed.len()));
+    }
+    let expires = if req.expires_days > 0 { projects::now() + req.expires_days as u64 * 86_400_000 } else { 0 };
+    let m = serde_json::json!({
+        "kind": "album", "title": proj.name, "client": req.client, "date": req.date, "studio": req.studio,
+        "message": req.message, "thanks": req.thanks, "photos": photos.into_inner().unwrap(), "expires": expires, "pin": req.pin.trim(),
+    });
+    check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
+    g.url = format!("{base}/a/{}", g.id);
+    g.published = projects::now();
+    g.count = total as u32;
+    g.files = plan.iter().map(|(n, p)| (n.clone(), rel(&root, p))).collect();
+    g.expires = expires;
+    g.pin = req.pin.trim().to_string();
+    proj = projects::load(&root).unwrap_or(proj);
+    proj.album = Some(g.clone());
+    projects::save(&root, &proj)?;
+    Ok(g)
+}
+
+fn album_of(project: &str) -> Result<(PathBuf, projects::Project, Gallery), String> {
+    let root = PathBuf::from(project);
+    let p = projects::load(&root).ok_or("projet introuvable (.planche.json)")?;
+    let g = p.album.clone().ok_or("ce projet n'a pas d'album en ligne")?;
+    Ok((root, p, g))
+}
+
+/// Ouvert, téléchargé.
+pub fn album_state(cfg: &Cfg, project: &str) -> Result<Selection, String> {
+    let (base, (_, _, g)) = (cfg.base()?, album_of(project)?);
+    check(http()?.get(format!("{base}/api/admin/g/{}/selection", g.id)).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())
+}
+
+pub fn album_remove(cfg: &Cfg, project: &str) -> Result<(), String> {
+    let (base, (root, mut p, g)) = (cfg.base()?, album_of(project)?);
+    check(http()?.delete(format!("{base}/api/admin/g/{}", g.id)).bearer_auth(cfg.token.trim()).send())?;
+    p.album = None;
+    projects::save(&root, &p)
 }
 
 /// La galerie n'existe plus sur le serveur (effacée par le ménage des galeries expirées).
@@ -951,6 +1134,56 @@ mod live {
         remove(&cfg, t.to_str().unwrap()).unwrap();
         assert!(projects::load(&t).unwrap().gallery.is_none());
         assert_eq!(c.get(&api).send().unwrap().status(), 404);
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Album de livraison : les fichiers d'origine arrivent intacts, seuls ou en archive ZIP.
+    #[test]
+    #[ignore]
+    fn album_delivers_the_untouched_originals() {
+        let cfg = cfg();
+        let t = std::env::temp_dir().join(format!("planche-album-{}", new_id().unwrap()));
+        fs::create_dir_all(&t).unwrap();
+        let real = std::env::var("PLANCHE_TEST_PHOTOS").ok();
+        let mut files = match &real {
+            Some(d) => { let mut v: Vec<String> = fs::read_dir(d).unwrap().flatten().map(|e| e.path().to_string_lossy().into_owned()).collect(); v.sort(); v }
+            None => shoot(&t.join("Awa Koné été"), 4),
+        };
+        projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
+        let path = t.to_string_lossy().into_owned();
+        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), expires_days: 365 };
+        let g = publish_album(None, &cfg, req(&files, "2468")).unwrap();
+        assert_eq!((g.count as usize, g.files.len()), (files.len(), files.len()));
+        let c = http().unwrap();
+        let name = Path::new(&files[1]).file_stem().unwrap().to_string_lossy().into_owned() + ".jpg";
+        let get = |u: String| c.get(format!("{}{u}", cfg.url)).send().unwrap();
+        assert_eq!(get(format!("/full/{}/{}", g.id, urlencode(&name))).status(), 404); // sans code
+        let r = get(format!("/full/{}/{}?p=2468", g.id, urlencode(&name)));
+        assert!(r.headers()["content-disposition"].to_str().unwrap().starts_with("attachment"));
+        assert_eq!(r.bytes().unwrap(), fs::read(&files[1]).unwrap());
+        let r = get(format!("/zip/{}/{}?p=2468", g.id, urlencode("Photos Awa Koné.zip")));
+        let len: usize = r.headers()["content-length"].to_str().unwrap().parse().unwrap();
+        let z = r.bytes().unwrap();
+        assert_eq!(z.len(), len);
+        if let Ok(out) = std::env::var("PLANCHE_TEST_OUT") {
+            fs::write(format!("{out}.zip"), &z).unwrap();
+        }
+        assert!(album_state(&cfg, &path).unwrap().downloaded.is_some());
+        assert!(usage(&cfg).unwrap().used > z.len() as u64);
+        // Une galerie de sélection n'ouvre pas les téléchargements, un album n'accepte pas de sélection.
+        assert_eq!(c.post(format!("{}/api/g/{}/selection", cfg.url, g.id)).header("x-pin", "2468").json(&serde_json::json!({"picked": []})).send().unwrap().status(), 404);
+        // Une photo retirée disparaît du serveur ; le lien reste le même.
+        let gone_name = Path::new(&files.pop().unwrap()).file_stem().unwrap().to_string_lossy().into_owned() + ".jpg";
+        let g2 = publish_album(None, &cfg, req(&files, "")).unwrap();
+        assert_eq!((g2.id.clone(), g2.count as usize), (g.id.clone(), files.len()));
+        assert_eq!(get(format!("/full/{}/{}", g.id, urlencode(&gone_name))).status(), 404);
+        assert_eq!(get(format!("/img/{}/{}", g.id, urlencode(&gone_name))).status(), 404);
+        if let Ok(out) = std::env::var("PLANCHE_TEST_OUT") {
+            fs::write(out, &g2.url).unwrap();
+            return;
+        }
+        album_remove(&cfg, &path).unwrap();
+        assert_eq!(get(format!("/api/g/{}", g.id)).status(), 404);
         let _ = fs::remove_dir_all(&t);
     }
 

@@ -741,6 +741,34 @@ async fn gallery_publish(app: AppHandle, cfg: online::Cfg, req: online::PublishR
 }
 
 #[tauri::command]
+async fn album_publish(app: AppHandle, cfg: online::Cfg, req: online::AlbumReq, job: Option<String>) -> R<online::Gallery> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&req.project])?;
+        files::set_job(job.as_deref().unwrap_or(""));
+        online::publish_album(Some(&app), &cfg, req)
+    }).await
+}
+
+#[tauri::command]
+async fn album_state(cfg: online::Cfg, project: String) -> R<online::Selection> {
+    blocking(move || online::album_state(&cfg, &project)).await
+}
+
+#[tauri::command]
+async fn album_remove(cfg: online::Cfg, project: String) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&project])?;
+        online::album_remove(&cfg, &project)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn online_usage(cfg: online::Cfg) -> R<online::Usage> {
+    blocking(move || online::usage(&cfg)).await
+}
+
+#[tauri::command]
 async fn gallery_selection(cfg: online::Cfg, project: String) -> R<online::Selection> {
     blocking(move || online::selection(&cfg, &project)).await
 }
@@ -1105,6 +1133,10 @@ pub fn run() {
             agent_memory,
             agent_task_status,
             gallery_publish,
+            album_publish,
+            album_state,
+            album_remove,
+            online_usage,
             gallery_selection,
             gallery_apply,
             gallery_mark,

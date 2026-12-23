@@ -182,7 +182,7 @@ function guessCategory(path: string): Category | null {
 const isRawDir = (p: string) => /^\d*[ _-]*(raw|brut|bruts|originals?|originaux|captureone|s[ée]lections?|s[ée]lection client .+|livraisons?|jpe?g|ext|exports?|ori_evoto\d*|aretoucher\d*|à retoucher)$/i.test(basename(p).trim());
 
 /** Petite fenêtre : suivre le dossier comme projet avant d'envoyer. */
-function askTrack(folder: string): Promise<[string, Project] | null> {
+export function askTrack(folder: string): Promise<[string, Project] | null> {
   // Depuis « 01_RAW », c'est le dossier au-dessus qui est le projet.
   const root = isRawDir(folder) ? dirname(folder) : folder;
   return new Promise((res) => {
@@ -195,14 +195,15 @@ function askTrack(folder: string): Promise<[string, Project] | null> {
     const who = h("span");
     const paint = () => {
       // Shooting perso : on parle du modèle, sinon du client.
-      who.textContent = `Nom du ${qui(cat)} (facultatif)`;
+      who.textContent = `Nom du ${qui(cat)} (obligatoire)`;
       client.placeholder = cat === "perso" ? "Ex. Awa (modèle)" : "Ex. Awa Koné";
       m.el.querySelector(".modal-head h2")!.textContent = `Envoyer au ${qui(cat)}`;
       cats.replaceChildren(...(["client", "mariage", "evenement", "perso"] as const).map((c) => h("button" + (cat === c ? ".on" : ""), { onclick: () => { cat = c; paint(); } }, CATEGORY_LABEL[c])));
-      (ok as HTMLButtonElement).disabled = !cat;
+      (ok as HTMLButtonElement).disabled = !cat || !client.value.trim();
     };
+    client.addEventListener("input", paint);
     const ok = h("button.primary", { onclick: async () => {
-      if (!cat) return;
+      if (!cat || !client.value.trim()) return;
       (ok as HTMLButtonElement).disabled = true;
       try {
         const list = await api.listFolder(root, true).catch(() => [] as Entry[]);
@@ -243,7 +244,7 @@ export async function sendToClient(folder: string, opts: { files?: string[]; onC
   publishForm(p, onChange, false, start);
 }
 
-function setupHelp() {
+export function setupHelp() {
   const m = modal("Sélection en ligne");
   m.body.append(
     h("p", "Pour envoyer un lien de sélection à vos clients, Studio 8 Sélection doit connaître le serveur en ligne du studio."),

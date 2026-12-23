@@ -114,7 +114,7 @@ Studio 8 Sélection ne traite pas les images pendant le shooting : il se content
 
 L'onglet Looks vient du dépôt `studio-8-vision-app`. Pour prendre sa dernière version : `node scripts/sync-studio8.mjs <dossier de studio-8-vision-app>` (le script s'arrête si la page a trop changé).
 
-Composants tiers : rawler (LGPL-2.1, lecture des RAW), MediaPipe (Apache-2.0, reconnaissance des personnes et du sujet), mp4-muxer (MIT, dans Looks).
+Composants tiers : rawler (LGPL-2.1, lecture des RAW), MediaPipe (Apache-2.0, reconnaissance des personnes et du sujet), mp4-muxer (MIT, dans Looks), tract (MIT/Apache-2.0, calcul des modèles), YuNet (MIT, détection des visages), SFace (Apache-2.0, reconnaissance des personnes), MobileNetV2 (Apache-2.0, décors), Bodoni Moda (SIL OFL 1.1, page album).
 
 Prérequis : Node 20 et Rust stable. Sous Linux, il faut aussi les dépendances de Tauri (webkit2gtk 4.1).
 

@@ -404,7 +404,7 @@ export interface Settings {
   /** Tableau d'équipe : dossier partagé (Drive, Dropbox…) et nom de ce poste. */
   team: { dir: string; name: string; people: string[] };
   /** Sélection client en ligne (serveur Cloudflare du studio). */
-  online: { url: string; token: string; studio: string; maxEdge: number; days: number; watermark: boolean };
+  online: { url: string; token: string; studio: string; maxEdge: number; days: number; watermark: boolean; albumDays: number; thanks: string };
   /** Couleur choisie pour un dossier (chemin → teinte) ; les sous-dossiers en héritent. */
   folderColors: Record<string, string>;
   /** Numéro WhatsApp du client, par dossier de projet. */
@@ -475,7 +475,8 @@ export const DEFAULTS: Settings = {
   watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
   tether: { mode: "camera", watch: "", backup: "", keepOnCard: true },
   team: { dir: "", name: "", people: [] },
-  online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true },
+  online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true, albumDays: 365,
+    thanks: "Pour votre confiance, et pour ces moments partagés.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les." },
   folderColors: {},
   clientPhones: {},
   folderIcons: {},
