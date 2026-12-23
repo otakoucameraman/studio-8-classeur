@@ -52,8 +52,8 @@ const DETAIL: [Key, string][] = [["clar", "Clarté"], ["tex", "Texture"], ["haze
 /** Retouche portrait : ce qu'on voit dans chaque rubrique. */
 type PTab = "visage" | "corps" | "teint" | "yeux" | "bouche" | "maquillage" | "cheveux";
 const PTABS: [PTab, string, [PKey, string, string][]][] = [
-  ["visage", "Visage", [["f_spot", "Boutons, taches", "Efface les boutons, les plus visibles d'abord"], ["f_even", "Dodge & burn", "Aplanit les creux et les bosses, garde le grain de peau"], ["f_soft", "Lisser", "Séparation des fréquences : adoucit sans effacer les pores"], ["f_tex", "Texture", "Grain de peau : moins ou plus"], ["f_shine", "Brillance", "Atténue la peau qui brille"], ["circles", "Cernes", "Éclaircit sous les yeux"], ["w_front", "Rides : front", ""], ["w_eyes", "Rides : yeux", ""], ["w_smile", "Rides : sourire", ""], ["f_light", "Lumière", ""], ["f_warm", "Chaleur", ""]]],
-  ["corps", "Cou et corps", [["b_spot", "Boutons, taches", "Cou, épaules, bras, mains, jambes"], ["b_even", "Dodge & burn", "Aplanit les creux et les bosses"], ["b_soft", "Lisser", ""], ["b_tex", "Texture", ""], ["b_shine", "Brillance", ""], ["b_light", "Lumière", ""], ["b_warm", "Chaleur", ""], ["tattoo", "Tatouages", "À 0, les tatouages sont gardés nets. Plus haut, la peau nue les recouvre"]]],
+  ["visage", "Visage", [["f_spot", "Boutons, taches", "Efface les boutons, les plus visibles d'abord"], ["f_even", "Dodge & burn", "Aplanit les creux et les bosses, garde le grain de peau"], ["f_soft", "Lisser", "Séparation des fréquences : adoucit sans effacer les pores"], ["f_tex", "Texture", "Grain de peau : moins ou plus"], ["f_shine", "Brillance", "Atténue la peau qui brille"], ["circles", "Cernes, poches", "Éclaircit sous les yeux et aplanit les poches"], ["w_front", "Rides du front", ""], ["w_lion", "Ride du lion", "Entre les sourcils"], ["w_eyes", "Pattes d'oie", "Rides au coin des yeux"], ["w_smile", "Plis du sourire", "Du nez au coin de la bouche"], ["w_mario", "Marionnette", "Du coin de la bouche vers le menton"], ["f_light", "Lumière", ""], ["f_warm", "Chaleur", ""]]],
+  ["corps", "Cou et corps", [["b_spot", "Boutons, taches", "Cou, épaules, bras, mains, jambes"], ["b_even", "Dodge & burn", "Aplanit les creux et les bosses"], ["b_soft", "Lisser", ""], ["w_neck", "Rides du cou", ""], ["b_tex", "Texture", ""], ["b_shine", "Brillance", ""], ["b_light", "Lumière", ""], ["b_warm", "Chaleur", ""], ["tattoo", "Tatouages", "À 0, les tatouages sont gardés nets. Plus haut, la peau nue les recouvre"]]],
   ["teint", "Teint", [["match", "Corps = visage", "Rapproche la couleur du cou, des bras et des mains de celle du visage"], ["t_hue", "Même nuance", "Toute la peau prend la même nuance : visage, cou, bras, mains"], ["t_sat", "Même saturation", "Même intensité de couleur partout sur la peau"], ["t_lum", "Même lumière", "Égalise les zones de peau plus claires ou plus sombres"], ["f_tone", "Rougeurs : visage", ""], ["b_tone", "Rougeurs : corps", ""]]],
   ["yeux", "Yeux", [["iris_l", "Iris : lumière", ""], ["iris_c", "Iris : netteté", ""], ["iris_s", "Iris : couleur", ""], ["scl_l", "Blanc : lumière", ""], ["scl_w", "Blanc : rougeurs", "Veines rouges et blanc jauni"]]],
   ["bouche", "Dents", [["teeth_w", "Blancheur", "Retire le jaune"], ["teeth_l", "Lumière", ""]]],
@@ -62,9 +62,9 @@ const PTABS: [PTab, string, [PKey, string, string][]][] = [
 ];
 const PTWO = new Set<PKey>(["f_tex", "b_tex", "f_light", "b_light", "f_warm", "b_warm", "lip_l", "hair_l", "iris_s", "beard_l"]);
 const PSETS: [string, string, Partial<Record<PKey, number>>][] = [
-  ["Naturel", "Léger : ça ne se voit pas", { f_spot: 65, f_even: 35, f_soft: 18, f_tone: 25, f_shine: 25, circles: 40, w_front: 15, w_eyes: 15, w_smile: 15, b_spot: 45, b_even: 25, b_soft: 12, b_tone: 20, iris_l: 12, scl_l: 8, scl_w: 25, teeth_w: 30 }],
-  ["Studio", "Propre : portraits, mariages", { f_spot: 85, f_even: 60, f_soft: 38, f_tone: 45, f_shine: 45, circles: 65, w_front: 35, w_eyes: 30, w_smile: 30, b_spot: 65, b_even: 45, b_soft: 28, b_tone: 40, match: 25, iris_l: 22, iris_c: 25, scl_l: 14, scl_w: 45, teeth_w: 50, teeth_l: 12, hair_shine: 15 }],
-  ["Beauté", "Poussé : mode, maquillage", { f_spot: 100, f_even: 88, f_soft: 62, f_tone: 65, f_shine: 60, circles: 85, w_front: 60, w_eyes: 50, w_smile: 50, b_spot: 85, b_even: 70, b_soft: 48, b_tone: 60, match: 40, iris_l: 32, iris_c: 40, iris_s: 15, scl_l: 20, scl_w: 60, teeth_w: 65, teeth_l: 20, contour: 22, glow: 25, hair_shine: 30 }],
+  ["Naturel", "Léger : ça ne se voit pas", { f_spot: 65, f_even: 35, f_soft: 18, f_tone: 25, f_shine: 25, circles: 40, w_front: 15, w_lion: 15, w_eyes: 15, w_smile: 15, w_mario: 15, w_neck: 10, b_spot: 45, b_even: 25, b_soft: 12, b_tone: 20, iris_l: 12, scl_l: 8, scl_w: 25, teeth_w: 30 }],
+  ["Studio", "Propre : portraits, mariages", { f_spot: 85, f_even: 60, f_soft: 38, f_tone: 45, f_shine: 45, circles: 65, w_front: 35, w_lion: 35, w_eyes: 30, w_smile: 30, w_mario: 30, w_neck: 25, b_spot: 65, b_even: 45, b_soft: 28, b_tone: 40, match: 25, iris_l: 22, iris_c: 25, scl_l: 14, scl_w: 45, teeth_w: 50, teeth_l: 12, hair_shine: 15 }],
+  ["Beauté", "Poussé : mode, maquillage", { f_spot: 100, f_even: 88, f_soft: 62, f_tone: 65, f_shine: 60, circles: 85, w_front: 60, w_lion: 60, w_eyes: 50, w_smile: 50, w_mario: 50, w_neck: 45, b_spot: 85, b_even: 70, b_soft: 48, b_tone: 60, match: 40, iris_l: 32, iris_c: 40, iris_s: 15, scl_l: 20, scl_w: 60, teeth_w: 65, teeth_l: 20, contour: 22, glow: 25, hair_shine: 30 }],
 ];
 const RTOOLS = new Set<Tool>(["main", "heal", "clone", "tone"]);
 const TWO_WAY = new Set<Key>(["ev", "con", "hi", "sh", "wh", "bl", "temp", "tint", "sat", "vib", "hue", "clar", "tex", "haze"]);
@@ -111,7 +111,7 @@ export class Develop {
 
   choose(list: Entry[], path: string) { this.list = list.filter((e) => e.kind === "raw" || e.kind === "image"); this.wantPath = path; this.picked = new Set([path]); }
   /** « Retouche » : même photo, mais le panneau ne montre que la retouche du portrait. */
-  setMode(retouch: boolean) { if (this.retouch === retouch) return; this.retouch = retouch; this.showSpots = false; if (retouch) { this.act = -1; if (!RTOOLS.has(this.tool)) this.tool = "main"; } if (this.ready) { this.fix(); this.paint(true); } }
+  setMode(retouch: boolean) { if (this.retouch === retouch) return; this.retouch = retouch; this.showSpots = false; if (this.tool === "tone" || (retouch && !RTOOLS.has(this.tool))) this.tool = "main"; if (retouch) this.act = -1; if (this.ready) { this.fix(); this.paint(true); } }
   hide() { if (!this.visible) return; this.visible = false; void this.flush(); }
   async show(list: Entry[], cur: string | null) {
     this.visible = true;
@@ -142,7 +142,7 @@ export class Develop {
       // Photo pivotée depuis : les masques et le recadrage ne tombent plus au bon endroit.
       if (s?.size && s.size[0] > s.size[1] !== p.head.fullW > p.head.fullH) { s = { ...s, layers: [], heals: [], crop: null }; toast("Cette photo a été pivotée depuis son développement : les réglages sont gardés, pas les masques ni le recadrage.", "info", 7000); }
       const dev = await fromFile(s, mw, mh, (q) => rasterShape(q, mw, mh)); if (id !== this.loadId) return;
-      this.dev = dev; this.dirty = false; this.preparing = null; this.showSpots = false; eng.setHeals(dev.heals); this.zoom = 0;
+      this.dev = dev; this.dirty = false; this.preparing = null; this.guideKeep = null; this.scanKeep = null; this.showSpots = false; eng.setHeals(dev.heals); this.zoom = 0;
       this.stage.replaceChildren(this.canvas, this.over, this.wait); this.setWait("");
       if (p.head.note) toast(p.head.note, "info", 7000);
       this.drawTools(); this.drawPanel(); this.layout();
@@ -217,8 +217,12 @@ export class Develop {
     const x0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[0])) * fullW) - M), x1 = Math.min(fullW, Math.ceil(Math.max(...cs.map((c) => c[0])) * fullW) + M), y0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[1])) * fullH) - M), y1 = Math.min(fullH, Math.ceil(Math.max(...cs.map((c) => c[1])) * fullH) + M);
     if (x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) > 16e6) return;
     const d = eng.detail; if (d && d.x * fullW <= x0 + M && d.y * fullH <= y0 + M && (d.x + d.w) * fullW >= x1 - M && (d.y + d.h) * fullH >= y1 - M) return;
-    const id = ++this.detailId, path = this.entry!.path;
-    try { const r = await io.region(path, x0, y0, x1 - x0, y1 - y0, this.before ? [] : eng.heals(this.dev)); if (id === this.detailId && path === this.entry?.path && this.engine === eng) { eng.setDetail(r); this.paint(); } } catch (e) { console.warn(e); }
+    const id = ++this.detailId, path = this.entry!.path, list = () => (this.before ? [] : eng.heals(this.dev)), asked = list(), key = JSON.stringify(asked);
+    try {
+      const r = await io.region(path, x0, y0, x1 - x0, y1 - y0, asked); if (id !== this.detailId || path !== this.entry?.path || this.engine !== eng) return;
+      // Les réparations ont changé pendant la lecture : cette tuile est déjà périmée, on en redemande une.
+      if (key !== JSON.stringify(list())) { this.paint(true); return; } eng.setDetail(r); this.paint();
+    } catch (e) { console.warn(e); }
   }
   private zoomTo(z: number, x = this.canvas.width / 2, y = this.canvas.height / 2) {
     const v = this.view(), p = apply3(v, x, y), f = this.fit(); z = Math.min(8, z);
@@ -327,6 +331,7 @@ export class Develop {
   private reshape(l: Layer) { if (this.shapeRaf) return; this.shapeRaf = requestAnimationFrame(() => { this.shapeRaf = 0; if (l.shape && this.engine) { l.mask = rasterShape(l.shape, this.engine.mw, this.engine.mh); this.changed(); } }); }
 
   private healStroke(e: PointerEvent, clone: boolean) {
+    if (this.before) this.setBefore(false);
     const { w, h: hh } = this.head, pts: Pt[] = [], trail = h("div.dv-trail"), d = (this.size * 2 * this.long * this.z) / this.dpr; this.over.append(trail);
     const at = (q: PointerEvent) => { const p = this.toImg(q), z = pts[pts.length - 1]; if (z && Math.hypot((p[0] - z[0]) * this.head.fullW, (p[1] - z[1]) * this.head.fullH) < this.size * this.long * 0.4) return; pts.push(p); const [x, y] = this.toScr(p); trail.append(h("i", { style: `left:${x}px;top:${y}px;width:${d}px;height:${d}px` })); this.cursorAt(q); };
     at(e);
@@ -476,23 +481,26 @@ export class Develop {
   private fix() { this.engine!.setHeals(this.before ? [] : this.engine!.heals(this.dev)); }
   /** Analyse des visages et de la peau, une seule fois par photo. */
   private portraitReady(): Promise<boolean> {
-    if (this.engine?.maps) return Promise.resolve(true); const path = this.entry!.path;
+    const eng = this.engine!; if (eng.maps && eng.maps.moles !== this.dev.portrait.moles) { eng.setMaps(null); this.preparing = null; }
+    if (eng.maps) return Promise.resolve(true); const head = eng.head, same = () => this.engine === eng && eng.head === head;
     return (this.preparing ??= (async () => {
       this.setWait("Analyse des visages et de la peau… (la première fois, l'outil se télécharge)");
-      try { await new Promise((r) => setTimeout(r, 30)); await prepare(this.engine!, this.dev, this.scan()); if (path !== this.entry?.path) return false; this.fix(); this.drawPanel(); this.paint(true); return true; }
-      catch (e) { if (path === this.entry?.path) { this.preparing = null; toast("Retouche impossible : " + String(e).replace(/^Error: /, ""), "err", 7000); } return false; }
-      finally { if (path === this.entry?.path) this.setWait(""); }
+      try { await new Promise((r) => setTimeout(r, 30)); if (!same()) return false; await prepare(eng, this.dev, this.scan()); if (!same()) return false; this.fix(); this.drawPanel(); this.paint(true); return true; }
+      catch (e) { if (same()) { this.preparing = null; toast("Retouche impossible : " + String(e).replace(/^Error: /, ""), "err", 7000); } return false; }
+      finally { if (same()) this.setWait(""); }
     })());
   }
   /** Onglet Retouche : préréglages et force en tête, puis une rubrique par partie du portrait. */
   private portraitPanel(): HTMLElement[] {
-    const p = this.dev.portrait, m = this.engine!.maps, on = portraitActive(p), live = () => { p.on = true; if (this.engine!.maps) { this.fix(); this.paint(true); } else void this.portraitReady(); };
+    const p = this.dev.portrait, m = this.engine!.maps, on = portraitActive(p), lbls: HTMLElement[] = []; let act: HTMLInputElement | null = null;
+    const count = () => `Montrer les ${spotHeals(this.engine!.maps!, p).length} taches effacées`;
+    const live = () => { p.on = true; if (act) act.checked = true; const mm = this.engine!.maps; if (mm && mm.moles === p.moles) { this.fix(); this.paint(true); for (const l of lbls) l.textContent = count(); } else void this.portraitReady(); };
     const chips = (list: [string, string, unknown][], cur: number, set: (i: number) => void) => h("div.dv-chips", ...list.map(([n, c], i) => h("button" + (i === cur ? ".on" : ""), { title: n, "aria-label": n, style: `--c:${c}`, onclick: () => { this.mark(); set(i); live(); this.changed(true); } })), h("span.muted.small", list[cur]?.[0] ?? ""));
-    const spots = m && on ? spotHeals(m, p).length : 0, skin = (k: PTab) => k === "visage" || k === "corps";
+    const skin = (k: PTab) => k === "visage" || k === "corps";
     const swatch = (t: number[] | null) => { if (!t) return null; const c = [2 ** t[0], 1, 2 ** t[1]], k = 0.82 / Math.max(...c); return h("span.dv-swatch", { style: `background:rgb(${c.map((v) => Math.round(255 * (v * k) ** (1 / 2.2))).join(",")})` }); };
-    const head = h("section.dv-sec.open.dv-retouch", h("header", h("span.grow", "Retouche du portrait"), h("button.mini", { title: "Tout remettre à zéro", onclick: () => { this.mark(); this.dev.portrait = newPortrait(); this.showSpots = false; this.changed(true); } }, "↺")), h("div.dv-body",
+    const head = h("section.dv-sec.open.dv-retouch", h("header", h("span.grow", "Retouche du portrait"), h("button.mini", { title: "Tout remettre à zéro", onclick: () => { this.mark(); this.dev.portrait = newPortrait(); this.showSpots = false; this.fix(); this.changed(true); this.paint(true); } }, "↺")), h("div.dv-body",
       h("div.row.dv-smart", ...PSETS.map(([n, t, v]) => h("button.small", { title: t, onclick: () => { this.mark(); this.dev.portrait = { ...newPortrait(v), on: true, moles: p.moles, keep: p.keep, lip: p.lip, blush: p.blush, hair: p.hair, tone: p.tone }; if (this.engine!.maps) { this.fix(); this.paint(true); } else void this.portraitReady(); this.changed(true); } }, n)), h("div.grow"),
-        h("label.check", { title: "Couper ou remettre toute la retouche" }, h("input", { type: "checkbox", checked: p.on, onchange: (e: Event) => { this.mark(); p.on = (e.target as HTMLInputElement).checked; if (p.on) live(); else { this.fix(); this.paint(true); } this.changed(true); } }), "Active")),
+        h("label.check", { title: "Couper ou remettre toute la retouche" }, (act = h("input", { type: "checkbox", checked: p.on, onchange: (e: Event) => { this.mark(); p.on = (e.target as HTMLInputElement).checked; if (p.on) live(); else { this.fix(); this.paint(true); } this.changed(true); } }) as HTMLInputElement), "Active")),
       this.slider("Force", p.impact, 0, 100, (v) => { p.impact = v; live(); }, { def: 100 }),
       h("span.hint", "La photo est analysée une fois ; ensuite tout bouge en direct. Copier puis Coller applique la même retouche à une série : chaque photo est analysée pour elle-même.")));
     return [head, ...PTABS.map(([tab, name, keys]) => this.sec("p_" + tab, name + (keys.some(([q]) => p.v[q]) ? "  •" : ""), () => [
@@ -500,16 +508,16 @@ export class Develop {
         return k === "lip_c" ? [s, chips(LIPS, p.lip, (i) => { p.lip = i; if (!p.v.lip_c) p.v.lip_c = 40; })] : k === "blush" ? [s, chips(BLUSH, p.blush, (i) => { p.blush = i; if (!p.v.blush) p.v.blush = 40; })] : k === "hair_c" ? [s, chips(HAIR, p.hair, (i) => { p.hair = i; if (!p.v.hair_c) p.v.hair_c = 60; })] : [s]; }),
       tab === "teint" ? h("div.row.dv-tone", h("button.small" + (this.tool === "tone" ? ".primary" : ""), { title: "Cliquez ensuite sur la peau qui a le teint voulu", onclick: () => this.setTool(this.tool === "tone" ? "main" : "tone") }, "Pipette : choisir le teint"), swatch(p.tone ?? m?.tone ?? null), h("div.grow"), p.tone ? h("button.small", { title: "Reprendre le teint du visage", onclick: () => { this.mark(); p.tone = null; this.changed(true); } }, "Automatique") : h("span.muted.small", "Teint du visage")) : null,
       skin(tab) ? h("label.check", h("input", { type: "checkbox", checked: p.moles, onchange: (e: Event) => { this.mark(); p.moles = (e.target as HTMLInputElement).checked; live(); this.changed(true); } }), "Garder les grains de beauté") : null,
-      m && on && skin(tab) ? h("label.check", h("input", { type: "checkbox", checked: this.showSpots, onchange: (e: Event) => { this.showSpots = (e.target as HTMLInputElement).checked; this.drawPanel(); this.paint(); } }), `Montrer les ${spots} taches effacées`) : null,
+      m && on && skin(tab) ? h("label.check", h("input", { type: "checkbox", checked: this.showSpots, onchange: (e: Event) => { this.showSpots = (e.target as HTMLInputElement).checked; this.drawPanel(); this.paint(); } }), (() => { const l = h("span", count()); lbls.push(l); return l; })()) : null,
       this.showSpots && m && on && skin(tab) ? h("span.hint", "Cliquez sur un point pour garder cette tache sur la photo.") : null,
-    ], () => keys.forEach(([q]) => (p.v[q] = 0))))];
+    ], () => { keys.forEach(([q]) => (p.v[q] = 0)); this.fix(); this.paint(true); }))];
   }
 
   // ---------- barre d'outils ----------
 
   private setTool(t: Tool) {
-    if (this.retouch && !RTOOLS.has(t)) return; const crop = this.tool === "crop" || t === "crop"; this.tool = t; if (crop) this.zoom = 0; if (t === "crop") this.engine?.dropDetail();
-    this.drawTools(); this.cursorAt(null); if (crop) this.drawPanel(); this.layout(); this.paint(crop);
+    if (this.retouch && !RTOOLS.has(t)) return; const crop = this.tool === "crop" || t === "crop", tone = this.tool === "tone" || t === "tone"; this.tool = t; if (crop) this.zoom = 0; if (t === "crop") this.engine?.dropDetail();
+    this.drawTools(); this.cursorAt(null); if (crop || tone) this.drawPanel(); this.layout(); this.paint(crop);
   }
   private drawTools() {
     this.bar.replaceChildren(...TOOLS.filter((t) => !this.retouch || (t && RTOOLS.has(t[0]))).map((t) => t ? h("button.dv-tool" + (this.tool === t[0] ? ".on" : ""), { title: t[1] + (t[2] ? ` (${t[2]})` : ""), "aria-label": t[1], disabled: !this.ready, onclick: () => this.setTool(t[0]) }, svg(t[3])) : h("div.dv-sep")));
@@ -682,14 +690,19 @@ export class Develop {
     else { this.picked = new Set([e.path]); if (e.path !== this.entry?.path) { void this.open(e.path); return; } }
     this.drawStrip(); this.drawPanel();
   }
-  private copy() { const { layers, heals, crop, ...look } = cloneDev(this.dev); void layers; void heals; void crop; look.portrait.keep = []; this.clip = look; toast("Réglages copiés (sans les masques, le recadrage ni les retouches).", "ok"); this.drawPanel(); }
+  private copy() {
+    const { layers, heals, crop, portrait, ...rest } = cloneDev(this.dev); void layers; void heals; void crop; portrait.keep = [];
+    // Chaque onglet copie ce qu'il montre : la retouche du portrait d'un côté, le développement de l'autre.
+    this.clip = this.retouch ? { portrait } : rest; toast(this.retouch ? "Retouche copiée (sans les taches gardées une par une)." : "Réglages copiés (sans les masques, le recadrage ni les retouches).", "ok"); this.drawPanel();
+  }
   /** Colle les réglages généraux ; chaque photo garde ses masques, son recadrage et ses retouches. */
   private async paste() {
-    if (!this.clip || !this.ready) return; const look = this.clip as Partial<Dev>, cur = this.entry!.path, others = [...this.picked].filter((p) => p !== cur);
-    if (others.length && !(await confirmBox("Coller les réglages", `Appliquer ces réglages à ${others.length + 1} photos ? Leurs réglages généraux actuels seront remplacés.`, "Appliquer"))) return;
-    this.mark(); Object.assign(this.dev, structuredClone(look)); this.fix(); this.changed(true); if (portraitActive(this.dev.portrait)) await this.portraitReady(); await this.flush(); let bad = 0;
-    for (const p of others) try { const o = (await io.load(p)) as object | null; await io.save(p, { v: 1, app: "Studio 8", crop: null, heals: [], layers: [], ...o, ...structuredClone(look) }); this.mark2(p, true); } catch { bad++; }
-    if (bad) toast(`${bad} photo(s) sans les réglages (disque plein ou protégé ?)`, "err", 7000); else if (others.length) toast(`Réglages appliqués à ${others.length + 1} photos.`, "ok");
+    if (!this.clip || !this.ready) return; const look = this.clip as Partial<Dev>, rt = !!look.portrait, cur = this.entry!.path, others = [...this.picked].filter((p) => p !== cur);
+    if (others.length && !(await confirmBox(rt ? "Coller la retouche" : "Coller les réglages", rt ? `Appliquer cette retouche à ${others.length + 1} photos ? Leur retouche actuelle sera remplacée.` : `Appliquer ces réglages à ${others.length + 1} photos ? Leurs réglages généraux actuels seront remplacés.`, "Appliquer"))) return;
+    const mix = (keep?: Pt[]) => { const c = structuredClone(look); if (c.portrait) c.portrait.keep = keep ?? []; return c; };
+    this.mark(); Object.assign(this.dev, mix(this.dev.portrait.keep)); this.fix(); this.changed(true); if (portraitActive(this.dev.portrait)) void this.portraitReady(); await this.flush(); let bad = 0;
+    for (const p of others) try { const o = (await io.load(p)) as Partial<Dev> | null; await io.save(p, { v: 1, app: "Studio 8", crop: null, heals: [], layers: [], ...o, ...mix(o?.portrait?.keep) }); this.mark2(p, true); } catch { bad++; }
+    if (bad) toast(`${bad} photo(s) sans les réglages (disque plein ou protégé ?)`, "err", 7000); else if (others.length) toast(rt ? `Retouche appliquée à ${others.length + 1} photos.` : `Réglages appliqués à ${others.length + 1} photos.`, "ok");
   }
 
   /** Rend une photo avec ses réglages enregistrés et l'écrit ; renvoie son chemin. */
@@ -697,6 +710,7 @@ export class Develop {
     const [p, saved] = await Promise.all([io.open(e.path, PREVIEW), io.load(e.path)]), [mw, mh] = maskSize(p.head.fullW, p.head.fullH); eng.setPhoto(p.head, p.px, mw, mh);
     const d = await fromFile(saved, mw, mh, (s) => rasterShape(s, mw, mh));
     // Portrait : chaque photo a ses propres visages, l'analyse est refaite pour elle. Personne dessus : rien à retoucher.
+    eng.setHeals(d.heals);
     if (portraitActive(d.portrait)) await prepare(eng, d).catch((err) => { if (!String(err).includes(NOBODY)) throw err; });
     return eng.export(e.path, d, { deep, progress, finish });
   }

@@ -15,7 +15,7 @@ uniform sampler2D uSrc,uBase,uLut;uniform sampler2DArray uMask;
 uniform vec2 uOut,uOff;uniform mat3 uM;uniform vec4 uRect;uniform vec2 uImg;
 uniform float uGain,uRaw,uPx,uVig,uGrain,uBW,uDither,uFine;uniform bool uBypass,uFlipY;
 uniform vec4 uG[${VEC}],uL[${MAX_LAYERS * VEC}],uLum[${MAX_LAYERS}];uniform float uOp[${MAX_LAYERS}];uniform int uN,uShow;uniform bool uGray,uHslOn,uGradeOn,uLutOn;
-uniform sampler2DArray uPz,uPw,uPb;uniform bool uPon;uniform vec4 uP[11];uniform vec3 uPlip,uPblush,uPhair,uPmatch,uPtone;
+uniform sampler2DArray uPz,uPw,uPb;uniform bool uPon;uniform vec4 uP[12];uniform vec3 uPlip,uPblush,uPhair,uPmatch,uPtone;
 uniform vec3 uH[8];uniform vec3 uGr[3];uniform mat3 uVigM;uniform float uClip;
 out vec4 o;
 const vec3 LW=vec3(.2126,.7152,.0722);
@@ -35,9 +35,9 @@ float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(ha
 vec3 enc(vec3 c){c=clamp(c,0.,1.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
 float lim(float d,float a){return d/sqrt(1.+d*d/(a*a*.36));}
 // Retouche portrait : un facteur par couleur, calculé à partir des cartes de portrait.ts.
-vec3 portrait(vec2 uv,vec3 c,float L,float base){
- vec4 z0=texture(uPz,vec3(uv,0.)),z1=texture(uPz,vec3(uv,1.)),z2=texture(uPw,vec3(uv,0.)),z3=texture(uPw,vec3(uv,1.)),z4=texture(uPw,vec3(uv,2.));
- if(z0==vec4(0.)&&z1==vec4(0.)&&z3==vec4(0.)&&z4==vec4(0.))return vec3(1.);
+vec3 portrait(vec2 uv,vec3 c,float L,float base,out float rep){rep=0.;
+ vec4 z0=texture(uPz,vec3(uv,0.)),z1=texture(uPz,vec3(uv,1.)),z2=texture(uPw,vec3(uv,0.)),z3=texture(uPw,vec3(uv,1.)),z4=texture(uPw,vec3(uv,2.)),z5=texture(uPw,vec3(uv,3.));
+ if(z0==vec4(0.)&&z1==vec4(0.)&&z2.a==0.&&z3==vec4(0.)&&z4==vec4(0.))return vec3(1.);
  vec4 A=texture(uPb,vec3(uv,0.)),B=texture(uPb,vec3(uv,1.));
  vec3 s=max(c,1e-5);vec2 cur=clamp(vec2(log2(s.r/s.g),log2(s.b/s.g)),-6.,6.),q=vec2(0.);float g=0.;
  vec4 S=z0.r*uP[0]+z0.g*uP[1],V=z0.r*uP[2]+z0.g*uP[3];
@@ -46,14 +46,14 @@ vec3 portrait(vec2 uv,vec3 c,float L,float base){
  g+=S.x*(lim(d1,.30)*.45+lim(d2,.34)*.80+lim(d3,.40)*.18);
  g+=S.y*(lim(d1,.34)*.45+lim(d2,.34)*.12-lim(fine,.30)*.50);
  g+=S.z*fine*(S.z>0.?.9:.55);
- float w=dot(z2.rgb,uP[4].xyz)*(1.-.5*S.x);g+=w*(max(d1,0.)*.9+max(d2,0.)*.75+max(-fine,0.)*.7);
+ float w=(dot(z2.rgb,uP[4].xyz)+z5.r*uP[10].w+dot(z5.gb,uP[11].xy))*(1.-.5*S.x);g+=w*(max(d1,0.)*.9+max(d2,0.)*.75+max(-fine,0.)*.7);
  float ci=z0.b*uP[4].w;g+=ci*(B.b*.85+(lim(d1,.3)*.35+lim(d2,.35)*.3)*(1.-S.x));
  float sp=max(0.,-(d1+d2+d3*.45)-.14);g-=V.x*sp*.8;
  q+=B.xy*skin*clamp(S.w*.8+V.x*smoothstep(0.,.45,sp)*.7+ci*.55,0.,1.);
  g+=V.y*.7;q+=V.z*vec2(.16,-.26);
  q+=z0.g*uP[7].z*uPmatch.xy;g+=z0.g*uP[7].z*uPmatch.z*.4;
  // Teint : toute la peau ramenée vers un même teint. Nuance et saturation se règlent à part, puis la lumière des grandes zones.
- vec3 U=uP[10].xyz*clamp(z0.r+z0.g,0.,1.);if(U.x+U.y+U.z>0.){vec2 now=cur+q;float r0=length(now),r1=length(uPtone.xy),a0=atan(now.y,now.x),da=atan(uPtone.y,uPtone.x)-a0;da-=6.28318*floor(da/6.28318+.5);
+ vec3 U=uP[10].xyz*clamp(z0.r+z0.g,0.,1.);if(U.x+U.y+U.z>0.){vec2 now=cur+q;float r0=length(now),r1=length(uPtone.xy),a1=r1>1e-4?atan(uPtone.y,uPtone.x):0.,a0=r0>1e-4?atan(now.y,now.x):a1,da=r1>1e-4?a1-a0:0.;da-=6.28318*floor(da/6.28318+.5);
   float a=a0+da*U.x*.9,r=mix(r0,r1,U.y*.9);q+=r*vec2(cos(a),sin(a))-now;g+=U.z*.75*lim(uPtone.z-(A.r+A.g+A.b+A.a),.9);}
  // Tatouage estompé : lumière et couleur de la peau nue autour, avec un peu de grain. Barbe : lumière et relief.
  float tt=z4.g*uP[7].w;if(tt>0.){vec4 K=texture(uPb,vec3(uv,2.));g+=tt*(clamp(K.r-L,-2.5,6.)+(noise(uv*uImg/max(uImg.x,uImg.y)*1500.)-.5)*.09);q+=tt*(K.gb-cur);}
@@ -70,7 +70,8 @@ vec3 portrait(vec2 uv,vec3 c,float L,float base){
  float hl=smoothstep(.0,1.1,it);g+=z0.a*(uP[8].w*(it*.45+hl*.4)+uP[9].x*.9);
  q+=z0.a*uP[9].y*(uPhair.xy-cur)*.85;g+=z0.a*uP[9].y*uPhair.z*(.6+.4*smoothstep(-1.,.6,it));
  // Mèches lissées le long de leur sens ; cheveux isolés ramenés à ce qu'il y a autour.
- g+=z0.a*uP[2].w*(B.a-A.r)*.95;float fw=z4.b*uP[3].w;if(fw>0.)g+=fw*clamp(B.a-L,-2.5,2.5);
+ float hs=z0.a*uP[2].w;if(hs>0.)g+=hs*texture(uPb,vec3(uv,2.)).a*.95;float fw=z4.b*uP[3].w;if(fw>0.)g+=fw*clamp(B.a-L,-2.5,2.5);
+ rep=clamp(tt+fw,0.,1.);
  vec3 e=exp2(vec3(q.x,0.,q.y));return e*exp2(clamp(g,-2.5,2.5+tt*4.))*max(dot(s,LW),1e-6)/max(dot(s*e,LW),1e-6);
 }
 const float HC[8]=float[8](.506,.96,1.92,2.48,3.40,4.61,5.24,5.72);
@@ -102,7 +103,8 @@ void main(){
    if(w2>0.){float d=L0-m2/w2;g+=tex*d*1.3;g-=clamp(soft,0.,1.)*d*.85*(1.-smoothstep(.25,.7,abs(d)));}
    c*=exp2(g);
   }
-  vec2 ab=texture(uBase,uv).rg;float B=ab.x*L0+ab.y;if(uPon)c*=portrait(uv,s0,L0,B);
+  // Le portrait part de la couleur déjà nettoyée : ce qu'il remplace (tatouage, cheveu isolé) ne revient pas par la netteté ou la clarté.
+  vec2 ab=texture(uBase,uv).rg;float B=ab.x*L0+ab.y,rep=0.;if(uPon){float L1=ll(c);c*=portrait(uv,c,L1,ab.x*L1+ab.y,rep);}
   c*=vec3(exp2(temp*.75),exp2(-tint*.4),exp2(-temp*.75));c*=dot(s0,LW)>0.?max(dot(s0,LW),1e-6)/max(dot(s0*vec3(exp2(temp*.75),exp2(-tint*.4),exp2(-temp*.75)),LW),1e-6):1.;
   c*=exp2(ev);
   // Lumière locale : on déplace la « base » de l'image (douce, qui respecte les bords) et on garde les détails.
@@ -111,8 +113,8 @@ void main(){
   dl+=sh*(1.-smoothstep(-4.2,.6,z))*smoothstep(-11.,-6.,z)*2.4;
   dl+=wh*smoothstep(1.,3.6,z)*1.3;
   dl+=bl*(1.-smoothstep(-5.5,-1.6,z))*2.;
-  dl+=clar*(L0-B)*.85;
-  if(haze!=0.){float v=haze*.28*exp2(min(B+ev,-.5));c=max(c-v,0.)/max(1.-haze*.28,.3);dl+=haze*(L0-B)*.35;}
+  dl+=clar*(L0-B)*.85*(1.-rep);
+  if(haze!=0.){float v=haze*.28*exp2(min(B+ev,-.5));c=max(c-v,0.)/max(1.-haze*.28,.3);dl+=haze*(L0-B)*.35*(1.-rep);}
   c*=exp2(dl);
   if(con!=0.)c=.18*pow(max(c,0.)/.18,vec3(1.+con*(con>0.?.55:.45)));
   if(uVig!=0.){vec2 v=(uVigM*vec3(fc,1.)).xy;float d=dot(v,v);c*=exp2(uVig*2.2*smoothstep(.25,2.1,d));}
@@ -146,7 +148,7 @@ void main(){
 
 /** Rangement des réglages du portrait dans uP, quatre par quatre (même ordre que dans le rendu). */
 const SHADER_ORDER: (PKey | "")[] = ["f_even", "f_soft", "f_tex", "f_tone", "b_even", "b_soft", "b_tex", "b_tone", "f_shine", "f_light", "f_warm", "hair_soft", "b_shine", "b_light", "b_warm", "hair_fly",
-  "w_front", "w_eyes", "w_smile", "circles", "iris_l", "iris_c", "iris_s", "scl_l", "scl_w", "teeth_l", "teeth_w", "lip_c", "lip_l", "blush", "match", "tattoo", "contour", "glow", "brow", "hair_shine", "hair_l", "hair_c", "beard_l", "beard_s", "t_hue", "t_sat", "t_lum", ""];
+  "w_front", "w_eyes", "w_smile", "circles", "iris_l", "iris_c", "iris_s", "scl_l", "scl_w", "teeth_l", "teeth_w", "lip_c", "lip_l", "blush", "match", "tattoo", "contour", "glow", "brow", "hair_shine", "hair_l", "hair_c", "beard_l", "beard_s", "t_hue", "t_sat", "t_lum", "w_lion", "w_mario", "w_neck", "", ""];
 type Tint = [string, string, [number, number, number]];
 /** Nuanciers : nom, pastille, puis log2(R/V), log2(B/V), lumière. */
 const tint = (name: string, hex: string, light: number): Tint => {
@@ -267,7 +269,7 @@ export class Engine {
       for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, p, gl.CLAMP_TO_EDGE);
       src.forEach((s, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w, h, 1, gl.RGBA, type, s)); return t;
     };
-    this.zones = make(2, gl.RGBA8, gl.UNSIGNED_BYTE, m?.zones ?? []); this.wide = make(3, gl.RGBA8, gl.UNSIGNED_BYTE, m?.wide ?? [], 2); this.bands = make(3, gl.RGBA16F, gl.HALF_FLOAT, m?.bands ?? []);
+    this.zones = make(2, gl.RGBA8, gl.UNSIGNED_BYTE, m?.zones ?? []); this.wide = make(4, gl.RGBA8, gl.UNSIGNED_BYTE, m?.wide ?? [], 2); this.bands = make(3, gl.RGBA16F, gl.HALF_FLOAT, m?.bands ?? []);
   }
   dropDetail() { if (this.detail) this.gl.deleteTexture(this.detail.tex); this.detail = null; }
 

@@ -1186,6 +1186,7 @@ main.view.lk { padding: 0; overflow: hidden; }
 iframe.looks { display: block; width: 100%; height: 100%; border: 0; background: #0c0c0c; }
 nav.tabs button.tab-looks .ico-svg { color: #ffb14a; }
 nav.tabs button.tab-retouche .ico-svg { color: #ff8fa3; }
-@media (max-width: 1700px) { nav.tabs button { padding-left: 9px; padding-right: 9px; gap: 6px; } }
-@media (max-width: 1500px) { nav.tabs { gap: 1px; } nav.tabs button { padding-left: 6px; padding-right: 6px; font-size: 12.5px; } }
+@media (max-width: 1760px) { nav.tabs button { padding-left: 9px; padding-right: 9px; gap: 6px; } }
+@media (max-width: 1560px) { nav.tabs { gap: 1px; } nav.tabs button { padding-left: 6px; padding-right: 6px; font-size: 12.5px; } }
 @media (max-width: 1330px) { nav.tabs button .ico-svg { display: none; } }
+@media (max-width: 1120px) { header.top { gap: 8px; } .brand { font-size: 0; gap: 0; } nav.tabs { padding: 2px; gap: 0; } nav.tabs button { padding-left: 4px; padding-right: 4px; font-size: 12px; } }

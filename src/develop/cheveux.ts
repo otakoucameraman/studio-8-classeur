@@ -11,8 +11,10 @@ function among(v: Float32Array, m: Float32Array, w: number, h: number, sigma: nu
 }
 
 export interface HairMaps {
-  /** Lumière visée (log2) : dans les cheveux, la mèche lissée ; ailleurs, ce qu'il y a sous un cheveu isolé. */
+  /** Lumière visée (log2) : ce qu'il y a sous un cheveu isolé. */
   target: Float32Array;
+  /** Lissage des cheveux : écart de lumière (log2) à ajouter pour suivre la mèche. */
+  smooth: Float32Array;
   /** Cheveux isolés trouvés, 0 à 1. */
   stray: Float32Array;
 }
@@ -22,10 +24,10 @@ export interface HairMaps {
  * où un trait fin n'est pas un cheveu égaré). ref : hauteur d'un visage en pixels.
  */
 export function hairMaps(L: Float32Array, hair: Float32Array, skin: Float32Array, keep: Float32Array, W: number, H: number, ref: number): HairMaps {
-  const N = W * H, target = L.slice(), stray = new Float32Array(N);
+  const N = W * H, target = L.slice(), stray = new Float32Array(N), smooth = new Float32Array(N);
   let x0 = W, y0 = H, x1 = -1, y1 = -1, any = false;
   for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) if (hair[i] > 0.05 || skin[i] > 0.3) { any = true; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-  if (!any) return { target, stray };
+  if (!any) return { target, stray, smooth };
 
   // ----- Lissage : chaque point prend la moyenne le long de sa mèche. Les cheveux qui croisent s'effacent, les mèches restent.
   const g = blur(L, W, H, 1), jxx = new Float32Array(N), jyy = new Float32Array(N), jxy = new Float32Array(N);
@@ -34,11 +36,12 @@ export function hairMaps(L: Float32Array, hair: Float32Array, skin: Float32Array
   const len = Math.max(4, ref * 0.02), n = Math.min(16, Math.ceil(len)), step = len / n, wt = new Float32Array(n + 1); for (let k = 0; k <= n; k++) wt[k] = Math.exp(-(k * k) / (0.5 * n * n));
   for (let y = y0; y <= y1; y++) for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
     const m = hair[i]; if (m < 0.03) continue;
-    const d = a[i] - b[i], e = 2 * c[i], q = Math.hypot(d, e), co = q / (a[i] + b[i] + 1e-6); if (co < 0.2) continue;
+    // Sans direction nette (boucles serrées, mèches croisées) : on retire seulement le grain, pour ne pas laisser d'îlot piqué au milieu du lissé.
+    const d = a[i] - b[i], e = 2 * c[i], q = Math.hypot(d, e), co = q / (a[i] + b[i] + 1e-6), soft = (g[i] - L[i]) * 0.7; if (co < 0.2) { smooth[i] = soft; continue; }
     // La lumière change le plus en travers de la mèche : la mèche court à angle droit.
     const ang = 0.5 * Math.atan2(e, d), ux = -Math.sin(ang) * step, uy = Math.cos(ang) * step; let s = L[i] * m, t = m;
     for (let k = 1; k <= n; k++) for (const sg of [-1, 1]) { const px = Math.round(x + ux * k * sg), py = Math.round(y + uy * k * sg); if (px < 0 || py < 0 || px >= W || py >= H) continue; const j = py * W + px, w = wt[k] * hair[j]; s += L[j] * w; t += w; }
-    target[i] = L[i] + (s / t - L[i]) * ss(0.2, 0.55, co);
+    const k = ss(0.2, 0.55, co); smooth[i] = (s / t - L[i]) * k + soft * (1 - k);
   }
 
   // ----- Cheveux isolés : des traits fins et longs, sombres ou clairs, sur la peau ou sur un fond calme près de la coiffure.
@@ -47,7 +50,7 @@ export function hairMaps(L: Float32Array, hair: Float32Array, skin: Float32Array
   const inner = blur(sk, W, H, Math.max(1, ref * 0.008)), away = blur(keep, W, H, Math.max(2, ref * 0.02)), nearHair = blur(hair, W, H, Math.max(4, ref * 0.1));
   const calm = Math.max(3, ref * 0.02), mb = among(L, out, W, H, calm), sq = new Float32Array(N); for (let i = 0; i < N; i++) sq[i] = (L[i] - mb[i]) ** 2; const dev = among(sq, out, W, H, calm);
   for (let i = 0; i < N; i++) {
-    const onSkin = ss(0.8, 0.95, inner[i]) * (1 - ss(0.02, 0.15, away[i])), around = out[i] * ss(0.03, 0.2, nearHair[i]) * (1 - ss(0.2, 0.42, Math.sqrt(dev[i])));
+    const guard = 1 - ss(0.02, 0.15, away[i]), onSkin = ss(0.8, 0.95, inner[i]) * guard, around = out[i] * guard * ss(0.03, 0.2, nearHair[i]) * (1 - ss(0.2, 0.42, Math.sqrt(dev[i])));
     free[i] = Math.max(onSkin, around * 1.8);
   }
   const ridge = new Float32Array(N), fine = Math.max(1, ref * 0.0016);
@@ -72,5 +75,5 @@ export function hairMaps(L: Float32Array, hair: Float32Array, skin: Float32Array
   for (let i = 0; i < N; i++) { clear[i] = wide[i] > 0.04 ? 0 : 1; ks[i] = clear[i] * (sk[i] > 0.5 ? 1 : 0); kb[i] = clear[i] * out[i]; }
   const fill = Math.max(2.5, ref * 0.006), ts = among(L, ks, W, H, fill), tb = among(L, kb, W, H, fill);
   for (let i = 0; i < N; i++) { if (hair[i] > 0.5) continue; stray[i] = hair[i] > 0.3 ? 0 : Math.min(1, soft[i] * 2.6) * Math.min(1, free[i] * 1.5); if (wide[i] > 0.01) target[i] = sk[i] > 0.5 ? ts[i] : tb[i]; }
-  return { target, stray };
+  return { target, stray, smooth };
 }

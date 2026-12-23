@@ -31,7 +31,7 @@ export interface Crop { cx: number; cy: number; w: number; h: number; angle: num
 
 /** Retouche portrait : 0 à 100, sauf texture, lumière, chaleur (-100 à 100). f_ : visage, b_ : cou et corps. */
 export const PKEYS = ["f_even", "f_soft", "f_tex", "f_tone", "b_even", "b_soft", "b_tex", "b_tone", "f_shine", "f_light", "f_warm", "f_spot", "b_shine", "b_light", "b_warm", "b_spot",
-  "w_front", "w_eyes", "w_smile", "circles", "iris_l", "iris_c", "iris_s", "scl_l", "scl_w", "teeth_l", "teeth_w", "match", "lip_c", "lip_l", "blush", "brow", "contour", "glow", "hair_shine", "hair_l", "hair_c", "beard_l", "beard_s", "tattoo", "hair_soft", "hair_fly", "t_hue", "t_sat", "t_lum"] as const;
+  "w_front", "w_eyes", "w_smile", "circles", "iris_l", "iris_c", "iris_s", "scl_l", "scl_w", "teeth_l", "teeth_w", "match", "lip_c", "lip_l", "blush", "brow", "contour", "glow", "hair_shine", "hair_l", "hair_c", "beard_l", "beard_s", "tattoo", "hair_soft", "hair_fly", "t_hue", "t_sat", "t_lum", "w_lion", "w_mario", "w_neck"] as const;
 export type PKey = (typeof PKEYS)[number];
 export interface Portrait {
   on: boolean; impact: number; v: Record<PKey, number>;
@@ -83,7 +83,7 @@ export function cloneDev(d: Dev): Dev {
 const isNeutral = (a: Adj) => KEYS.every((k) => !a[k]);
 /** Rien n'a été touché : pas besoin de garder un fichier. */
 export function untouched(d: Dev): boolean {
-  return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && !d.layers.length && !d.heals.length && !d.crop && !d.vig && !d.grain && !d.bw
+  return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && d.portrait.tone === null && d.portrait.moles && d.portrait.impact === 100 && !d.layers.length && !d.heals.length && !d.crop && !d.vig && !d.grain && !d.bw
     && d.hsl.every((b) => b.every((v) => !v)) && d.grade.every((g) => !g.s && !g.l) && d.curve.length === 2 && d.curve[0][1] === 0 && d.curve[1][1] === 1
     && d.curve[0][0] === 0 && d.curve[1][0] === 1;
 }
