@@ -1495,7 +1495,9 @@ impl Engine {
             return Err(Fail::Lost(String::new()));
         }
         let mut cmd = command(&self.g);
-        cmd.args(&which).arg("--filename").arg(self.staging.join("%f.%C")).arg("--force-overwrite");
+        // Pas de --filename : avec « %f.%C », gphoto2 refuse l'image de visée (« capture_preview » n'a pas de suffixe).
+        // Tout s'enregistre sous son nom d'origine dans le dossier courant (`current_dir`).
+        cmd.args(&which).arg("--force-overwrite");
         if self.keep {
             cmd.arg("--keep");
         }
@@ -1674,7 +1676,7 @@ impl Engine {
     /// Une image de visée : capture-preview, lue, envoyée, effacée.
     fn preview(&self, sh: &mut Shell) -> Result<(), Fail> {
         let out = self.gp(sh, "capture-preview", T_NORMAL)?;
-        let p = saved_files(&out).into_iter().find(|p| is_preview(p)).unwrap_or_else(|| self.staging.join("capture_preview.jpg"));
+        let p = self.staging.join(saved_files(&out).into_iter().find(|p| is_preview(p)).unwrap_or_else(|| "capture_preview.jpg".into()));
         let data = fs::read(&p).map_err(|e| Fail::Msg(e.to_string()))?;
         let _ = fs::remove_file(&p);
         let (w, h) = jpeg_size(&data).ok_or_else(|| Fail::Msg("image de visée illisible".into()))?;
@@ -1715,6 +1717,10 @@ impl Engine {
                                 }
                                 // La visée fait passer un Nikon sur sa mémoire interne : on remet la destination choisie.
                                 let _ = self.set_target(sh);
+                            }
+                            // Nikon : visée en 1024 × 680 au lieu de 640 × 424.
+                            if let Some(z) = self.has("liveviewsize").filter(|_| on && !self.live) {
+                                let _ = self.gp(sh, &format!("set-config {z}=XGA"), T_NORMAL);
                             }
                             live_since = Instant::now();
                             self.live = on;
@@ -2246,6 +2252,8 @@ mod tests {
         assert!(no_card(&store("0 (0 MB)")));
         assert!(no_card(&format!("{NIKON_SUMMARY}\nStorage Devices Summary:\n\nDevice Property Summary:\n")));
         assert!(no_card("*** Error ***\nPTP Store Not Available\n*** Error (-1: 'Unspecified error') ***"));
+        // Relevé sur un vrai Nikon Z6 III sans carte : rubrique présente mais vide.
+        assert!(no_card("Camera summary:\nManufacturer: Nikon Corporation\nModel: Z6_3\n\nStorage Devices Summary:\n\nDevice Property Summary:\nBattery Level(0x5001):(read only) 60% (60)\n"));
         // On ne sait pas : on ne change rien.
         assert!(!no_card(NIKON_SUMMARY) && !no_card("*** Error (-1: 'Unspecified error') ***"));
         assert_eq!(explain("PTP Store Not Available"), NO_CARD);
