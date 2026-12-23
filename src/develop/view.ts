@@ -5,10 +5,12 @@ import { confirmBox, h, modal, progressBar, settings, toast } from "../ui";
 import { apply3, BLUSH, curveTable, Engine, levelAt, geometry, HAIR, inv3, LIPS, mul3, type Geo } from "./engine";
 import { makeHeal } from "./heal";
 import { PARTS, objectMask, partsMask, scanPeople, subjectMask, type Part, type Scan } from "./ia";
-import { halfTable, io } from "./io";
+import { halfTable, io, type IaEntry } from "./io";
+import { IA_FREE, IA_TOOLS, IA_ZONES, iaPrompt, type IaTool, type IaZone } from "./ia-catalogue";
+import { iaModel, iaMoney, iaPrice } from "../ia-models";
 import { toneAt, guideOf, NOBODY, prepare, spotHeals } from "./portrait";
 import { combine, feather, magic, rasterShape, refine, Stroke, type Guide } from "./masks";
-import { BANDS, CHANS, cloneDev, flatCurve, flatLev, fromFile, LCHANS, newCurves, newLev, newLevels, MAX_LAYERS, maskSize, newDev, newPortrait, noAdj, portraitActive, toFile, untouched, type Adj, type Crop, type Dev, type Grade, type Chan, type Key, type Layer, type LChan, type PKey, type Pt, type Shape } from "./types";
+import { BANDS, CHANS, cloneDev, flatCurve, flatLev, fromFile, iaOn, iaRefs, LCHANS, newCurves, newLev, newLevels, MAX_LAYERS, maskSize, newDev, newPortrait, noAdj, portraitActive, toFile, untouched, type Adj, type Crop, type Dev, type Grade, type Chan, type Key, type Layer, type LChan, type PKey, type Pt, type Shape } from "./types";
 
 /** Pipettes lancées depuis le panneau : leur bouton y reste allumé tant qu'elles sont armées. */
 const PICK = new Set<string>(["tone", "lvb", "lvw", "curve"]);
@@ -52,6 +54,12 @@ const LIGHT: [Key, string][] = [["ev", "Exposition"], ["con", "Contraste"], ["hi
 const COLOR: [Key, string][] = [["temp", "Température"], ["tint", "Teinte"], ["vib", "Vibrance"], ["sat", "Saturation"], ["hue", "Nuance"]];
 const DETAIL: [Key, string][] = [["clar", "Clarté"], ["tex", "Texture"], ["haze", "Voile"], ["soft", "Peau douce"], ["sharp", "Netteté"], ["nr", "Bruit"]];
 /** Retouche portrait : ce qu'on voit dans chaque rubrique. */
+/** Masque en niveaux de gris -> PNG (base64), pour l'envoi d'une zone à l'IA. */
+function maskPng(m: Uint8Array, w: number, h: number): string {
+  const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d")!, d = x.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) { const v = m[i]; d.data[i * 4] = v; d.data[i * 4 + 1] = v; d.data[i * 4 + 2] = v; d.data[i * 4 + 3] = 255; }
+  x.putImageData(d, 0, 0); return c.toDataURL("image/png").split(",")[1];
+}
 type PTab = "visage" | "corps" | "teint" | "yeux" | "bouche" | "maquillage" | "cheveux";
 const PTABS: [PTab, string, [PKey, string, string][]][] = [
   ["visage", "Visage", [["f_spot", "Boutons, taches", "Efface les boutons, les plus visibles d'abord"], ["f_even", "Dodge & burn", "Aplanit les creux et les bosses, garde le grain de peau"], ["f_soft", "Lisser", "Séparation des fréquences : adoucit sans effacer les pores"], ["f_tex", "Texture", "Grain de peau : moins ou plus"], ["f_shine", "Brillance", "Atténue la peau qui brille"], ["circles", "Cernes, poches", "Éclaircit sous les yeux et aplanit les poches"], ["w_front", "Rides du front", ""], ["w_lion", "Ride du lion", "Entre les sourcils"], ["w_eyes", "Pattes d'oie", "Rides au coin des yeux"], ["w_smile", "Plis du sourire", "Du nez au coin de la bouche"], ["w_mario", "Marionnette", "Du coin de la bouche vers le menton"], ["f_light", "Lumière", ""], ["f_warm", "Chaleur", ""]]],
@@ -89,6 +97,9 @@ export class Develop {
   private stage: HTMLElement; private over: HTMLElement; private panel: HTMLElement; private bar: HTMLElement; private opts: HTMLElement; private strip: HTMLElement; private hist: HTMLCanvasElement; private wait: HTMLElement; private info: HTMLElement;
   private visible = false; private openSecs = new Set(["masques", "p_visage", "lumiere", "couleur", "details"]); private wantPath: string | null = null; private people = new Set<Part>(["visage"]); private separate = false;
   busy = false;
+  /** Retouche IA : ce que porte l'aperçu, ce qui est rangé à côté de la photo, et les choix du panneau. */
+  private iaKey = "[]"; private iaInfo: IaEntry[] = []; private iaPx = new Map<string, Uint16Array>(); private iaLoading = false; private iaAgain = false;
+  private iaTool = "look_naturel_plus"; private iaLevel = 0; private iaColor = 0; private iaZone: IaZone | "auto" = "auto"; private iaText = "";
   private retouch = false; private showSpots = false; private preparing: Promise<boolean> | null = null;
   private exporting = false;
 
@@ -138,13 +149,14 @@ export class Develop {
     if (!this.picked.has(path)) this.picked = new Set([path]);
     this.drawStrip(); this.setWait("Ouverture de la photo…");
     try {
-      const eng = this.ensureEngine(), [p, saved] = await Promise.all([io.open(path, PREVIEW), io.load(path)]); if (id !== this.loadId) return;
+      const eng = this.ensureEngine(), saved = await io.load(path), refs = iaOn(iaRefs((saved as Partial<Dev> | null)?.ia)), p = await io.open(path, PREVIEW, refs); if (id !== this.loadId) return;
+      this.iaKey = JSON.stringify(refs); this.iaPx = new Map([[this.iaKey, p.px]]); this.iaInfo = []; this.iaAgain = false; if (p.head.iaNote) toast(p.head.iaNote, "info", 7000);
       const [mw, mh] = maskSize(p.head.fullW, p.head.fullH); eng.setPhoto(p.head, p.px, mw, mh);
       let s = saved as (Dev & { size?: [number, number] }) | null;
       // Photo pivotée depuis : les masques et le recadrage ne tombent plus au bon endroit.
       if (s?.size && s.size[0] > s.size[1] !== p.head.fullW > p.head.fullH) { s = { ...s, layers: [], heals: [], crop: null }; toast("Cette photo a été pivotée depuis son développement : les réglages sont gardés, pas les masques ni le recadrage.", "info", 7000); }
       const dev = await fromFile(s, mw, mh, (q) => rasterShape(q, mw, mh)); if (id !== this.loadId) return;
-      this.dev = dev; this.dirty = false; this.preparing = null; this.guideKeep = null; this.scanKeep = null; this.showSpots = false; eng.setHeals(dev.heals); this.zoom = 0;
+      this.dev = dev; this.dirty = false; this.preparing = null; this.guideKeep = null; this.scanKeep = null; this.showSpots = false; eng.setHeals(dev.heals); this.zoom = 0; void this.iaRefresh();
       this.stage.replaceChildren(this.canvas, this.over, this.wait); this.setWait("");
       if (p.head.note) toast(p.head.note, "info", 7000);
       this.drawTools(); this.drawPanel(); this.layout();
@@ -167,7 +179,7 @@ export class Develop {
   private mark() { this.undo.push(cloneDev(this.dev)); if (this.undo.length > 60) this.undo.shift(); this.redo = []; }
   private changed(panel = false) {
     this.dirty = true; clearTimeout(this.saveTimer); this.saveTimer = window.setTimeout(() => void this.flush(), 900);
-    if (panel) this.drawPanel(); this.paint();
+    if (panel) this.drawPanel(); this.paint(); void this.iaSync();
   }
   /** Enregistre à côté de la photo. Les enregistrements se suivent, jamais deux à la fois. */
   flush(): Promise<void> {
@@ -219,11 +231,11 @@ export class Develop {
     const x0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[0])) * fullW) - M), x1 = Math.min(fullW, Math.ceil(Math.max(...cs.map((c) => c[0])) * fullW) + M), y0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[1])) * fullH) - M), y1 = Math.min(fullH, Math.ceil(Math.max(...cs.map((c) => c[1])) * fullH) + M);
     if (x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) > 16e6) return;
     const d = eng.detail; if (d && d.x * fullW <= x0 + M && d.y * fullH <= y0 + M && (d.x + d.w) * fullW >= x1 - M && (d.y + d.h) * fullH >= y1 - M) return;
-    const id = ++this.detailId, path = this.entry!.path, list = () => (this.before ? [] : eng.heals(this.dev)), asked = list(), key = JSON.stringify(asked);
+    const id = ++this.detailId, path = this.entry!.path, list = () => (this.before ? [] : eng.heals(this.dev)), ia = () => (this.before ? [] : iaOn(this.dev.ia)), asked = list(), askedIa = ia(), key = JSON.stringify([asked, askedIa]);
     try {
-      const r = await io.region(path, x0, y0, x1 - x0, y1 - y0, asked); if (id !== this.detailId || path !== this.entry?.path || this.engine !== eng) return;
+      const r = await io.region(path, x0, y0, x1 - x0, y1 - y0, asked, askedIa); if (id !== this.detailId || path !== this.entry?.path || this.engine !== eng) return;
       // Les réparations ont changé pendant la lecture : cette tuile est déjà périmée, on en redemande une.
-      if (key !== JSON.stringify(list())) { this.paint(true); return; } eng.setDetail(r); this.paint();
+      if (key !== JSON.stringify([list(), ia()])) { this.paint(true); return; } eng.setDetail(r); this.paint();
     } catch (e) { console.warn(e); }
   }
   private zoomTo(z: number, x = this.canvas.width / 2, y = this.canvas.height / 2) {
@@ -493,6 +505,95 @@ export class Develop {
       finally { if (same()) this.setWait(""); }
     })());
   }
+  // ---------- Retouche IA ----------
+  private iaToolNow(): IaTool { return this.iaTool === "libre" ? IA_FREE : IA_TOOLS.find((t) => t.id === this.iaTool) ?? IA_TOOLS[0]; }
+  private async iaRefresh() {
+    const path = this.entry?.path; if (!path) return;
+    try { const l = await io.iaList(path); if (path !== this.entry?.path) return; this.iaInfo = l; if (this.retouch) this.drawPanel(); } catch (e) { if (path === this.entry?.path) { this.iaInfo = []; toast("Retouches IA illisibles : " + (e instanceof Error ? e.message : e), "err", 8000); } }
+  }
+  /** L'aperçu porte-t-il les bonnes retouches IA ? Sinon on le relit (annuler, avant/après, intensité, œil). Une seule lecture à la fois. */
+  private async iaSync() {
+    if (!this.ready) return; const want = this.before ? [] : iaOn(this.dev.ia), key = JSON.stringify(want); if (key === this.iaKey) return;
+    if (this.iaLoading) { this.iaAgain = true; return; }
+    this.iaKey = key; const path = this.entry!.path, eng = this.engine!;
+    try {
+      let px = this.iaPx.get(key);
+      if (!px) {
+        this.iaLoading = true; let p; try { p = await io.open(path, PREVIEW, want); } finally { this.iaLoading = false; }
+        if (path !== this.entry?.path || this.engine !== eng) { this.iaAgain = false; return; } px = p.px; if (p.head.iaNote) toast(p.head.iaNote, "info", 7000);
+        this.iaPx.set(key, px); if (this.iaPx.size > 3) this.iaPx.delete(this.iaPx.keys().next().value!);
+      }
+      eng.setPixels(px); this.guideKeep = null; this.scanKeep = null; this.fix(); this.paint(true);
+    } catch (e) { console.warn(e); }
+    if (this.iaAgain) { this.iaAgain = false; void this.iaSync(); }
+  }
+  private iaPanel(): (HTMLElement | null)[] {
+    const s = settings.ia, key = s.googleKey.trim(), model = iaModel(s.model), demo = key === "demo", d = this.dev, tool = this.iaToolNow();
+    const toSettings = () => window.dispatchEvent(new CustomEvent("planche:settings", { detail: "ia" }));
+    const list = this.iaInfo.map((e) => {
+      const ref = d.ia.find((r) => r.id === e.id), on = !!ref?.on, pct = Math.round((2 ** e.shift[0] - 1) * 100), warn = Math.abs(pct) >= 8 ? `Zone ${pct > 0 ? "éclaircie" : "assombrie"} d'environ ${Math.abs(pct)} % par l'IA` : e.reg === "aucun" ? "Recalage incertain : contrôlez les bords à 100 %" : "";
+      return h("div.dv-ia-item",
+        h("div.row", h("label.check.grow", { title: e.model + " · " + e.size }, h("input", { type: "checkbox", checked: on, onchange: (ev: Event) => { this.mark(); const c = (ev.target as HTMLInputElement).checked; if (ref) ref.on = c; else if (c) d.ia.push({ id: e.id, on: true, k: 1 }); this.changed(true); } }), e.label || "Retouche IA"),
+          h("button.mini", { title: "Retirer cette retouche pour de bon", onclick: () => void this.iaDrop(e) }, "✕")),
+        on && ref ? this.slider("Intensité", Math.round(ref.k * 100), 0, 100, (v) => { ref.k = v / 100; }, { def: 100 }) : null,
+        warn ? h("span.hint.dv-ia-warn", "⚠ " + warn) : null);
+    });
+    if (!key) return [h("span.hint", "L'IA de Google (Nano Banana) refait une zone de la photo : looks, peau, cheveux, coiffures, accessoires, vêtements, fond. Chaque envoi est payé à Google avec votre propre clé (quelques dizaines de francs CFA)."),
+      h("div.row", h("button.small.primary", { onclick: toSettings }, "Ajouter ma clé Google…")), ...list];
+    const fams = [...new Set(IA_TOOLS.map((t) => t.fam))], zoneName = (z: IaZone) => IA_ZONES.find(([k]) => k === z)?.[1] ?? z, level = this.iaLevel || tool.def || 3;
+    const pick = (v: string) => { this.iaTool = v; this.iaLevel = 0; this.iaColor = 0; this.iaZone = "auto"; this.drawPanel(); };
+    const LV = tool.variant ? ["Modèle 1 · le plus fin", "Modèle 2", "Modèle 3", "Modèle 4", "Modèle 5 · le plus gros"] : ["1 · à peine visible", "2 · léger", "3 · moyen", "4 · marqué", "5 · fort"];
+    return [
+      h("select.dv-ia-sel", { "aria-label": "Outil", onchange: (e: Event) => pick((e.target as HTMLSelectElement).value) },
+        ...fams.map((f) => h("optgroup", { label: f }, ...IA_TOOLS.filter((t) => t.fam === f).map((t) => h("option", { value: t.id, selected: t.id === tool.id }, t.name)))),
+        h("optgroup", { label: "Autre" }, h("option", { value: "libre", selected: tool.id === "libre" }, "Consigne libre…"))),
+      h("span.hint", tool.hint),
+      tool.id === "libre" ? h("textarea.dv-ia-text", { rows: "3", placeholder: "Exemple : enlève la mèche qui passe devant l'œil gauche.", value: this.iaText, oninput: (e: Event) => { this.iaText = (e.target as HTMLTextAreaElement).value; } }) : null,
+      tool.levels ? h("label.dv-ia-row", h("span", tool.variant ? "Modèle" : "Force"), h("select", { onchange: (e: Event) => { this.iaLevel = +(e.target as HTMLSelectElement).value; } }, ...LV.map((n, i) => h("option", { value: String(i + 1), selected: i + 1 === level }, n)))) : null,
+      tool.colors ? h("label.dv-ia-row", h("span", "Couleur"), h("select", { onchange: (e: Event) => { this.iaColor = +(e.target as HTMLSelectElement).value; } }, ...tool.colors.map(([n], i) => h("option", { value: String(i), selected: i === this.iaColor }, n)))) : null,
+      h("label.dv-ia-row", h("span", "Zone"), h("select", { onchange: (e: Event) => { this.iaZone = (e.target as HTMLSelectElement).value as IaZone | "auto"; } },
+        h("option", { value: "auto", selected: this.iaZone === "auto" }, "Automatique : " + zoneName(tool.zone).toLowerCase()), ...IA_ZONES.map(([k, n]) => h("option", { value: k, selected: this.iaZone === k }, n)))),
+      h("div.row", h("button.small.primary", { disabled: this.busy, onclick: () => void this.iaSend() }, "Envoyer à l'IA"), h("div.grow"), h("button.mini", { title: "Clé, modèle et taille", onclick: toSettings }, "Réglages…")),
+      h("span.hint", demo ? "Mode démonstration : rien n'est envoyé ni payé, la zone est seulement adoucie pour montrer le parcours." : `Un envoi : ${iaMoney(iaPrice(s), s.fcfa)} au plus · ${model.name}. Seule la zone choisie part chez Google.`),
+      h("span.hint", "Outils à l'essai : contrôlez chaque résultat à 100 %, surtout le teint et les traits. Rien n'est renvoyé tout seul."),
+      ...list,
+    ];
+  }
+  private async iaDrop(e: IaEntry) {
+    if (!(await confirmBox("Retirer cette retouche IA", `« ${e.label || "Retouche IA"} » sera effacée pour de bon. Pour la retrouver, il faudra la renvoyer (et la repayer).`, "Retirer"))) return;
+    const path = this.entry!.path; try { await io.iaRemove(path, [e.id]); } catch (err) { toast("Impossible de retirer la retouche : " + (err instanceof Error ? err.message : err), "err", 8000); return; }
+    if (path !== this.entry?.path) return; const cut = (d: Dev) => { d.ia = d.ia.filter((r) => r.id !== e.id); }; cut(this.dev); this.undo.forEach(cut); this.redo.forEach(cut);
+    await this.iaRefresh(); this.changed(true);
+  }
+  private async iaSend() {
+    if (!this.ready || this.busy) return; const s = settings.ia, model = iaModel(s.model), tool = this.iaToolNow(), path = this.entry!.path, zone = this.iaZone === "auto" ? tool.zone : this.iaZone, { mw, mh } = this.engine!;
+    if (tool.id === "libre" && this.iaText.trim().length < 4) { toast("Écrivez d'abord ce que l'IA doit changer."); return; }
+    if (this.iaInfo.length >= 8) { toast("Cette photo a déjà 8 retouches IA : retirez-en une avant d'en ajouter."); return; }
+    this.setWait("Recherche de la zone… (la première fois, l'outil se télécharge)");
+    try {
+      let mask: Uint8Array | null = null;
+      if (zone !== "tout") {
+        await new Promise((r) => setTimeout(r, 30)); const sc = await this.scan();
+        if (sc.person < 0.0015) throw new Error("aucune personne trouvée sur cette photo. Choisissez la zone « Toute la photo ».");
+        const face: Part[] = sc.faces.length ? ["visage", "sourcils", "iris", "sclere", "levres", "barbe"] : ["visage", "barbe"];
+        const parts: Partial<Record<IaZone, Part[]>> = { visage: face, peau: sc.faces.length ? ["visage", "corps", "levres"] : ["visage", "corps"], cheveux: ["cheveux"], coiffure: ["cheveux"], vetements: ["vetements"], buste: ["corps", "vetements"] };
+        mask = zone === "personne" ? await subjectMask(this.guide(), sc, mw, mh) : zone === "fond" ? combine.invert(await subjectMask(this.guide(), sc, mw, mh)) : partsMask(sc, parts[zone]!, mw, mh);
+        if (!mask.some((v) => v > 60)) throw new Error("zone introuvable sur cette photo. Essayez une autre zone.");
+      }
+      if (path !== this.entry?.path) return;
+      const grow = ({ visage: 0.012, peau: 0.006, cheveux: 0.012, coiffure: 0.07, vetements: 0.012, buste: 0.012, personne: 0.02, fond: 0.006, tout: 0 } as Record<IaZone, number>)[zone];
+      const strict = !!mask && model.mask, level = this.iaLevel || tool.def || 3, prompt = iaPrompt(tool, level, this.iaColor, this.iaText, strict);
+      const label = tool.id === "libre" ? this.iaText.trim().slice(0, 40) : tool.name + (tool.colors ? " · " + tool.colors[this.iaColor]?.[0] : "") + (tool.levels ? " · " + level : "");
+      this.setWait(s.googleKey.trim() === "demo" ? "Démonstration…" : "L'IA travaille… (souvent moins d'une minute)");
+      const out = await io.iaRun({ path, key: s.googleKey.trim(), model: s.model, size: s.size, prompt, mask: mask ? maskPng(mask, mw, mh) : null, strict, grow, ev: this.dev.adj.ev, prior: iaOn(this.dev.ia), tool: tool.id, label });
+      if (path !== this.entry?.path) { toast("Retouche IA terminée : elle est rangée avec la photo précédente.", "info", 7000); return; }
+      this.mark(); this.dev.ia.push({ id: out.id, on: true, k: 1 }); await this.iaRefresh(); this.setWait(""); this.changed(true);
+      const pct = Math.round((2 ** out.shift[0] - 1) * 100), skin = zone !== "fond" && zone !== "vetements" && tool.id !== "cheveux_couleur";
+      if (out.reg === "aucun") toast("Retouche posée, mais l'IA a un peu déplacé l'image : contrôlez les bords de la zone à 100 %.", "info", 9000);
+      else if (skin && Math.abs(pct) >= 8) toast(`Attention : l'IA a ${pct > 0 ? "éclairci" : "assombri"} la zone d'environ ${Math.abs(pct)} %. Baissez l'intensité ou retirez la retouche si le teint a changé.`, "info", 10000);
+      else toast("Retouche IA posée. Réglez son intensité ou coupez-la dans la liste.", "ok");
+    } catch (e) { toast("Retouche IA : " + (e instanceof Error ? e.message : String(e)), "err", 10000); } finally { this.setWait(""); }
+  }
   /** Onglet Retouche : préréglages et force en tête, puis une rubrique par partie du portrait. */
   private portraitPanel(): HTMLElement[] {
     const p = this.dev.portrait, m = this.engine!.maps, on = portraitActive(p), lbls: HTMLElement[] = []; let act: HTMLInputElement | null = null;
@@ -506,7 +607,7 @@ export class Develop {
         h("label.check", { title: "Couper ou remettre toute la retouche" }, (act = h("input", { type: "checkbox", checked: p.on, onchange: (e: Event) => { this.mark(); p.on = (e.target as HTMLInputElement).checked; if (p.on) live(); else { this.fix(); this.paint(true); } this.changed(true); } }) as HTMLInputElement), "Active")),
       this.slider("Force", p.impact, 0, 100, (v) => { p.impact = v; live(); }, { def: 100 }),
       h("span.hint", "La photo est analysée une fois ; ensuite tout bouge en direct. Copier puis Coller applique la même retouche à une série : chaque photo est analysée pour elle-même.")));
-    return [head, ...PTABS.map(([tab, name, keys]) => this.sec("p_" + tab, name + (keys.some(([q]) => p.v[q]) ? "  •" : ""), () => [
+    return [head, this.sec("p_ia", "Retouche IA" + (this.dev.ia.some((r) => r.on) ? "  •" : ""), () => this.iaPanel()), ...PTABS.map(([tab, name, keys]) => this.sec("p_" + tab, name + (keys.some(([q]) => p.v[q]) ? "  •" : ""), () => [
       ...keys.flatMap(([k, n, tip]) => { const s = this.slider(n, p.v[k], PTWO.has(k) ? -100 : 0, 100, (v) => { p.v[k] = v; live(); }); if (tip) s.title = tip;
         return k === "lip_c" ? [s, chips(LIPS, p.lip, (i) => { p.lip = i; if (!p.v.lip_c) p.v.lip_c = 40; })] : k === "blush" ? [s, chips(BLUSH, p.blush, (i) => { p.blush = i; if (!p.v.blush) p.v.blush = 40; })] : k === "hair_c" ? [s, chips(HAIR, p.hair, (i) => { p.hair = i; if (!p.v.hair_c) p.v.hair_c = 60; })] : [s]; }),
       tab === "teint" ? h("div.row.dv-tone", h("button.small" + (this.tool === "tone" ? ".primary" : ""), { title: "Cliquez ensuite sur la peau qui a le teint voulu", onclick: () => this.setTool(this.tool === "tone" ? "main" : "tone") }, "Pipette : choisir le teint"), swatch(p.tone ?? m?.tone ?? null), h("div.grow"), p.tone ? h("button.small", { title: "Reprendre le teint du visage", onclick: () => { this.mark(); p.tone = null; this.changed(true); } }, "Automatique") : h("span.muted.small", "Teint du visage")) : null,
@@ -542,7 +643,7 @@ export class Develop {
       h("button.small" + (this.before ? ".primary" : ""), { title: "Voir la photo sans réglages (Y)", onclick: () => this.setBefore(!this.before) }, "Avant"),
       h("button.small", { title: "Annuler (Cmd/Ctrl + Z)", disabled: !this.undo.length, onclick: () => this.step(true) }, "↶"), h("button.small", { title: "Rétablir (Cmd/Ctrl + Maj + Z)", disabled: !this.redo.length, onclick: () => this.step(false) }, "↷"));
   }
-  private setBefore(b: boolean) { this.before = b; this.drawTools(); this.fix(); this.paint(true); }
+  private setBefore(b: boolean) { this.before = b; this.drawTools(); this.fix(); this.paint(true); void this.iaSync(); }
 
   // ---------- panneau ----------
 
@@ -808,7 +909,7 @@ export class Develop {
     this.drawStrip(); this.drawPanel();
   }
   private copy() {
-    const { layers, heals, crop, portrait, ...rest } = cloneDev(this.dev); void layers; void heals; void crop; portrait.keep = [];
+    const { layers, heals, crop, ia, portrait, ...rest } = cloneDev(this.dev); void layers; void heals; void crop; void ia; portrait.keep = [];
     // Chaque onglet copie ce qu'il montre : la retouche du portrait d'un côté, le développement de l'autre.
     this.clip = this.retouch ? { portrait } : rest; toast(this.retouch ? "Retouche copiée (sans les taches gardées une par une)." : "Réglages copiés (sans les masques, le recadrage ni les retouches).", "ok"); this.drawPanel();
   }
@@ -824,7 +925,7 @@ export class Develop {
 
   /** Rend une photo avec ses réglages enregistrés et l'écrit ; renvoie son chemin. */
   private async bake(eng: Engine, e: Entry, deep: boolean, progress: (k: number) => void, finish: Record<string, unknown>): Promise<string> {
-    const [p, saved] = await Promise.all([io.open(e.path, PREVIEW), io.load(e.path)]), [mw, mh] = maskSize(p.head.fullW, p.head.fullH); eng.setPhoto(p.head, p.px, mw, mh);
+    const saved = await io.load(e.path), p = await io.open(e.path, PREVIEW, iaOn(iaRefs((saved as Partial<Dev> | null)?.ia))), [mw, mh] = maskSize(p.head.fullW, p.head.fullH); eng.setPhoto(p.head, p.px, mw, mh);
     const d = await fromFile(saved, mw, mh, (s) => rasterShape(s, mw, mh));
     // Portrait : chaque photo a ses propres visages, l'analyse est refaite pour elle. Personne dessus : rien à retoucher.
     eng.setHeals(d.heals);

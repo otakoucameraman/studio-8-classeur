@@ -60,6 +60,12 @@ export const newLevels = (): Levels => ({ rgb: newLev(), r: newLev(), g: newLev(
 export const flatCurve = (p: Pt[]) => p.length === 2 && p[0][0] === 0 && p[0][1] === 0 && p[1][0] === 1 && p[1][1] === 1;
 export const flatLev = (l: Lev) => l[0] === 0 && l[1] === 0 && l[2] === 255 && l[3] === 0 && l[4] === 255;
 
+/** Une retouche IA posée sur la photo : laquelle (rangée dans « photo.s8ia »), visible ou non, à quelle intensité (0 à 1). */
+export interface IaRef { id: string; on: boolean; k: number }
+export const iaRefs = (v: unknown): IaRef[] => (Array.isArray(v) ? v : []).filter((r) => r && typeof r.id === "string" && /^[0-9a-f]{1,16}$/.test(r.id)).slice(0, 8).map((r) => ({ id: r.id, on: r.on !== false, k: Math.min(1, Math.max(0, typeof r.k === "number" && Number.isFinite(r.k) ? r.k : 1)) }));
+/** Celles qui se voient, dans l'ordre où elles sont posées. */
+export const iaOn = (l: IaRef[]): IaRef[] => l.filter((r) => r.on && r.k > 0);
+
 export interface Dev {
   portrait: Portrait;
   adj: Adj;
@@ -73,13 +79,15 @@ export interface Dev {
   crop: Crop | null;
   heals: Heal[];
   layers: Layer[];
+  /** Retouches IA, posées sur la photo avant tout le reste. Propres à cette photo : jamais copiées sur une autre. */
+  ia: IaRef[];
 }
 
 export const newDev = (): Dev => ({
   portrait: newPortrait(),
   adj: noAdj(), curves: newCurves(), levels: newLevels(), hsl: BANDS.map(() => [0, 0, 0]),
   grade: [{ h: 220, s: 0, l: 0 }, { h: 30, s: 0, l: 0 }, { h: 45, s: 0, l: 0 }],
-  vig: 0, grain: 0, bw: false, crop: null, heals: [], layers: [],
+  vig: 0, grain: 0, bw: false, crop: null, heals: [], layers: [], ia: [],
 });
 
 export const MAX_LAYERS = 16;
@@ -99,7 +107,7 @@ export function cloneDev(d: Dev): Dev {
 const isNeutral = (a: Adj) => KEYS.every((k) => !a[k]);
 /** Rien n'a été touché : pas besoin de garder un fichier. */
 export function untouched(d: Dev): boolean {
-  return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && d.portrait.tone === null && d.portrait.moles && d.portrait.impact === 100 && !d.layers.length && !d.heals.length && !d.crop && !d.vig && !d.grain && !d.bw
+  return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && d.portrait.tone === null && d.portrait.moles && d.portrait.impact === 100 && !d.layers.length && !d.heals.length && !d.ia.length && !d.crop && !d.vig && !d.grain && !d.bw
     && d.hsl.every((b) => b.every((v) => !v)) && d.grade.every((g) => !g.s && !g.l) && CHANS.every((c) => flatCurve(d.curves[c]))
     && LCHANS.every((c) => flatLev(d.levels[c]));
 }
@@ -147,7 +155,7 @@ export async function fromFile(o: unknown, w: number, h: number, raster: (s: Sha
   if (Array.isArray(s.hsl) && s.hsl.length === 8) d.hsl = s.hsl;
   if (Array.isArray(s.grade) && s.grade.length === 3) d.grade = s.grade;
   d.vig = +(s.vig ?? 0) || 0; d.grain = +(s.grain ?? 0) || 0; d.bw = !!s.bw; d.crop = s.crop ?? null;
-  d.heals = Array.isArray(s.heals) ? s.heals : [];
+  d.heals = Array.isArray(s.heals) ? s.heals : []; d.ia = iaRefs(s.ia);
   if (s.portrait) d.portrait = { ...d.portrait, ...s.portrait, v: { ...d.portrait.v, ...s.portrait.v } };
   for (const l of s.layers ?? []) {
     const mask = l.shape ? raster(l.shape) : await textToMask(l.mask, w, h);

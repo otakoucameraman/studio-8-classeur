@@ -69,6 +69,9 @@ fn refusal(status: u16, body: &str) -> String {
 /// Vérifie la clé sans envoyer de photo et sans rien dépenser : demande à Google la fiche du modèle.
 /// Renvoie le nom du modèle tel que Google l'affiche.
 pub fn key_test(key: &str, model: &str) -> R<String> {
+    if key.trim() == "demo" {
+        return Ok("Mode démonstration : rien ne sera envoyé à Google, rien ne sera payé".into());
+    }
     let key = key.trim();
     if key.is_empty() {
         return Err("Collez d'abord votre clé Google.".into());
@@ -957,6 +960,9 @@ pub struct RunReq {
     /// Le modèle sait-il ne toucher que la zone peinte ?
     #[serde(default)]
     pub strict: bool,
+    /// Marge ajoutée autour de la zone, en fraction du grand côté de la photo (une coiffure a besoin de place).
+    #[serde(default)]
+    pub grow: f32,
     #[serde(default)]
     pub ev: f32,
     /// Retouches IA déjà posées (liste des réglages) : la nouvelle part de leur résultat.
@@ -1006,7 +1012,7 @@ pub fn run(r: &RunReq) -> R<RunOut> {
     if r.prompt.trim().is_empty() {
         return Err("Consigne vide.".into());
     }
-    let demo = r.model == "demo";
+    let demo = r.model == "demo" || r.key.trim() == "demo";
     if !demo && r.key.trim().is_empty() {
         return Err("Ajoutez d'abord votre clé Google dans Réglages → Retouche IA.".into());
     }
@@ -1021,7 +1027,11 @@ pub fn run(r: &RunReq) -> R<RunOut> {
             let bytes = base64::engine::general_purpose::STANDARD.decode(b.trim()).map_err(|_| "Zone illisible.".to_string())?;
             let m = image::load_from_memory(&bytes).map_err(|_| "Zone illisible.".to_string())?.to_luma8();
             let (w, h) = (m.width() as usize, m.height() as usize);
-            (m.into_raw(), w, h)
+            if w.max(h) > 4096 {
+                return Err("Zone illisible.".into());
+            }
+            let g = (r.grow.clamp(0.0, 0.2) * w.max(h) as f32).round() as usize;
+            (if g > 0 { dilate(m.as_raw(), w, h, g) } else { m.into_raw() }, w, h)
         }
         None => (vec![255u8; 4], 2, 2),
     };
@@ -1460,7 +1470,7 @@ mod tests {
         fs::write(&p, png(image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(1600, 1200, bytes).unwrap())).unwrap()).unwrap();
         let path = p.to_string_lossy().to_string();
         let mask = base64::engine::general_purpose::STANDARD.encode(mask_png(&blob(160, 120, 60, 40, 100, 80), 160, 120).unwrap());
-        let req = |mask: Option<String>, prior: Value| RunReq { path: path.clone(), key: String::new(), model: "demo".into(), size: "2K".into(), prompt: "Smooth the skin.".into(), mask, strict: true, ev: 0.0, prior, tool: "peau".into(), label: "Lisser".into() };
+        let req = |mask: Option<String>, prior: Value| RunReq { path: path.clone(), key: String::new(), model: "demo".into(), size: "2K".into(), prompt: "Smooth the skin.".into(), mask, strict: true, grow: 0.0, ev: 0.0, prior, tool: "peau".into(), label: "Lisser".into() };
         let out = run(&req(Some(mask.clone()), Value::Null)).unwrap();
         assert!(out.id.len() == 8 && out.reg != "aucun" && out.shift[0].abs() < 0.05, "{} {:?}", out.reg, out.shift);
         assert!(store_path(&p).exists() && !d.join("portrait.png.s8ia.planche-part").exists());

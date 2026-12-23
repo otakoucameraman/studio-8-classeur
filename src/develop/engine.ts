@@ -1,6 +1,6 @@
 // Développer : rendu de la photo par la carte graphique. Un seul passage, en lumière linéaire :
 // chaque calque ajoute ses réglages là où son masque est blanc, puis l'image est développée une fois.
-import { CHANS, flatCurve, flatLev, KEYS, LCHANS, MAX_LAYERS, portraitActive, type Curves, type Lev, type Levels, type Adj, type Crop, type Dev, type Heal, type Key, type PKey } from "./types";
+import { iaOn, CHANS, flatCurve, flatLev, KEYS, LCHANS, MAX_LAYERS, portraitActive, type Curves, type Lev, type Levels, type Adj, type Crop, type Dev, type Heal, type Key, type PKey } from "./types";
 import { halfTable, io, type Head } from "./io";
 import { bakeHeals } from "./heal";
 import { spotHeals, type Maps } from "./portrait";
@@ -280,6 +280,12 @@ export class Engine {
     this.main = { tex: this.upload(head.w, head.h, px), x: 0, y: 0, w: 1, h: 1, px: Math.max(head.fullW, head.fullH) / Math.max(head.w, head.h) };
     this.setBase(); this.setMaps(null); this.uploaded = []; this.maskKey = "";
   }
+  /** Même photo, autres pixels (retouches IA posées ou retirées) : masques et cartes sont gardés, les réparations sont à refaire. */
+  setPixels(px: Uint16Array) {
+    if (!this.head || !this.main || px.length !== this.head.w * this.head.h * 3) return; const gl = this.gl, { w, h } = this.head;
+    this.orig = px; this.healed = px; this.healKeys = [];
+    gl.bindTexture(gl.TEXTURE_2D, this.main.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGB, gl.HALF_FLOAT, px); this.dropDetail();
+  }
   /** Cartes du portrait (portrait.ts) ; null : rien à retoucher. */
   setMaps(m: Maps | null) {
     const gl = this.gl; for (const t of [this.zones, this.wide, this.bands]) if (t) gl.deleteTexture(t); this.maps = m;
@@ -437,7 +443,7 @@ export class Engine {
       for (let y = 0; y < geo.h; y += S) for (let x = 0; x < geo.w; x += S) {
         const w = Math.min(S, geo.w - x), h = Math.min(S, geo.h - y), cs = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([a, b]) => apply3(geo.m, a, b)), M = 24;
         const x0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[0])) * fullW) - M), x1 = Math.min(fullW, Math.ceil(Math.max(...cs.map((c) => c[0])) * fullW) + M), y0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[1])) * fullH) - M), y1 = Math.min(fullH, Math.ceil(Math.max(...cs.map((c) => c[1])) * fullH) + M);
-        const r = await io.region(path, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), heals);
+        const r = await io.region(path, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), heals, iaOn(d.ia));
         if (this.head !== head) throw new Error("La photo a changé pendant l'export.");
         const src: Tex = { tex: this.upload(r.w, r.h, r.px), x: r.x / fullW, y: r.y / fullH, w: r.w / fullW, h: r.h / fullH, px: 1 }, I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         this.draw(d, { w, h, off: [x, y], geo, view: I, m: geo.m, fb, src, flip: false, dither: opts.deep ? 0 : 1 / 255 });

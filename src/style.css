@@ -1192,3 +1192,7 @@ nav.tabs button.tab-retouche .ico-svg { color: #ff8fa3; }
 @media (max-width: 1560px) { nav.tabs { gap: 1px; } nav.tabs button { padding-left: 6px; padding-right: 6px; font-size: 12.5px; } }
 @media (max-width: 1330px) { nav.tabs button .ico-svg { display: none; } }
 @media (max-width: 1120px) { header.top { gap: 8px; } .brand { font-size: 0; gap: 0; } nav.tabs { padding: 2px; gap: 0; } nav.tabs button { padding-left: 4px; padding-right: 4px; font-size: 12px; } }
+
+/* Retouche IA */
+.dv-ia-sel, .dv-ia-row select { width: 100%; min-width: 0; } .dv-ia-row { display: flex; align-items: center; gap: 8px; } .dv-ia-row > span { flex: none; width: 58px; color: var(--muted, #9a9aa4); font-size: 12px; }
+.dv-ia-text { width: 100%; resize: vertical; font: inherit; } .dv-ia-item { border-top: 1px solid var(--line, #3a3a42); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; } .dv-ia-warn { color: #e0a040; }

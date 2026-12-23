@@ -1,8 +1,12 @@
 // Développer : échanges avec le moteur (Rust). Hors application (démo, essais), l'image vient d'une adresse web.
 import { fileUrl, isTauri } from "../api";
-import type { Heal } from "./types";
+import type { Heal, IaRef } from "./types";
 
-export interface Head { w: number; h: number; fullW: number; fullH: number; raw: boolean; gain: number; note: string }
+export interface Head { w: number; h: number; fullW: number; fullH: number; raw: boolean; gain: number; note: string; iaNote?: string }
+/** Une retouche IA rangée à côté de la photo (sans ses images). */
+export interface IaEntry { id: string; label: string; tool: string; model: string; size: string; reg: string; shift: [number, number, number]; t: number }
+export interface IaRun { path: string; key: string; model: string; size: string; prompt: string; mask: string | null; strict: boolean; grow: number; ev: number; prior: IaRef[]; tool: string; label: string }
+export interface IaOut { id: string; reg: string; shift: [number, number, number]; usage: [number, number, number]; text: string }
 export interface Pixels { head: Head; px: Uint16Array }
 
 const invoke = async <T>(cmd: string, args?: unknown, opts?: unknown): Promise<T> =>
@@ -51,12 +55,12 @@ function demoCut(c: HTMLCanvasElement, x: number, y: number, w: number, h: numbe
   for (let i = 0, k = 0; i < d.length; i += 4) { px[k++] = t[d[i]]; px[k++] = t[d[i + 1]]; px[k++] = t[d[i + 2]]; }
   return { head: { w, h, fullW: c.width, fullH: c.height, raw: false, gain: 1, note: "" }, px };
 }
-interface DemoWin { __s8bin?: string; __s8out?: unknown; __s8saved?: Record<string, unknown>; __s8sheet?: { w: number; h: number; deep: boolean; data: Uint8Array } }
+interface DemoWin { __s8ia?: Record<string, IaEntry[]>; __s8iaLast?: unknown; __s8bin?: string; __s8out?: unknown; __s8saved?: Record<string, unknown>; __s8sheet?: { w: number; h: number; deep: boolean; data: Uint8Array } }
 const dw = window as unknown as DemoWin;
 
 export const io = {
-  async open(path: string, edge: number): Promise<Pixels> {
-    if (isTauri) return unpack(await invoke<ArrayBuffer>("develop_open", { path, edge }));
+  async open(path: string, edge: number, ia: IaRef[] = []): Promise<Pixels> {
+    if (isTauri) return unpack(await invoke<ArrayBuffer>("develop_open", { path, edge, ia }));
     if (dw.__s8bin) return unpack(await (await fetch(dw.__s8bin)).arrayBuffer());
     const c = await demo(path), k = Math.min(1, edge / Math.max(c.width, c.height));
     if (k >= 1) return demoCut(c, 0, 0, c.width, c.height);
@@ -64,10 +68,23 @@ export const io = {
     s.getContext("2d")!.drawImage(c, 0, 0, s.width, s.height);
     const r = demoCut(s, 0, 0, s.width, s.height); r.head.fullW = c.width; r.head.fullH = c.height; return r;
   },
-  async region(path: string, x: number, y: number, w: number, h: number, heals: Heal[]): Promise<{ x: number; y: number; w: number; h: number; px: Uint16Array }> {
-    if (isTauri) { const r = unpack(await invoke<ArrayBuffer>("develop_region", { path, x, y, w, h, heals: plain(heals) })); return { ...(r.head as unknown as { x: number; y: number; w: number; h: number }), px: r.px }; }
+  async region(path: string, x: number, y: number, w: number, h: number, heals: Heal[], ia: IaRef[] = []): Promise<{ x: number; y: number; w: number; h: number; px: Uint16Array }> {
+    if (isTauri) { const r = unpack(await invoke<ArrayBuffer>("develop_region", { path, x, y, w, h, heals: plain(heals), ia })); return { ...(r.head as unknown as { x: number; y: number; w: number; h: number }), px: r.px }; }
     const c = await demo(path); w = Math.min(w, c.width - x); h = Math.min(h, c.height - y);
     return { x, y, w, h, px: demoCut(c, x, y, w, h).px };
+  },
+  /** Envoie une zone à l'IA ; le résultat est rangé à côté de la photo. Hors de l'application : démonstration sans effet. */
+  async iaRun(req: IaRun): Promise<IaOut> {
+    if (isTauri) return invoke<IaOut>("ia_run", { req });
+    await new Promise((r) => setTimeout(r, 300)); const id = Math.random().toString(16).slice(2, 10);
+    (dw.__s8ia ??= {})[req.path] = [...(dw.__s8ia[req.path] ?? []), { id, label: req.label, tool: req.tool, model: req.model, size: req.size, reg: "complet", shift: [0, 0, 0], t: Math.floor(Date.now() / 1000) }];
+    dw.__s8iaLast = { ...req, key: req.key ? "•" : "" };
+    return { id, reg: "complet", shift: [0, 0, 0], usage: [0, 0, 0], text: "Démonstration" };
+  },
+  async iaList(path: string): Promise<IaEntry[]> { return isTauri ? invoke<IaEntry[]>("ia_list", { path }) : dw.__s8ia?.[path] ?? []; },
+  async iaRemove(path: string, ids: string[]): Promise<void> {
+    if (isTauri) return invoke("ia_remove", { path, ids });
+    if (dw.__s8ia?.[path]) dw.__s8ia[path] = dw.__s8ia[path].filter((e) => !ids.includes(e.id));
   },
   async load(path: string): Promise<unknown> { return isTauri ? invoke("develop_load", { path }) : dw.__s8saved?.[path] ?? null; },
   async save(path: string, value: unknown): Promise<void> {
