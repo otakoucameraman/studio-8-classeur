@@ -70,10 +70,12 @@ const crop = <T extends Float32Array | Uint8Array>(s: T, W: number, b: Win): Flo
 const win = (x0: number, y0: number, x1: number, y1: number, W: number, H: number): Win => { x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); return { x: x0, y: y0, w: Math.max(8, Math.min(W, Math.ceil(x1)) - x0), h: Math.max(8, Math.min(H, Math.ceil(y1)) - y0) }; };
 
 /** Moyenne qui ne regarde que la peau : ni les cheveux, ni les yeux, ni le décor ne bavent dessus. */
-function skinBlur(v: Float32Array, m: Float32Array, w: number, h: number, sigma: number, over?: Float32Array): Float32Array {
+function skinBlur(v: Float32Array, m: Float32Array, w: number, h: number, sigma: number, over?: Float32Array, wider?: Float32Array): Float32Array {
   const a = new Float32Array(v.length); for (let i = 0; i < a.length; i++) a[i] = v[i] * m[i];
   const n = over ?? gauss(m, w, h, sigma), s = gauss(a, w, h, sigma), o = new Float32Array(v.length);
-  for (let i = 0; i < o.length; i++) o[i] = n[i] > 1e-3 ? s[i] / n[i] : v[i]; return o;
+  // Là où il n'y a pas de peau à portée (au milieu d'une tache écartée) : la moyenne plus large prend le relais, en douceur.
+  for (let i = 0; i < o.length; i++) { if (!wider) o[i] = n[i] > 1e-3 ? s[i] / n[i] : v[i]; else { const t = ss(0.002, 0.06, n[i]); o[i] = t > 0 ? (s[i] / n[i]) * t + wider[i] * (1 - t) : wider[i]; } }
+  return o;
 }
 
 const line = (f: Pt[], id: number[]) => id.map((i) => f[i]);
@@ -121,13 +123,16 @@ function makeup(s: Scan, W: number, H: number) {
   const crow = each((f, k, x) => { stroke(x, [mix(f[33], f[143], 0.6), f[143], f[34]], k * 0.09); stroke(x, [mix(f[263], f[372], 0.6), f[372], f[264]], k * 0.09); });
   const smile = each((f, k, x) => { stroke(x, line(f, [129, 203, 206, 216, 212]), k * 0.06); stroke(x, line(f, [358, 423, 426, 436, 432]), k * 0.06); });
   const mario = each((f, k, x) => { stroke(x, line(f, [57, 212, 202, 204]), k * 0.055); stroke(x, line(f, [287, 432, 422, 424]), k * 0.055); });
+  // Ce qui fait la forme du visage : arête et ailes du nez, creux des yeux, bord des lèvres. Le lissage fort n'y touche pas,
+  // sinon le nez s'aplatit et prend la couleur de l'ombre des yeux.
+  const shape = each((f, k, x, poly) => { poly(line(f, [168, 193, 122, 196, 236, 129, 98, 97, 2, 326, 327, 358, 456, 419, 351, 417])); EYES.forEach((id) => stroke(x, [...line(f, id), f[id[0]]], k * 0.085)); stroke(x, [...line(f, LIPS_OUT), f[LIPS_OUT[0]]], k * 0.04); });
   // Cou : sous la mâchoire, sur une demi-hauteur de visage.
   const neck = each((f, k, _x, poly) => { const jaw = line(f, [172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397]), yb = f[152][1] + (k * 0.5) / H; poly([...jaw, [jaw[jaw.length - 1][0], yb], [jaw[0][0], yb]]); });
-  return { cheek: soft(cheek, 0.045), contour: soft(contour, 0.026), glow: soft(glow, 0.018), front: soft(front, 0.012), crow: soft(crow, 0.014), smile: soft(smile, 0.014), lion: soft(lion, 0.014), mario: soft(mario, 0.014), neck: soft(neck, 0.03) };
+  return { cheek: soft(cheek, 0.045), contour: soft(contour, 0.026), glow: soft(glow, 0.018), front: soft(front, 0.012), crow: soft(crow, 0.014), smile: soft(smile, 0.014), lion: soft(lion, 0.014), mario: soft(mario, 0.014), neck: soft(neck, 0.03), shape: soft(shape, 0.02) };
 }
 
 /** Taches : points sombres ou rouges, ronds, isolés sur la peau. Les lignes (rides, cheveux) sont écartées. */
-function findSpots(L: Float32Array, R: Float32Array, M: Float32Array, under: Float32Array, w: number, h: number, T: number, body: boolean, ox: number, oy: number, W: number, H: number, head: Head, px: Uint16Array): Spot[] {
+function findSpots(L: Float32Array, R: Float32Array, M: Float32Array, under: Float32Array, shape: Float32Array, w: number, h: number, T: number, body: boolean, ox: number, oy: number, W: number, H: number, head: Head, px: Uint16Array): Spot[] {
   const out: { x: number; y: number; r: number; score: number; mole: boolean }[] = [], bad = new Float32Array(L.length);
   const red = new Float32Array(L.length); for (let i = 0; i < red.length; i++) red[i] = -L[i] + 0.8 * R[i];
   for (const k of [0.0045, 0.007, 0.011, 0.016]) {
@@ -147,7 +152,9 @@ function findSpots(L: Float32Array, R: Float32Array, M: Float32Array, under: Flo
       const far = ring(red, M, w, h, x, y, s * 5), top0 = skinAt(red, w, i, 1) - far; let r = s * 1.4; while (r < s * 4.5 && ring(red, M, w, h, x, y, r) - far > Math.max(0.018, top0 * 0.14)) r += Math.max(0.6, s * 0.25);
       // La réparation reste sur la peau : jamais sur un œil, un sourcil, une lèvre ou un cheveu.
       r = Math.min(r * 1.35 + 1, T * 0.045); while (r > s * 1.2 && !clear(M, w, h, x, y, r)) r *= 0.88; if (r <= s * 1.2) continue;
-      out.push({ x, y, r, score: (v / noise) * (0.7 + 0.3 * Math.min(1, lo / hi)) * (1 - 0.5 * under[i]), mole: deep < -0.55 && hue < 0.55 * -deep });
+      // Sur le nez, au creux des yeux, au bord des lèvres : une grande tache pâle est une ombre du visage, pas un bouton.
+      if (shape[i] > 0.5 && r > T * 0.02) continue;
+      out.push({ x, y, r, score: (v / noise) * (0.7 + 0.3 * Math.min(1, lo / hi)) * (1 - 0.5 * under[i]) * (1 - 0.5 * shape[i]), mole: deep < -0.55 && hue < 0.55 * -deep });
     }
   }
   out.sort((a, b) => b.score - a.score); const kept: typeof out = [];
@@ -196,12 +203,12 @@ export async function analyse(s: Scan, head: Head, px: Uint16Array, W: number, H
   const areas: { z: Win; t: number; body: boolean }[] = s.faces.map((f, i) => { const b = boxOf(f, W, H), p = hs[i] * 0.45; return { z: win(b.x - p, b.y - p, b.x + b.w + p, b.y + b.h + p, W, H), t: hs[i], body: false }; });
   if (nb > 200) { let x0 = W, y0 = H, x1 = 0, y1 = 0; for (let i = 0; i < C.length; i++) if (C[i] > 0.3) { const x = i % W, y = (i / W) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } const p = ref * 0.2; areas.unshift({ z: win(x0 - p, y0 - p, x1 + p, y1 + p, W, H), t: ref, body: true }); }
 
-  const spots: Spot[] = [];
+  const spots: Spot[] = [], shapeF = new Float32Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) shapeF[y * W + x] = Z.shape[Math.min(h2 - 1, y >> 1) * w2 + Math.min(w2 - 1, x >> 1)] / 255;
   for (const a of areas) {
     await pause(); const M = crop(a.body ? C : F, W, a.z), L = crop(first.L, W, a.z), R = crop(first.R, W, a.z);
     // On s'éloigne des bords : cils, narines, bijoux et vêtements ne sont pas des boutons.
     const inner = gauss(M, a.z.w, a.z.h, a.t * 0.009); const sd = a.body ? crop(side, W, a.z) : null; for (let i = 0; i < M.length; i++) M[i] = sd && sd[i] > 0.05 ? 0 : ss(0.84, 0.96, inner[i]) * M[i];
-    if (a.t > 70) spots.push(...findSpots(L, R, M, crop(Z.under, W, a.z).map((v) => v / 255), a.z.w, a.z.h, a.t, a.body, a.z.x, a.z.y, W, H, head, px));
+    if (a.t > 70) spots.push(...findSpots(L, R, M, crop(Z.under, W, a.z).map((v) => v / 255), a.body ? new Float32Array(a.z.w * a.z.h) : crop(shapeF, W, a.z), a.z.w, a.z.h, a.t, a.body, a.z.x, a.z.y, W, H, head, px));
   }
   await pause(); const gone = moles ? spots.filter((q) => !q.mole) : spots, long = Math.max(W, H);
   const fixed = gone.length ? planes(head, bake(gone.map((q) => q.heal)), W, H, first, gone.map((q) => { const r = q.heal.r * long + 2; return win(q.x * W - r, q.y * H - r, q.x * W + r, q.y * H + r, W, H); })) : first; await pause();
@@ -212,7 +219,10 @@ export async function analyse(s: Scan, head: Head, px: Uint16Array, W: number, H
     await pause(); const { w, h } = a.z, n = w * h, M = crop(a.body ? C : F, W, a.z), L = crop(fixed.L, W, a.z), R = crop(fixed.R, W, a.z), U = crop(fixed.B, W, a.z);
     // Ce qui est bien plus sombre que la peau autour (narine, mèche, ombre dure) n'entre pas dans les moyennes.
     const rough = skinBlur(L, M, w, h, a.t * 0.05), K = new Float32Array(n); for (let i = 0; i < n; i++) K[i] = M[i] * (1 - ss(1.2, 2, Math.abs(L[i] - rough[i])));
-    const G = [0.0032, 0.0095, 0.03, 0.095].map((k) => skinBlur(L, K, w, h, a.t * k));
+    // Les taches trouvées (boutons, grains de beauté) ne comptent pas dans les moyennes : la peau « propre » est la même, qu'on les efface ou non,
+    // et le lissage ne dépend jamais de la peau recopiée par une réparation.
+    for (const q of spots) { const X = q.x * W - a.z.x, Y = q.y * H - a.z.y, r = q.heal.r * long * 1.2 + 1; if (X < -r || Y < -r || X > w + r || Y > h + r) continue; for (let y = Math.max(0, Math.floor(Y - r)); y <= Math.min(h - 1, Y + r); y++) for (let x = Math.max(0, Math.floor(X - r)); x <= Math.min(w - 1, X + r); x++) K[y * w + x] *= ss(0.75, 1, Math.hypot(x - X, y - Y) / r); }
+    const G: Float32Array[] = []; for (const k of [0.095, 0.03, 0.0095, 0.0032]) G.unshift(skinBlur(L, K, w, h, a.t * k, undefined, G[0]));
     // Barbe, mèches, bijoux : bien plus de relief que la peau ; on n'y touche pas.
     const rel = new Float32Array(n), some: number[] = []; for (let i = 0; i < n; i++) rel[i] = Math.abs(L[i] - G[1][i]); const E = skinBlur(rel, M, w, h, a.t * 0.012); for (let i = 0; i < n; i += 5) if (M[i] > 0.9) some.push(E[i]); const med = Math.max(0.012, median(some) || 0.02);
     const cr = skinBlur(R, K, w, h, a.t * 0.012), cb = skinBlur(U, K, w, h, a.t * 0.012), lr: number[] = [], lb: number[] = [], ll: number[] = [];
@@ -257,7 +267,7 @@ export async function analyse(s: Scan, head: Head, px: Uint16Array, W: number, H
   for (let y = 0, i = 0; y < h2; y++) for (let x = 0; x < w2; x++, i++) {
     const o = i * 4, q = Math.min(H - 1, Math.round(((y + 0.5) * H) / h2 - 0.5)) * W + Math.min(W - 1, Math.round(((x + 0.5) * W) / w2 - 0.5)), f = F[q], on = Math.min(1, face[q] * 1.2) / 255, k = f / 255;
     wide[0][o] = by(Z.front[i] * on); wide[0][o + 1] = by(Z.crow[i] * on); wide[0][o + 2] = by(Z.smile[i] * on); wide[0][o + 3] = by(Z.cheek[i] * k);
-    wide[1][o] = by(Z.contour[i] * k); wide[1][o + 1] = by(Z.glow[i] * k); wide[1][o + 2] = Math.round(Z.brows[q]); wide[2][o] = beard[q]; wide[3][o] = by(Z.lion[i] * on); wide[3][o + 1] = by(Z.mario[i] * on); wide[3][o + 2] = by((Z.neck[i] / 255) * Math.min(1, body[q] * (1 - face[q]) * 1.2));
+    wide[1][o] = by(Z.contour[i] * k); wide[1][o + 1] = by(Z.glow[i] * k); wide[1][o + 2] = Math.round(Z.brows[q]); wide[1][o + 3] = Math.round(Z.shape[i]); wide[2][o] = beard[q]; wide[3][o] = by(Z.lion[i] * on); wide[3][o + 1] = by(Z.mario[i] * on); wide[3][o + 2] = by((Z.neck[i] / 255) * Math.min(1, body[q] * (1 - face[q]) * 1.2));
     { const X = Math.min(W - 1, x * 2), Y = Math.min(H - 1, y * 2), X1 = Math.min(W - 1, X + 1), Y1 = Math.min(H - 1, Y + 1); wide[2][o + 2] = by(Math.max(hm.stray[Y * W + X], hm.stray[Y * W + X1], hm.stray[Y1 * W + X], hm.stray[Y1 * W + X1])); }
   }
   // Tatouage : la peau nue tout autour, étendue dessous de proche en proche.

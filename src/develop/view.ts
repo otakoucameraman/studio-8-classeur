@@ -72,8 +72,8 @@ const PTABS: [PTab, string, [PKey, string, string][]][] = [
 ];
 const PTWO = new Set<PKey>(["f_tex", "b_tex", "f_light", "b_light", "f_warm", "b_warm", "lip_l", "hair_l", "iris_s", "beard_l"]);
 const PSETS: [string, string, Partial<Record<PKey, number>>][] = [
-  ["Naturel", "Léger : ça ne se voit pas", { f_spot: 65, f_even: 35, f_soft: 18, f_tone: 25, f_shine: 25, circles: 40, w_front: 15, w_lion: 15, w_eyes: 15, w_smile: 15, w_mario: 15, w_neck: 10, b_spot: 45, b_even: 25, b_soft: 12, b_tone: 20, iris_l: 12, scl_l: 8, scl_w: 25, teeth_w: 30 }],
-  ["Studio", "Propre : portraits, mariages", { f_spot: 85, f_even: 60, f_soft: 38, f_tone: 45, f_shine: 45, circles: 65, w_front: 35, w_lion: 35, w_eyes: 30, w_smile: 30, w_mario: 30, w_neck: 25, b_spot: 65, b_even: 45, b_soft: 28, b_tone: 40, match: 25, iris_l: 22, iris_c: 25, scl_l: 14, scl_w: 45, teeth_w: 50, teeth_l: 12, hair_shine: 15 }],
+  ["Naturel", "Léger : ça ne se voit pas", { f_spot: 80, f_even: 35, f_soft: 22, f_tone: 25, f_shine: 25, circles: 40, w_front: 15, w_lion: 15, w_eyes: 15, w_smile: 15, w_mario: 15, w_neck: 10, b_spot: 45, b_even: 25, b_soft: 12, b_tone: 20, iris_l: 12, scl_l: 8, scl_w: 25, teeth_w: 30 }],
+  ["Studio", "Propre : portraits, mariages", { f_spot: 92, f_even: 60, f_soft: 42, f_tone: 45, f_shine: 45, circles: 65, w_front: 35, w_lion: 35, w_eyes: 30, w_smile: 30, w_mario: 30, w_neck: 25, b_spot: 65, b_even: 45, b_soft: 28, b_tone: 40, match: 25, iris_l: 22, iris_c: 25, scl_l: 14, scl_w: 45, teeth_w: 50, teeth_l: 12, hair_shine: 15 }],
   ["Beauté", "Poussé : mode, maquillage", { f_spot: 100, f_even: 88, f_soft: 62, f_tone: 65, f_shine: 60, circles: 85, w_front: 60, w_lion: 60, w_eyes: 50, w_smile: 50, w_mario: 50, w_neck: 45, b_spot: 85, b_even: 70, b_soft: 48, b_tone: 60, match: 40, iris_l: 32, iris_c: 40, iris_s: 15, scl_l: 20, scl_w: 60, teeth_w: 65, teeth_l: 20, contour: 22, glow: 25, hair_shine: 30 }],
 ];
 const RTOOLS = new Set<Tool>(["main", "heal", "clone", "tone"]);

@@ -43,13 +43,18 @@ vec3 portrait(vec2 uv,vec3 c,float L,float base,out float rep){rep=0.;
  vec4 S=z0.r*uP[0]+z0.g*uP[1],V=z0.r*uP[2]+z0.g*uP[3];
  float skin=step(.004,z0.r+z0.g),fine=clamp(L-A.r,-1.2,1.2)*skin,d1=A.g*skin,d2=A.b*skin,d3=A.a*skin;
  // Dodge & burn : creux éclaircis, bosses assombries, sans toucher au grain de peau. Puis lissage par fréquences.
- g+=S.x*(lim(d1,.30)*.45+lim(d2,.34)*.80+lim(d3,.40)*.18);
- g+=S.y*(lim(d1,.34)*.45+lim(d2,.34)*.12-lim(fine,.30)*.50);
- g+=S.z*fine*(S.z>0.?.9:.55);
- float w=(dot(z2.rgb,uP[4].xyz)+z5.r*uP[10].w+dot(z5.gb,uP[11].xy))*(1.-.5*S.x);g+=w*(max(d1,0.)*.9+max(d2,0.)*.75+max(-fine,0.)*.7);
- float ci=z0.b*uP[4].w;g+=ci*(B.b*.85+(lim(d1,.3)*.35+lim(d2,.35)*.3)*(1.-S.x));
- float sp=max(0.,-(d1+d2+d3*.45)-.14);g-=V.x*sp*.8;
- q+=B.xy*skin*clamp(S.w*.8+V.x*smoothstep(0.,.45,sp)*.7+ci*.55,0.,1.);
+ // Les deux curseurs se cumulent sans jamais dépasser le relief mesuré : k1 (pores, petites taches), k2 (plaques, poches), k3 (modelé).
+ // Plus on pousse, plus les écarts forts (rides, boutons, cernes) sont pris : à faible dose seuls les petits défauts partent.
+ float k1=1.-(1.-.94*S.y)*(1.-.55*S.x),k2=1.-(1.-.62*S.y)*(1.-.94*S.x),k3=.10*S.y+.30*S.x;
+ // Peau « ouverte » (front, joues, menton) : correction large. Nez, creux des yeux, plis, bord des lèvres : correction étroite, la forme reste. Corps : entre les deux.
+ float open=clamp((1.-clamp(max(max(z3.a,z0.b),max(z2.b,z5.g)),0.,1.))*z0.r+.45*z0.g,0.,1.);
+ float c1=k1*lim(d1,.30+1.0*k1*open),c2=k2*lim(d2,.34+.7*k2*open),c3=k3*lim(d3,.40);
+ g+=c1+c2+c3-S.y*lim(fine,.30)*.25;
+ g+=S.z*fine*(S.z>0.?.9:.7);
+ float w=(dot(z2.rgb,uP[4].xyz)+z5.r*uP[10].w+dot(z5.gb,uP[11].xy));g+=w*(max(d1,0.)*(1.-k1*.8)+max(d2,0.)*.85*(1.-k2*.8)+max(-fine,0.)*.8);
+ float ci=z0.b*uP[4].w;g+=ci*(B.b*.95+(lim(d1,.5)*.5+lim(d2,.6)*.5)*(1.-max(k1,k2)));
+ float sp=max(0.,-((d1-c1)*.5+(d2-c2)+(d3-c3)*.7)-.07);g-=V.x*sp*1.15; /* brillance : ce qui reste plus clair que la peau autour, une fois le lissage fait */
+ q+=B.xy*skin*clamp(S.w*.95+V.x*smoothstep(0.,.45,sp)*.7+ci*.55,0.,1.);
  g+=V.y*.7;q+=V.z*vec2(.16,-.26);
  q+=z0.g*uP[7].z*uPmatch.xy;g+=z0.g*uP[7].z*uPmatch.z*.4;
  // Teint : toute la peau ramenée vers un même teint. Nuance et saturation se règlent à part, puis la lumière des grandes zones.
