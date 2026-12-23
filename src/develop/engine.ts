@@ -4,6 +4,8 @@ import { iaOn, CHANS, flatCurve, flatLev, KEYS, LCHANS, MAX_LAYERS, portraitActi
 import { halfTable, io, type Head } from "./io";
 import { bakeHeals } from "./heal";
 import { spotHeals, type Maps } from "./portrait";
+import { bandsOf, inkUniform, LOOKS, plageUniform } from "./couleurs";
+import { MAX_PLAGES } from "./types";
 
 const VEC = 5; // 17 réglages rangés par quatre
 const VS = `#version 300 es
@@ -17,6 +19,7 @@ uniform float uGain,uRaw,uPx,uVig,uGrain,uBW,uDither,uFine;uniform bool uBypass,
 uniform vec4 uG[${VEC}],uL[${MAX_LAYERS * VEC}],uLum[${MAX_LAYERS}];uniform float uOp[${MAX_LAYERS}];uniform int uN,uShow;uniform bool uGray,uHslOn,uGradeOn,uLutOn,uLumOn;
 uniform sampler2DArray uPz,uPw,uPb;uniform bool uPon;uniform vec4 uP[12];uniform vec3 uPlip,uPblush,uPhair,uPmatch,uPtone;
 uniform vec3 uH[8];uniform vec3 uGr[3];uniform mat3 uVigM;uniform float uClip;uniform vec3 uAir;
+uniform bool uRdOn,uSelOn;uniform vec2 uRd;uniform vec3 uRh[8];uniform float uLin;uniform vec4 uS[9],uQ[${MAX_PLAGES * 2}];uniform int uQn,uQs;
 out vec4 o;
 const vec3 LW=vec3(.2126,.7152,.0722);
 uniform vec2 uCv;const float CN=1.32;
@@ -75,6 +78,35 @@ vec3 portrait(vec2 uv,vec3 c,float L,float base,out float rep){rep=0.;
  vec3 e=exp2(vec3(q.x,0.,q.y));return e*exp2(clamp(g,-2.5,2.5+tt*4.))*max(dot(s,LW),1e-6)/max(dot(s*e,LW),1e-6);
 }
 const float HC[8]=float[8](.506,.96,1.92,2.48,3.40,4.61,5.24,5.72);
+// Couleur trop vive pour l'écran : on réduit la saturation sans changer la teinte.
+vec3 gam(vec3 y,float k){float gl=clamp(dot(y,LW),0.,1.),mx=max(max(y.r,y.g),y.b),mn=min(min(y.r,y.g),y.b),gs=1.;
+ if(mx>1.)gs=min(gs,(1.-gl)/max(mx-gl,1e-5));if(mn<0.)gs=min(gs,gl/max(gl-mn,1e-5));
+ return gl+(y-gl)*mix(1.,gs,k);}
+float hue1(vec3 k){float h=atan(k.z,k.y);return h<0.?h+6.28318:h;}
+// Rendu « Linéaire » : proportionnel à la lumière jusqu'à .25, puis une épaule douce qui amène le blanc du capteur (uLin) à 1.
+float tn(float x){x=max(x,0.);if(x<.25)return x;float X=(uLin-.25)/.75,t=(x-.25)/.75;return .25+.75*t*(1.+t/(X*X))/(1.+t);}
+// Rendu de départ : la lumière suit une courbe en S (noir, gris moyen et blanc fixes) et la couleur garde sa teinte.
+vec3 rendu(vec3 y){vec3 k=lab(y);float x=clamp(k.x,0.,1.),C=length(k.yz),h=hue1(k);
+ k*=1.+uRd.x*(1.-x)*(x-.565);
+ vec3 v=vec3(0.);for(int i=0;i<8;i++){float a=HC[i],n=HC[(i+1)%8];if(n<a)n+=6.28318;float q=h<a-1e-4&&i==7?h+6.28318:h;if(q>=a&&q<n)v=mix(uRh[i],uRh[(i+1)%8],smoothstep(a,n,q));}
+ float skin=exp(-pow((h-.95)/.45,2.));
+ k*=1.+v.z*smoothstep(0.,.15,C);
+ float s=(1.+v.y*smoothstep(.01,.06,C))*(1.+uRd.y*(uRd.y>0.?1.-.75*skin:1.));
+ // Une couleur déjà au bord de ce que l'écran peut montrer n'est pas poussée plus loin.
+ if(s>1.)s=1.+(s-1.)*smoothstep(0.,.4,min(min(y.r,y.g),y.b)/max(dot(y,LW),1e-4));
+ k.yz*=s;
+ return gam(unlab(k),1.);}
+// Correction sélective : chaque point reçoit un mélange lissé des encres des familles voisines. Rien pour sa famille : il ressort tel quel.
+const float SC[6]=float[6](.506,1.92,2.48,3.40,4.61,5.72);
+vec3 selec(vec3 y){vec3 k=lab(y);float C=length(k.yz),h=hue1(k),cw=smoothstep(.008,.2,C),n=1.-smoothstep(.04,.18,C);vec4 d=vec4(0.);
+ if(cw>0.)for(int i=0;i<6;i++){float a=SC[i],b=SC[(i+1)%6];if(b<a)b+=6.28318;float q=h<SC[0]&&i==5?h+6.28318:h;if(q>=a&&q<b)d=mix(uS[i],uS[(i+1)%6],smoothstep(a,b,q))*cw;}
+ float bk=1.-smoothstep(.12,.45,k.x),wt=smoothstep(.6,.98,k.x);d+=n*(uS[6]*wt+uS[7]*(1.-wt-bk)+uS[8]*bk);
+ if(d==vec4(0.))return y;d=clamp(d,-1.,1.);
+ if(d.w>0.)y=gam(unlab(k*(1.-.35*d.w)),1.);
+ // Éclaircir : la lumière monte vers le blanc ; le petit terme .003 évite d'étirer les tout derniers noirs (paliers, bruit).
+ else if(d.w<0.){float x3=k.x*k.x*k.x,q=pow(x3+.003,1./3.),u=q-(1.-q)*.35*d.w;y=gam(unlab(vec3(pow(max(x3+u*u*u-q*q*q,0.),1./3.),k.yz)),1.);}
+ vec3 e=d.xyz*.6;if(e==vec3(0.))return y;vec3 g=enc(y);g=mix(g*(1.-e),g-(1.-g)*e,step(e,vec3(0.)));
+ return mix(g/12.92,pow((g+.055)/1.055,vec3(2.4)),step(.04045,g));}
 void main(){
  vec2 fc=gl_FragCoord.xy;if(uFlipY)fc.y=uOut.y-fc.y;fc+=uOff;
  vec2 uv=(uM*vec3(fc,1.)).xy;
@@ -121,33 +153,36 @@ void main(){
   c*=exp2(dl);
   if(con!=0.)c=.18*pow(max(c,0.)/.18,vec3(1.+con*(con>0.?.55:.45)));
   if(uVig!=0.){vec2 v=(uVigM*vec3(fc,1.)).xy;float d=dot(v,v);c*=exp2(uVig*2.2*smoothstep(.25,2.1,d));}
-  float l=max(dot(c,LW),1e-6);y=mix(cv3(c),c*(cv(l)/l),.35*uRaw);
+  float l=max(dot(c,LW),1e-6);y=uLin>0.?mix(vec3(tn(c.r),tn(c.g),tn(c.b)),c*(tn(l)/l),.35*uRaw):mix(cv3(c),c*(cv(l)/l),.35*uRaw);
  }
  y=max(y,0.);
  if(!uBypass){
   float over=max(max(y.r,y.g),y.b);if(over>1.){float l=min(dot(y,LW),1.);y=l+(y-l)*min(1.,(1.-l)/max(over-l,1e-5));}
+  if(uRdOn)y=rendu(y);
   if(uLutOn){vec3 g=enc(y);g=vec3(lut(g.r,0.),lut(g.g,1.),lut(g.b,2.));
    // Courbe « Luma » : la lumière bouge, la couleur garde ses proportions.
    if(uLumOn){float l=dot(g,LW),l2=lut(l,3.);g=mix(vec3(l2),g*(l2/max(l,1e-4)),smoothstep(0.,.02,l));float o=max(max(g.r,g.g),g.b);if(o>1.)g=l2+(g-l2)*min(1.,(1.-l2)/max(o-l2,1e-5));}
    y=mix(g/12.92,pow((g+.055)/1.055,vec3(2.4)),step(.04045,g));}
+  if(uSelOn)y=selec(y);
   vec3 k=lab(y);float C=length(k.yz),h=atan(k.z,k.y);if(h<0.)h+=6.28318;
   float dh=hue*.6,ds=1.,dL=0.;
   if(uHslOn){vec3 v=vec3(0.);for(int i=0;i<8;i++){float a=HC[i],n=HC[(i+1)%8];if(n<a)n+=6.28318;float q=h<a-1e-4&&i==7?h+6.28318:h;if(q>=a&&q<n){float t=(q-a)/(n-a);t=t*t*(3.-2.*t);v=mix(uH[i],uH[(i+1)%8],t);}}
    float w=smoothstep(.01,.06,C);dh+=v.x*.55*w;ds*=1.+v.y*w;dL+=v.z*.22*smoothstep(.0,.15,C);}
+  // Éditeur avancé : autour de chaque couleur prélevée ; les gris, qui n'ont pas de teinte, sont laissés.
+  for(int i=0;i<uQn;i++){vec4 a=uQ[i*2],b=uQ[i*2+1];float q=abs(h-a.x);q=min(q,6.28318-q);float w=(1.-smoothstep(a.y,a.y+a.z,q))*smoothstep(a.w*.15,a.w*.55,C);if(i==uQs)shown=w;dh+=b.x*.55*w;float D=1.+b.z*.3*w;ds*=(1.+b.y*w)*D;k.x*=D;}
   float skin=exp(-pow((h-.95)/.45,2.));
   ds*=(1.+sat)*(1.+vib*(1.-smoothstep(.02,.24,C))*(1.-.55*skin));
   k.x+=dL*k.x;h+=dh;C*=max(ds,0.);k.yz=C*vec2(cos(h),sin(h));
   if(uBW>.5)k.yz=vec2(0.);
   if(uGradeOn){float t=clamp(k.x,0.,1.);vec3 w=vec3(1.-smoothstep(.15,.6,t),0.,smoothstep(.5,.92,t));w.y=1.-w.x-w.z;for(int i=0;i<3;i++){k.yz+=uGr[i].xy*w[i];k.x*=1.+uGr[i].z*w[i]*.5;}}
   y=unlab(k);
-  // Couleur trop vive pour l'écran : on réduit la saturation sans changer la teinte.
-  float gl=clamp(dot(y,LW),0.,1.),mx=max(max(y.r,y.g),y.b),mn=min(min(y.r,y.g),y.b),gs=1.;
-  if(mx>1.)gs=min(gs,(1.-gl)/max(mx-gl,1e-5));if(mn<0.)gs=min(gs,gl/max(gl-mn,1e-5));
-  y=gl+(y-gl)*mix(1.,gs,.85);
+  y=gam(y,.85);
   if(uGrain>0.){vec2 g=uv*uImg/max(uImg.x,uImg.y)*1700.;float n=(noise(g)+noise(g*1.9+7.)*.6-.8);float t=clamp(k.x,0.,1.);y*=exp2(n*uGrain*1.1*(1.-.55*t));}
  }
  vec3 e=enc(y);
  if(uGray)e=vec3(shown);else if(uShow>=0)e=mix(e,vec3(1.,.12,.08),shown*.5);
+ // Zone de l'éditeur avancé : le reste passe en gris sombre (un voile rouge serait invisible sur une robe rouge).
+ else if(uQs>=0)e=mix(vec3(dot(e,LW)*.45),e,shown);
  e+=(hash(fc)-.5)*uDither;
  o=vec4(e,1.);
 }`;
@@ -386,7 +421,7 @@ export class Engine {
   }
 
   /** Dessine l'image. `m` : pixel de sortie -> fraction de l'image. */
-  draw(d: Dev, o: { w: number; h: number; m: number[]; off?: [number, number]; geo: Geo; view: number[]; fb?: WebGLFramebuffer | null; src?: Tex; show?: number; gray?: boolean; bypass?: boolean; whole?: boolean; flip?: boolean; dither?: number }) {
+  draw(d: Dev, o: { w: number; h: number; m: number[]; off?: [number, number]; geo: Geo; view: number[]; fb?: WebGLFramebuffer | null; src?: Tex; show?: number; zone?: number; gray?: boolean; bypass?: boolean; whole?: boolean; flip?: boolean; dither?: number }) {
     const gl = this.gl; if (!this.main || !this.head || gl.isContextLost()) return;
     this.setMasks(d); this.setLut(d);
     gl.useProgram(this.prog); gl.bindFramebuffer(gl.FRAMEBUFFER, o.fb ?? null); gl.viewport(0, 0, o.w, o.h);
@@ -410,8 +445,13 @@ export class Engine {
     gl.uniform1i(u("uN"), on.length); if (on.length) { gl.uniform4fv(u("uL[0]"), L); gl.uniform4fv(u("uLum[0]"), lum); gl.uniform1fv(u("uOp[0]"), op); }
     gl.uniform1i(u("uShow"), o.show ?? -1); gl.uniform1i(u("uGray"), o.gray && (o.show ?? -1) >= 0 ? 1 : 0);
     gl.uniform1i(u("uHslOn"), d.hsl.some((b) => b.some((v) => v)) ? 1 : 0); gl.uniform3fv(u("uH[0]"), d.hsl.flat().map((v) => v / 100));
-    gl.uniform1i(u("uGradeOn"), d.grade.some((g) => g.s || g.l) ? 1 : 0);
-    gl.uniform3fv(u("uGr[0]"), d.grade.flatMap((g) => [Math.cos((g.h * Math.PI) / 180) * (g.s / 100) * 0.09, Math.sin((g.h * Math.PI) / 180) * (g.s / 100) * 0.09, g.l / 100]));
+    // Roue « Général » : ajoutée aux trois autres, dont les poids font toujours 1.
+    const tintOf = (g: { h: number; s: number; l: number }) => [Math.cos((g.h * Math.PI) / 180) * (g.s / 100) * 0.09, Math.sin((g.h * Math.PI) / 180) * (g.s / 100) * 0.09, g.l / 100], gm = tintOf(d.master);
+    gl.uniform1i(u("uGradeOn"), [...d.grade, d.master].some((g) => g.s || g.l) ? 1 : 0);
+    gl.uniform3fv(u("uGr[0]"), d.grade.flatMap((g) => tintOf(g).map((v, i) => v + gm[i])));
+    const look = LOOKS[d.rendu], cv = curveFor(this.head); gl.uniform1i(u("uRdOn"), look.con || look.sat || look.bands ? 1 : 0); gl.uniform2f(u("uRd"), look.con, look.sat); gl.uniform3fv(u("uRh[0]"), bandsOf(d.rendu)); gl.uniform1f(u("uLin"), d.rendu === "lineaire" ? (cv[0] / (cv[1] - 1)) ** (1 / CN) : 0);
+    gl.uniform1i(u("uSelOn"), d.sel.some((q) => q.some((v) => v)) ? 1 : 0); gl.uniform4fv(u("uS[0]"), inkUniform(d.sel));
+    const zone = d.plages[o.zone ?? -1] ? o.zone! : -1, edit = zone >= 0 || d.plages.some((q) => q.dh || q.ds || q.dl); gl.uniform1i(u("uQn"), edit ? d.plages.length : 0); gl.uniform1i(u("uQs"), zone); if (edit) gl.uniform4fv(u("uQ[0]"), plageUniform(d.plages));
     gl.uniform1i(u("uLutOn"), CHANS.every((c) => flatCurve(d.curves[c])) && LCHANS.every((c) => flatLev(d.levels[c])) ? 0 : 1); gl.uniform1i(u("uLumOn"), flatCurve(d.curves.luma) ? 0 : 1);
     for (const [k, t] of (o.src ? [o.src] : [this.main, this.detail]).entries()) {
       if (!t) continue;

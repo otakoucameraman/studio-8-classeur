@@ -27,6 +27,15 @@ export interface Layer {
 }
 
 export interface Grade { h: number; s: number; l: number }
+/** Rendu de départ (couleurs.ts) : la base sur laquelle s'ajoutent les réglages. */
+export const RENDUS = ["standard", "portrait", "paysage", "vif", "neutre", "lineaire"] as const;
+export type Rendu = (typeof RENDUS)[number];
+/** Encres de la correction sélective : cyan, magenta, jaune, noir (-100 à 100). */
+export type Ink = [number, number, number, number];
+export const newSel = (): Ink[] => Array.from({ length: 9 }, () => [0, 0, 0, 0]);
+/** Éditeur avancé : couleur prélevée (teinte en radians, saturation, lumière, en OKLab), étendue et douceur (0 à 100), puis teinte, saturation, luminosité (-100 à 100). */
+export interface Plage { h: number; c: number; l: number; w: number; f: number; dh: number; ds: number; dl: number }
+export const MAX_PLAGES = 6;
 export interface Crop { cx: number; cy: number; w: number; h: number; angle: number }
 
 /** Retouche portrait : 0 à 100, sauf texture, lumière, chaleur (-100 à 100). f_ : visage, b_ : cou et corps. */
@@ -74,6 +83,12 @@ export interface Dev {
   levels: Levels;
   hsl: [number, number, number][];
   grade: [Grade, Grade, Grade];
+  /** Roue « Général » : toute l'image, en plus des trois autres. */
+  master: Grade;
+  rendu: Rendu;
+  /** Correction sélective : rouges, jaunes, verts, cyans, bleus, magentas, blancs, neutres, noirs. */
+  sel: Ink[];
+  plages: Plage[];
   vig: number; grain: number; bw: boolean;
   /** Centre et taille en fraction de l'image (avant rotation), angle en degrés. null : image entière. */
   crop: Crop | null;
@@ -86,7 +101,8 @@ export interface Dev {
 export const newDev = (): Dev => ({
   portrait: newPortrait(),
   adj: noAdj(), curves: newCurves(), levels: newLevels(), hsl: BANDS.map(() => [0, 0, 0]),
-  grade: [{ h: 220, s: 0, l: 0 }, { h: 30, s: 0, l: 0 }, { h: 45, s: 0, l: 0 }],
+  grade: [{ h: 220, s: 0, l: 0 }, { h: 30, s: 0, l: 0 }, { h: 45, s: 0, l: 0 }], master: { h: 30, s: 0, l: 0 },
+  rendu: "standard", sel: newSel(), plages: [],
   vig: 0, grain: 0, bw: false, crop: null, heals: [], layers: [], ia: [],
 });
 
@@ -108,7 +124,7 @@ const isNeutral = (a: Adj) => KEYS.every((k) => !a[k]);
 /** Rien n'a été touché : pas besoin de garder un fichier. */
 export function untouched(d: Dev): boolean {
   return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && d.portrait.tone === null && d.portrait.moles && d.portrait.impact === 100 && !d.layers.length && !d.heals.length && !d.ia.length && !d.crop && !d.vig && !d.grain && !d.bw
-    && d.hsl.every((b) => b.every((v) => !v)) && d.grade.every((g) => !g.s && !g.l) && CHANS.every((c) => flatCurve(d.curves[c]))
+    && d.hsl.every((b) => b.every((v) => !v)) && [...d.grade, d.master].every((g) => !g.s && !g.l) && d.rendu === "standard" && d.sel.every((q) => q.every((v) => !v)) && !d.plages.length && CHANS.every((c) => flatCurve(d.curves[c]))
     && LCHANS.every((c) => flatLev(d.levels[c]));
 }
 
@@ -154,6 +170,12 @@ export async function fromFile(o: unknown, w: number, h: number, raster: (s: Sha
   if (s.levels) for (const c of LCHANS) { const l = s.levels[c]; if (Array.isArray(l) && l.length === 5 && l.every((n) => typeof n === "number" && Number.isFinite(n))) d.levels[c] = [...l] as Lev; }
   if (Array.isArray(s.hsl) && s.hsl.length === 8) d.hsl = s.hsl;
   if (Array.isArray(s.grade) && s.grade.length === 3) d.grade = s.grade;
+  // Absents des fichiers plus anciens : on garde alors la valeur neutre.
+  const num = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
+  if (s.master) d.master = { h: num(s.master.h, 0, 360), s: num(s.master.s, 0, 100), l: num(s.master.l, -100, 100) };
+  if (RENDUS.includes(s.rendu as Rendu)) d.rendu = s.rendu as Rendu;
+  if (Array.isArray(s.sel)) d.sel = d.sel.map((q, i) => q.map((_, k) => num(s.sel![i]?.[k], -100, 100)) as Ink);
+  if (Array.isArray(s.plages)) d.plages = s.plages.filter((q) => q && typeof q.h === "number").slice(0, MAX_PLAGES).map((q) => ({ h: num(q.h, 0, 6.2832), c: num(q.c, 0, 0.5), l: num(q.l, 0, 1), w: num(q.w, 0, 100), f: num(q.f, 0, 100), dh: num(q.dh, -100, 100), ds: num(q.ds, -100, 100), dl: num(q.dl, -100, 100) }));
   d.vig = +(s.vig ?? 0) || 0; d.grain = +(s.grain ?? 0) || 0; d.bw = !!s.bw; d.crop = s.crop ?? null;
   d.heals = Array.isArray(s.heals) ? s.heals : []; d.ia = iaRefs(s.ia);
   if (s.portrait) d.portrait = { ...d.portrait, ...s.portrait, v: { ...d.portrait.v, ...s.portrait.v } };
