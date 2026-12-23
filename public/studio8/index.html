@@ -644,7 +644,9 @@ const PRINTS=[
  {id:'direct',n:'Positif direct brillant',g:1.26,toe:.5,sh:.35,sat:1.15},
  {id:'baryte',n:'Baryté neutre',g:1.1,toe:.25,sh:.6,sat:1},
  {id:'barytechaud',n:'Baryté ton chaud',g:1.08,toe:.2,sh:.6,st:[.06,.015,-.08],ht:[.035,.01,-.045],sat:1},
- {id:'selenium',n:'Baryté ton froid',g:1.12,toe:.28,sh:.55,st:[-.03,-.012,.05],ht:[-.008,0,.015],sat:1}
+ {id:'selenium',n:'Baryté ton froid',g:1.12,toe:.28,sh:.55,st:[-.03,-.012,.05],ht:[-.008,0,.015],sat:1},
+ {id:'cinedense',n:'Positif cinéma dense',g:1.3,toe:.55,sh:.4,st:[-.035,.005,.045],ht:[.03,.008,-.035],sat:1.14},
+ {id:'bleach',n:'Sans blanchiment (bleach bypass)',g:1.34,toe:.5,sh:.45,st:[-.01,0,.015],sat:.58}
 ];
 const PRINT_BY={};PRINTS.forEach(s=>PRINT_BY[s.id]=s);
 
@@ -964,7 +966,7 @@ const DEF={
  diff:{on:false,fam:'brume',str:.25,amt:1,size:1,g:1},
  glow:{on:false,thr:.75,rad:1,spread:.4,amt:.3,col:'#fff2e0',g:1},
  hal:{on:true,thr:.7,rad:1,amt:.3,col:'#ff5a2a',link:true,g:1},
- film:{on:true,stock:'portra400',mix:1,push:0,bwf:'none',print:'none',pmix:1,ptemp:0,ptint:0,g:1},
+ film:{on:true,stock:'portra400',mix:1,push:0,exp:0,bwf:'none',print:'none',pmix:1,ptemp:0,ptint:0,g:1},
  grain:{on:true,fmt:'35',amt:.35,lum:.6,col:.4,sharp:.5,link:true,g:1},
  fin:{on:true,ev:0,con:0,fade:0,sat:0,vib:0,temp:0,tint:0,g:1},
  net:{on:false,amt:.4,rad:1,clar:0,g:1},
@@ -1381,7 +1383,7 @@ void main(){
     }
     if(uFilmOn>.5){
       vec3 cp=c;c*=uPGain;
-      if(uPrintOn>.5){c=toneMix(c,uP,.5);float l=dot(c,uLumW);c=max(l+(c-l)*uPSat,0.);}
+      if(uPrintOn>.5){c=toneMix(c,uP,.5);float l=max(dot(c,uLumW),1e-6);c=l*pow(max(c,1e-6)/l,vec3(uPSat));} // saturation en densité, comme des colorants : une couleur vive devient plus dense, jamais négative
       c=mix(c,cp,mB.r);
     }
     vec3 cf=c;
@@ -1725,11 +1727,15 @@ function resolve(st,img,refU){
   U.uHalOn=ha.on&&ha.amt>0?1:0;U.uHalAmt=ha.amt*1.6*hS;U.uHalTint=[1,1,1];
   // Pellicule
   const f=st.film,sk=STOCK_BY[f.stock]||STOCKS[0],push=f.push,isBW=!!sk.bw;
-  U.uFilmOn=f.on?1:0;U.uFilmMix=f.mix;U.uBW=isBW?1:0;
-  toneU(U,'uF',{g:(sk.g||1)*(1+.1*push),gc:sk.gc,toe:(sk.toe||0)+.18*push,sh:sk.sh,bal:sk.bal,st:sk.st,ht:sk.ht,bl:sk.bl});
+  const fexp=Math.max(-3,Math.min(3,+f.exp||0));U.uFilmOn=f.on?1:0;U.uFilmMix=f.mix;U.uBW=isBW?1:0;
+  // Exposition du négatif, tirage ramené au même gris. Dense (+) : noirs pleins, ombres détachées, hautes lumières plus
+  // douces, couleurs plus riches, grain discret. Mince (−) : noirs laiteux, ombres plates qui virent au froid, couleurs ternes, grain monté.
+  const fo=Math.max(fexp,0),fu=Math.max(-fexp,0),st0=sk.st||Z3;
+  toneU(U,'uF',{g:(sk.g||1)*(1+.1*push)*(1-.03*fu),gc:sk.gc,toe:(sk.toe||0)+.18*push+.06*fo-.11*fu,sh:Math.min(1,(sk.sh==null?.5:sk.sh)+.06*fo),bal:sk.bal,
+    st:isBW?st0:[st0[0]-.012*fu,st0[1]+.004*fu,st0[2]+.014*fu],ht:sk.ht,bl:(sk.bl||0)+.011*fu});
   const x=(sk.x||0)*.6,o=-x/2,d=1+x;U.uFM=[d,o,o,o,d,o,o,o,d];
   let bw=[.3,.4,.3];if(isBW){const fl=BWF[f.bwf][1];bw=sk.bw.map((w,i)=>w*fl[i]);const s=bw[0]+bw[1]+bw[2];bw=bw.map(w=>w/s);}
-  U.uBWw=bw;U.uSat=(1+((sk.sat||1)-1)*.7)*(1+.04*push)/(1+.6*Math.max(0,(sk.g||1)*(1+.1*push)-1));U.uSatSh=sk.ssh||1;U.uSatHi=sk.shi||1;U.uDens=sk.dens||0;
+  U.uBWw=bw;U.uSat=(1+((sk.sat||1)-1)*.7)*(1+.04*push)*(1+.045*fo-.075*fu)/(1+.6*Math.max(0,(sk.g||1)*(1+.1*push)-1));U.uSatSh=sk.ssh||1;U.uSatHi=sk.shi||1;U.uDens=sk.dens||0;
   const K='ROYGCBM';U.uHue=[];U.uHS=[];U.uHL=[];
   for(let i=0;i<7;i++){U.uHue.push((sk.h||{})[K[i]]||0);U.uHS.push((sk.s||{})[K[i]]||0);U.uHL.push((sk.l||{})[K[i]]||0);}
   const pr=PRINT_BY[f.print]||PRINTS[0],pm=f.pmix;
@@ -1738,7 +1744,7 @@ function resolve(st,img,refU){
   // Grain
   const gr=st.grain,fmt=GRAIN_FMT.find(q=>q[0]===gr.fmt)||GRAIN_FMT[2],link=gr.link&&f.on;
   U.uGrainOn=gr.on&&gr.amt>0?1:0;
-  U.uGrainAmt=gr.amt*.085*(link?(sk.gr||.5)/.5:1)*(f.on?Math.pow(2,push*.5):1);
+  U.uGrainAmt=gr.amt*.085*(link?(sk.gr||.5)/.5:1)*(f.on?Math.pow(2,push*.5-.2*fexp):1); // négatif surexposé : grain plus discret ; sous-exposé : plus présent
   U.uGrainN=fmt[2]/((link?(sk.gs||1):1)*(f.on?1+.12*push:1));U.uGrainRes=1500;
   U.uGrainLum=gr.lum;U.uGrainCol=(isBW&&f.on&&f.mix>.6)?0:gr.col;U.uGrainSharp=gr.sharp;U.uSeed=11;
   const dm=st.dmg;U.uDmOn=dm.on?1:0;U.uDust=dm.dust;U.uHair=dm.hair;U.uScr=dm.scr;U.uLeak=dm.leak;U.uDEdge=dm.edge;U.uEdgeW=dm.edgeCol==='blanc'?1:0;U.uAge=dm.age;{let hh=7;for(const ch of String(img.name||''))hh=(hh*31+ch.charCodeAt(0))%997;U.uDmSeed=dm.seed+hh*.37;}
@@ -2065,7 +2071,7 @@ const MODS=[
  {id:'hal',t:'Halation',c:[R('thr','Seuil',.2,1),R('rad','Rayon',.3,3,.01,mul),R('amt','Force',0,1),{k:'col',l:'Teinte',type:'color'},{k:'link',l:'Suivre la pellicule (force et couleur)',type:'check'},G()]},
  {id:'film',t:'Pellicule',c:[
    {k:'stock',l:'Émulsion',type:'stock',hint:()=>STOCK_BY[state.film.stock].d},
-   R('mix','Force',0,1),R('push','Poussé / retenu',-2,2,.1,v=>(v>0?'+':'')+v.toFixed(1)+' IL'),
+   R('mix','Force',0,1),R('exp','Exposition du négatif',-3,3,.1,v=>(v>0?'+':'')+v.toFixed(1)+' IL'),R('push','Poussé / retenu',-2,2,.1,v=>(v>0?'+':'')+v.toFixed(1)+' IL'),
    {k:'bwf',l:'Filtre de prise de vue (N&B)',type:'sel',opts:()=>Object.keys(BWF).map(k=>[k,BWF[k][0]]),show:()=>!!STOCK_BY[state.film.stock].bw},
    {k:'print',l:'Tirage',type:'sel',opts:()=>PRINTS.map(p=>[p.id,p.n])},
    R('pmix','Force du tirage',0,1),R('ptemp','Tirage : froid ↔ chaud',-1,1,.01,sgn),R('ptint','Tirage : vert ↔ magenta',-1,1,.01,sgn),G()]},
@@ -3329,7 +3335,7 @@ function s8ToResolve(){const all=nodeStates(state),st=dosed(all[all.length-1]),P
   P.p_Stock=Math.max(0,STOCKS.findIndex(s=>s.id===f.stock));P.p_Mix=f.on?n(f.mix):0;
   const pi=PR.findIndex(q=>q.id===f.print);P.p_Print=f.on&&pi>=0?pi+1:0;P.p_PMix=n(f.pmix);
   P.p_LC=n(2*Math.log2(1+.25*(f.ptemp||0)));P.p_LY=n(2*Math.log2(Math.max(.05,1-.25*(f.ptemp||0))));P.p_LM=n(2*Math.log2(Math.max(.05,1-.175*(f.ptint||0))));
-  if(f.on&&f.push)miss.push('poussée du film');if(f.on&&f.bwf&&f.bwf!=='none')miss.push('filtre noir et blanc');
+  if(f.on&&f.push)miss.push('poussée du film');if(f.on&&f.exp)miss.push('exposition du négatif');if(f.on&&(f.print==='cinedense'||f.print==='bleach'))miss.push('ce tirage');if(f.on&&f.bwf&&f.bwf!=='none')miss.push('filtre noir et blanc');
   P.p_Hal=st.hal.on?n(st.hal.amt):0;P.p_HalR=n(st.hal.rad);P.p_HalT=n(st.hal.thr);
   P.p_Glow=st.glow.on?n(st.glow.amt):0;P.p_GlowR=n(st.glow.rad);P.p_GlowT=n(st.glow.thr);
   {P.p_S8HG=1;const gt=hexLin(st.glow.col),ht=hexLin(st.hal.col);P.p_S8GlowSp=n(st.glow.spread);P.p_S8GlowTr=n(gt[0]);P.p_S8GlowTg=n(gt[1]);P.p_S8GlowTb=n(gt[2]);P.p_S8HalTr=n(ht[0]);P.p_S8HalTg=n(ht[1]);P.p_S8HalTb=n(ht[2]);} // glow et halation calculés comme dans l'application
