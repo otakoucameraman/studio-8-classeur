@@ -341,6 +341,8 @@ fn command(path: &Path) -> Command {
 fn free_camera() {
     #[cfg(target_os = "macos")]
     {
+        // Un gphoto2 à nous, orphelin d'une application fermée brutalement, garderait l'appareil pour toujours.
+        let _ = Command::new("pkill").args(["-P", "1", "-f", "Contents/Resources/gphoto/bin/gphoto2"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         for p in ["ptpcamerad", "PTPCamera", "mscamerad-xpc"] {
             let _ = Command::new("killall").arg(p).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
@@ -369,6 +371,11 @@ fn capture_one_running() -> bool {
 const BUSY: &str = "Capture One est ouvert : il garde l'appareil photo pour lui. Deux solutions : fermez Capture One puis relancez, ou choisissez la source « Dossier surveillé » (Capture One déclenche, Studio 8 Sélection range chaque photo).";
 
 const NO_CARD: &str = "Pas de carte mémoire dans l'appareil (ou carte verrouillée). Mettez une carte, ou décochez « Garder aussi les photos sur la carte de l'appareil ».";
+
+const CARD_FULL: &str = "La carte mémoire est pleine : videz-la ou changez de carte.";
+
+/// Nikon bloqué en « transfert de fichiers » (vu sur un Z6 III après une coupure) : reconnu, mais plus rien ne se déclenche.
+const FROZEN: &str = "L'appareil est reconnu, mais il refuse la prise de vue depuis l'ordinateur. Éteignez-le, rallumez-le : la connexion reprendra toute seule. Si cela continue, vérifiez son mode USB (Nikon : « MTP/PTP » ; Sony : « Prise de vue à distance ») et coupez son Wi-Fi.";
 
 /// Aide affichée quand aucun appareil n'est trouvé, selon la marque.
 pub const HELP_NOT_FOUND: &str = "Appareil introuvable. Vérifiez qu'il est allumé et branché directement sur l'ordinateur (pas via un écran ou un hub). Sony (A1 II…) : Menu › Réseau/Connexion › Mode connexion USB : « Prise de vue à distance (PC Remote) », et Destination d'enregistrement : « PC + Appareil ». Nikon Z : USB réglé sur « MTP/PTP ». Canon : coupez le Wi-Fi de l'appareil.";
@@ -422,10 +429,10 @@ pub fn explain(msg: &str) -> String {
     if m.contains("out of focus") || m.contains("focus failed") || m.contains("af failed") {
         return "Mise au point impossible : l'appareil n'a pas trouvé le point.".into();
     }
-    if m.contains("store full") || m.contains("card full") || m.contains("no space") || m.contains("storage full") {
-        return "La carte mémoire est pleine : videz-la ou changez de carte.".into();
+    if m.contains("store full") || m.contains("card full") || m.contains("no space") || m.contains("storage full") || m.contains("memory on card") {
+        return CARD_FULL.into();
     }
-    if m.contains("store not available") || m.contains("no memory card") || m.contains("no card") || m.contains("storage not available") {
+    if m.contains("store not available") || m.contains("no memory card") || m.contains("no card") || m.contains("storage not available") || m.contains("card read-only") {
         return NO_CARD.into();
     }
     if m.contains("device busy") || code == Some(-110) || m.contains("camera is busy") {
@@ -459,6 +466,34 @@ fn parse_auto_detect(s: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// L'appareil photo parmi ce qui est branché : jamais un téléphone (un iPhone en charge passait devant),
+/// et une marque connue avant un appareil « générique ».
+fn pick_camera(found: Vec<(String, String)>) -> Option<(String, String)> {
+    const PHONES: [&str; 9] = ["iphone", "ipad", "ipod", "galaxy", "android", "nexus", "pixel", "xperia", "directory browse"];
+    let has = |m: &str, l: &[&str]| l.iter().any(|w| m.to_lowercase().contains(w));
+    found.into_iter().filter(|(m, _)| !has(m, &PHONES)).min_by_key(|(m, _)| !has(m, &["nikon", "canon", "sony", "fuji", "panasonic", "olympus", "om system", "leica", "hasselblad", "pentax", "ricoh", "sigma"]))
+}
+
+/// Marques d'appareils photo vues par le Mac sur l'USB (sortie de `ioreg -p IOUSB -l`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn usb_brand(ioreg: &str) -> Option<&'static str> {
+    const VENDORS: [(&str, &str); 9] = [("1200", "Nikon"), ("1193", "Canon"), ("1356", "Sony"), ("1227", "Fujifilm"), ("1242", "Panasonic"), ("1972", "Olympus"), ("13218", "OM System"), ("6808", "Leica"), ("4099", "Sigma")];
+    ioreg.lines().filter_map(|l| l.split_once("\"idVendor\" = ")).find_map(|(_, v)| VENDORS.iter().find(|(id, _)| *id == v.trim()).map(|(_, b)| *b))
+}
+
+/// Aucun appareil trouvé : dit si c'est le câble (l'ordinateur ne voit rien) ou le mode USB de l'appareil.
+fn not_found() -> String {
+    #[cfg(target_os = "macos")]
+    if let Ok(o) = Command::new("ioreg").args(["-p", "IOUSB", "-l", "-w", "0"]).stderr(Stdio::null()).output() {
+        return match usb_brand(&String::from_utf8_lossy(&o.stdout)) {
+            Some(b) => format!("Le Mac voit un appareil {b} sur l'USB, mais pas en mode prise de vue. Éteignez-le et rallumez-le. Mode USB à choisir dans son menu : Sony « Prise de vue à distance (PC Remote) », Nikon « MTP/PTP », Canon « Photo » avec le Wi-Fi coupé."),
+            None => "Le Mac ne voit aucun appareil photo sur l'USB. Vérifiez qu'il est allumé, branché directement (sans hub), et essayez un autre câble : certains ne font que la charge. Sur un MacBook, acceptez aussi la question « Autoriser l'accessoire à se connecter ? ».".into(),
+        };
+    }
+    #[allow(unreachable_code)]
+    HELP_NOT_FOUND.into()
+}
+
 /// Options `--camera … --port …` de l'appareil branché, d'après `--auto-detect`.
 /// Sans elles, gphoto2 reprendrait l'appareil mémorisé dans ~/.gphoto/settings
 /// (parfois un faux appareil « Directory Browse »).
@@ -466,7 +501,7 @@ fn detect_camera(g: &Path, slot: &Slot) -> Result<Vec<String>, String> {
     let mut c = command(g);
     c.arg("--auto-detect");
     let out = output_timeout(c, slot, Duration::from_secs(20))?;
-    let (model, port) = parse_auto_detect(&out).into_iter().next().ok_or(HELP_NOT_FOUND)?;
+    let (model, port) = pick_camera(parse_auto_detect(&out)).ok_or_else(not_found)?;
     Ok(vec!["--camera".into(), model, "--port".into(), port])
 }
 
@@ -623,17 +658,17 @@ fn parse_summary(out: &str) -> (Option<String>, Option<String>) {
     (man.filter(|s| !s.is_empty()), model.filter(|s| !s.is_empty()))
 }
 
-/// Pas de carte dans l'appareil, d'après la réponse à `summary`. Sans carte, un Nikon refuse de décrire
-/// son logement (la commande échoue), n'en annonce aucun, ou annonce une capacité nulle.
-/// Fiche sans rubrique « Storage » : on ne sait pas, donc false.
-fn no_card(out: &str) -> bool {
-    if out.to_lowercase().contains("store not available") {
-        return true;
-    }
+/// Une carte utilisable est-elle dans l'appareil ? D'après `summary` : une mémoire non vide, et pas pleine.
+/// Fiche refusée ou muette : non. Mieux vaut des photos sur le disque sans copie sur la carte qu'un appareil bloqué.
+fn card_present(out: &str) -> bool {
     let Some((_, storage)) = out.split_once("Storage Devices Summary:") else { return false };
-    // Olympus annonce ses cartes autrement (« Slot 1 Remaining Images »).
-    !storage.contains("Remaining Images:")
-        && !storage.lines().filter_map(|l| l.trim().strip_prefix("Maximum Capability:")).any(|v| v.split_whitespace().next().is_some_and(|n| n != "0"))
+    let num = |st: &str, key: &str| st.lines().find_map(|l| l.trim().strip_prefix(key)).map(|v| v.split_whitespace().next().unwrap_or("0") != "0");
+    storage.split("store_").skip(1).any(|st| num(st, "Maximum Capability:") == Some(true) && num(st, "Free Space (Bytes):") != Some(false))
+}
+
+/// Appareil branché en simple transfert de fichiers : aucune prise de vue possible.
+fn cannot_shoot(out: &str) -> bool {
+    out.contains("No Image Capture, No Open Capture, No vendor specific capture")
 }
 
 /// Nom lisible de l'appareil : « Nikon Z 6_2 », « Sony ILCE-1M2 », « Canon EOS R6m2 ».
@@ -1229,7 +1264,6 @@ struct Engine {
     battery: Option<String>,
     configs: Vec<String>,
     /// Pas de carte dans l'appareil : les photos passent par sa mémoire interne, droit vers le disque.
-    #[cfg_attr(not(unix), allow(dead_code))]
     no_card: bool,
     last_status: Option<TetherStatus>,
     ingest: Arc<Mutex<Ingest>>,
@@ -1246,6 +1280,37 @@ impl Engine {
             let _ = self.app.emit("tether-status", s.clone());
             self.last_status = Some(s);
         }
+    }
+
+    fn has(&self, name: &str) -> Option<String> {
+        self.configs.iter().find(|c| c.rsplit('/').next() == Some(name)).cloned()
+    }
+
+    /// Nom, réglages et carte de l'appareil, d'après `summary` et `list-config`.
+    fn identify(&mut self, which: &[String], summary: &str, configs: &str) -> Result<(), String> {
+        if gp_error(summary).is_some() {
+            // Fiche refusée (Nikon sans carte) : le nom vient de la détection.
+            self.camera = which.iter().skip_while(|a| *a != "--camera").nth(1).cloned();
+            self.brand = self.camera.clone().unwrap_or_default();
+        } else {
+            let (man, model) = parse_summary(summary);
+            self.brand = format!("{} {}", man.as_deref().unwrap_or(""), model.as_deref().unwrap_or(""));
+            self.camera = camera_label(man.as_deref(), model.as_deref());
+        }
+        let b = self.brand.to_lowercase();
+        if cannot_shoot(summary) && ["nikon", "canon", "sony"].iter().any(|m| b.contains(m)) {
+            return Err(FROZEN.into());
+        }
+        self.configs = if gp_error(configs).is_some() { Vec::new() } else { parse_list_config(configs) };
+        // Nikon, Canon, Panasonic : sans carte utilisable, la photo passe par la mémoire interne, droit vers le disque.
+        // Sony gère cela dans son propre menu et décrit mal ses cartes ; les autres envoient toujours à l'ordinateur.
+        self.no_card = !b.contains("sony") && self.has("capturetarget").is_some() && !card_present(summary);
+        Ok(())
+    }
+
+    fn connected(&mut self) {
+        let note = self.no_card.then(|| "Pas de carte utilisable dans l'appareil : les photos vont directement sur le disque.".to_string());
+        self.status("connecte", note);
     }
 
     fn download(&mut self, dest: &str, only_new: bool) -> Result<Reply, String> {
@@ -1468,10 +1533,6 @@ impl Engine {
         }
     }
 
-    fn has(&self, name: &str) -> Option<String> {
-        self.configs.iter().find(|c| c.rsplit('/').next() == Some(name)).cloned()
-    }
-
     fn read_battery(&mut self, sh: &mut Shell) -> Result<(), Fail> {
         if let Some(b) = self.has("batterylevel") {
             match self.gp(sh, &format!("get-config {b}"), T_NORMAL) {
@@ -1502,6 +1563,8 @@ impl Engine {
             cmd.arg("--keep");
         }
         cmd.arg("--shell").current_dir(&self.staging);
+        // La détection a pris du temps (surtout au premier lancement) : le système a pu reprendre l'appareil entre-temps.
+        free_camera();
         let mut sh = Shell::spawn(cmd, &self.slot, Duration::from_secs(25)).map_err(Fail::Lost)?;
         if self.stopped() {
             return Err(Fail::Lost(String::new()));
@@ -1517,29 +1580,18 @@ impl Engine {
         if not_camera(&out) {
             return Err(Fail::Lost(HELP_NOT_FOUND.into()));
         }
-        self.no_card = no_card(&out);
-        match gp_error(&out) {
-            Some(e) if is_lost(&e) => return Err(Fail::Lost(explain(&e))),
-            // Fiche refusée (Nikon sans carte) : le nom vient de la détection.
-            Some(_) => {
-                self.camera = which.iter().skip_while(|a| *a != "--camera").nth(1).cloned();
-                self.brand = self.camera.clone().unwrap_or_default();
-            }
-            None => {
-                let (man, model) = parse_summary(&out);
-                self.brand = format!("{} {}", man.as_deref().unwrap_or(""), model.as_deref().unwrap_or(""));
-                self.camera = camera_label(man.as_deref(), model.as_deref());
-            }
+        if let Some(e) = gp_error(&out).filter(|e| is_lost(e)) {
+            return Err(Fail::Lost(explain(&e)));
         }
+        let summary = out;
         let out = sh.run("list-config", T_NORMAL).map_err(Fail::Lost)?;
         if not_camera(&out) {
             return Err(Fail::Lost(HELP_NOT_FOUND.into()));
         }
-        match gp_error(&out) {
-            Some(e) if is_lost(&e) => return Err(Fail::Lost(explain(&e))),
-            Some(_) => self.configs.clear(),
-            None => self.configs = parse_list_config(&out),
+        if let Some(e) = gp_error(&out).filter(|e| is_lost(e)) {
+            return Err(Fail::Lost(explain(&e)));
         }
+        self.identify(&which, &summary, &out).map_err(Fail::Lost)?;
         self.set_target(&mut sh)?;
         self.read_battery(&mut sh)?;
         Ok(sh)
@@ -1549,8 +1601,16 @@ impl Engine {
     /// le déclencheur d'un Nikon suit `recordingmedia`, sur « carte » par défaut : sans carte il reste bloqué.
     fn set_target(&self, sh: &mut Shell) -> Result<(), Fail> {
         let mut lines = Vec::new();
-        // Sony n'a aucun des deux réglages : sans importance.
-        if let Some(ct) = self.has("capturetarget") {
+        if self.brand.to_lowercase().contains("sony") {
+            // « card » : la photo resterait dans l'appareil et n'arriverait jamais. Sinon, on respecte le menu de l'appareil.
+            if let Some(ct) = self.has("capturetarget") {
+                match self.gp(sh, &format!("get-config {ct}"), T_NORMAL) {
+                    Ok(out) if parse_get_config(&out).is_some_and(|c| c.current == "card") => lines.push(format!("set-config {ct}={}", if self.keep { "card+sdram" } else { "sdram" })),
+                    Err(Fail::Lost(m)) => return Err(Fail::Lost(m)),
+                    _ => {}
+                }
+            }
+        } else if let Some(ct) = self.has("capturetarget") {
             lines.push(format!("set-config-index {ct}={}", if self.keep && !self.no_card { 1 } else { 0 }));
         }
         if let Some(rm) = self.has("recordingmedia") {
@@ -1567,18 +1627,13 @@ impl Engine {
     /// Bouton « Déclencher ». Si l'appareil réclame une carte, on passe par sa mémoire interne et on réessaie.
     fn trigger(&mut self, sh: &mut Shell) -> Result<Reply, Fail> {
         let r = self.gp(sh, "capture-image-and-download", T_LONG);
-        if !self.no_card && matches!(&r, Err(Fail::Msg(m)) if m == NO_CARD) && self.has("capturetarget").is_some() {
+        if !self.no_card && matches!(&r, Err(Fail::Msg(m)) if m == NO_CARD || m == CARD_FULL) && self.has("capturetarget").is_some() && !self.brand.to_lowercase().contains("sony") {
             self.no_card = true;
             self.set_target(sh)?;
             self.connected();
             return self.gp(sh, "capture-image-and-download", T_LONG).map(|_| Reply::Done);
         }
         r.map(|_| Reply::Done)
-    }
-
-    fn connected(&mut self) {
-        let note = self.no_card.then(|| "Pas de carte dans l'appareil : les photos vont directement sur le disque.".to_string());
-        self.status("connecte", note);
     }
 
     fn connect_and_run(&mut self, rx: &mpsc::Receiver<Cmd>) -> Flow {
@@ -1810,8 +1865,30 @@ impl Engine {
             Ok(w) => w,
             Err(m) => return Flow::Lost(m),
         };
+        // Sans carte, un Nikon ou un Canon resterait bloqué : mêmes réglages que sur Mac, donnés avant de lancer l'attente.
+        let ask = |what: &str| {
+            let mut c = command(&self.g);
+            c.args(&which).arg(what);
+            output_timeout(c, &self.slot, Duration::from_secs(20)).unwrap_or_else(|e| format!("ERROR: {e}"))
+        };
+        let (summary, configs) = (ask("--summary"), ask("--list-config"));
+        if self.stopped() {
+            return Flow::Stop;
+        }
+        if let Err(m) = self.identify(&which, &summary, &configs) {
+            return Flow::Lost(m);
+        }
         let mut cmd = command(&self.g);
-        cmd.args(&which).arg("--capture-tethered")
+        cmd.args(&which);
+        if self.no_card {
+            if let Some(ct) = self.has("capturetarget") {
+                cmd.arg("--set-config-index").arg(format!("{ct}=0"));
+            }
+            if let Some(rm) = self.has("recordingmedia") {
+                cmd.arg("--set-config").arg(format!("{rm}=SDRAM"));
+            }
+        }
+        cmd.arg("--capture-tethered")
             .arg("--filename")
             .arg(self.staging.join("%f.%C"))
             .arg("--force-overwrite")
@@ -1875,7 +1952,7 @@ impl Engine {
             }
             if !announced && t0.elapsed() > Duration::from_millis(1500) {
                 announced = true;
-                self.status("connecte", None);
+                self.connected();
             }
             match next_cmd(rx) {
                 Ok(Cmd { job: Job::Download(dest, only_new), reply, .. }) => {
@@ -2247,16 +2324,35 @@ mod tests {
 
     #[test]
     fn camera_without_card() {
-        let store = |cap: &str| format!("{NIKON_SUMMARY}\nStorage Devices Summary:\nstore_00010001:\n\tStorageDescription: None\n\tStorage Type: Removable RAM (memory card)\n\tMaximum Capability: {cap}\n\tFree Space (Images): 12\n\nDevice Property Summary:\n");
-        assert!(!no_card(&store("31914983424 (30436 MB)")));
-        assert!(no_card(&store("0 (0 MB)")));
-        assert!(no_card(&format!("{NIKON_SUMMARY}\nStorage Devices Summary:\n\nDevice Property Summary:\n")));
-        assert!(no_card("*** Error ***\nPTP Store Not Available\n*** Error (-1: 'Unspecified error') ***"));
+        let store = |cap: &str, free: &str| format!("{NIKON_SUMMARY}\nStorage Devices Summary:\nstore_00010001:\n\tStorageDescription: None\n\tStorage Type: Removable RAM (memory card)\n\tMaximum Capability: {cap}\n\tFree Space (Bytes): {free}\n\tFree Space (Images): 12\n\nDevice Property Summary:\n");
+        assert!(card_present(&store("31914983424 (30436 MB)", "1600000000 (1525 MB)")));
+        assert!(!card_present(&store("0 (0 MB)", "0 (0 MB)")) && !card_present(&store("31914983424 (30436 MB)", "0 (0 MB)")));
+        // Deux fentes, la seconde seule a une carte.
+        assert!(card_present(&(store("0 (0 MB)", "0 (0 MB)") + "store_00020001:\n\tMaximum Capability: 64 (0 MB)\n\tFree Space (Bytes): 60 (0 MB)\n")));
         // Relevé sur un vrai Nikon Z6 III sans carte : rubrique présente mais vide.
-        assert!(no_card("Camera summary:\nManufacturer: Nikon Corporation\nModel: Z6_3\n\nStorage Devices Summary:\n\nDevice Property Summary:\nBattery Level(0x5001):(read only) 60% (60)\n"));
-        // On ne sait pas : on ne change rien.
-        assert!(!no_card(NIKON_SUMMARY) && !no_card("*** Error (-1: 'Unspecified error') ***"));
+        assert!(!card_present("Camera summary:\nManufacturer: Nikon Corporation\nModel: Z6_3\n\nStorage Devices Summary:\n\nDevice Property Summary:\nBattery Level(0x5001):(read only) 60% (60)\n"));
+        // Fiche refusée ou muette : la carte ne doit jamais bloquer la prise de vue.
+        assert!(!card_present(NIKON_SUMMARY) && !card_present("*** Error ***\nPTP Store Not Available\n*** Error (-1: 'Unspecified error') ***"));
         assert_eq!(explain("PTP Store Not Available"), NO_CARD);
+        assert_eq!(explain("Canon EOS Capture failed to release: Perhaps no more memory on card?"), CARD_FULL);
+    }
+
+    #[test]
+    fn camera_stuck_in_file_transfer() {
+        // Relevés sur le même Nikon : bloqué, puis en état de marche.
+        assert!(cannot_shoot("Device Capabilities:\n\tFile Download, No File Deletion, No File Upload\n\tNo Image Capture, No Open Capture, No vendor specific capture\n"));
+        assert!(!cannot_shoot("Device Capabilities:\n\tFile Download, File Deletion, No File Upload\n\tGeneric Image Capture, No Open Capture, Nikon Capture 1, Nikon Capture 2, Nikon Capture 3\n"));
+    }
+
+    #[test]
+    fn camera_before_phone() {
+        let l = |v: &[&str]| pick_camera(v.iter().map(|m| (m.to_string(), "usb:001,002".into())).collect()).map(|c| c.0);
+        assert_eq!(l(&["Apple iPhone (PTP mode)", "Nikon Z6_3"]).as_deref(), Some("Nikon Z6_3"));
+        assert_eq!(l(&["USB PTP Class Camera", "Canon EOS R5 C"]).as_deref(), Some("Canon EOS R5 C"));
+        assert_eq!(l(&["USB PTP Class Camera"]).as_deref(), Some("USB PTP Class Camera"));
+        assert_eq!(l(&["Apple iPhone (PTP mode)"]), None);
+        assert_eq!(usb_brand("  |   \"idProduct\" = 1107\n  |   \"idVendor\" = 1200\n"), Some("Nikon"));
+        assert_eq!(usb_brand("  |   \"idVendor\" = 12001\n"), None);
     }
 
     #[test]

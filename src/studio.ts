@@ -570,7 +570,7 @@ export class Studio {
     const state = !this.running ? h("span.pill", this.downloading ? "Récupération…" : "Pas de séance")
       : this.runMode === "folder" ? h("span.rec", "● En direct · dossier surveillé")
       : s?.state === "connecte" ? h("span.st-state.ok", "● Connecté" + (s.camera ? " · " + s.camera : ""))
-      : s?.state === "reconnexion" ? h("span.st-state.warn", "◌ Reconnexion… rebranchez l'appareil")
+      : s?.state === "reconnexion" ? h("span.st-state.warn", "◌ Recherche de l'appareil…")
       : h("span.st-state", "◌ Connexion à l'appareil…");
     this.bar.replaceChildren(
       state,
@@ -591,7 +591,8 @@ export class Studio {
     this.feed.hidden = !this.liveOn;
     this.photo.hidden = this.liveOn || !c;
     this.waiting.hidden = this.liveOn || !!c;
-    this.waiting.textContent = this.running ? (this.runMode === "camera" ? "Déclenchez : la photo s'affichera ici." : "En attente de la première photo…") : "";
+    // Tant que l'appareil n'est pas trouvé, on dit pourquoi, au lieu d'inviter à déclencher.
+    this.waiting.textContent = !this.running ? "" : this.runMode !== "camera" ? "En attente de la première photo…" : this.connected ? "Déclenchez : la photo s'affichera ici." : this.status?.message || "Recherche de l'appareil…";
     if (c && this.photoFor !== c.path + c.mtime) {
       // D'abord la vignette (instantanée), puis l'aperçu net dès qu'il est prêt.
       const key = this.photoFor = c.path + c.mtime;
