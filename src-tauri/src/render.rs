@@ -287,6 +287,14 @@ fn decode_file(path: &Path) -> R<DynamicImage> {
     Ok(img)
 }
 
+/// Image pour l'analyse : l'aperçu déjà préparé s'il existe (disque externe épargné), sinon la photo.
+pub fn working(path: &Path, edge: u32) -> R<DynamicImage> {
+    if let Some(img) = preview_cache_path(path).and_then(|p| fs::read(p).ok()).and_then(|b| image::load_from_memory(&b).ok()) {
+        return Ok(img);
+    }
+    load(path, edge)
+}
+
 pub fn load(path: &Path, edge: u32) -> R<DynamicImage> {
     match scan::kind_of(&ext_of(path)) {
         Some("raw") | Some("psd") => {

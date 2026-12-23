@@ -22,6 +22,8 @@ export interface Entry {
   remark?: Remark;
   /** Mots-clés IPTC (dc:subject) lus dans le XMP. */
   keywords?: string[];
+  /** Personnes et décor reconnus (onglet Personnes de Trier). */
+  people?: string[]; place?: string | null;
 }
 export interface OpReport { done: number; bytes: number; moves: [string, string][]; renamed: [string, string][]; failed: [string, string][]; dest: string }
 export interface DirStats { files: number; dirs: number; bytes: number; photos: number; videos: number }
@@ -59,6 +61,14 @@ export interface AssignReport {
 export interface RescueReport { moved: number; dest: string; moves: [string, string][]; failed: [string, string][] }
 export interface DriveConfig { id: string; name: string; role: "baladeur" | "archive"; layout: Layout; created: number }
 export interface Volume { name: string; path: string; config: DriveConfig | null; isCard: boolean }
+/** Une personne ou un décor reconnu. « n12 » : gardé en mémoire ; « c… » : trouvé, pas encore nommé. */
+export interface PersonCard { id: string; name: string | null; count: number; face: string | null; cover: string }
+export interface People {
+  persons: PersonCard[]; places: PersonCard[];
+  /** Photo → personnes, décor. */
+  photos: Record<string, [string[], string | null]>;
+  asks: { kind: "p" | "d"; a: string; b: string }[]; unread: number;
+}
 export interface Project {
   id: string; name: string; client: string; category: Category; media: "photo" | "video";
   created: number; shootDate: string; deadlineDays: number | null; status: Status;
@@ -229,7 +239,19 @@ export const api = {
   tetherSettings: () => call<CamSetting[]>("tether_settings"),
   tetherSet: (key: string, value: string) => call<void>("tether_set", { key, value }),
   /** Récupère les photos de la carte de l'appareil branché ; renvoie le nombre de fichiers copiés. */
-  tetherDownload: (dest: string, onlyNew: boolean) => call<number>("tether_download", { dest, onlyNew }),
+  /** `pattern` : noms donnés aux photos récupérées (« Awa_{nnnn} »). */
+  tetherDownload: (dest: string, onlyNew: boolean, pattern: string | null) => call<number>("tether_download", { dest, onlyNew, pattern }),
+  /** Personnes et décors, reconnus sur l'ordinateur (progression : « people-progress »). */
+  peopleAnalyze: (paths: string[]) => call<People>("people_analyze", { paths }),
+  peopleMeet: (paths: string[]) => call<People>("people_meet", { paths }),
+  peopleKnown: () => call<string[]>("people_known"),
+  peopleStop: () => call<void>("people_stop"),
+  /** Nomme ou réunit des groupes ; rend l'identifiant gardé. */
+  peopleName: (kind: "p" | "d", ids: string[], name: string | null) => call<string>("people_name", { kind, ids, name }),
+  peopleDiffer: (a: string, b: string) => call<void>("people_differ", { a, b }),
+  peopleCorrect: (kind: "p" | "d", paths: string[], id: string, yes: boolean) => call<string>("people_correct", { kind, paths, id, yes }),
+  peopleForget: (id: string | null) => call<void>("people_forget", { id }),
+  aiPlaces: (key: string, covers: string[]) => call<{ places: { index: number; name: string }[] }>("ai_places", { key, covers }),
   openDiskAccessSettings: () => call<void>("open_disk_access_settings"),
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),
   archiveProject: (path: string, archive: string, job?: string) => call<Report>("archive_project", { path, archive, job }),

@@ -46,12 +46,12 @@ addEventListener("blur", closeMenu);
 addEventListener("resize", closeMenu);
 
 /** Petite fenêtre « nom » (renommer, nouveau dossier). Renvoie null si annulé. */
-export function askName(title: string, value: string, okLabel = "OK"): Promise<string | null> {
+export function askName(title: string, value: string, okLabel = "OK", known: string[] = []): Promise<string | null> {
   return new Promise((resolve) => {
     let done = false;
     const end = (v: string | null) => { if (!done) { done = true; resolve(v); m.close(); } };
     const m = modal(title, { onClose: () => { if (!done) { done = true; resolve(null); } } });
-    const input = h("input", { type: "text", value, spellcheck: false }) as HTMLInputElement;
+    const input = h("input", { type: "text", value, spellcheck: false, ...(known.length ? { list: "ask-known" } : {}) }) as HTMLInputElement;
     const err = h("p.err-text.small");
     const ok = () => {
       const v = input.value.trim();
@@ -60,7 +60,7 @@ export function askName(title: string, value: string, okLabel = "OK"): Promise<s
       end(v);
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } });
-    m.body.append(input, err);
+    m.body.append(input, h("datalist", { id: "ask-known" }, ...known.map((n) => h("option", { value: n }))), err);
     m.foot.append(h("div.grow"), h("button", { onclick: () => end(null) }, "Annuler"), h("button.primary", { onclick: ok }, okLabel));
     requestAnimationFrame(() => {
       input.focus();

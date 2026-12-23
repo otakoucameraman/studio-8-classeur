@@ -20,6 +20,7 @@ mod diskorg;
 mod online;
 mod looks;
 mod organize;
+mod people;
 mod pool;
 mod preview;
 mod projects;
@@ -491,10 +492,10 @@ async fn tether_set(key: String, value: String) -> R<()> {
 }
 
 #[tauri::command]
-async fn tether_download(app: AppHandle, dest: String, only_new: bool) -> R<u32> {
+async fn tether_download(app: AppHandle, dest: String, only_new: bool, pattern: Option<String>) -> R<u32> {
     blocking(move || {
         let _use = diskorg::use_guard(&[&dest])?;
-        tether::download(app, dest, only_new)
+        tether::download(app, dest, only_new, pattern)
     })
     .await
 }
@@ -908,6 +909,11 @@ async fn ai_suggest_import(key: String, files: Vec<String>, hint: String) -> R<a
 }
 
 #[tauri::command]
+async fn ai_places(key: String, covers: Vec<String>) -> R<ai::PlaceNames> {
+    ai::places(&key, &covers).await
+}
+
+#[tauri::command]
 async fn ai_review(key: String, paths: Vec<String>, brief: String) -> R<ai::Review> {
     ai::review(&key, &paths, &brief).await
 }
@@ -1015,6 +1021,15 @@ pub fn run() {
             shot_infos,
             quality::quality_analyze,
             quality::quality_cancel,
+            people::people_analyze,
+            people::people_meet,
+            people::people_known,
+            ai_places,
+            people::people_stop,
+            people::people_name,
+            people::people_differ,
+            people::people_correct,
+            people::people_forget,
             read_iptc,
             write_iptc,
             copy_files,

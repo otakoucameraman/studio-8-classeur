@@ -39,6 +39,8 @@ Chaque dossier principal a sa couleur et son icône ; les sous-dossiers en héri
 
 Tes rôles :
 - Trier : regrouper par shooting, repérer doublons et photos ratées (floues, yeux fermés…), proposer des étoiles.
+- Retrouver les photos d'une personne ou d'un décor (outil people_and_places). Les noms viennent d'Elvis, dans Trier → Personnes : \
+ne devine jamais toi-même qui est sur une photo.
 - Vérifier : comparer les photos retouchées et la sélection du client (outil check_delivery) et signaler manquantes, en trop, doublons.
 - Ranger : créer des dossiers, copier, déplacer. Pour réorganiser tout un dossier (arborescence, noms, codes couleur), \
 conseille aussi le bouton « ✨ Ranger avec Claude » de la Bibliothèque (ou clic droit sur un dossier) : il montre un plan complet à cocher avant d'agir.
@@ -200,6 +202,21 @@ struct FolderTree {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct PeopleAndPlaces {
+    /// Chemin complet du dossier.
+    path: String,
+    /// Avec les sous-dossiers.
+    #[serde(default)]
+    recursive: bool,
+    /// Seulement les photos de cette personne (nom donné par le photographe).
+    #[serde(default)]
+    person: Option<String>,
+    /// Seulement les photos prises dans ce décor.
+    #[serde(default)]
+    place: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct FindFiles {
     /// Dossiers où chercher (sous-dossiers compris).
     paths: Vec<String>,
@@ -282,6 +299,7 @@ fn tools() -> Vec<BetaTool> {
         BetaTool::for_type::<NoInput>("list_projects").description("Tous les shootings suivis (clients, mariages, événements et shootings perso avec un modèle) : client ou modèle, type, statut, date, délai, photos à livrer, personne qui retouche, chemin."),
         BetaTool::for_type::<Paths>("find_duplicates").description("Cherche les fichiers identiques (même contenu) parmi des fichiers ou dossiers (sous-dossiers compris)."),
         BetaTool::for_type::<Paths>("look_at_photos").description("Montre jusqu'à 12 photos en petit pour juger netteté, yeux fermés, cadrage, doublons visuels."),
+        BetaTool::for_type::<PeopleAndPlaces>("people_and_places").description("Qui est sur les photos d'un dossier et dans quel décor (reconnaissance faite sur l'ordinateur). Sans person ni place : la liste des personnes et des décors avec leur nombre de photos. Avec : les chemins des photos correspondantes."),
         BetaTool::for_type::<Paths>("trash").description("Met des fichiers ou dossiers à la corbeille (récupérables). Demande toujours l'accord du photographe."),
     ]
 }
@@ -430,6 +448,24 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
             let mut out = Vec::new();
             tree(Path::new(&a.path), a.depth.unwrap_or(2).clamp(1, 4), 0, &mut out);
             if out.is_empty() { Ok("Aucun sous-dossier.".into()) } else { Ok(out.join("\n")) }
+        }
+        "people_and_places" => {
+            let a = input!(PeopleAndPlaces);
+            scan::list(&a.path, a.recursive).and_then(|l| crate::people::analyze(app, l.into_iter().map(|e| e.path).collect())).map(|r| {
+                let title = |c: &crate::people::Card, k: &str| c.name.clone().unwrap_or(format!("{k} sans nom {}", c.id));
+                if a.person.is_none() && a.place.is_none() {
+                    let show = |l: &[crate::people::Card], k: &str| l.iter().take(60).map(|c| format!("- {} : {} photo(s)", title(c, k), c.count)).collect::<Vec<_>>().join("\n");
+                    return format!("Personnes :\n{}\nDécors :\n{}", show(&r.persons, "Personne"), show(&r.places, "Décor"));
+                }
+                let ids = |l: &[crate::people::Card], k: &str, n: &Option<String>| n.as_ref().map(|n| l.iter().filter(|c| title(c, k).to_lowercase() == n.trim().to_lowercase()).map(|c| c.id.clone()).collect::<Vec<_>>());
+                let (who, at) = (ids(&r.persons, "Personne", &a.person), ids(&r.places, "Décor", &a.place));
+                if who.as_ref().is_some_and(|w| w.is_empty()) || at.as_ref().is_some_and(|w| w.is_empty()) {
+                    return "Ce nom n'est pas connu dans ce dossier : demande la liste sans person ni place.".into();
+                }
+                let mut out: Vec<&String> = r.photos.iter().filter(|(_, (p, d))| who.as_ref().is_none_or(|w| p.iter().any(|x| w.contains(x))) && at.as_ref().is_none_or(|w| d.as_ref().is_some_and(|x| w.contains(x)))).map(|x| x.0).collect();
+                out.sort();
+                format!("{} photo(s) :\n{}", out.len(), out.iter().take(2000).map(|x| x.as_str()).collect::<Vec<_>>().join("\n"))
+            })
         }
         "find_files" => {
             let a = input!(FindFiles);

@@ -123,6 +123,37 @@ pub async fn suggest_import(key: &str, files: &[String], hint: &str) -> Result<I
     ask(key, content, BetaEffortLevel::Low).await
 }
 
+#[derive(Serialize, Deserialize, JsonSchema, Debug)]
+pub struct PlaceName {
+    /// Numéro de la photo tel qu'indiqué avant chaque image (à partir de 1).
+    pub index: u32,
+    /// Deux à quatre mots : « Chambre blanche », « Studio fond gris », « Jardin de l'hôtel ». Le même nom exactement
+    /// pour deux photos prises au même endroit.
+    pub name: String,
+}
+#[derive(Serialize, Deserialize, JsonSchema, Debug)]
+pub struct PlaceNames {
+    pub places: Vec<PlaceName>,
+}
+
+/// Nomme des décors d'après une petite photo de chacun. Rien n'est appliqué ici.
+pub async fn places(key: &str, covers: &[String]) -> Result<PlaceNames, String> {
+    let mut content = vec![BetaContentBlockParam::text(
+        "Voici une photo par décor d'une même série. Donne à chaque décor un nom court et concret en français, \
+         d'après le lieu seulement (pièce, mur, meubles, couleur, extérieur), jamais d'après la personne. \
+         Si deux photos montrent clairement le même endroit, donne-leur exactement le même nom.",
+    )];
+    for (i, p) in covers.iter().enumerate().take(30) {
+        if let Some(b) = image_block(p) {
+            content.push(BetaContentBlockParam::text(format!("Décor {}", i + 1)));
+            content.push(b);
+        }
+    }
+    let mut r: PlaceNames = ask(key, content, BetaEffortLevel::Low).await?;
+    r.places.retain(|p| (1..=covers.len()).contains(&(p.index as usize)) && !p.name.trim().is_empty());
+    Ok(r)
+}
+
 /// Regarde une série de photos et propose des notes (sans rien appliquer).
 pub async fn review(key: &str, paths: &[String], brief: &str) -> Result<Review, String> {
     if paths.is_empty() {

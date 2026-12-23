@@ -38,6 +38,25 @@ function entries(dir: string) {
     };
   });
 }
+// Personnes et décors fictifs : un rond de couleur pour visage.
+const face = (c: string) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="${c}"/><circle cx="48" cy="40" r="19" fill="#fff8"/><ellipse cx="48" cy="92" rx="34" ry="30" fill="#fff8"/></svg>`);
+const card = (n: number, id: string, name: string | null, c: string) => ({ n, id, name, face: c ? face(c) : null, also: [] as number[] });
+const who = {
+  persons: [card(0, "n1", "Awa", "#8d6e63"), card(1, "c2", null, "#5c6bc0"), card(2, "c3", null, "#26a69a"), card(3, "c4", null, "#ab47bc"), card(4, "c5", null, "#c0a35c")],
+  places: [card(0, "c11", null, ""), card(1, "c12", null, ""), card(2, "c13", null, "")],
+  asks: [{ kind: "p", a: "c2", b: "c3" }],
+};
+function people(paths: string[], only = -1) {
+  const photos: Record<string, [string[], string | null]> = {};
+  const find = (l: typeof who.persons, n: number) => l.find((x) => x.n === n || x.also.includes(n))!.id;
+  const nth = (i: number) => (only >= 0 ? only : i === 3 ? 4 : [0, 0, 1, 0, 2, 3][Math.floor(i / 7) % 6]);
+  paths.forEach((p, i) => { photos[p] = [i % 19 === 5 ? [] : [find(who.persons, nth(i))], find(who.places, Math.floor(i / 30) % 3)]; });
+  const list = (l: typeof who.persons, of: (v: [string[], string | null]) => (string | null)[]) => l.map((x) => {
+    const on = Object.entries(photos).filter(([, v]) => of(v).includes(x.id));
+    return { id: x.id, name: x.name, face: x.face, count: on.length, cover: on[0]?.[0] ?? "" };
+  }).filter((x) => x.count).sort((a, b) => b.count - a.count);
+  return { persons: list(who.persons, (v) => v[0]), places: list(who.places, (v) => [v[1]]), photos, asks: who.asks, unread: 1 };
+}
 const CAMERAS = ["NIKON Z 6_2", "SONY ILCE-7M4"];
 const LENSES = ["NIKKOR Z 24-70mm f/4 S", "NIKKOR Z 50mm f/1.8 S", "FE 70-200mm F2.8 GM OSS II"];
 function shotOf(path: string) {
@@ -387,6 +406,28 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       missing: ["DSC_1108", "DSC_1112", "DSC_1140"], extra: ["DSC_1205", "DSC_1206"], duplicates: [["DSC_1031", ["DSC_1031", "DSC_1031-2"]]],
     };
     case "ia_key_test": return "Démo (aucun appel à Google)";
+    case "people_known": return who.persons.filter((x) => x.name).map((x) => x.name);
+    case "people_stop": return null;
+    case "people_analyze": {
+      const paths = args.paths as string[];
+      for (let i = 1; i <= 5; i++) { emit("people-progress", [Math.round((paths.length * i) / 5), paths.length]); await new Promise((r) => setTimeout(r, 120)); }
+      return people(paths);
+    }
+    case "people_meet": await new Promise((r) => setTimeout(r, 400)); return people(args.paths as string[], location.search.includes("inconnu") ? 1 : 0);
+    case "people_name": {
+      const l = args.kind === "p" ? who.persons : who.places, ids = args.ids as string[], first = l.find((x) => x.id === ids[0]);
+      const same = args.name ? l.find((x) => x.name?.toLowerCase() === String(args.name).toLowerCase() && !ids.includes(x.id)) : null;
+      const keep = same ?? first; if (!keep) return ids[0];
+      if (args.name) keep.name = String(args.name);
+      for (const x of [...l]) if (x !== keep && ids.concat(first?.id ?? "").includes(x.id)) { keep.also.push(x.n, ...x.also); keep.name ??= x.name; l.splice(l.indexOf(x), 1); }
+      if (keep.id.startsWith("c")) keep.id = "n" + keep.id.slice(1);
+      who.asks = who.asks.filter((q) => l.some((x) => x.id === q.a) && l.some((x) => x.id === q.b));
+      return keep.id;
+    }
+    case "people_differ": who.asks = []; return null;
+    case "people_correct": return args.id || who.persons[0].id;
+    case "people_forget": for (const x of [...who.persons, ...who.places]) if (!args.id || x.id === args.id) x.name = null; return null;
+    case "ai_places": return { places: (args.covers as string[]).map((_, i) => ({ index: i + 1, name: ["Chambre blanche", "Studio fond gris", "Terrasse"][i] ?? "" })) };
     case "online_ping": return null;
     // Galerie toute neuve de la démo : le client n'a encore rien ouvert.
     case "gallery_selection": if ((projects.find((x) => x.path === args.project) as { gallery?: { id: string } } | undefined)?.gallery?.id === "N3wGa11eryX9pQ2m") return { picked: [], validated: false, updated: now, comment: "", opened: 0, validatedAt: null };

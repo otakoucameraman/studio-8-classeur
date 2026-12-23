@@ -150,9 +150,7 @@ struct Ingest {
 impl Ingest {
     fn new(req: &TetherReq) -> Self {
         let dest = PathBuf::from(&req.dest);
-        let existing = fs::read_dir(&dest)
-            .map(|rd| rd.flatten().filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().to_lowercase())).collect())
-            .unwrap_or_default();
+        let existing = files::stems(&dest);
         Ingest {
             dest,
             backup: req.backup.as_ref().filter(|b| !b.trim().is_empty()).map(PathBuf::from),
@@ -172,6 +170,8 @@ impl Ingest {
         let stem = match self.pattern.clone() {
             Some(p) => {
                 let key = orig.to_lowercase();
+                // Photos arrivées entre-temps (récupération de la carte) : leurs numéros sont pris.
+                self.existing.extend(files::stems(&self.dest));
                 if let Some((s, _)) = self.pairs.get(&key).filter(|(_, t)| t.elapsed() < PAIR_TTL) {
                     s.clone()
                 } else {
@@ -971,11 +971,14 @@ const DL_STAGING: &str = ".planche-download";
 
 /// Récupère les photos et vidéos de la carte de l'appareil vers `dest`.
 /// `extra` : options gphoto2 en plus (choix de l'appareil, pour les tests).
+/// `pattern` : motif des noms (« Awa_{nnnn} ») ; sans lui, les noms de l'appareil.
+#[allow(clippy::too_many_arguments)]
 fn run_download(
     g: &Path,
     extra: &[String],
     dest: &Path,
     only_new: bool,
+    pattern: Option<&str>,
     slot: &Slot,
     stop: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(u32, u32, &str),
@@ -1043,7 +1046,37 @@ fn run_download(
     let mut last_err = String::new();
     // Rend le nom final du fichier rangé (None : échec). Un fichier déjà là n'est
     // écarté que s'il a exactement le même contenu (pas seulement la même taille).
-    let place = |staged: &Path, name: &str, copied: &mut u32, failed: &mut u32| -> String {
+    let (mut taken, mut n, mut pairs) = (files::stems(dest), 1u32, HashMap::<String, String>::new());
+    let mut place = |staged: &Path, f: &CardFile, copied: &mut u32, failed: &mut u32| -> String {
+        let name = f.name.as_str();
+        if let Some(p) = pattern {
+            let src = Path::new(name);
+            // Le RAW et son JPEG gardent le même numéro.
+            let key = format!("{}/{}", f.folder, src.file_stem().unwrap_or_default().to_string_lossy()).to_lowercase();
+            let stem = pairs.entry(key).or_insert_with(|| loop {
+                let s = files::apply_pattern(p, staged, n, "");
+                n += 1;
+                if taken.insert(s.to_lowercase()) || n > 99_999 {
+                    break s;
+                }
+            });
+            let target = files::unique(dest.join(match src.extension() {
+                Some(e) => format!("{stem}.{}", e.to_string_lossy()),
+                None => stem.clone(),
+            }));
+            let md = fs::metadata(staged).ok();
+            let r = fs::rename(staged, &target).or_else(|_| files::copy_verified(staged, &target).map_err(std::io::Error::other).and_then(|_| fs::remove_file(staged)));
+            if r.is_err() {
+                *failed += 1;
+            } else {
+                *copied += 1;
+                // Sous son nouveau nom, elle ne sera pas récupérée une seconde fois.
+                if let Some(md) = md {
+                    record_received(dest, name, &md, &target);
+                }
+            }
+            return target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        }
         let same = dest.join(name);
         if same_content(staged, &same) {
             let _ = fs::remove_file(staged);
@@ -1122,7 +1155,7 @@ fn run_download(
                     if !(following || exited) {
                         break;
                     }
-                    let placed = place(&p, &batch[next].name, &mut copied, &mut failed);
+                    let placed = place(&p, &batch[next], &mut copied, &mut failed);
                     done += 1;
                     progress(done, total, &placed);
                     next += 1;
@@ -1192,7 +1225,7 @@ enum Job {
     Live(bool),
     Settings,
     Set(String, String),
-    Download(String, bool),
+    Download(String, bool, Option<String>),
 }
 
 enum Reply {
@@ -1313,9 +1346,9 @@ impl Engine {
         self.status("connecte", note);
     }
 
-    fn download(&mut self, dest: &str, only_new: bool) -> Result<Reply, String> {
+    fn download(&mut self, dest: &str, only_new: bool, pattern: Option<&str>) -> Result<Reply, String> {
         let (app, stop) = (self.app.clone(), self.stop.clone());
-        run_download(&self.g, &[], Path::new(dest), only_new, &self.slot, &|| stop.load(Ordering::SeqCst), &mut |done, total, name| {
+        run_download(&self.g, &[], Path::new(dest), only_new, pattern, &self.slot, &|| stop.load(Ordering::SeqCst), &mut |done, total, name| {
             let _ = app.emit("tether-download", DownloadProgress { done, total, name: name.to_string() });
         })
         .map(Reply::Count)
@@ -1328,8 +1361,8 @@ impl Engine {
                 return false;
             }
             match next_cmd(rx) {
-                Ok(Cmd { job: Job::Download(dest, only_new), reply, .. }) => {
-                    let _ = reply.send(self.download(&dest, only_new));
+                Ok(Cmd { job: Job::Download(dest, only_new, pattern), reply, .. }) => {
+                    let _ = reply.send(self.download(&dest, only_new, pattern.as_deref()));
                     return !self.stopped();
                 }
                 Ok(Cmd { job: Job::Live(false), reply, .. }) => {
@@ -1751,7 +1784,7 @@ impl Engine {
             match next_cmd(rx) {
                 Ok(Cmd { job, reply, .. }) => {
                     let r: Result<Reply, Fail> = match job {
-                        Job::Download(dest, only_new) => {
+                        Job::Download(dest, only_new, pattern) => {
                             // gphoto2 ne parle qu'à un programme à la fois : on met le shell en pause.
                             if self.live {
                                 if let Some(v) = self.has("viewfinder") {
@@ -1761,7 +1794,7 @@ impl Engine {
                             }
                             sh.quit();
                             kill_slot(&self.slot);
-                            let _ = reply.send(self.download(&dest, only_new));
+                            let _ = reply.send(self.download(&dest, only_new, pattern.as_deref()));
                             return if self.stopped() { Flow::Stop } else { Flow::Again };
                         }
                         Job::Trigger => self.trigger(sh),
@@ -1955,9 +1988,9 @@ impl Engine {
                 self.connected();
             }
             match next_cmd(rx) {
-                Ok(Cmd { job: Job::Download(dest, only_new), reply, .. }) => {
+                Ok(Cmd { job: Job::Download(dest, only_new, pattern), reply, .. }) => {
                     kill_slot(&self.slot);
-                    let _ = reply.send(self.download(&dest, only_new));
+                    let _ = reply.send(self.download(&dest, only_new, pattern.as_deref()));
                     return if self.stopped() { Flow::Stop } else { Flow::Again };
                 }
                 Ok(Cmd { job: Job::Live(false), reply, .. }) => {
@@ -2098,10 +2131,10 @@ pub fn set(key: String, value: String) -> Result<(), String> {
 
 /// Récupère les photos/vidéos de la carte de l'appareil branché vers `dest`.
 /// Pendant un shooting, c'est le moteur qui s'en charge (pause puis reprise).
-pub fn download(app: AppHandle, dest: String, only_new: bool) -> Result<u32, String> {
+pub fn download(app: AppHandle, dest: String, only_new: bool, pattern: Option<String>) -> Result<u32, String> {
     let in_session = lock(&RUN).as_ref().is_some_and(|r| r.engine.is_some());
     if in_session {
-        return match call(Job::Download(dest, only_new), Duration::from_secs(12 * 3600))? {
+        return match call(Job::Download(dest, only_new, pattern), Duration::from_secs(12 * 3600))? {
             Reply::Count(n) => Ok(n),
             _ => Ok(0),
         };
@@ -2114,14 +2147,14 @@ pub fn download(app: AppHandle, dest: String, only_new: bool) -> Result<u32, Str
         let _g = lock(&START);
         if lock(&RUN).as_ref().is_some_and(|r| r.engine.is_some()) {
             drop(_g);
-            return download(app, dest, only_new);
+            return download(app, dest, only_new, pattern);
         }
         if DOWNLOADING.swap(true, Ordering::SeqCst) {
             return Err("Une récupération est déjà en cours.".into());
         }
         *lock(&DL_RUN) = Some((slot.clone(), halt.clone()));
     }
-    let r = run_download(&g, &[], Path::new(&dest), only_new, &slot, &|| halt.load(Ordering::SeqCst), &mut |done, total, name| {
+    let r = run_download(&g, &[], Path::new(&dest), only_new, pattern.as_deref(), &slot, &|| halt.load(Ordering::SeqCst), &mut |done, total, name| {
         let _ = app.emit("tether-download", DownloadProgress { done, total, name: name.to_string() });
     });
     kill_slot(&slot);
@@ -2543,7 +2576,7 @@ mod tests {
         fs::write(dest.join("DSC_0002.NEF"), vec![2u8; 5000]).unwrap();
         let slot: Slot = Arc::default();
         let mut steps = Vec::new();
-        let n = run_download(Path::new("gphoto2"), &extra, &dest, false, &slot, &|| false, &mut |d, t, name| steps.push((d, t, name.to_string()))).unwrap();
+        let n = run_download(Path::new("gphoto2"), &extra, &dest, false, None, &slot, &|| false, &mut |d, t, name| steps.push((d, t, name.to_string()))).unwrap();
         // Deux DSC_0001.JPG (dossiers différents) : le second est renommé.
         assert_eq!(n, 2, "{steps:?}");
         assert_eq!(steps.last().map(|s| (s.0, s.1)), Some((2, 2)));
@@ -2551,7 +2584,7 @@ mod tests {
         assert_eq!(fs::metadata(dest.join("DSC_0001-1.JPG")).unwrap().len(), 7000);
         assert!(!dest.join("notes.txt").exists() && !dest.join(DL_STAGING).exists());
         // Deuxième passage : tout est déjà là.
-        let n = run_download(Path::new("gphoto2"), &extra, &dest, false, &slot, &|| false, &mut |_, _, _| {}).unwrap();
+        let n = run_download(Path::new("gphoto2"), &extra, &dest, false, None, &slot, &|| false, &mut |_, _, _| {}).unwrap();
         assert_eq!(n, 0);
         let _ = fs::remove_dir_all(&dest);
         let _ = fs::remove_dir_all(&card);

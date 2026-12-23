@@ -275,10 +275,10 @@ export class Projects {
       types.replaceChildren(...(["client", "mariage", "evenement", "perso"] as Category[]).map((c) => h("button.type." + c + (cat === c ? ".on" : ""), { onclick: () => {
         cat = c; days = defaultDeadline(c); if (nameAuto) autoName(); sync();
       } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]))));
-      personSpan.textContent = personLabel(cat);
+      personSpan.textContent = `Nom du ${personLabel(cat).toLowerCase()} (obligatoire)`;
       person.placeholder = personPlaceholder(cat);
       daysIn.value = days ? String(days) : "";
-      ok.disabled = !folder || !name.value.trim();
+      ok.disabled = !folder || !person.value.trim() || !name.value.trim();
     };
     const autoName = () => { name.value = person.value.trim() ? defaultProjectName(cat, person.value) : folder ? basename(folder) : ""; };
     person.addEventListener("input", () => { if (nameAuto) autoName(); sync(); });
@@ -305,11 +305,11 @@ export class Projects {
       } }, "Choisir…"))),
       h("label.field", h("span", "Type"), types),
       h("label.field", personSpan, person),
-      h("label.field", h("span", "Nom du projet"), name),
+      h("label.field", h("span", "Nom du projet (libre)"), name),
       h("div.row.wrap",
         h("label.field.inline", h("span", "Délai"), daysIn, h("span", "jours après le shooting")),
         h("button.small", { onclick: () => { days = null; sync(); } }, "Sans délai")),
-      h("p.small.muted", "Le dossier n'est ni déplacé ni renommé : il est seulement suivi dans Projets."));
+      h("p.small.muted", "Le dossier et ses photos ne sont ni déplacés ni renommés : ils sont seulement suivis dans Projets."));
     ok.onclick = async () => {
       ok.disabled = true;
       try {

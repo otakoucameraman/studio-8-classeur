@@ -13,6 +13,7 @@ import { openOrganizer } from "./organize";
 import { openReview } from "./review";
 import { activeChips, Filters, Host, rateBar, renderPanel, Shots, sideTabs, sortControl, sorter } from "./filters";
 import { clientPicks, clientRemarks, pickKey, remarkBadges, remarkCard, recoverSelection, sendToClient } from "./online";
+import { Who } from "./people";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
 import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
@@ -65,7 +66,8 @@ export class Browser {
   side = h("aside.side");
   sideBody = h("div");
   panel = h("div.fpanel");
-  tabs = sideTabs(this.side, this.sideBody, this.panel, () => this.renderPanel());
+  who = new Who({ f: this.f, pool: () => this.all, change: () => this.refilter(), client: () => this.project?.[1].client ?? "" });
+  tabs = sideTabs(this.side, this.sideBody, this.panel, () => this.renderPanel(), this.who.box);
   host: Host<Entry> = { f: this.f, pool: () => this.all, shot: (x) => this.shots.get(x), progress: () => this.shots.progress, change: () => this.refilter(), found: () => this.view.length };
   tree = h("div.tree");
   baskets = h("div.baskets");
@@ -285,6 +287,7 @@ export class Browser {
       this.grid.focus();
       // Prépare tous les aperçus en arrière-plan : navigation fluide ensuite.
       api.warmCache(this.view.filter((e) => e.kind !== "video").map((e) => e.path));
+      this.who.opened(path);
       this.loadC1(path, list);
       this.loadDelivered(path, list);
     } catch (e) {
@@ -339,13 +342,13 @@ export class Browser {
     if (dirs && dirs.map((d) => d.path).join("\n") !== this.subdirs.map((d) => d.path).join("\n")) { this.subdirs = dirs; this.renderFolders(); }
     if (sig(list) === sig(this.all)) return;
     const old = new Map(this.all.map((e) => [e.path, e])), fresh = list.filter((e) => !old.has(e.path));
-    for (const e of list) { const o = old.get(e.path); if (o) { e.c1 = o.c1; e.delivered = o.delivered; } }
+    for (const e of list) { const o = old.get(e.path); if (o) { e.c1 = o.c1; e.delivered = o.delivered; e.people = o.people; e.place = o.place; } }
     const top = this.grid.scrollTop, first = this.view[this.anchor]?.path;
     this.all = list;
     this.markPicked(); this.refilter();
     this.anchor = first ? this.view.findIndex((e) => e.path === first) : -1;
     this.grid.scrollTop = top;
-    if (fresh.length) { api.warmCache(fresh.filter((e) => e.kind !== "video").map((e) => e.path)); this.loadC1(f, list); this.loadDelivered(f, list); }
+    if (fresh.length) { this.who.opened(f); api.warmCache(fresh.filter((e) => e.kind !== "video").map((e) => e.path)); this.loadC1(f, list); this.loadDelivered(f, list); }
   }
 
   marksAt = 0;
@@ -837,6 +840,8 @@ export class Browser {
       { label: "Copier vers…", key: "Ctrl+Maj+C", action: () => this.copyDialog(list) },
       list.some((x) => x.kind !== "video") ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(list) } : null,
       { label: "C'est pour un client…", action: () => openAssignClient(paths) },
+      ...this.who.menu(list),
+      ...(this.who.data ? ["-"] : []),
       { label: "Renommer…", key: "F2", disabled: n !== 1, action: () => this.renameItem(e.path) },
       { label: "Nouveau dossier…", key: "Ctrl+Maj+N", action: () => this.folder && this.newFolderIn(this.folder) },
       { label: "Afficher dans le dossier", action: () => reveal(e.path) },

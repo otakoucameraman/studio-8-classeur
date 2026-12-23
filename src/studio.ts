@@ -3,9 +3,11 @@
 // le dossier du projet et affichée en grand. Ici on ne fait que capturer, regarder et noter :
 // pas de retouche.
 import { api, basename, CameraInfo, CamSetting, Category, Color, fileUrl, isTauri, listen, pickFolder, reveal, TetherDownload, TetherPreview, TetherShot, TetherStatus } from "./api";
+import { whoKnown } from "./people";
 import { rolePicker, roleLabel } from "./settings-view";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, defaultProjectName, fmtSize, personLabel, personPlaceholder, h, plural, progressBar, saveSettings, settings, shootFolderPath, rawSubdir, stars, toast, ymd } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtSize, personLabel, personPlaceholder, h, plural, progressBar, saveSettings, settings, shootFolderPath, shotNames, shotPattern, rawSubdir, stars, toast, ymd } from "./ui";
 
+const field = (label: string, ...c: (Node | string | null)[]) => h("label.field", h("span", label), ...c);
 type Mode = "camera" | "folder";
 type Target = "new" | "existing";
 interface Meta { rating: number; label: Color | null }
@@ -127,7 +129,6 @@ export class Studio {
   renderSetup() {
     const t = settings.tether;
     const dis = this.running || this.downloading;
-    const field = (label: string, ...c: (Node | string | null)[]) => h("label.field", h("span", label), ...c);
     const seg = <T extends string>(cur: T, opts: [T, string][], set: (v: T) => void) =>
       h("div.seg", ...opts.map(([v, l]) => h("button" + (cur === v ? ".on" : ""), { disabled: dis, onclick: () => set(v) }, l)));
 
@@ -163,9 +164,9 @@ export class Studio {
       const lay = driveV?.config?.layout;
       destBox = h("div",
         h("div.types.small-types", ...(["client", "evenement", "mariage", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { disabled: dis, onclick: () => { this.category = c; this.renderSetup(); } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c])))),
-        field("Nom du projet", h("input", { type: "text", value: this.name, disabled: dis, placeholder: this.category === "perso" ? defaultProjectName("perso", this.client || "Awa") : "Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
+        this.whoField(dis),
+        field("Nom du projet (libre)", h("input#st-name", { type: "text", value: this.name, disabled: dis, placeholder: this.client.trim() || "Comme le nom ci-dessus", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
         field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } })),
-        field(personLabel(this.category), h("input", { type: "text", value: this.client, disabled: dis, placeholder: personPlaceholder(this.category), oninput: (e: Event) => { this.client = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
         balad.length
           ? field("Disque", h("select", { disabled: dis, onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.renderSetup(); } }, ...balad.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`))))
           : h("div.card.err.small", "Branchez un disque, ou choisissez « Dossier existant »."),
@@ -174,8 +175,15 @@ export class Studio {
     } else {
       destBox = h("div",
         h("div.row", h("div.path.grow", this.existing || "Aucun dossier choisi"),
-          h("button.small", { disabled: dis, onclick: async () => { const p = await pickFolder("Dossier où ranger les photos (ex. dossier Capture d'une session Capture One)"); if (p) { this.existing = p; this.refreshGo(); this.renderSetup(); } } }, "Choisir…")),
-        h("p.small.muted", "Par exemple le dossier « Capture » d'une session Capture One."));
+          h("button.small", { disabled: dis, onclick: async () => { const p = await pickFolder("Dossier où ranger les photos (ex. dossier Capture d'une session Capture One)"); if (p) {
+            this.existing = p;
+            // Dossier d'un projet déjà connu : son modèle ou son client est repris.
+            const known = (await api.projectOf(p).catch(() => null))?.[1];
+            if (known) { this.client = known.client || known.name; this.category = known.category; }
+            this.renderSetup();
+          } } }, "Choisir…")),
+        h("p.small.muted", "Par exemple le dossier « Capture » d'une session Capture One."),
+        this.whoField(dis));
     }
 
     const go = h("button#st-go.primary.big", { onclick: () => (this.running ? this.stop() : this.start()) },
@@ -196,8 +204,6 @@ export class Studio {
       seg(this.target, [["new", "Nouveau projet"], ["existing", "Dossier existant"]], (v) => { this.target = v; this.renderSetup(); }),
       destBox,
       h("h3", "3. Options"),
-      field("Renommer (facultatif)", h("input", { type: "text", value: t.pattern, disabled: dis, placeholder: "Garder les noms de l'appareil", oninput: (e: Event) => { t.pattern = (e.target as HTMLInputElement).value; saveSettings(); } })),
-      h("div.small.muted", "{projet}_{n} → Shooting studio Awa_001.NEF"),
       field("Seconde copie de sécurité (autre disque, facultatif)",
         h("div.row", h("div.path.grow", t.backup || "Aucune"),
           t.backup ? h("button.small", { disabled: dis, onclick: () => { t.backup = ""; saveSettings(); this.renderSetup(); } }, "Retirer") : null,
@@ -227,14 +233,27 @@ export class Studio {
       i.error ? h("div.muted.small", i.error) : null);
   }
 
-  /** Nom tapé, sinon (shooting perso) le nom du modèle. */
-  projName(): string {
-    return this.name.trim() || (this.category === "perso" && this.client.trim() ? defaultProjectName("perso", this.client) : "");
+  /** Modèle ou client : obligatoire, il donne leur nom aux photos. */
+  whoField(dis: boolean): HTMLElement {
+    const hint = h("span#st-hint.hint");
+    const paint = () => { hint.textContent = this.client.trim() ? `Les photos s'appelleront ${shotNames(this.client)}` : "Obligatoire : c'est le nom que porteront les photos."; };
+    const f = field(`Nom du ${personLabel(this.category).toLowerCase()} (obligatoire)`, h("input#st-client", { type: "text", value: this.client, disabled: dis, placeholder: personPlaceholder(this.category), list: "who-known", oninput: (e: Event) => {
+      this.client = (e.target as HTMLInputElement).value; paint();
+      const n = this.setup.querySelector<HTMLInputElement>("#st-name"); if (n) n.placeholder = this.client.trim() || "Comme le nom ci-dessus";
+      this.refreshGo();
+    } }));
+    f.append(hint, whoKnown());
+    paint();
+    return f;
   }
+
+  /** Nom tapé, sinon celui du modèle ou du client. */
+  projName(): string { return this.name.trim() || this.client.trim(); }
 
   canStart(): boolean {
     if (this.running) return true;
     const t = settings.tether;
+    if (!this.client.trim()) return false;
     if (this.mode === "folder" && !t.watch) return false;
     if (this.mode === "camera" && !this.info?.gphoto && isTauri) return false;
     return this.target === "new" ? !!(this.projName() && this.drive) : !!this.existing;
@@ -291,7 +310,7 @@ export class Studio {
       this.status = null; this.camSettings = []; this.liveOn = false;
       await api.tetherStart({
         mode: this.mode, watch: this.mode === "folder" ? t.watch : null, dest: this.dest, backup: t.backup || null,
-        pattern: t.pattern.trim() || null, project: this.target === "new" ? this.projName() : basename(this.existing), keepOnCard: t.keepOnCard,
+        pattern: shotPattern(this.client), project: this.target === "new" ? this.projName() : basename(this.existing), keepOnCard: t.keepOnCard,
       });
       this.running = true; this.runMode = this.mode; this.startedAt = Date.now();
       this.resetShots();
@@ -353,7 +372,7 @@ export class Studio {
     const seen = new Set<string>();
     const stopSeen = await listen<TetherDownload>("tether-download", (p) => { if (p.name) seen.add(p.name); });
     try {
-      const n = await api.tetherDownload(dest, true);
+      const n = await api.tetherDownload(dest, true, shotPattern(this.client));
       toast(n ? `${plural(n, "fichier récupéré", "fichiers récupérés")} de l'appareil` : "Rien de nouveau sur la carte de l'appareil", "ok");
       if (n || !this.running) await this.showFolder(dest, seen);
     } catch (e) {

@@ -683,8 +683,14 @@ const MODELS: [(&str, &str, &str); 3] = [
 ];
 
 pub fn model(dir: &Path, name: &str) -> R<Vec<u8>> {
-    use sha2::{Digest, Sha256};
     let (_, url, sum) = MODELS.iter().find(|m| m.0 == name).ok_or("modèle inconnu")?;
+    const NET: &str = "La première fois, l'outil de reconnaissance se télécharge (26 Mo) : vérifiez la connexion internet, puis réessayez.";
+    fetch(dir, name, &[format!("https://storage.googleapis.com/mediapipe-models/{url}")], sum, NET)
+}
+
+/// Un modèle : lu sur l'ordinateur s'il est là et intact, sinon téléchargé et vérifié (adresses essayées dans l'ordre).
+pub fn fetch(dir: &Path, name: &str, urls: &[String], sum: &str, offline: &str) -> R<Vec<u8>> {
+    use sha2::{Digest, Sha256};
     let good = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>() == *sum;
     let p = dir.join(format!("{name}.bin"));
     if let Ok(b) = fs::read(&p) {
@@ -692,17 +698,9 @@ pub fn model(dir: &Path, name: &str) -> R<Vec<u8>> {
             return Ok(b);
         }
     }
-    const NET: &str = "La première fois, l'outil de reconnaissance se télécharge (26 Mo) : vérifiez la connexion internet, puis réessayez.";
-    let b = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(600))
-        .build()
-        .and_then(|c| c.get(format!("https://storage.googleapis.com/mediapipe-models/{url}")).send())
-        .and_then(|r| r.error_for_status())
-        .and_then(|r| r.bytes())
-        .map_err(|_| NET.to_string())?;
-    if !good(&b) {
-        return Err(NET.into());
-    }
+    let c = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(600)).build().map_err(|e| e.to_string())?;
+    let get = |u: &String| c.get(u).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).ok().filter(|b| good(b));
+    let b = urls.iter().find_map(get).ok_or(offline)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = p.with_extension("part");
     fs::write(&tmp, &b).and_then(|_| fs::rename(&tmp, &p)).map_err(|e| e.to_string())?;

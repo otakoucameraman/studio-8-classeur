@@ -186,6 +186,13 @@ pub fn apply_pattern(pattern: &str, src: &Path, n: u32, project: &str) -> String
     sanitize(&out)
 }
 
+/// Noms (sans extension, en minuscules) déjà pris dans un dossier.
+pub fn stems(dir: &Path) -> HashSet<String> {
+    fs::read_dir(dir)
+        .map(|rd| rd.flatten().filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().to_lowercase())).collect())
+        .unwrap_or_default()
+}
+
 pub struct CopyJob<'a> {
     pub files: &'a [String],
     pub dest: &'a Path,
@@ -201,14 +208,12 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
         rep.failed.push((job.dest.display().to_string(), e.to_string()));
         return;
     }
-    let mut stems: HashMap<(PathBuf, String), String> = HashMap::new();
+    let mut given: HashMap<(PathBuf, String), String> = HashMap::new();
     let mut n = job.start;
     // Noms (sans extension) déjà présents : la numérotation continue après eux
     // au lieu de retomber sur « Projet_001 » d'un import précédent.
     let numbered = job.pattern.map(|p| p.contains("{n}") || p.contains("{nnnn}")).unwrap_or(false);
-    let existing: HashSet<String> = fs::read_dir(job.dest)
-        .map(|rd| rd.flatten().filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().to_lowercase())).collect())
-        .unwrap_or_default();
+    let existing = self::stems(job.dest);
     for (i, f) in job.files.iter().enumerate() {
         let src = Path::new(f);
         let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -220,16 +225,17 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
         let new_stem = match job.pattern.filter(|p| !p.trim().is_empty()) {
             Some(p) => {
                 let k = (src.parent().map(Path::to_path_buf).unwrap_or_default(), orig_stem.to_lowercase());
-                stems
+                given
                     .entry(k)
                     .or_insert_with(|| loop {
                         let s = apply_pattern(p, src, n, job.project);
                         n += 1;
-                        if !numbered || !existing.contains(&s.to_lowercase()) {
+                        let t = job.dest.join(match &ext { Some(e) => format!("{s}.{e}"), None => s.clone() });
+                        // Vérifié aussi sur le disque : une autre carte se copie peut-être en même temps.
+                        if !numbered || !(existing.contains(&s.to_lowercase()) || t.exists()) {
                             break s;
                         }
                         // Même fichier déjà copié sous ce nom : on le reconnaîtra plus bas.
-                        let t = job.dest.join(match &ext { Some(e) => format!("{s}.{e}"), None => s.clone() });
                         if t.exists() && same_file(src, &t) {
                             break s;
                         }

@@ -8,7 +8,11 @@ import { h, modal, plural, saveSettings, settings, toast } from "./ui";
 export interface Photo {
   name: string; path: string; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null;
   keywords?: string[]; c1?: "edited" | "exported"; picked?: boolean; remark?: { love: boolean; text: string }; isDir?: boolean;
+  /** Personnes et décor reconnus (onglet Personnes). */
+  people?: string[]; place?: string | null;
 }
+/** Noms des personnes et des décors du dossier ouvert. */
+export const known = { person: new Map<string, string>(), place: new Map<string, string>() };
 export type Op = "eq" | "ne" | "ge" | "le" | "gt" | "lt" | "has" | "nothas" | "starts" | "ends";
 type RateOp = "ge" | "eq" | "le" | "gt" | "lt" | "ne";
 type CType = "num" | "rating" | "wide" | "slow" | "text" | "choice" | "bool" | "date" | "month" | "year";
@@ -57,6 +61,8 @@ const CRITS: Crit[] = [
   { key: "date", group: G.base, label: "Date", type: "date", need: "shot", text: dayOf, facet: "on" },
   { key: "month", group: G.base, label: "Date (mois)", type: "month", need: "shot", text: (x, s) => dayOf(x, s).slice(0, 7) },
   { key: "year", group: G.base, label: "Date (année)", type: "year", need: "shot", text: (x, s) => dayOf(x, s).slice(0, 4) },
+  { key: "person", group: G.base, label: "Personne", type: "choice", list: (x) => x.people ?? [], choices: () => [...known.person], facet: "on" },
+  { key: "place", group: G.base, label: "Décor", type: "choice", list: (x) => (x.place ? [x.place] : []), choices: () => [...known.place], facet: "on" },
   { key: "keyword", group: G.base, label: "Mots-clés", type: "text", list: (x) => x.keywords ?? [], facet: "on" },
   { key: "name", group: G.base, label: "Nom du fichier", type: "text", text: (x) => x.name },
   { key: "ext", group: G.base, label: "Format", type: "text", text: (x) => x.ext.toUpperCase() || null, facet: "on" },
@@ -353,20 +359,21 @@ export function renderPanel<T extends Photo>(box: HTMLElement, host: Host<T>) {
 }
 let chooseOpen = false;
 
-/** Onglets « Dossiers | Filtres » en haut de la colonne de gauche. */
-export function sideTabs(side: HTMLElement, folders: HTMLElement, panel: HTMLElement, onShow: () => void) {
-  const a = h("button", { onclick: () => show(false) }, "Dossiers"), b = h("button", { onclick: () => show(true) }, "Filtres");
-  let open = false;
-  const show = (v: boolean) => {
-    open = v;
-    a.classList.toggle("on", !v); b.classList.toggle("on", v);
-    folders.style.display = v ? "none" : ""; panel.style.display = v ? "" : "none";
+/** Onglets « Dossiers | Filtres » (et « Personnes » dans Trier) en haut de la colonne de gauche. */
+export function sideTabs(side: HTMLElement, folders: HTMLElement, panel: HTMLElement, onShow: () => void, who?: HTMLElement) {
+  const boxes = [folders, panel, ...(who ? [who] : [])];
+  let at = 0;
+  const show = (i: number) => {
+    at = i;
+    tabs.forEach((t, k) => t.classList.toggle("on", k === i));
+    boxes.forEach((b, k) => { b.style.display = k === i ? "" : "none"; });
     side.scrollTop = 0;
-    if (v) onShow();
+    if (i === 1) onShow();
   };
-  side.append(h("div.seg.sidetabs", a, b), folders, panel);
-  show(false);
-  return { show, get open() { return open; }, count: (n: number) => b.replaceChildren("Filtres", n ? h("span.count", String(n)) : "") };
+  const tabs = ["Dossiers", "Filtres", "Personnes"].slice(0, boxes.length).map((t, i) => h("button", { onclick: () => show(i) }, t));
+  side.append(h("div.seg.sidetabs", ...tabs), ...boxes);
+  show(0);
+  return { show, get open() { return at === 1; }, count: (n: number) => tabs[1].replaceChildren("Filtres", n ? h("span.count", String(n)) : "") };
 }
 
 // ---------- recherche avancée ----------
@@ -379,7 +386,7 @@ const BUILTIN: [string, Group][] = [
   ["Portraits en hauteur", { all: true, rules: [{ key: "orientation", op: "eq", value: "Portrait" }] }],
 ];
 const DEFAULT_VAL: Partial<Record<CType, string>> = { rating: "3", bool: "1" };
-const newRule = (key = "rating"): Rule => { const c = CRIT.get(key)!; return { key, op: c.type === "rating" ? "ge" : OPS[c.type][0][0], value: DEFAULT_VAL[c.type] ?? c.choices?.()[0][0] ?? "" }; };
+const newRule = (key = "rating"): Rule => { const c = CRIT.get(key)!; return { key, op: c.type === "rating" ? "ge" : OPS[c.type][0][0], value: DEFAULT_VAL[c.type] ?? c.choices?.()[0]?.[0] ?? "" }; };
 
 export function openAdvanced<T extends Photo>(host: Host<T>) {
   const { f } = host;

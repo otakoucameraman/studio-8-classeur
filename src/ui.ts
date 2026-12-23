@@ -109,6 +109,9 @@ export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 export const CATEGORY_LABEL: Record<Category, string> = { perso: "Perso", client: "Client", mariage: "Mariage", evenement: "Événement" };
 /** Le champ « client » d'un projet : le modèle pour un shooting perso. */
 export function personLabel(c: Category | null | undefined): string { return c === "perso" ? "Modèle" : "Client"; }
+/** Nom des photos et des vidéos d'un shooting : celui du modèle ou du client (« Awa_0001.NEF »). */
+export const shotPattern = (who: string) => `${who.replace(/[{}]/g, "").trim()}_{nnnn}`;
+export function shotNames(who: string, ext = "NEF"): string { const n = who.replace(/[\\/:*?"<>|{}]/g, "").trim() || "Awa"; return `${n}_0001.${ext}, ${n}_0002.${ext}…`; }
 export function personPlaceholder(c: Category | null | undefined): string { return c === "perso" ? "Nom du modèle" : "Nom du client"; }
 /** Nom proposé : celui du client ou du modèle, tel quel ; sans nom, le type (même règle que projects.rs). */
 export function defaultProjectName(c: Category | null | undefined, who: string): string {
@@ -395,7 +398,9 @@ export interface Settings {
   watermark: Watermark;
   presets: ExportPreset[];
   lastFolder: string;
-  tether: { mode: "camera" | "folder"; watch: string; backup: string; pattern: string; keepOnCard: boolean };
+  /** Reconnaître les personnes et les décors à chaque dossier ouvert et à l'import. */
+  recognize: boolean;
+  tether: { mode: "camera" | "folder"; watch: string; backup: string; keepOnCard: boolean };
   /** Tableau d'équipe : dossier partagé (Drive, Dropbox…) et nom de ce poste. */
   team: { dir: string; name: string; people: string[] };
   /** Sélection client en ligne (serveur Cloudflare du studio). */
@@ -464,10 +469,11 @@ export const DEFAULTS: Settings = {
   ignoredDrives: [],
   defaultDrive: "",
   claudeKey: "",
+  recognize: false,
   ia: { ...IA_DEFAULTS },
   organizeModel: "fable",
   watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
-  tether: { mode: "camera", watch: "", backup: "", pattern: "", keepOnCard: true },
+  tether: { mode: "camera", watch: "", backup: "", keepOnCard: true },
   team: { dir: "", name: "", people: [] },
   online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true },
   folderColors: {},
