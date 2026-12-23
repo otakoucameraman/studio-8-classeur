@@ -31,11 +31,15 @@ async function main() {
     const page = t === "retouche" ? "developper" : t;
     (Object.keys(views) as (keyof typeof views)[]).forEach((k) => views[k].classList.toggle("active", k === page));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
-    if (t !== "assistant") lastTab = t;
+    const from = nowTab; nowTab = t; if (t !== "assistant") lastTab = t;
     if (t === "projets") projects.refresh();
     if (t === "bibliotheque") library.show();
     if (page === "developper") { develop.setMode(t === "retouche"); void develop.show(browser.view, browser.view[browser.cur]?.path ?? null); } else develop.hide();
-    if (t === "looks") looks.show(); else looks.hide();
+    if (t === "looks") {
+      looks.show();
+      // Depuis Développer ou Retouche : la photo ouverte suit, avec ce qui a été fait dessus.
+      if (from === "developper" || from === "retouche") void develop.handToLooks((s) => looks.say(s)).then((r) => { if (r) looks.open([r.path], r.back, r.fresh); else looks.say(""); });
+    } else looks.hide();
     if (t === "studio") studio.show(); else studio.hide();
     if (t === "equipe") team.show();
     if (t === "assistant") assistant.show();
@@ -55,7 +59,7 @@ async function main() {
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const library = new Library(views.bibliotheque, browser);
-  let lastTab: Tab = "projets";
+  let lastTab: Tab = "projets", nowTab: Tab = "projets";
   const develop = new Develop(views.developper);
   const looks = new Looks(views.looks);
   const importer = new Importer(views.importer);
@@ -94,7 +98,7 @@ async function main() {
 
   window.addEventListener("focus", () => { void browser.refreshMarks(); void library.refreshMarks(); });
   window.addEventListener("planche:show-picked", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); void browser.showPicked(p); });
-  window.addEventListener("planche:looks", (e) => { const d = (e as CustomEvent<{ paths: string[]; back?: boolean }>).detail; looks.open(d.paths, d.back); show("looks"); });
+  window.addEventListener("planche:looks", (e) => { const d = (e as CustomEvent<{ paths: string[]; back?: boolean }>).detail; nowTab = "looks"; looks.open(d.paths, d.back); show("looks"); });
   window.addEventListener("planche:develop", (e) => { const d = (e as CustomEvent<{ list: Entry[]; path: string }>).detail; develop.choose(d.list, d.path); show("developper"); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 

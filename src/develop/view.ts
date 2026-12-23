@@ -8,24 +8,31 @@ import { PARTS, objectMask, partsMask, scanPeople, subjectMask, type Part, type 
 import { halfTable, io, type IaEntry } from "./io";
 import { IA_FREE, IA_TOOLS, IA_ZONES, iaPrompt, type IaTool, type IaZone } from "./ia-catalogue";
 import { iaModel, iaMoney, iaPrice } from "../ia-models";
+import { forLooks, looksStamp } from "../looks";
 import { toneAt, guideOf, NOBODY, prepare, spotHeals } from "./portrait";
 import { combine, feather, magic, rasterShape, refine, Stroke, type Guide } from "./masks";
 import { BANDS, CHANS, cloneDev, flatCurve, flatLev, fromFile, iaOn, iaRefs, LCHANS, newCurves, newLev, newLevels, MAX_LAYERS, maskSize, newDev, newPortrait, noAdj, portraitActive, toFile, untouched, type Adj, type Crop, type Dev, type Grade, type Chan, type Key, type Layer, type LChan, type PKey, type Pt, type Shape } from "./types";
 import { cssOf, FAMILIES, INKS, lchOf, LOOKS } from "./couleurs";
+import { faceActive, newRemodel, remodelActive, type FKey, type Warp, type WarpKind } from "./remodeler";
 import { MAX_PLAGES, newSel, RENDUS, type Rendu } from "./types";
 
 /** Pipettes lancées depuis le panneau : leur bouton y reste allumé tant qu'elles sont armées. */
 const PICK = new Set<string>(["tone", "lvb", "lvw", "curve", "plage"]);
-type Tool = "plage" | "tone" | "lvb" | "lvw" | "curve" | "main" | "crop" | "brush" | "magic" | "ia" | "linear" | "radial" | "heal" | "clone" | "erase" | "emagic" | "eia" | "wb";
+type Tool = "warp" | "plage" | "tone" | "lvb" | "lvw" | "curve" | "main" | "crop" | "brush" | "magic" | "ia" | "linear" | "radial" | "heal" | "clone" | "erase" | "emagic" | "eia" | "wb";
 const PREVIEW = 2560;
 
 const svg = (d: string) => { const s = h("span.dv-ic"); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`; return s; };
 const BRUSH = `<path d="M20 4 10.5 13.5M8 13c-2.500 0-3 2-3 3.500S4 19 3 19c1 1.500 7 2 7.500-2.500C10.700 14.500 9.500 13 8 13z"/>`, ERASER = `<path d="m8 19-4-4a1.500 1.500 0 0 1 0-2l8.500-8.500a1.500 1.500 0 0 1 2 0l5 5a1.500 1.500 0 0 1 0 2L12 19zM8.500 8.500l7 7M12 19h8"/>`;
 const WAND = `<path d="M18 2v4M16 4h4" stroke-width="1.500"/>`, STAR = `<path d="m18.500 14 .9 2.100 2.100.9-2.100.9-.9 2.100-.9-2.100-2.100-.9 2.100-.9z" fill="currentColor" stroke="none"/>`;
+const PIPETTE = `<path d="m13 7 4 4M4 20l1-4 8.500-8.500 3 3L8 19zM14.500 5.500 17 3a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3l-2.500 2.500z"/>`;
+/** Nom écrit sous chaque icône. */
+const NAMES: Partial<Record<Tool, string>> = { main: "Déplacer", crop: "Recadrer", wb: "Pipette", brush: "Pinceau", magic: "Magique", ia: "Pinceau IA", linear: "Dégradé", radial: "Radial", heal: "Réparer", clone: "Cloner", erase: "Gomme", emagic: "Gom. mag.", eia: "Gomme IA", warp: "Remodeler", tone: "Teint" };
+const WARPS: [WarpKind, string, string][] = [["push", "Pousser", "Tirez la matière avec la souris, comme « Fluidité » dans Photoshop"], ["in", "Affiner", "Resserre ce qui est sous le pinceau. Alt : gonfler"], ["out", "Gonfler", "Élargit ce qui est sous le pinceau. Alt : affiner"], ["back", "Restaurer", "Remet la forme d'origine là où vous passez"]];
+const FACE: [FKey, string, string][] = [["slim", "Visage fin", "Joues et mâchoire vers l'intérieur"], ["jaw", "Mâchoire fine", "Le bas du visage seulement"], ["chin", "Menton", "Plus court ou plus long"], ["forehead", "Front", "Plus bas ou plus haut"], ["eyes", "Yeux", "Plus petits ou plus grands"], ["nose", "Nez fin", "Largeur des narines"], ["mouth", "Bouche", "Moins large ou plus large"], ["lips", "Lèvres", "Volume"], ["smile", "Sourire", "Relève les coins de la bouche"], ["head", "Tête", "Plus petite ou plus grande"]];
 const TOOLS: ([Tool, string, string, string] | null)[] = [
   ["main", "Déplacer l'image", "V", `<path d="M9 11V5.500a1.500 1.500 0 0 1 3 0V10m0-1V4.500a1.500 1.500 0 0 1 3 0V10m0-3.500a1.500 1.500 0 0 1 3 0V14c0 4-2 7-6 7-3 0-4.500-1.500-6-4l-2-3.500c-.6-1.200 1-2.300 2-1.300L9 14z"/>`],
   ["crop", "Recadrer et redresser", "C", `<path d="M7 2v15h15M2 7h15v15"/>`],
-  ["wb", "Pipette : cliquer sur un gris ou un blanc", "W", `<path d="m13 7 4 4M4 20l1-4 8.500-8.500 3 3L8 19zM14.500 5.500 17 3a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3l-2.500 2.500z"/>`],
+  ["wb", "Pipette : cliquer sur un gris ou un blanc", "W", PIPETTE],
   null,
   ["brush", "Pinceau", "B", BRUSH],
   ["magic", "Pinceau magique : peint tout ce qui a la même couleur et se touche", "M", BRUSH + WAND],
@@ -33,8 +40,10 @@ const TOOLS: ([Tool, string, string, string] | null)[] = [
   ["linear", "Dégradé linéaire", "L", `<rect x="3.500" y="3.500" width="17" height="17" rx="1.500"/><path d="M3.500 9h17M3.500 13h17M3.500 16h17"/>`],
   ["radial", "Dégradé radial", "T", `<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="4.500" stroke-dasharray="2 2"/>`],
   null,
+  ["warp", "Remodeler : affiner, gonfler ou pousser les formes au pinceau", "R", `<path d="M8 3c-3 4 1 6-1 9s-3 5-1 9M16 3c3 4-1 6 1 9s3 5 1 9M9.500 12h5M9.500 12l1.500-1.500M9.500 12l1.500 1.500M14.500 12 13 10.500M14.500 12 13 13.500"/>`],
   ["heal", "Réparer : efface boutons, taches, poussières", "H", `<rect x="2.500" y="8.500" width="19" height="7" rx="3.500" transform="rotate(-45 12 12)"/><path d="M12 10.500v3M10.500 12h3"/>`],
   ["clone", "Cloner : Alt + clic pour choisir la source", "S", `<path d="M9.500 11.500C8 9 8.500 4 12 4s4 5 2.500 7.500c-.5 1 .5 2 2 2H18a1.500 1.500 0 0 1 1.500 1.500v2h-15v-2A1.500 1.500 0 0 1 6 13.500h1.500c1.500 0 2.500-1 2-2zM5 20.500h14"/>`],
+  ["tone", "Pipette : choisir le teint de la peau", "", PIPETTE],
   null,
   ["erase", "Gomme", "E", ERASER],
   ["emagic", "Gomme magique : retire tout ce qui a la même couleur", "", ERASER + WAND],
@@ -78,7 +87,7 @@ const PSETS: [string, string, Partial<Record<PKey, number>>][] = [
   ["Studio", "Propre : portraits, mariages", { f_spot: 92, f_even: 60, f_soft: 42, f_tone: 45, f_shine: 45, circles: 65, w_front: 35, w_lion: 35, w_eyes: 30, w_smile: 30, w_mario: 30, w_neck: 25, b_spot: 65, b_even: 45, b_soft: 28, b_tone: 40, match: 25, iris_l: 22, iris_c: 25, scl_l: 14, scl_w: 45, teeth_w: 50, teeth_l: 12, hair_shine: 15 }],
   ["Beauté", "Poussé : mode, maquillage", { f_spot: 100, f_even: 88, f_soft: 62, f_tone: 65, f_shine: 60, circles: 85, w_front: 60, w_lion: 60, w_eyes: 50, w_smile: 50, w_mario: 50, w_neck: 45, b_spot: 85, b_even: 70, b_soft: 48, b_tone: 60, match: 40, iris_l: 32, iris_c: 40, iris_s: 15, scl_l: 20, scl_w: 60, teeth_w: 65, teeth_l: 20, contour: 22, glow: 25, hair_shine: 30 }],
 ];
-const RTOOLS = new Set<Tool>(["main", "heal", "clone", "tone"]);
+const RTOOLS = new Set<Tool>(["main", "warp", "heal", "clone", "tone"]);
 const TWO_WAY = new Set<Key>(["ev", "con", "hi", "sh", "wh", "bl", "temp", "tint", "sat", "vib", "hue", "clar", "tex", "haze"]);
 const RATIOS: [string, number | null][] = [["Libre", null], ["Original", 0], ["1:1", 1], ["4:5", 5 / 4], ["2:3", 3 / 2], ["3:4", 4 / 3], ["5:7", 7 / 5], ["16:9", 16 / 9], ["9:16 (story)", -16 / 9]];
 
@@ -88,6 +97,7 @@ export class Develop {
   private dev: Dev = newDev(); private undo: Dev[] = []; private redo: Dev[] = [];
   private act = -1; private tool: Tool = "main";
   private zoom = 0; private ox = 0; private oy = 0; private dpr = 1;
+  private wsize = 0.07; private wforce = 0.5; private wkind: WarpKind = "push"; private facing = false;
   private size = 0.03; private hard = 0.3; private flow = 1; private tol = 25; private everywhere = false;
   private showMask: "off" | "red" | "gray" = "off"; private flash = 0; private before = false;
   private resultMode: "new" | "add" | "sub" | "and" = "new";
@@ -97,7 +107,7 @@ export class Develop {
   private clip: unknown = null; private raf = 0; private histTimer = 0; private detailTimer = 0; private saveTimer = 0; private loadId = 0; private detailId = 0;
   private dirty = false; private saving: Promise<void> = Promise.resolve();
   private stage: HTMLElement; private over: HTMLElement; private panel: HTMLElement; private bar: HTMLElement; private opts: HTMLElement; private strip: HTMLElement; private hist: HTMLCanvasElement; private wait: HTMLElement; private info: HTMLElement;
-  private visible = false; private openSecs = new Set(["masques", "p_visage", "lumiere", "couleur", "details", "selective"]); private wantPath: string | null = null; private people = new Set<Part>(["visage"]); private separate = false;
+  private visible = false; private openSecs = new Set(["masques", "p_forme", "p_visage", "lumiere", "couleur", "details", "selective"]); private wantPath: string | null = null; private people = new Set<Part>(["visage"]); private separate = false;
   busy = false;
   /** Retouche IA : ce que porte l'aperçu, ce qui est rangé à côté de la photo, et les choix du panneau. */
   private iaKey = "[]"; private iaInfo: IaEntry[] = []; private iaPx = new Map<string, Uint16Array>(); private iaLoading = false; private iaAgain = false;
@@ -156,13 +166,13 @@ export class Develop {
       const [mw, mh] = maskSize(p.head.fullW, p.head.fullH); eng.setPhoto(p.head, p.px, mw, mh);
       let s = saved as (Dev & { size?: [number, number] }) | null;
       // Photo pivotée depuis : les masques et le recadrage ne tombent plus au bon endroit.
-      if (s?.size && s.size[0] > s.size[1] !== p.head.fullW > p.head.fullH) { s = { ...s, layers: [], heals: [], crop: null }; toast("Cette photo a été pivotée depuis son développement : les réglages sont gardés, pas les masques ni le recadrage.", "info", 7000); }
+      if (s?.size && s.size[0] > s.size[1] !== p.head.fullW > p.head.fullH) { s = { ...s, layers: [], heals: [], crop: null, remodel: newRemodel() }; toast("Cette photo a été pivotée depuis son développement : les réglages sont gardés, pas les masques ni le recadrage.", "info", 7000); }
       const dev = await fromFile(s, mw, mh, (q) => rasterShape(q, mw, mh)); if (id !== this.loadId) return;
       this.dev = dev; this.dirty = false; this.preparing = null; this.guideKeep = null; this.scanKeep = null; this.showSpots = false; eng.setHeals(dev.heals); this.zoom = 0; void this.iaRefresh();
       this.stage.replaceChildren(this.canvas, this.over, this.wait); this.setWait("");
       if (p.head.note) toast(p.head.note, "info", 7000);
       this.drawTools(); this.drawPanel(); this.layout();
-      if (portraitActive(dev.portrait)) void this.portraitReady();
+      if (portraitActive(dev.portrait)) void this.portraitReady(); if (faceActive(dev.remodel)) void this.faceReady();
       // Voisines préparées : le passage à la suivante est immédiat.
       void api.warmCache(this.list.slice(this.index + 1, this.index + 3).map((x) => x.path));
     } catch (err) {
@@ -193,7 +203,7 @@ export class Develop {
   private mark2(path: string, on: boolean) { this.strip.querySelectorAll<HTMLElement>(".dv-th").forEach((t) => { if (t.dataset.path === path) t.classList.toggle("done", on); }); }
   private step(back: boolean) {
     const a = back ? this.undo : this.redo, b = back ? this.redo : this.undo; if (!a.length) return;
-    b.push(cloneDev(this.dev)); this.dev = a.pop()!; this.act = Math.min(this.act, this.dev.layers.length - 1); this.healSel = -1; this.fix(); this.changed(true); this.layout(); if (portraitActive(this.dev.portrait)) void this.portraitReady();
+    b.push(cloneDev(this.dev)); this.dev = a.pop()!; this.act = Math.min(this.act, this.dev.layers.length - 1); this.healSel = -1; this.fix(); this.changed(true); this.layout(); if (portraitActive(this.dev.portrait)) void this.portraitReady(); if (faceActive(this.dev.remodel)) void this.faceReady();
   }
 
   // ---------- affichage ----------
@@ -230,7 +240,8 @@ export class Develop {
     if (!this.ready || this.tool === "crop") return; const eng = this.engine!, { fullW, fullH, w } = this.head;
     if (this.z < (w / fullW) * 1.02) { if (eng.detail) { eng.dropDetail(); this.paint(); } return; }
     const m = mul3(this.geo.m, this.view()), W = this.canvas.width, H = this.canvas.height, cs = [[0, 0], [W, 0], [0, H], [W, H]].map(([a, b]) => apply3(m, a, b)), M = 40;
-    const x0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[0])) * fullW) - M), x1 = Math.min(fullW, Math.ceil(Math.max(...cs.map((c) => c[0])) * fullW) + M), y0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[1])) * fullH) - M), y1 = Math.min(fullH, Math.ceil(Math.max(...cs.map((c) => c[1])) * fullH) + M);
+    const X = cs.map((c) => Math.min(1, Math.max(0, c[0]))), Y = cs.map((c) => Math.min(1, Math.max(0, c[1]))), b = this.before ? [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)] : eng.reach(this.dev, Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y));
+    const x0 = Math.max(0, Math.floor(b[0] * fullW) - M), x1 = Math.min(fullW, Math.ceil(b[2] * fullW) + M), y0 = Math.max(0, Math.floor(b[1] * fullH) - M), y1 = Math.min(fullH, Math.ceil(b[3] * fullH) + M);
     if (x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) > 16e6) return;
     const d = eng.detail; if (d && d.x * fullW <= x0 + M && d.y * fullH <= y0 + M && (d.x + d.w) * fullW >= x1 - M && (d.y + d.h) * fullH >= y1 - M) return;
     const id = ++this.detailId, path = this.entry!.path, list = () => (this.before ? [] : eng.heals(this.dev)), ia = () => (this.before ? [] : iaOn(this.dev.ia)), asked = list(), askedIa = ia(), key = JSON.stringify([asked, askedIa]);
@@ -253,9 +264,11 @@ export class Develop {
   }
   private toDev(e: MouseEvent): [number, number] { const r = this.stage.getBoundingClientRect(); return [(e.clientX - r.left) * this.dpr, (e.clientY - r.top) * this.dpr]; }
   /** Position de la souris en fraction de l'image d'origine. */
-  private toImg(e: MouseEvent): Pt { return apply3(mul3(this.geo.m, this.view()), ...this.toDev(e)); }
+  private toImg(e: MouseEvent): Pt { const p = this.toFlat(e); return this.before ? p : this.engine!.warped(this.dev, p); }
+  /** La même, sans tenir compte du remodelage : l'endroit affiché. */
+  private toFlat(e: MouseEvent): Pt { return apply3(mul3(this.geo.m, this.view()), ...this.toDev(e)); }
   /** Fraction de l'image -> position dans la fenêtre (points écran). */
-  private toScr(p: Pt): [number, number] { const q = apply3(inv3(mul3(this.geo.m, this.view())), p[0], p[1]); return [q[0] / this.dpr, q[1] / this.dpr]; }
+  private toScr(p: Pt): [number, number] { if (!this.before) p = this.engine!.shown(this.dev, p); const q = apply3(inv3(mul3(this.geo.m, this.view())), p[0], p[1]); return [q[0] / this.dpr, q[1] / this.dpr]; }
   private get long() { return Math.max(this.head.fullW, this.head.fullH); }
 
   // ---------- souris ----------
@@ -266,6 +279,7 @@ export class Develop {
     const t = this.tool;
     if (t === "main" || e.button === 1 || this.space) return this.pan(e);
     if (e.button !== 0) return;
+    if (t === "warp") return this.warpStroke(e);
     const p = this.toImg(e);
     if (t === "wb") return this.pickWhite(p);
     if (t === "lvb" || t === "lvw" || t === "curve") return this.pickTone(p, t);
@@ -348,6 +362,27 @@ export class Develop {
   private shapeRaf = 0;
   private reshape(l: Layer) { if (this.shapeRaf) return; this.shapeRaf = requestAnimationFrame(() => { this.shapeRaf = 0; if (l.shape && this.engine) { l.mask = rasterShape(l.shape, this.engine.mw, this.engine.mh); this.changed(); } }); }
 
+  private warpStroke(e: PointerEvent) {
+    if (this.before) this.setBefore(false);
+    const k: WarpKind = e.altKey && this.wkind === "in" ? "out" : e.altKey && this.wkind === "out" ? "in" : this.wkind, at = (q: PointerEvent): Pt => { const p = this.toFlat(q); return [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]; };
+    const s: Warp = { k, pts: [at(e)], r: this.wsize, f: this.wforce }; this.mark(); this.dev.remodel.strokes.push(s); this.paint();
+    // Affiner, gonfler, restaurer : l'effet continue tant qu'on reste appuyé.
+    const hold = k === "push" ? 0 : window.setInterval(() => { if (s.pts.length < 3000) { s.pts.push(s.pts[s.pts.length - 1]); this.paint(); } }, 45);
+    this.track((q) => {
+      this.cursorAt(q); const p = at(q), z = s.pts[s.pts.length - 1], d = Math.hypot((p[0] - z[0]) * this.head.fullW, (p[1] - z[1]) * this.head.fullH) / this.long;
+      if (s.pts.length < 3000 && d >= s.r * (k === "push" ? 0.04 : 0.12)) { s.pts.push(p); this.paint(); }
+    }, () => { clearInterval(hold); if (k === "push" && s.pts.length < 2) this.undoQuiet(); this.changed(true); this.paint(true); });
+  }
+  /** Curseurs du visage : les points du visage sont cherchés une fois par photo. */
+  private async faceReady() {
+    const eng = this.engine!, head = eng.head; if (eng.faces || this.facing) return; this.facing = true;
+    try {
+      this.setWait("Recherche des visages… (la première fois, l'outil se télécharge)"); await new Promise((r) => setTimeout(r, 30)); const s = await this.scan(); if (this.engine !== eng || eng.head !== head) return;
+      eng.faces = s.faces; if (!s.faces.length) toast("Aucun visage trouvé sur cette photo : utilisez le pinceau Remodeler.", "info", 6000); this.drawPanel(); this.paint(true);
+    } catch (e) { if (eng.head === head) toast("Remodelage du visage impossible : " + String(e).replace(/^Error: /, ""), "err", 7000); }
+    finally { this.facing = false; if (this.engine === eng && eng.head === head) this.setWait(""); else if (this.ready && faceActive(this.dev.remodel)) void this.faceReady(); }
+  }
+
   private healStroke(e: PointerEvent, clone: boolean) {
     if (this.before) this.setBefore(false);
     const { w, h: hh } = this.head, pts: Pt[] = [], trail = h("div.dv-trail"), d = (this.size * 2 * this.long * this.z) / this.dpr; this.over.append(trail);
@@ -372,11 +407,19 @@ export class Develop {
   private hover(e: PointerEvent) { this.cursorAt(e); }
   private ring: HTMLElement | null = null;
   private cursorAt(e: PointerEvent | null) {
-    const paint = ["brush", "erase", "magic", "emagic", "ia", "eia", "heal", "clone"].includes(this.tool);
-    this.stage.classList.toggle("paint", paint && this.ready); if (!e || !paint || !this.ready) { this.ring?.remove(); this.ring = null; return; }
+    const paint = ["brush", "erase", "magic", "emagic", "ia", "eia", "heal", "clone", "warp"].includes(this.tool), pick = this.tool === "wb" || PICK.has(this.tool);
+    this.stage.classList.toggle("paint", (paint || pick) && this.ready); this.pipette(pick && this.ready ? e : null); if (!e || !paint || !this.ready) { this.ring?.remove(); this.ring = null; return; }
     this.ring ??= h("div.dv-ring"); if (!this.ring.isConnected) this.stage.append(this.ring);
-    const r = this.stage.getBoundingClientRect(), k = this.tool === "magic" || this.tool === "emagic" || this.tool === "ia" || this.tool === "eia" ? 1.2 : 2, d = Math.max(3, (this.size * k * this.long * this.z) / this.dpr);
+    const r = this.stage.getBoundingClientRect(), k = this.tool === "magic" || this.tool === "emagic" || this.tool === "ia" || this.tool === "eia" ? 1.2 : 2, d = Math.max(3, ((this.tool === "warp" ? this.wsize : this.size) * k * this.long * this.z) / this.dpr);
     this.ring.style.cssText = `left:${e.clientX - r.left}px;top:${e.clientY - r.top}px;width:${d}px;height:${d}px;--in:${Math.round(this.hard * 100)}%`;
+  }
+  private pip: HTMLElement | null = null; private pipAt: [number, number] = [0, 0]; private pipRaf = 0;
+  /** Pipette : elle remplace la flèche, sa pointe est l'endroit prélevé ; la pastille montre la couleur dessous. */
+  private pipette(e: PointerEvent | null) {
+    if (!e) { this.pip?.remove(); return; }
+    this.pip ??= h("div.dv-pip", svg(PIPETTE), h("i")); if (!this.pip.isConnected) this.stage.append(this.pip);
+    const r = this.stage.getBoundingClientRect(); this.pip.style.left = `${e.clientX - r.left}px`; this.pip.style.top = `${e.clientY - r.top}px`; this.pipAt = this.toDev(e);
+    this.pipRaf ||= requestAnimationFrame(() => { this.pipRaf = 0; const c = this.ready ? this.engine!.pixel(...this.pipAt) : null; if (c && this.pip) (this.pip.lastElementChild as HTMLElement).style.background = `rgb(${c.join(",")})`; });
   }
 
   // ---------- poignées posées sur l'image ----------
@@ -610,7 +653,14 @@ export class Develop {
         h("label.check", { title: "Couper ou remettre toute la retouche" }, (act = h("input", { type: "checkbox", checked: p.on, onchange: (e: Event) => { this.mark(); p.on = (e.target as HTMLInputElement).checked; if (p.on) live(); else { this.fix(); this.paint(true); } this.changed(true); } }) as HTMLInputElement), "Active")),
       this.slider("Force", p.impact, 0, 100, (v) => { p.impact = v; live(); }, { def: 100 }),
       h("span.hint", "La photo est analysée une fois ; ensuite tout bouge en direct. Copier puis Coller applique la même retouche à une série : chaque photo est analysée pour elle-même.")));
-    return [head, this.sec("p_ia", "Retouche IA" + (this.dev.ia.some((r) => r.on) ? "  •" : ""), () => this.iaPanel()), ...PTABS.map(([tab, name, keys]) => this.sec("p_" + tab, name + (keys.some(([q]) => p.v[q]) ? "  •" : ""), () => [
+    const rm = this.dev.remodel, forme = this.sec("p_forme", "Remodeler" + (remodelActive(rm) ? "  •" : ""), () => [
+      h("button" + (this.tool === "warp" ? ".primary" : "") + ".dv-big", { title: "Pousser, affiner, gonfler ou restaurer au pinceau (R)", onclick: () => this.setTool(this.tool === "warp" ? "main" : "warp") }, svg(TOOLS.find((t) => t?.[0] === "warp")![3]), this.tool === "warp" ? "Pinceau Remodeler : activé" : "Remodeler au pinceau"),
+      h("div.seg.dv-modes", ...WARPS.map(([k, n, tip]) => h("button.small" + (this.tool === "warp" && this.wkind === k ? ".on" : ""), { title: tip, onclick: () => { this.wkind = k; this.setTool("warp"); } }, n))),
+      h("span.hint", "Taille, bras, hanches, cheveux, vêtements : passez le pinceau là où il faut. Les curseurs ci-dessous règlent le visage tout seuls."),
+      ...FACE.map(([k, n, tip]) => { const s = this.slider(n, rm.v[k], -100, 100, (v) => { this.dev.remodel.v[k] = v; if (!this.engine!.faces) void this.faceReady(); }); s.title = tip; return s; }),
+      rm.strokes.length ? h("button.small", { onclick: () => { this.mark(); this.dev.remodel.strokes = []; this.changed(true); this.paint(true); } }, "Effacer le remodelage au pinceau") : null,
+    ], () => { this.dev.remodel = newRemodel(); this.paint(true); });
+    return [head, forme, this.sec("p_ia", "Retouche IA" + (this.dev.ia.some((r) => r.on) ? "  •" : ""), () => this.iaPanel()), ...PTABS.map(([tab, name, keys]) => this.sec("p_" + tab, name + (keys.some(([q]) => p.v[q]) ? "  •" : ""), () => [
       ...keys.flatMap(([k, n, tip]) => { const s = this.slider(n, p.v[k], PTWO.has(k) ? -100 : 0, 100, (v) => { p.v[k] = v; live(); }); if (tip) s.title = tip;
         return k === "lip_c" ? [s, chips(LIPS, p.lip, (i) => { p.lip = i; if (!p.v.lip_c) p.v.lip_c = 40; })] : k === "blush" ? [s, chips(BLUSH, p.blush, (i) => { p.blush = i; if (!p.v.blush) p.v.blush = 40; })] : k === "hair_c" ? [s, chips(HAIR, p.hair, (i) => { p.hair = i; if (!p.v.hair_c) p.v.hair_c = 60; })] : [s]; }),
       tab === "teint" ? h("div.row.dv-tone", h("button.small" + (this.tool === "tone" ? ".primary" : ""), { title: "Cliquez ensuite sur la peau qui a le teint voulu", onclick: () => this.setTool(this.tool === "tone" ? "main" : "tone") }, "Pipette : choisir le teint"), swatch(p.tone ?? m?.tone ?? null), h("div.grow"), p.tone ? h("button.small", { title: "Reprendre le teint du visage", onclick: () => { this.mark(); p.tone = null; this.changed(true); } }, "Automatique") : h("span.muted.small", "Teint du visage")) : null,
@@ -624,12 +674,14 @@ export class Develop {
 
   private setTool(t: Tool) {
     if (this.retouch && !RTOOLS.has(t)) return; const crop = this.tool === "crop" || t === "crop", tone = PICK.has(this.tool) || PICK.has(t); this.tool = t; if (crop) this.zoom = 0; if (t === "crop") this.engine?.dropDetail();
-    this.drawTools(); this.cursorAt(null); if (crop || tone) this.drawPanel(); this.layout(); this.paint(crop);
+    this.drawTools(); this.cursorAt(null); if (crop || tone || this.retouch) this.drawPanel(); this.layout(); this.paint(crop);
   }
   private drawTools() {
-    this.bar.replaceChildren(...TOOLS.filter((t) => !this.retouch || (t && RTOOLS.has(t[0]))).map((t) => t ? h("button.dv-tool" + (this.tool === t[0] ? ".on" : ""), { title: t[1] + (t[2] ? ` (${t[2]})` : ""), "aria-label": t[1], disabled: !this.ready, onclick: () => this.setTool(t[0]) }, svg(t[3])) : h("div.dv-sep")));
+    this.bar.replaceChildren(...TOOLS.filter((t) => (this.retouch ? t && RTOOLS.has(t[0]) : t?.[0] !== "tone")).map((t) => t ? h("button.dv-tool" + (this.tool === t[0] ? ".on" : ""), { title: t[1] + (t[2] ? ` (${t[2]})` : ""), "aria-label": t[1], disabled: !this.ready, onclick: () => this.setTool(t[0]) }, svg(t[3]), h("span", NAMES[t[0]] ?? t[1])) : h("div.dv-sep")));
     const t = this.tool, o: (HTMLElement | null)[] = [], rng = (label: string, v: number, min: number, max: number, set: (v: number) => void, fmt = (n: number) => String(Math.round(n))) => { const out = h("output", fmt(v)), i = h("input", { type: "range", min: String(min), max: String(max), step: "any", value: String(v), oninput: () => { const n = +(i as HTMLInputElement).value; set(n); out.textContent = fmt(n); } }); return h("label.dv-opt", label, i, out); };
     const size = () => rng("Taille", Math.sqrt(this.size) * 100, 3, 55, (v) => (this.size = (v / 100) ** 2), (v) => String(Math.round(((v / 100) ** 2) * 1000))), hard = () => rng("Dureté", this.hard * 100, 0, 98, (v) => (this.hard = v / 100)), flow = () => rng("Opacité", this.flow * 100, 2, 100, (v) => (this.flow = v / 100));
+    if (t !== "main") o.push(h("span.strong", t === "wb" ? "Pipette des blancs" : PICK.has(t) ? "Pipette" : NAMES[t] ?? ""));
+    if (t === "warp") o.push(this.retouch ? null : h("div.seg", ...WARPS.map(([k, n, tip]) => h("button.small" + (this.wkind === k ? ".on" : ""), { title: tip, onclick: () => { this.wkind = k; this.setTool("warp"); } }, n))), rng("Taille", Math.sqrt(this.wsize) * 100, 8, 60, (v) => (this.wsize = (v / 100) ** 2), (v) => String(Math.round(((v / 100) ** 2) * 1000))), rng("Force", this.wforce * 100, 5, 100, (v) => (this.wforce = v / 100)));
     if (t === "brush" || t === "erase" || t === "clone") o.push(size(), hard(), flow());
     if (t === "heal") o.push(size(), h("span.muted.small", "Cliquez sur le défaut. Alt + clic : choisir la source."));
     if (t === "clone") o.push(h("span.muted.small", "Alt + clic : source."));
@@ -645,7 +697,7 @@ export class Develop {
     this.opts.replaceChildren(...o.filter((x): x is HTMLElement => !!x), h("div.grow"), this.info,
       h("button.small", { title: "Ajuster à la fenêtre (F)", onclick: () => { this.zoom = 0; this.paint(true); } }, "Ajuster"), h("button.small", { title: "Taille réelle (1)", onclick: () => this.zoomTo(1) }, "100 %"),
       h("button.small" + (this.before ? ".primary" : ""), { title: "Voir la photo sans réglages (Y)", onclick: () => this.setBefore(!this.before) }, "Avant"),
-      h("button.small", { title: "Annuler (Cmd/Ctrl + Z)", disabled: !this.undo.length, onclick: () => this.step(true) }, "↶"), h("button.small", { title: "Rétablir (Cmd/Ctrl + Maj + Z)", disabled: !this.redo.length, onclick: () => this.step(false) }, "↷"));
+      h("button.small", { title: "Annuler (Cmd/Ctrl + Z)", disabled: !this.undo.length, onclick: () => this.step(true) }, "↶ Annuler"), h("button.small", { title: "Rétablir (Cmd/Ctrl + Maj + Z)", disabled: !this.redo.length, onclick: () => this.step(false) }, "↷ Rétablir"));
   }
   private setBefore(b: boolean) { this.before = b; this.drawTools(); this.fix(); this.paint(true); void this.iaSync(); }
 
@@ -946,17 +998,17 @@ export class Develop {
     this.drawStrip(); this.drawPanel();
   }
   private copy() {
-    const { layers, heals, crop, ia, portrait, ...rest } = cloneDev(this.dev); void layers; void heals; void crop; void ia; portrait.keep = [];
+    const { layers, heals, crop, ia, portrait, remodel, ...rest } = cloneDev(this.dev); void layers; void heals; void crop; void ia; portrait.keep = [];
     // Chaque onglet copie ce qu'il montre : la retouche du portrait d'un côté, le développement de l'autre.
-    this.clip = this.retouch ? { portrait } : rest; toast(this.retouch ? "Retouche copiée (sans les taches gardées une par une)." : "Réglages copiés (sans les masques, le recadrage ni les retouches).", "ok"); this.drawPanel();
+    remodel.strokes = []; this.clip = this.retouch ? { portrait, remodel } : rest; toast(this.retouch ? "Retouche copiée (sans les taches gardées ni le remodelage au pinceau, propres à cette photo)." : "Réglages copiés (sans les masques, le recadrage ni les retouches).", "ok"); this.drawPanel();
   }
   /** Colle les réglages généraux ; chaque photo garde ses masques, son recadrage et ses retouches. */
   private async paste() {
     if (!this.clip || !this.ready) return; const look = this.clip as Partial<Dev>, rt = !!look.portrait, cur = this.entry!.path, others = [...this.picked].filter((p) => p !== cur);
     if (others.length && !(await confirmBox(rt ? "Coller la retouche" : "Coller les réglages", rt ? `Appliquer cette retouche à ${others.length + 1} photos ? Leur retouche actuelle sera remplacée.` : `Appliquer ces réglages à ${others.length + 1} photos ? Leurs réglages généraux actuels seront remplacés.`, "Appliquer"))) return;
-    const mix = (keep?: Pt[]) => { const c = structuredClone(look); if (c.portrait) c.portrait.keep = keep ?? []; return c; };
-    this.mark(); Object.assign(this.dev, mix(this.dev.portrait.keep)); this.fix(); this.changed(true); if (portraitActive(this.dev.portrait)) void this.portraitReady(); await this.flush(); let bad = 0;
-    for (const p of others) try { const o = (await io.load(p)) as Partial<Dev> | null; await io.save(p, { v: 1, app: "Studio 8", crop: null, heals: [], layers: [], ...o, ...mix(o?.portrait?.keep) }); this.mark2(p, true); } catch { bad++; }
+    const mix = (o?: Partial<Dev> | null) => { const c = structuredClone(look); if (c.portrait) c.portrait.keep = o?.portrait?.keep ?? []; if (c.remodel) c.remodel.strokes = o?.remodel?.strokes ?? []; return c; };
+    this.mark(); Object.assign(this.dev, mix(this.dev)); if (faceActive(this.dev.remodel)) void this.faceReady(); this.fix(); this.changed(true); if (portraitActive(this.dev.portrait)) void this.portraitReady(); await this.flush(); let bad = 0;
+    for (const p of others) try { const o = (await io.load(p)) as Partial<Dev> | null; await io.save(p, { v: 1, app: "Studio 8", crop: null, heals: [], layers: [], ...o, ...mix(o) }); this.mark2(p, true); } catch { bad++; }
     if (bad) toast(`${bad} photo(s) sans les réglages (disque plein ou protégé ?)`, "err", 7000); else if (others.length) toast(rt ? `Retouche appliquée à ${others.length + 1} photos.` : `Réglages appliqués à ${others.length + 1} photos.`, "ok");
   }
 
@@ -966,8 +1018,29 @@ export class Develop {
     const d = await fromFile(saved, mw, mh, (s) => rasterShape(s, mw, mh));
     // Portrait : chaque photo a ses propres visages, l'analyse est refaite pour elle. Personne dessus : rien à retoucher.
     eng.setHeals(d.heals);
-    if (portraitActive(d.portrait)) await prepare(eng, d).catch((err) => { if (!String(err).includes(NOBODY)) throw err; });
+    const scan = portraitActive(d.portrait) || faceActive(d.remodel) ? scanPeople(guideOf(eng, d)) : undefined; if (scan && faceActive(d.remodel)) eng.faces = (await scan).faces;
+    if (portraitActive(d.portrait)) await prepare(eng, d, scan).catch((err) => { if (!String(err).includes(NOBODY)) throw err; });
     return eng.export(e.path, d, { deep, progress, finish });
+  }
+
+  private looking = false;
+  /**
+   * Onglet « Looks » : la photo ouverte y arrive avec son développement et sa retouche. Rien n'a changé depuis la
+   * dernière fois : la même copie est rouverte. Sinon elle est refaite, à la même place tant que Looks n'y a pas touché.
+   */
+  async handToLooks(say: (t: string) => void): Promise<{ path: string; back: boolean; fresh: boolean } | null> {
+    if (!this.ready || this.exporting || this.looking) return null; this.looking = true; const e = this.entry!, KEEP = "s8.versLooks";
+    let eng: Engine | null = null;
+    try {
+      say("Votre photo arrive dans Looks…"); await this.flush(); if (untouched(this.dev) && forLooks(e.path)) return { path: e.path, back: false, fresh: false };
+      const all = JSON.parse(localStorage.getItem(KEEP) ?? "{}") as Record<string, { file: string; t: number; key: string }>, had = all[e.path], text = JSON.stringify(await io.load(e.path)); let n = 5381; for (let i = 0; i < text.length; i++) n = (Math.imul(n, 33) ^ text.charCodeAt(i)) >>> 0; const key = `${text.length}.${n}`, now = had ? await looksStamp(had.file) : null;
+      if (had && now !== null && had.key === key) return { path: had.file, back: true, fresh: false };
+      this.exporting = true; const pr = await api.projectOf(e.path).catch(() => null), dest = pr ? await api.deliveryFolder(pr[0]) : dirname(e.path); eng = new Engine(document.createElement("canvas"));
+      const file = await this.bake(eng, e, true, (k) => say(`Votre photo arrive dans Looks… ${Math.round(k * 100)} %`), { source: e.path, dest, name: e.name.replace(/\.[^.]+$/, ""), format: "tiff", quality: 100, maxEdge: null, watermark: null, replace: had ? [had.file, had.t] : null });
+      const t = await looksStamp(file); if (t !== null) { delete all[e.path]; all[e.path] = { file, t, key }; localStorage.setItem(KEEP, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-300)))); }
+      return { path: file, back: true, fresh: true };
+    } catch (err) { toast("Photo non transmise à Looks : " + String(err).replace(/^Error: /, ""), "err", 9000); return null; }
+    finally { eng?.gl.getExtension("WEBGL_lose_context")?.loseContext(); this.exporting = this.looking = false; }
   }
 
   /** « Looks » : développe les photos choisies en TIFF 16 bits et les ouvre dans l'onglet Looks. */
@@ -1025,7 +1098,7 @@ export class Develop {
     if (e.key === "Enter" && this.tool === "crop") { eat(); this.setTool("main"); return; } if (e.key === "Escape") { eat(); this.setTool("main"); return; }
     if (k === "y") { eat(); this.setBefore(!this.before); return; } if (k === "f") { eat(); this.zoom = 0; this.paint(true); return; } if (e.code === "Digit1") { eat(); this.zoomTo(1); return; }
     if (k === "o") { eat(); this.showMask = this.showMask === "off" ? "red" : "off"; this.changedView(); return; }
-    if (k === "[" || k === "]" || k === "-" || k === "+" || k === "=") { eat(); this.size = Math.min(0.3, Math.max(0.001, this.size * (k === "[" || k === "-" ? 0.85 : 1.18))); this.drawTools(); return; }
+    if (k === "[" || k === "]" || k === "-" || k === "+" || k === "=") { eat(); const z = k === "[" || k === "-" ? 0.85 : 1.18; if (this.tool === "warp") this.wsize = Math.min(0.36, Math.max(0.0064, this.wsize * z)); else this.size = Math.min(0.3, Math.max(0.001, this.size * z)); this.drawTools(); return; }
     const t = TOOLS.find((x) => x && x[2].toLowerCase() === k && k); if (t) { eat(); this.setTool(t[0]); }
   }
 }

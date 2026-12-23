@@ -583,6 +583,21 @@ pub struct Finish {
     pub quality: u8,
     pub max_edge: Option<u32>,
     pub watermark: Option<export::Watermark>,
+    /// Copie déjà faite (chemin, date en ms) : réécrite sur place si personne ne l'a touchée depuis.
+    #[serde(default)]
+    pub replace: Option<(String, u64)>,
+}
+
+/// Date de modification, en millisecondes.
+fn stamp(p: &Path) -> Option<u64> {
+    Some(fs::metadata(p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
+/// La copie à réécrire : même dossier, même type, et exactement telle qu'on l'avait laissée.
+fn mine(o: &Finish) -> Option<PathBuf> {
+    let (p, t) = o.replace.as_ref()?;
+    let p = PathBuf::from(p);
+    (o.format == "tiff" && p.extension().is_some_and(|e| e == "tif") && p.parent() == Some(Path::new(&o.dest)) && stamp(&p) == Some(*t)).then_some(p)
 }
 
 const SRGB: &[u8] = include_bytes!("../assets/sRGB.icc");
@@ -646,6 +661,12 @@ pub fn finish(id: u32, o: &Finish) -> R<String> {
     }
     fs::create_dir_all(&o.dest).map_err(|e| e.to_string())?;
     let safe: String = o.name.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
+    if let Some(t) = mine(o) {
+        // Écrit à côté puis échangé : une panne au milieu laisse l'ancienne copie entière.
+        let part = t.with_extension("partiel.tif");
+        fs::write(&part, buf.into_inner()).and_then(|_| fs::rename(&part, &t)).map_err(|e| { let _ = fs::remove_file(&part); e.to_string() })?;
+        return Ok(t.to_string_lossy().into_owned());
+    }
     let t = export::unique(Path::new(&o.dest).join(format!("{safe}.{}", if tiff { "tif" } else { "jpg" })));
     fs::write(&t, buf.into_inner()).map_err(|e| e.to_string())?;
     Ok(t.to_string_lossy().into_owned())
@@ -699,7 +720,27 @@ mod tests {
         d
     }
 
-    fn head(b: &[u8]) -> (Value, Vec<f32>) {
+/// Copie pour Looks : réécrite sur place tant que personne n'y a touché, jamais sinon.
+    #[test]
+    fn copy_for_looks_is_replaced_only_when_untouched() {
+        let d = tmp("looks");
+        let go = |v: u8, replace: Option<(String, u64)>| {
+            let id = sheet(4, 4, true).unwrap();
+            put(id, 0, 0, 4, 4, &[v; 96]).unwrap();
+            finish(id, &Finish { source: String::new(), dest: d.to_string_lossy().into_owned(), name: "A".into(), format: "tiff".into(), quality: 90, max_edge: None, watermark: None, replace }).unwrap()
+        };
+        let a = go(10, None);
+        let t = stamp(Path::new(&a)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        assert_eq!(go(20, Some((a.clone(), t))), a);
+        // Modifiée depuis (date différente) : on n'y touche pas, et la nouvelle reste un « .tif ».
+        let b = go(30, Some((a.clone(), t)));
+        assert!(b.ends_with("A-1.tif"), "{b}");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+        fn head(b: &[u8]) -> (Value, Vec<f32>) {
         let n = u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;
         let v = b[4 + n..].chunks_exact(2).map(|c| f16::from_le_bytes([c[0], c[1]]).to_f32()).collect();
         (serde_json::from_slice(&b[4..4 + n]).unwrap(), v)
@@ -781,7 +822,7 @@ mod tests {
             let n = if deep { 6 } else { 3 };
             put(id, 0, 0, 40, 20, &vec![200u8; 40 * 20 * n]).unwrap();
             assert!(put(id, 30, 0, 40, 20, &vec![0; 40 * 20 * n]).is_err());
-            let f = Finish { source: s.clone(), dest: d.join("out").to_string_lossy().into_owned(), name: "a/b".into(), format: format.into(), quality: 90, max_edge: Some(20), watermark: None };
+            let f = Finish { source: s.clone(), dest: d.join("out").to_string_lossy().into_owned(), name: "a/b".into(), format: format.into(), quality: 90, max_edge: Some(20), watermark: None, replace: None };
             let out = finish(id, &f).unwrap();
             assert!(out.ends_with(&format!("a-b.{ext}")), "{out}");
             let i = image::open(&out).unwrap();
@@ -817,7 +858,7 @@ mod tests {
             let id = sheet(w as usize, hh as usize, true).unwrap();
             let px: Vec<u8> = img.as_raw().iter().flat_map(|v| (*v as u16 * 257).to_le_bytes()).collect();
             put(id, 0, 0, w as usize, hh as usize, &px).unwrap();
-            let f = Finish { source: p.to_string_lossy().into_owned(), dest: format!("{dir}/tif"), name: e.file_name().to_string_lossy().into_owned(), format: "tiff".into(), quality: 90, max_edge: None, watermark: None };
+            let f = Finish { source: p.to_string_lossy().into_owned(), dest: format!("{dir}/tif"), name: e.file_name().to_string_lossy().into_owned(), format: "tiff".into(), quality: 90, max_edge: None, watermark: None, replace: None };
             finish(id, &f).unwrap();
         }
     }

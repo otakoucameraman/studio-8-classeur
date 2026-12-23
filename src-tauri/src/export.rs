@@ -209,9 +209,10 @@ pub fn unique(p: PathBuf) -> PathBuf {
         return p;
     }
     let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = p.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "jpg".into());
     let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
     (1..10000)
-        .map(|i| dir.join(format!("{stem}-{i}.jpg")))
+        .map(|i| dir.join(format!("{stem}-{i}.{ext}")))
         .find(|c| !c.exists())
         .unwrap_or(p)
 }

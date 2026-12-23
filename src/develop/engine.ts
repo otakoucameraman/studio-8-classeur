@@ -6,6 +6,8 @@ import { bakeHeals } from "./heal";
 import { spotHeals, type Maps } from "./portrait";
 import { bandsOf, inkUniform, LOOKS, plageUniform } from "./couleurs";
 import { MAX_PLAGES } from "./types";
+import { faceActive, faceField, Field, remodelActive, type Warp } from "./remodeler";
+import type { Pt } from "./types";
 
 const VEC = 5; // 17 réglages rangés par quatre
 const VS = `#version 300 es
@@ -14,7 +16,7 @@ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-
 const FS = `#version 300 es
 precision highp float;precision highp int;precision highp sampler2D;precision highp sampler2DArray;
 uniform sampler2D uSrc,uBase,uLut;float lut(float v,float r){return texture(uLut,vec2(clamp(v,0.,1.)*.9990234+.0004883,(r+.5)*.25)).r;}uniform sampler2DArray uMask;
-uniform vec2 uOut,uOff;uniform mat3 uM;uniform vec4 uRect;uniform vec2 uImg;
+uniform sampler2D uWarp;uniform bool uWarpOn;uniform vec2 uWarpN;uniform vec2 uOut,uOff;uniform mat3 uM;uniform vec4 uRect;uniform vec2 uImg;
 uniform float uGain,uRaw,uPx,uVig,uGrain,uBW,uDither,uFine;uniform bool uBypass,uFlipY;
 uniform vec4 uG[${VEC}],uL[${MAX_LAYERS * VEC}],uLum[${MAX_LAYERS}];uniform float uOp[${MAX_LAYERS}];uniform int uN,uShow;uniform bool uGray,uHslOn,uGradeOn,uLutOn,uLumOn;
 uniform sampler2DArray uPz,uPw,uPb;uniform bool uPon;uniform vec4 uP[12];uniform vec3 uPlip,uPblush,uPhair,uPmatch,uPtone;
@@ -116,7 +118,10 @@ void main(){
  vec2 fc=gl_FragCoord.xy;if(uFlipY)fc.y=uOut.y-fc.y;fc+=uOff;
  vec2 uv=(uM*vec3(fc,1.)).xy;
  vec2 cp=abs((uVigM*vec3(fc,1.)).xy);
- if((uClip>.5&&max(cp.x,cp.y)>1.)||uv.x<uRect.x||uv.y<uRect.y||uv.x>uRect.x+uRect.z||uv.y>uRect.y+uRect.w){if(uFine>.5)discard;o=vec4(.074,.074,.082,0.);return;}
+ bool gone=(uClip>.5&&max(cp.x,cp.y)>1.)||min(uv.x,uv.y)<0.||max(uv.x,uv.y)>1.;
+ // Remodelage : ce point de la photo est pris un peu à côté ; masques, peau et détails suivent.
+ if(uWarpOn&&!gone)uv=clamp(uv+texture(uWarp,(uv*uWarpN+.5)/(uWarpN+1.)).xy,0.,1.);
+ if(gone||uv.x<uRect.x||uv.y<uRect.y||uv.x>uRect.x+uRect.z||uv.y>uRect.y+uRect.w){if(uFine>.5)discard;o=vec4(.074,.074,.082,0.);return;}
  vec3 s0=scene(uv),c=s0;float L0=ll(c);
  vec4 P[${VEC}];for(int k=0;k<${VEC};k++)P[k]=uG[k];
  float shown=0.;
@@ -289,6 +294,8 @@ export class Engine {
   /** Aperçu d'origine et aperçu réparé (demi-précision). */
   orig: Uint16Array | null = null; healed: Uint16Array | null = null;
   private healKeys: string[] = [];
+  /** Remodelage : gestes déjà joués, visages (points) et champ total, en fractions de l'image. */
+  faces: Pt[][] | null = null; private field: Field | null = null; private played: Warp[] = []; private count = 0; private warpKey = ""; private warpT: WebGLTexture | null = null; private total: Float32Array | null = null; private face: Field | null = null; private faceKey = "";
   mw = 0; mh = 0;
 
   constructor(public canvas: HTMLCanvasElement) {
@@ -320,6 +327,7 @@ export class Engine {
     const gl = this.gl; if (this.main) gl.deleteTexture(this.main.tex); this.dropDetail();
     this.head = head; this.orig = px; this.healed = px; this.healKeys = []; this.mw = mw; this.mh = mh;
     this.main = { tex: this.upload(head.w, head.h, px), x: 0, y: 0, w: 1, h: 1, px: Math.max(head.fullW, head.fullH) / Math.max(head.w, head.h) };
+    this.faces = null; this.field = null; this.total = null; this.warpKey = this.faceKey = ""; this.face = null; this.played = []; this.count = 0;
     this.setBase(); this.setMaps(null); this.uploaded = []; this.maskKey = "";
   }
   /** Même photo, autres pixels (retouches IA posées ou retirées) : masques et cartes sont gardés, les réparations sont à refaire. */
@@ -395,6 +403,37 @@ export class Engine {
     this.detail = { tex: this.upload(r.w, r.h, r.px), x: r.x / fullW, y: r.y / fullH, w: r.w / fullW, h: r.h / fullH, px: 1 };
   }
 
+  /** Met le champ à jour ; un geste en cours n'ajoute que ses nouveaux points. Renvoie vrai si la photo est remodelée. */
+  setWarp(d: Dev): boolean {
+    const r = d.remodel; if (!remodelActive(r) || (!r.strokes.length && !this.faces?.length)) return false;
+    const F = (this.field ??= new Field(this.head!.fullW, this.head!.fullH)), l = r.strokes, old = this.played, n = old.length; let moved = false;
+    const same = (i: number) => l[i] === old[i] || JSON.stringify(l[i]) === JSON.stringify(old[i]);
+    if (l.length < n || !old.every((_, i) => (i === n - 1 && l[i] === old[i] ? l[i].pts.length >= this.count : same(i)))) { F.clear(); this.played = []; this.count = 0; moved = true; }
+    for (let i = Math.max(0, this.played.length - 1); i < l.length; i++) { const from = i < this.played.length ? this.count : 0; if (from < l[i].pts.length) { F.stroke(l[i], from); moved = true; } this.count = l[i].pts.length; }
+    this.played = l.slice();
+    const fk = faceActive(r) && this.faces?.length ? JSON.stringify(r.v) : ""; if (fk !== this.faceKey) { this.faceKey = fk; this.face = fk ? faceField(this.faces!, r.v, F.w, F.h) : null; moved = true; }
+    if (!moved && this.total) return true;
+    const { w, h, dx, dy } = F, t = (this.total ??= new Float32Array(w * h * 2)), f = this.face;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = y * w + x; let a = dx[q], b = dy[q]; if (f) { const e = f.at(x + a, y + b); a += e[0]; b += e[1]; } t[q * 2] = a / (w - 1); t[q * 2 + 1] = b / (h - 1); }
+    const gl = this.gl; if (!this.warpT) this.warpT = this.tex(gl.LINEAR); const key = `${w}x${h}`; gl.bindTexture(gl.TEXTURE_2D, this.warpT);
+    if (key !== this.warpKey) { this.warpKey = key; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, w, h, 0, gl.RG, gl.FLOAT, t); } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RG, gl.FLOAT, t);
+    return true;
+  }
+  /** Point affiché -> point de la photo d'origine (fractions). */
+  warped(d: Dev, p: Pt): Pt { if (!this.setWarp(d)) return p; const F = this.field!, e = this.look(p[0] * (F.w - 1), p[1] * (F.h - 1)); return [p[0] + e[0], p[1] + e[1]]; }
+  /** L'inverse, par approches successives. */
+  shown(d: Dev, p: Pt): Pt { if (!this.setWarp(d)) return p; const F = this.field!; let q = p; for (let i = 0; i < 12; i++) { const e = this.look(q[0] * (F.w - 1), q[1] * (F.h - 1)); q = [p[0] - e[0], p[1] - e[1]]; } return q; }
+  private look(x: number, y: number): Pt {
+    const { w, h } = this.field!, t = this.total!; x = Math.min(w - 1, Math.max(0, x)); y = Math.min(h - 1, Math.max(0, y)); const i = Math.min(w - 2, x | 0), j = Math.min(h - 2, y | 0), a = x - i, b = y - j, q = (j * w + i) * 2, r = q + w * 2, A = (1 - a) * (1 - b), B = a * (1 - b), C = (1 - a) * b, D = a * b;
+    return [t[q] * A + t[q + 2] * B + t[r] * C + t[r + 2] * D, t[q + 1] * A + t[q + 3] * B + t[r + 1] * C + t[r + 3] * D];
+  }
+  /** Partie de la photo d'origine nécessaire pour afficher ce rectangle (fractions). */
+  reach(d: Dev, x0: number, y0: number, x1: number, y1: number): [number, number, number, number] {
+    if (!this.setWarp(d)) return [x0, y0, x1, y1]; const { w, h } = this.field!, t = this.total!, c = (v: number, n: number) => Math.min(n - 1, Math.max(0, v)); let a = x0, b = y0, e = x1, f = y1;
+    for (let y = c(Math.floor(y0 * (h - 1)) - 1, h); y <= c(Math.ceil(y1 * (h - 1)) + 1, h); y++) for (let x = c(Math.floor(x0 * (w - 1)) - 1, w); x <= c(Math.ceil(x1 * (w - 1)) + 1, w); x++) { const q = (y * w + x) * 2, X = x / (w - 1) + t[q], Y = y / (h - 1) + t[q + 1]; a = Math.min(a, X); e = Math.max(e, X); b = Math.min(b, Y); f = Math.max(f, Y); }
+    return [a, b, e, f];
+  }
+
   private setMasks(d: Dev) {
     const gl = this.gl, need = Math.min(MAX_LAYERS, Math.max(1, d.layers.length)), key = `${this.mw}x${this.mh}`;
     const have = this.uploaded.length;
@@ -428,13 +467,13 @@ export class Engine {
   }
 
   /** Dessine l'image. `m` : pixel de sortie -> fraction de l'image. */
-  draw(d: Dev, o: { w: number; h: number; m: number[]; off?: [number, number]; geo: Geo; view: number[]; fb?: WebGLFramebuffer | null; src?: Tex; show?: number; zone?: number; gray?: boolean; bypass?: boolean; whole?: boolean; flip?: boolean; dither?: number }) {
+  draw(d: Dev, o: { w: number; h: number; m: number[]; off?: [number, number]; geo: Geo; view: number[]; fb?: WebGLFramebuffer | null; src?: Tex; show?: number; zone?: number; gray?: boolean; bypass?: boolean; whole?: boolean; flip?: boolean; dither?: number; flat?: boolean }) {
     const gl = this.gl; if (!this.main || !this.head || gl.isContextLost()) return;
-    this.setMasks(d); this.setLut(d);
+    this.setMasks(d); this.setLut(d); const bent = !o.flat && !o.bypass && this.setWarp(d);
     gl.useProgram(this.prog); gl.bindFramebuffer(gl.FRAMEBUFFER, o.fb ?? null); gl.viewport(0, 0, o.w, o.h);
     const u = (n: string) => this.u(n), { fullW, fullH, gain, raw } = this.head;
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.base); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.lut); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.masks); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.zones); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.bands); gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.wide); gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1i(u("uSrc"), 0); gl.uniform1i(u("uBase"), 1); gl.uniform1i(u("uLut"), 2); gl.uniform1i(u("uMask"), 3); gl.uniform1i(u("uPz"), 4); gl.uniform1i(u("uPb"), 5); gl.uniform1i(u("uPw"), 6);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.base); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.lut); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.masks); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.zones); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.bands); gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.wide); if (bent) { gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.warpT); gl.uniform2f(u("uWarpN"), this.field!.w - 1, this.field!.h - 1); } gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(u("uWarp"), 7); gl.uniform1i(u("uWarpOn"), bent ? 1 : 0); gl.uniform1i(u("uSrc"), 0); gl.uniform1i(u("uBase"), 1); gl.uniform1i(u("uLut"), 2); gl.uniform1i(u("uMask"), 3); gl.uniform1i(u("uPz"), 4); gl.uniform1i(u("uPb"), 5); gl.uniform1i(u("uPw"), 6);
     const pt = d.portrait, pon = !!this.maps && portraitActive(pt); gl.uniform1i(u("uPon"), pon ? 1 : 0);
     if (pon) {
       gl.uniform4fv(u("uP[0]"), SHADER_ORDER.map((k) => (k ? (pt.v[k] / 100) * (pt.impact / 100) : 0)));
@@ -467,13 +506,16 @@ export class Engine {
     }
   }
 
+  /** Couleur affichée à l'écran, en ce point du canvas. */
+  pixel(x: number, y: number): number[] { const gl = this.gl, b = new Uint8Array(4); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(Math.floor(x), this.canvas.height - 1 - Math.floor(y), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); return [b[0], b[1], b[2]]; }
+
   /** Petite image rendue et relue : histogramme, reconnaissance, pinceau magique. Lignes de haut en bas. */
   snapshot(d: Dev, edge: number, whole = false, bypass = false): { w: number; h: number; data: Uint8ClampedArray } {
     const gl = this.gl, { fullW, fullH } = this.head!, geo = geometry(fullW, fullH, whole ? null : d.crop), k = edge / Math.max(geo.w, geo.h), w = Math.max(1, Math.round(geo.w * k)), h = Math.max(1, Math.round(geo.h * k));
     const t = this.tex(gl.NEAREST); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
     const v = [geo.w / w, 0, 0, 0, geo.h / h, 0, 0, 0, 1];
-    this.draw(d, { w, h, geo, view: v, m: mul3(geo.m, v), fb, src: this.main!, flip: false, dither: 0, bypass });
+    this.draw(d, { w, h, geo, view: v, m: mul3(geo.m, v), fb, src: this.main!, flip: false, dither: 0, bypass, flat: whole });
     const data = new Uint8ClampedArray(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(data.buffer));
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteTexture(t);
     return { w, h, data };
@@ -488,8 +530,8 @@ export class Engine {
     const total = Math.ceil(geo.w / S) * Math.ceil(geo.h / S); let n = 0; const head = this.head;
     try {
       for (let y = 0; y < geo.h; y += S) for (let x = 0; x < geo.w; x += S) {
-        const w = Math.min(S, geo.w - x), h = Math.min(S, geo.h - y), cs = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([a, b]) => apply3(geo.m, a, b)), M = 24;
-        const x0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[0])) * fullW) - M), x1 = Math.min(fullW, Math.ceil(Math.max(...cs.map((c) => c[0])) * fullW) + M), y0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[1])) * fullH) - M), y1 = Math.min(fullH, Math.ceil(Math.max(...cs.map((c) => c[1])) * fullH) + M);
+        const w = Math.min(S, geo.w - x), h = Math.min(S, geo.h - y), cs = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([a, b]) => apply3(geo.m, a, b)), M = 24, X = cs.map((c) => Math.min(1, Math.max(0, c[0]))), Y = cs.map((c) => Math.min(1, Math.max(0, c[1]))), b = this.reach(d, Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y));
+        const x0 = Math.max(0, Math.floor(b[0] * fullW) - M), x1 = Math.min(fullW, Math.ceil(b[2] * fullW) + M), y0 = Math.max(0, Math.floor(b[1] * fullH) - M), y1 = Math.min(fullH, Math.ceil(b[3] * fullH) + M);
         const r = await io.region(path, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), heals, iaOn(d.ia));
         if (this.head !== head) throw new Error("La photo a changé pendant l'export.");
         const src: Tex = { tex: this.upload(r.w, r.h, r.px), x: r.x / fullW, y: r.y / fullH, w: r.w / fullW, h: r.h / fullH, px: 1 }, I = [1, 0, 0, 0, 1, 0, 0, 0, 1];

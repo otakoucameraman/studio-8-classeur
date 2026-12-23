@@ -1,5 +1,7 @@
 // Développer : ce qu'on garde pour une photo (fichier « DSC_1.NEF.s8dev », à côté d'elle).
 
+import { newRemodel, readRemodel, remodelActive, type Remodel } from "./remodeler";
+
 /** Réglages communs à l'image et aux calques : -100 à 100 (exposition : en diaphragmes). */
 export const KEYS = ["ev", "con", "hi", "sh", "wh", "bl", "temp", "tint", "sat", "vib", "hue", "clar", "tex", "haze", "sharp", "nr", "soft"] as const;
 export type Key = (typeof KEYS)[number];
@@ -93,6 +95,8 @@ export interface Dev {
   /** Centre et taille en fraction de l'image (avant rotation), angle en degrés. null : image entière. */
   crop: Crop | null;
   heals: Heal[];
+  /** Remodeler : gestes au pinceau et curseurs du visage. */
+  remodel: Remodel;
   layers: Layer[];
   /** Retouches IA, posées sur la photo avant tout le reste. Propres à cette photo : jamais copiées sur une autre. */
   ia: IaRef[];
@@ -103,7 +107,7 @@ export const newDev = (): Dev => ({
   adj: noAdj(), curves: newCurves(), levels: newLevels(), hsl: BANDS.map(() => [0, 0, 0]),
   grade: [{ h: 220, s: 0, l: 0 }, { h: 30, s: 0, l: 0 }, { h: 45, s: 0, l: 0 }], master: { h: 30, s: 0, l: 0 },
   rendu: "standard", sel: newSel(), plages: [],
-  vig: 0, grain: 0, bw: false, crop: null, heals: [], layers: [], ia: [],
+  vig: 0, grain: 0, bw: false, crop: null, heals: [], remodel: newRemodel(), layers: [], ia: [],
 });
 
 export const MAX_LAYERS = 16;
@@ -123,7 +127,7 @@ export function cloneDev(d: Dev): Dev {
 const isNeutral = (a: Adj) => KEYS.every((k) => !a[k]);
 /** Rien n'a été touché : pas besoin de garder un fichier. */
 export function untouched(d: Dev): boolean {
-  return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && d.portrait.tone === null && d.portrait.moles && d.portrait.impact === 100 && !d.layers.length && !d.heals.length && !d.ia.length && !d.crop && !d.vig && !d.grain && !d.bw
+  return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && d.portrait.tone === null && d.portrait.moles && d.portrait.impact === 100 && !d.layers.length && !d.heals.length && !remodelActive(d.remodel) && !d.ia.length && !d.crop && !d.vig && !d.grain && !d.bw
     && d.hsl.every((b) => b.every((v) => !v)) && [...d.grade, d.master].every((g) => !g.s && !g.l) && d.rendu === "standard" && d.sel.every((q) => q.every((v) => !v)) && !d.plages.length && CHANS.every((c) => flatCurve(d.curves[c]))
     && LCHANS.every((c) => flatLev(d.levels[c]));
 }
@@ -177,7 +181,7 @@ export async function fromFile(o: unknown, w: number, h: number, raster: (s: Sha
   if (Array.isArray(s.sel)) d.sel = d.sel.map((q, i) => q.map((_, k) => num(s.sel![i]?.[k], -100, 100)) as Ink);
   if (Array.isArray(s.plages)) d.plages = s.plages.filter((q) => q && typeof q.h === "number").slice(0, MAX_PLAGES).map((q) => ({ h: num(q.h, 0, 6.2832), c: num(q.c, 0, 0.5), l: num(q.l, 0, 1), w: num(q.w, 0, 100), f: num(q.f, 0, 100), dh: num(q.dh, -100, 100), ds: num(q.ds, -100, 100), dl: num(q.dl, -100, 100) }));
   d.vig = +(s.vig ?? 0) || 0; d.grain = +(s.grain ?? 0) || 0; d.bw = !!s.bw; d.crop = s.crop ?? null;
-  d.heals = Array.isArray(s.heals) ? s.heals : []; d.ia = iaRefs(s.ia);
+  d.heals = Array.isArray(s.heals) ? s.heals : []; d.ia = iaRefs(s.ia); d.remodel = readRemodel(s.remodel);
   if (s.portrait) d.portrait = { ...d.portrait, ...s.portrait, v: { ...d.portrait.v, ...s.portrait.v } };
   for (const l of s.layers ?? []) {
     const mask = l.shape ? raster(l.shape) : await textToMask(l.mask, w, h);

@@ -1123,9 +1123,10 @@ label.dd-row { cursor: pointer; }
 .note-row img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; flex: none; }
 
 /* ---------- Développer ---------- */
-main.view.dev.active { display: grid; grid-template-columns: 44px minmax(0, 1fr) 300px; overflow: hidden; }
+main.view.dev.active { display: grid; grid-template-columns: 78px minmax(0, 1fr) 300px; overflow: hidden; }
 .dv-tools { background: var(--bg2); border-right: 1px solid var(--line); padding: 6px 4px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
-.dv-tool { background: none; border-color: transparent; padding: 6px; width: 35px; height: 35px; color: var(--fg2); flex: none; }
+.dv-tool { background: none; border-color: transparent; padding: 5px 2px 4px; width: 100%; color: var(--fg2); flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; line-height: 1.2; } .dv-tool .dv-ic { width: 21px; height: 21px; } .dv-tool:hover { background: var(--bg3); color: var(--fg); }
+.dv-big { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 8px; font-weight: 600; } .dv-big .dv-ic { width: 20px; height: 20px; } .dv-modes { display: flex; margin: 0; } .dv-modes button { flex: 1; padding: 4px 2px; } .dv-opts .seg { margin: 0; flex: none; }
 .dv-tool.on { background: var(--accent); color: var(--accent-fg); }
 .dv-ic, .dv-ic svg { display: block; width: 100%; height: 100%; }
 .dv-sep { height: 1px; background: var(--line); margin: 5px 4px; flex: none; }
@@ -1139,6 +1140,7 @@ main.view.dev.active { display: grid; grid-template-columns: 44px minmax(0, 1fr)
 .dv-over { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .dv-h { position: absolute; pointer-events: auto; transform: translate(-50%, -50%); }
 .dv-ring { position: absolute; pointer-events: none; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #0006; transform: translate(-50%, -50%); }
+.dv-pip { position: absolute; pointer-events: none; z-index: 4; } .dv-pip .dv-ic { position: absolute; left: -5px; top: -25px; width: 30px; height: 30px; color: #fff; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1.5px #000); } .dv-pip i { position: absolute; left: 24px; top: -52px; width: 34px; height: 34px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #000a; }
 .dv-trail { position: absolute; inset: 0; opacity: .45; } .dv-trail i { position: absolute; border-radius: 50%; background: #ff3b30; transform: translate(-50%, -50%); }
 .dv-grip { width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #000a; cursor: move; } .dv-grip.end { background: #131315; box-shadow: inset 0 0 0 2px #fff, 0 0 0 1px #000a; } .dv-grip.mid { background: var(--accent); } .dv-grip.soft { width: 9px; height: 9px; opacity: .85; } .dv-grip.rot { border-radius: 3px; width: 10px; height: 10px; }
 .dv-grip::after, .dv-dot::after { content: ""; position: absolute; inset: -9px; }
@@ -1187,7 +1189,7 @@ main.view.dev.active { display: grid; grid-template-columns: 44px minmax(0, 1fr)
 .backdrop.dv-clear { background: none; align-items: flex-end; justify-content: flex-end; padding: 0 316px 20px 0; pointer-events: none; } .backdrop.dv-clear .modal { pointer-events: auto; max-width: 380px; }
 
 /* ---------- Looks (Studio 8 dans un cadre) ---------- */
-main.view.lk { padding: 0; overflow: hidden; }
+main.view.lk { padding: 0; overflow: hidden; position: relative; }
 iframe.looks { display: block; width: 100%; height: 100%; border: 0; background: #0c0c0c; }
 nav.tabs button.tab-looks .ico-svg { color: #ffb14a; }
 nav.tabs button.tab-retouche .ico-svg { color: #ff8fa3; }
