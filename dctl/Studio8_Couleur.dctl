@@ -1,0 +1,199 @@
+// Studio 8 Couleur : un etalonnage complet dans un seul DCTL pour DaVinci Resolve.
+// Exposition, balance, contraste (pied, epaule, noirs), sept familles de couleurs
+// (teinte, saturation, luminance), densite des couleurs, saturation selon la lumiere,
+// vibrance, virage des ombres et des hautes lumieres, protection des couleurs vives.
+// Les sept familles et l'espace de calcul (OKLab) sont ceux de l'outil Couleur de Studio 8.
+// Le DCTL travaille dans l'espace choisi et rend l'image dans ce meme espace : il ne convertit rien.
+// Tout a zero = image inchangee.
+
+DEFINE_UI_PARAMS(p_space, Espace de travail, DCTLUI_COMBO_BOX, 0, {sp709, spDI, spCCT, spNLOG}, {Rec.709 gamma 2.4, DaVinci Intermediate, ACEScct, Nikon N-Log})
+DEFINE_UI_PARAMS(p_mix, Dosage general, DCTLUI_SLIDER_FLOAT, 1.0, 0.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(p_ev, Exposition, DCTLUI_SLIDER_FLOAT, 0.0, -4.0, 4.0, 0.01)
+DEFINE_UI_PARAMS(p_temp, Temperature, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_tint, Teinte vert magenta, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(p_con, Contraste, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_piv, Pivot en diaphs, DCTLUI_SLIDER_FLOAT, 0.0, -3.0, 3.0, 0.01)
+DEFINE_UI_PARAMS(p_toe, Pied des ombres, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_sho, Epaule des lumieres, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_fade, Noirs releves, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_conlum, Contraste qui garde les couleurs, DCTLUI_SLIDER_FLOAT, 0.5, 0.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(p_hR, Rouge teinte, DCTLUI_SLIDER_FLOAT, 0.0, -60.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(p_sR, Rouge saturation, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_lR, Rouge luminance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_hO, Orange et peau teinte, DCTLUI_SLIDER_FLOAT, 0.0, -60.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(p_sO, Orange et peau saturation, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_lO, Orange et peau luminance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_hY, Jaune teinte, DCTLUI_SLIDER_FLOAT, 0.0, -60.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(p_sY, Jaune saturation, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_lY, Jaune luminance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_hG, Vert teinte, DCTLUI_SLIDER_FLOAT, 0.0, -60.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(p_sG, Vert saturation, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_lG, Vert luminance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_hC, Cyan teinte, DCTLUI_SLIDER_FLOAT, 0.0, -60.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(p_sC, Cyan saturation, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_lC, Cyan luminance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_hB, Bleu teinte, DCTLUI_SLIDER_FLOAT, 0.0, -60.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(p_sB, Bleu saturation, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_lB, Bleu luminance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_hM, Magenta teinte, DCTLUI_SLIDER_FLOAT, 0.0, -60.0, 60.0, 0.5)
+DEFINE_UI_PARAMS(p_sM, Magenta saturation, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_lM, Magenta luminance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(p_sat, Saturation, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_vib, Vibrance, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_satS, Saturation des ombres, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_satH, Saturation des hautes lumieres, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_dens, Densite des couleurs, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(p_shH, Virage ombres couleur, DCTLUI_SLIDER_FLOAT, 220.0, 0.0, 360.0, 1.0)
+DEFINE_UI_PARAMS(p_shA, Virage ombres force, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_hiH, Virage lumieres couleur, DCTLUI_SLIDER_FLOAT, 45.0, 0.0, 360.0, 1.0)
+DEFINE_UI_PARAMS(p_hiA, Virage lumieres force, DCTLUI_SLIDER_FLOAT, 0.0, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(p_bal, Virage equilibre, DCTLUI_SLIDER_FLOAT, 0.0, -1.0, 1.0, 0.01)
+
+DEFINE_UI_PARAMS(p_knee, Proteger les couleurs vives, DCTLUI_CHECK_BOX, 1)
+
+#define S8_PI 3.14159265f
+
+// ---- courbes de transfert : valeur de l'espace de travail <-> lumiere lineaire ----
+__DEVICE__ float s8_to_lin(float v, int sp) {
+  if (sp == sp709) return _powf(_fmaxf(v, 0.0f), 2.4f);
+  if (sp == spDI) return v > 0.02740668f ? _exp2f(v / 0.07329248f - 7.0f) - 0.0075f : v / 10.44426855f;
+  if (sp == spCCT) return v > 0.155251141552511f ? _exp2f(v * 17.52f - 9.72f) : (v - 0.0729055341958355f) / 10.5402377416545f;
+  // Nikon N-Log (valeurs 10 bits ramenees entre 0 et 1)
+  float y = v * 1023.0f;
+  return y < 452.0f ? _powf(_fmaxf(y, 0.0f) / 650.0f, 3.0f) - 0.0075f : _expf((y - 619.0f) / 150.0f);
+}
+__DEVICE__ float s8_from_lin(float x, int sp) {
+  if (sp == sp709) return _powf(_fmaxf(x, 0.0f), 1.0f / 2.4f);
+  if (sp == spDI) return x > 0.00262409f ? (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f : x * 10.44426855f;
+  if (sp == spCCT) return x > 0.0078125f ? (_log2f(x) + 9.72f) / 17.52f : 10.5402377416545f * x + 0.0729055341958355f;
+  return (x < 0.328f ? 650.0f * _powf(_fmaxf(x + 0.0075f, 0.0f), 1.0f / 3.0f) : 150.0f * _logf(x) + 619.0f) / 1023.0f;
+}
+
+// ---- OKLab (les memes matrices que Studio 8) ----
+__DEVICE__ float3 s8_to_lab(float3 c) {
+  float l = _powf(_fmaxf(0.4122214708f * c.x + 0.5363325363f * c.y + 0.0514459929f * c.z, 0.0f), 1.0f / 3.0f);
+  float m = _powf(_fmaxf(0.2119034982f * c.x + 0.6806995451f * c.y + 0.1073969566f * c.z, 0.0f), 1.0f / 3.0f);
+  float s = _powf(_fmaxf(0.0883024619f * c.x + 0.2817188376f * c.y + 0.6299787005f * c.z, 0.0f), 1.0f / 3.0f);
+  return make_float3(0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s,
+                     1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s,
+                     0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s);
+}
+__DEVICE__ float3 s8_from_lab(float3 L) {
+  float l = L.x + 0.3963377774f * L.y + 0.2158037573f * L.z;
+  float m = L.x - 0.1055613458f * L.y - 0.0638541728f * L.z;
+  float s = L.x - 0.0894841775f * L.y - 1.2914855480f * L.z;
+  l = l * l * l; m = m * m * m; s = s * s * s;
+  return make_float3(4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s,
+                    -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s,
+                    -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s);
+}
+
+__DEVICE__ float s8_smooth(float a, float b, float x) {
+  float t = _fminf(_fmaxf((x - a) / (b - a), 0.0f), 1.0f);
+  return t * t * (3.0f - 2.0f * t);
+}
+
+// ---- contraste en diaphs autour du pivot : pied, partie droite, epaule ----
+__DEVICE__ float s8_tone(float c, float piv, float k, float toe, float sho) {
+  float x = _log2f(_fmaxf(c, 1e-7f) / piv);
+  if (x < -14.0f) x = -14.0f;
+  float xn = _fminf(x, 0.0f);
+  float y = k * (x - 0.1f * toe * xn * xn);
+  if (y > 0.0f) y = y / (1.0f + sho * y * 0.25f);
+  return piv * _exp2f(y);
+}
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+  const float3 in = make_float3(p_R, p_G, p_B);
+  float3 c = make_float3(s8_to_lin(p_R, p_space), s8_to_lin(p_G, p_space), s8_to_lin(p_B, p_space));
+
+  // 1. exposition et balance des blancs (la luminance des gris est gardee)
+  float wr = 1.0f + 0.25f * p_temp, wg = 1.0f - 0.18f * p_tint, wb = 1.0f - 0.25f * p_temp;
+  float wn = 0.2126f * wr + 0.7152f * wg + 0.0722f * wb;
+  float gain = _exp2f(p_ev) / wn;
+  c.x *= wr * gain; c.y *= wg * gain; c.z *= wb * gain;
+
+  // 2. contraste : par couche (comme une pellicule) melange a la version qui garde les couleurs
+  if (p_con != 0.0f || p_toe != 0.0f || p_sho != 0.0f) {
+    float piv = 0.18f * _exp2f(p_piv), k = _exp2f(p_con);
+    float3 a = make_float3(s8_tone(c.x, piv, k, p_toe, p_sho), s8_tone(c.y, piv, k, p_toe, p_sho), s8_tone(c.z, piv, k, p_toe, p_sho));
+    float Y = _fmaxf(0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z, 1e-6f);
+    float r = s8_tone(Y, piv, k, p_toe, p_sho) / Y;
+    c.x = _fmaxf(c.x, 0.0f) * r * p_conlum + a.x * (1.0f - p_conlum);
+    c.y = _fmaxf(c.y, 0.0f) * r * p_conlum + a.y * (1.0f - p_conlum);
+    c.z = _fmaxf(c.z, 0.0f) * r * p_conlum + a.z * (1.0f - p_conlum);
+  }
+  if (p_fade > 0.0f) {
+    float f = 0.06f * p_fade;
+    c.x += f * _fmaxf(1.0f - c.x, 0.0f); c.y += f * _fmaxf(1.0f - c.y, 0.0f); c.z += f * _fmaxf(1.0f - c.z, 0.0f);
+  }
+
+  // 3. couleurs, dans OKLab
+  float3 lab = s8_to_lab(make_float3(_fmaxf(c.x, 0.0f), _fmaxf(c.y, 0.0f), _fmaxf(c.z, 0.0f)));
+  float L = lab.x, C = _sqrtf(lab.y * lab.y + lab.z * lab.z);
+  float hd = _atan2f(lab.z, lab.y) * 180.0f / S8_PI;
+  if (hd < 0.0f) hd += 360.0f;
+
+  // sept familles : rouge, orange (peau), jaune, vert, cyan, bleu, magenta
+  const float HA[8] = {29.0f, 62.0f, 110.0f, 142.0f, 195.0f, 264.0f, 328.0f, 389.0f};
+  const float VH[8] = {p_hR, p_hO, p_hY, p_hG, p_hC, p_hB, p_hM, p_hR};
+  const float VS[8] = {p_sR, p_sO, p_sY, p_sG, p_sC, p_sB, p_sM, p_sR};
+  const float VL[8] = {p_lR, p_lO, p_lY, p_lG, p_lC, p_lB, p_lM, p_lR};
+  float hq = hd < HA[0] ? hd + 360.0f : hd, dh = 0.0f, ds = 0.0f, dl = 0.0f;
+  for (int i = 0; i < 7; i++) {
+    if (hq >= HA[i] && hq < HA[i + 1]) {
+      float t = (hq - HA[i]) / (HA[i + 1] - HA[i]);
+      t = t * t * (3.0f - 2.0f * t);
+      dh = VH[i] + (VH[i + 1] - VH[i]) * t; ds = VS[i] + (VS[i + 1] - VS[i]) * t; dl = VL[i] + (VL[i + 1] - VL[i]) * t;
+    }
+  }
+  // les gris ne tournent pas et ne changent pas de luminance : l'effet monte avec la couleur
+  float cw = _fminf(C / 0.12f, 1.0f);
+
+  float s = (1.0f + p_sat) * (1.0f + ds);
+  s *= 1.0f + p_satS * (1.0f - s8_smooth(0.0f, 0.45f, L));
+  s *= 1.0f + p_satH * s8_smooth(0.55f, 1.0f, L);
+  s *= 1.0f + p_vib * (1.0f - s8_smooth(0.0f, 0.22f, C));
+  if (s < 0.0f) s = 0.0f;
+
+  // luminance par famille et densite : la couleur entiere est assombrie ou eclaircie, comme une
+  // couche de pellicule plus ou moins dense (les gris ne bougent pas)
+  float dn = _fmaxf((1.0f + 0.35f * dl * cw) * (1.0f - 0.9f * p_dens * C), 0.2f);
+  L *= dn;
+
+  float ang = dh * cw * S8_PI / 180.0f, ca = _cosf(ang), sa = _sinf(ang);
+  float A = (lab.y * ca - lab.z * sa) * s * dn, B = (lab.y * sa + lab.z * ca) * s * dn;
+
+  // 4. virage : une couleur dans les ombres, une autre dans les hautes lumieres
+  if (p_shA > 0.0f || p_hiA > 0.0f) {
+    float mid = 0.5f + 0.25f * p_bal;
+    float ws = (1.0f - s8_smooth(0.0f, mid + 0.15f, L)) * p_shA * 0.06f;
+    float wh = s8_smooth(mid - 0.15f, 1.0f, L) * p_hiA * 0.06f;
+    // le noir et le blanc purs restent neutres
+    ws *= s8_smooth(0.0f, 0.12f, L); wh *= 1.0f - s8_smooth(0.92f, 1.15f, L);
+    A += ws * _cosf(p_shH * S8_PI / 180.0f) + wh * _cosf(p_hiH * S8_PI / 180.0f);
+    B += ws * _sinf(p_shH * S8_PI / 180.0f) + wh * _sinf(p_hiH * S8_PI / 180.0f);
+  }
+
+  // 5. genou de chroma : les couleurs tres vives sont retenues en douceur
+  if (p_knee) {
+    // seul le surplus de couleur ajoute par les reglages est retenu : une image non touchee reste intacte
+    float C2 = _sqrtf(A * A + B * B), lim = _fmaxf(0.16f, C);
+    if (C2 > lim) { float k2 = (lim + (C2 - lim) / (1.0f + (C2 - lim) / 0.1f)) / C2; A *= k2; B *= k2; }
+  }
+
+  float3 o = s8_from_lab(make_float3(L, A, B));
+  if (p_knee) {
+    // couleur sortie de l'espace (une couche negative) : ramenee vers son gris juste ce qu'il faut
+    float Yo = 0.2126f * o.x + 0.7152f * o.y + 0.0722f * o.z, mn = _fminf(o.x, _fminf(o.y, o.z));
+    if (mn < 0.0f && Yo > 0.0f) { float t = Yo / (Yo - mn); o.x = Yo + (o.x - Yo) * t; o.y = Yo + (o.y - Yo) * t; o.z = Yo + (o.z - Yo) * t; }
+  }
+  o.x = s8_from_lin(_fmaxf(o.x, 0.0f), p_space); o.y = s8_from_lin(_fmaxf(o.y, 0.0f), p_space); o.z = s8_from_lin(_fmaxf(o.z, 0.0f), p_space);
+  return make_float3(in.x + (o.x - in.x) * p_mix, in.y + (o.y - in.y) * p_mix, in.z + (o.z - in.z) * p_mix);
+}
