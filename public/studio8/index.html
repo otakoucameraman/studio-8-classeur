@@ -671,7 +671,7 @@ const DIFF_BY={};DIFFS.forEach(s=>DIFF_BY[s.id]=s);
 const DIFF_STR=[[.125,'1/8'],[.25,'1/4'],[.5,'1/2'],[1,'1'],[2,'2']];
 
 /* Caractères d'optiques */
-const LENS0={vig:0,shape:.5,ca:0,dist:0,edge:0,sph:0,veil:0,coatT:0,coatG:0,swirl:0,streak:0,streakCol:'bleu',ghost:0,fringe:0,cornerT:0,micro:0};
+const LENS0={vig:0,shape:.5,ca:0,dist:0,edge:0,sph:0,veil:0,coatT:0,coatG:0,swirl:0,streak:0,streakLen:1,streakCol:'bleu',ghost:0,fringe:0,cornerT:0,micro:0};
 const LBRANDS=["Génériques", "ARRI", "Zeiss", "Cooke", "Leica", "Panavision", "Angénieux", "Canon", "Nikon", "Fujifilm / Fujinon", "Sigma", "Minolta", "Pentax", "Olympus", "Voigtländer", "Meyer-Optik", "Schneider, Kern, Rodenstock", "Bausch & Lomb", "Optiques soviétiques", "Anamorphiques", "Moyen & grand format", "Rares et légendaires", "Autres modernes", "Créatifs"];
 const LENSES=[
  {id:'neutre',b:"Génériques",n:'Moderne neutre',v:{vig:.08}},
@@ -992,7 +992,7 @@ const LOOKS=[
  {n:'Nuit tungstène',s:{film:{stock:'cine800t'},hal:{on:true,amt:.75,rad:1.3,thr:.62},grain:{amt:.5},glow:{on:true,amt:.2},lens:{on:true,...lensV('anam')}}},
  {n:'Cinéma 500T + positif',s:{film:{stock:'v500t',print:'cinewarm'},hal:{on:true,amt:.4},grain:{amt:.4},diff:{on:true,fam:'brumenoire',str:.125}}},
  {n:'Paysage diapo',s:{film:{stock:'velvia50'},hal:{on:false},grain:{amt:.18},lens:{on:true,...lensV('neutre')}}},
- {n:'Carte postale 1975',s:{film:{stock:'kchrome64'},hal:{on:true,amt:.25},grain:{amt:.35},lens:{on:true,...lensV('vintage')},fin:{fade:.15}}},
+ {n:'Carte postale 1975',s:{film:{stock:'kchrome64'},hal:{on:true,amt:.25},grain:{amt:.35},lens:{on:true,...lensV('vintage')},fin:{fade:.49}}},
  {n:'Vacances dorées',s:{film:{stock:'gold200',print:'ra4'},hal:{on:true,amt:.3},grain:{amt:.4},lens:{on:true,...lensV('zoom80')}}},
  {n:'Mode brillant',s:{film:{stock:'ektar100',print:'ra4'},hal:{on:false},grain:{amt:.15,fmt:'120'},diff:{on:true,fam:'scintillant',str:.5}}},
  {n:'Brume du matin',s:{film:{stock:'eterna250d'},hal:{on:false},grain:{amt:.3},diff:{on:true,fam:'fog',str:.25},lens:{on:true,...lensV('tele')}}},
@@ -1083,6 +1083,15 @@ v=sqrt(clamp(v*.5,0.,1.));
 #endif
 return vec4(v,1.);}
 `;
+/* Gamut : une couleur trop vive est ramenée vers le gris de même luminance, sans changer de teinte. s = couleur d'origine : ce qui
+   était déjà aussi vif ne bouge pas. hi = 1 borne aussi par le haut (image finale), 0 seulement par le bas (lumière linéaire). */
+const G_GAM=`vec3 gam(vec3 c,vec3 s,vec3 lw,float hi){
+  float l=max(dot(c,lw),1e-5),m=max(dot(s,lw),1e-5);vec3 q=c-l,p=s-m;
+  float d=-min(q.r,min(q.g,q.b))/l,e=-min(p.r,min(p.g,p.b))/m;
+  if(hi>.5){d=max(d,max(q.r,max(q.g,q.b))/max(1.-l,1e-4));e=max(e,max(p.r,max(p.g,p.b))/max(1.-m,1e-4));}
+  float k=max(.8,e),w=max(1.-k,1e-4);if(d<=k)return c;
+  return l+q*(k+w*(1.-exp(-(d-k)/w)))/d;}
+`;
 /* Objectif : géométrie (distorsion, aberration chromatique, flou tangentiel), vignettage, teinte du traitement */
 const G_LENS=`
 uniform sampler2D uSrc;uniform float uLensOn,uAspect,uVig,uVigShape,uCA,uDist,uSwirl;uniform vec3 uCoat;
@@ -1097,31 +1106,35 @@ vec3 srcP(vec2 q){
     dA=-vec2(cos(a0),sin(a0))*uPrAmt*.45;dB=-vec2(cos(a1),sin(a1))*uPrAmt*.45;w=.5*(1.-smoothstep(0.,sf,min(fr,1.-fr)*seg*max(r,.001)));}
   else if(uPrType==1){float f=(pr.x/uAspect+.5)*uPrN,i=floor(f),fr=f-i,j=fr>.5?i+1.:i-1.;
     dA=vec2(-((i+.5)/uPrN-.5)*uAspect*uPrAmt,0.);dB=vec2(-((j+.5)/uPrN-.5)*uAspect*uPrAmt,0.);w=.5*(1.-smoothstep(0.,sf,min(fr,1.-fr)/uPrN*uAspect));}
-  else if(uPrType==2){float seg=3.14159265/uPrN,t2=abs(mod(atan(pr.y,pr.x),2.*seg)-seg);dA=(r*vec2(cos(t2),sin(t2))-pr)*uPrAmt;}
+  else if(uPrType==2){float seg=3.14159265/uPrN,t2=abs(mod(atan(pr.y,pr.x),2.*seg)-seg);dA=r*vec2(cos(t2),sin(t2))*mix(1.5,1.,min(uPrAmt,1.))-pr;cz*=smoothstep(0.,.2,uPrAmt);} // repli toujours entier (sinon il s'étire) ; l'intensité règle l'échelle
   else{float ax=abs(pr.x),sg=pr.x<0.?-1.:1.,rc=max(uPrCen,.02)*.5*uAspect;vec2 rf=vec2(sg*(2.*rc-ax)-sg*uPrAmt*.25*uAspect-pr.x,0.);
     if(ax<rc)dB=rf;else dA=rf;w=.5*(1.-smoothstep(0.,sf,abs(ax-rc)));}
-  vec2 ua=vec2(cs*dA.x-sn*dA.y,sn*dA.x+cs*dA.y)/vec2(uAspect,1.),ub=vec2(cs*dB.x-sn*dB.y,sn*dB.x+cs*dB.y)/vec2(uAspect,1.),dd=ua*uPrDisp*.07;
+  vec2 ua=vec2(cs*dA.x-sn*dA.y,sn*dA.x+cs*dA.y)/vec2(uAspect,1.),ub=vec2(cs*dB.x-sn*dB.y,sn*dB.x+cs*dB.y)/vec2(uAspect,1.),dd=ua*uPrDisp*.07*(uPrType==2?min(uPrAmt,1.):1.);
   vec3 c=vec3(texture(uSrc,prMir(q+ua+dd)).r,texture(uSrc,prMir(q+ua)).g,texture(uSrc,prMir(q+ua-dd)).b);
   if(w>.001)c=mix(c,texture(uSrc,prMir(q+ub)).rgb,w);
   if(uPrType!=3&&cz<.999)c=mix(texture(uSrc,q).rgb,c,cz);
   return c;}
 vec2 lensP(vec2 uv){return (uv-.5)*vec2(uAspect,1.)/(.5*sqrt(uAspect*uAspect+1.));}
 vec3 tapCA(vec2 d,float a){if(a<=0.)return srcP(.5+d);return vec3(srcP(.5+d*(1.+a)).r,srcP(.5+d).g,srcP(.5+d*(1.-a)).b);}
-vec3 lensSample(vec2 uv){
-  if(uLensOn<.5)return srcP(uv);
+vec2 lensD(vec2 uv){ // distorsion : point visé dans la source, depuis le centre
+  if(uLensOn<.5)return uv-.5;
   vec2 c=uv-.5,p=lensP(uv);float r2=dot(p,p);
   float re2=min(uAspect,1.)*min(uAspect,1.)/(uAspect*uAspect+1.);
   float nrm=uDist>0.?1.+uDist:1.+uDist*re2;
-  vec2 d=c*(1.+uDist*r2)/nrm;
-  float a=uCA*.0035*r2;vec3 col;
+  return c*(1.+uDist*r2)/nrm;
+}
+float lensVg(vec2 uv){vec2 p=lensP(uv);return uLensOn<.5?1.:1./(1.+uVig*2.4*pow(min(length(p),1.3),mix(3.6,1.3,uVigShape)));}
+vec3 lensSample(vec2 uv){
+  if(uLensOn<.5)return srcP(uv);
+  vec2 p=lensP(uv),d=lensD(uv);float r2=dot(p,p);
+  float a=uCA*.008*r2;vec3 col;
   if(uSwirl>.001){
     vec2 tg=vec2(-p.y/uAspect,p.x)*.5*sqrt(uAspect*uAspect+1.);float amp=uSwirl*.04*r2*r2;col=vec3(0.);
-    for(int i=0;i<7;i++){float s=(float(i)/6.-.5)*2.*amp;col+=tapCA(d+tg*s,a);}
-    col/=7.;
+    float jt=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); // prises décalées d'un pixel à l'autre : un flou continu, pas des copies
+    for(int i=0;i<16;i++){float s=((float(i)+jt)/16.-.5)*2.*amp;col+=tapCA(d+tg*s,a);}
+    col/=16.;
   }else col=tapCA(d,a);
-  float t=pow(min(sqrt(r2),1.3),mix(3.6,1.3,uVigShape));
-  col*=1./(1.+uVig*2.4*t);
-  return col*uCoat;
+  return col*lensVg(uv)*uCoat;
 }`;
 const FS_LENS=G_LENS+`void main(){o=wr(lensSample(vUV));}`;
 const FS_VDEC=`uniform sampler2D uTex;uniform int uCv;uniform mat3 uM;uniform float uRoll,uVGain;
@@ -1145,7 +1158,8 @@ float dl(float x){
   if(uCv==16)return x<.154402?(x-.09055934)/5.77837328:pow(10.,(x-.623992)/.280055)-.01; // Insta360 I-Log (livre blanc Insta360)
   return x;}
 void main(){vec3 e=texture(uTex,vUV).rgb,c=vec3(dl(e.r),dl(e.g),dl(e.b));
-  if(uCv>1){c=max(uM*c,0.)*uVGain;float k=mix(.8,.3,uRoll);c=mix(c,k+(1.-k)*(1.-exp(-(c-k)/(1.-k))),step(k,c));} // log : on garde l'exposition jusqu'au genou, puis les hautes lumières s'arrondissent
+  if(uCv>1){c=uM*c;float a=max(max(c.r,max(c.g,c.b)),1e-6);vec3 d=(a-c)/a; // couleurs hors Rec.709 : ramenées en douceur vers le canal le plus fort (un bleu vif peut avoir une luminance négative)
+    c=a*(1.-mix(d,.85+.15*(1.-exp(-(d-.85)/.15)),step(.85,d)))*uVGain;float k=mix(.8,.3,uRoll);c=mix(c,k+(1.-k)*(1.-exp(-(c-k)/(1.-k))),step(k,c));} // log : on garde l'exposition jusqu'au genou, puis les hautes lumières s'arrondissent
   o=wr(max(c,0.));}`;
 const FS_DOWN=`uniform sampler2D uTex;uniform vec2 uTexel;
 void main(){vec3 s=rd(uTex,vUV+uTexel*vec2(-1.,-1.))+rd(uTex,vUV+uTexel*vec2(1.,-1.))+rd(uTex,vUV+uTexel*vec2(-1.,1.))+rd(uTex,vUV+uTexel);o=wr(s*.25);}`;
@@ -1160,7 +1174,7 @@ void main(){vec3 s=rd(uTex,vUV);float ws=1.;
 const FS_MIX=`uniform sampler2D uT0,uT1,uT2;uniform vec3 uW0,uW1,uW2;
 void main(){o=wr(uW0*rd(uT0,vUV)+uW1*rd(uT1,vUV)+uW2*rd(uT2,vUV));}`;
 /* Passe finale : optique -> diffusion -> glow -> halation -> pellicule -> grain -> tirage -> finitions -> verrou */
-const FS_BASE=`uniform sampler2D uTex;uniform vec3 uGain,uLumW,uHS;uniform float uConOn,uPiv,uXW,uSat;
+const FS_BASE=G_GAM+`uniform sampler2D uTex;uniform vec3 uGain,uLumW,uHS;uniform float uConOn,uPiv,uXW,uSat;
 struct Tone{vec3 g;vec3 hb;vec3 ya;vec3 bal;vec3 st;vec3 ht;float toe;float k;float bl;};uniform Tone uBC;
 vec3 sp(vec3 z,float k){return max(z,0.)+log(1.+exp(-k*abs(z)))/k;}
 vec3 tone(vec3 c,Tone t){
@@ -1175,18 +1189,18 @@ vec3 tone(vec3 c,Tone t){
 void main(){ // exposition et balance des blancs (gains), puis contraste autour du gris moyen, blanc ancré
   vec3 c=max(texture(uTex,vUV).rgb,0.)*uGain;
   if(uConOn>.5){vec3 a=tone(c,uBC);float Y=max(dot(c,uLumW),1e-6);vec3 b=min(tone(vec3(Y),uBC)*(c/Y),vec3(4.));c=mix(b,a,.5);}
-  if(uHS!=vec3(0.)){ // hautes lumières (− : retenues, blanc ancré ; + : éclaircies) et ombres, de part et d'autre du pivot qui, lui, ne bouge pas
+  if(uHS!=vec3(0.)){ // hautes lumières (− : retenues, sans plateau ; + : éclaircies, blanc ancré) et ombres, de part et d'autre du pivot qui, lui, ne bouge pas
     float Y=max(dot(c,uLumW),1e-6),x0=max(log2(Y/uPiv),-12.),tt=clamp(x0/uXW,0.,1.);
-    c*=exp2(uHS.x*tt*tt*(1.-tt)*6.75+uHS.y*tt*tt+uHS.z*smoothstep(0.,-4.,x0));}
-  if(uSat!=1.){float Y=dot(c,uLumW);c=mix(vec3(Y),c,uSat);} // saturation à luminance constante
+    c*=exp2(uHS.x*tt*tt*(1.-.93*tt)+uHS.y*tt*tt*(1.-tt)+uHS.z*smoothstep(0.,-4.,x0));}
+  if(uSat!=1.){float Y=dot(c,uLumW);c=gam(mix(vec3(Y),c,uSat),c,uLumW,0.);} // saturation à luminance constante
   o=vec4(max(c,0.),1.);}`;
 const FS_PICK=`uniform sampler2D uTex;uniform vec2 uC,uR;
 void main(){o=vec4(sqrt(clamp(texture(uTex,uC+(vUV-.5)*uR).rgb,0.,1.)),1.);}`;
-const FS_MAIN=G_LENS+`
+const FS_MAIN=G_GAM+G_LENS+`
 uniform vec2 uA,uB;uniform float uBypass,uSplit,uMeasure,uLockG,uDither;uniform vec3 uBg,uLumW,uFlick;uniform sampler2D uOrig;
 uniform sampler2D uLensA,uLensB,uVeilT,uStreakT,uDiffLin,uDiffHi,uGlowT,uHalT,uShA,uShB;uniform float uShOn,uShAmt,uShClar;uniform float uZOn,uZF,uZLens,uZDiff,uZGrain,uZShow;uniform vec2 uZC,uZR;uniform sampler2D uMA,uMB;uniform float uMOn;uniform vec4 uMSelA,uMSelB;
 uniform float uEdge,uSph,uVeil,uStreak,uGhost,uFringe,uMicro;uniform vec3 uGhM;uniform vec3 uVeilTint,uStreakCol,uCornerTint;uniform sampler2D uGhostT;
-vec3 ghS(vec2 p){vec2 m=step(vec2(0.),p)*step(p,vec2(1.));return max(texture(uGhostT,p).rgb,0.)*m.x*m.y;}
+vec3 ghS(vec2 p){vec2 m=smoothstep(vec2(0.),vec2(.12),p)*smoothstep(vec2(0.),vec2(.12),1.-p);return max(texture(uGhostT,p).rgb,0.)*m.x*m.y;}
 uniform float uDiffOn,uDiffA,uDiffHW,uDiffCon,uDiffThr;uniform vec3 uDiffTint;
 uniform float uGlowOn,uGlowAmt;uniform vec3 uGlowTint;
 uniform float uHalOn,uHalAmt;uniform vec3 uHalTint;
@@ -1266,13 +1280,16 @@ float gateHair(vec2 q,vec4 A,vec4 B){ // poil coincé dans la fenêtre de la cam
   n+=A.w*((fract(B.y*7.13)-.5)*1.3*tt*tt+(fract(B.y*3.71)-.5)*.7*tt*tt*tt+.04*sin(tt*(5.+9.*fract(B.y*5.3))+B.z));
   float w=(.001+.0009*fract(B.y*11.3))*(1.-.55*tt*tt);
   return (1.-smoothstep(w*.5,w*2.4,abs(n)))*(1.-smoothstep(.82,1.,tt))*B.x;}
-vec3 damage(vec3 c,vec2 uv,vec2 q){ // usure du film : couleurs passées, fuite de lumière, poussières, poils, rayures, bords
+vec3 lightLeak(vec3 c,vec2 uv){float sd=uDmSeed*17.31;
+  if(uLeak>0.){float a=h21(vec2(sd,1.))*6.283;vec2 d=vec2(cos(a),sin(a)),pp=uv+vec2(-d.y,d.x)*uDmL.y;float t=dot(uv-.5,d)+.5,n=vn(pp*2.5+sd)+.5*vn(pp*6.+sd*2.);
+    float m=smoothstep(.55,1.15,t+n*.35-.25+uDmL.x);vec3 lk=mix(vec3(1.,.25,.05),vec3(1.,.75,.3),m)*m*uLeak*1.4*uDmL.z;c+=lk*max(1.-c*.6,vec3(0.));}
+  return c;}
+vec3 damage(vec3 c,vec2 uv,vec2 q){ // usure du film : couleurs passées, poussières, poils, rayures, bords
   /* Photo : défauts fixes. Vidéo (uDmV) : chaque image de pellicule a ses propres poussières, par rafales ; les rayures de défilement et les poils
      coincés dans la fenêtre restent en place plusieurs secondes ; la fuite de lumière respire. Les tirages viennent du temps de la vidéo. */
   float sd=uDmSeed*17.31;bool V=uDmV>.5;vec2 hs=V?uDmF.xy:vec2(0.),qs=vec2(uAspect,1.)/max(uAspect,1.);
-  if(uAge>0.){float l=dot(c,uLumW);c=mix(c,vec3(l),.35*uAge);c=c*mix(vec3(1.),vec3(1.08,.98,.8),uAge)+uAge*vec3(.035,.02,.012);}
-  if(uLeak>0.){float a=h21(vec2(sd,1.))*6.283;vec2 d=vec2(cos(a),sin(a)),pp=uv+vec2(-d.y,d.x)*uDmL.y;float t=dot(uv-.5,d)+.5,n=vn(pp*2.5+sd)+.5*vn(pp*6.+sd*2.);
-    float m=smoothstep(.55,1.15,t+n*.35-.25+uDmL.x);vec3 lk=mix(vec3(1.,.25,.05),vec3(1.,.75,.3),m)*m*uLeak*1.4*uDmL.z;c+=lk*max(1.-c*.6,vec3(0.));}
+  if(uAge>0.){vec3 k=uBW>.5&&uFilmOn>.5?vec3(.84,.87,.92):vec3(.6,.9,.82); // chaque colorant perd sa densité à son rythme : le cyan part le premier, l'image rougit et les noirs s'ouvrent
+    c=pow(max(c,vec3(.004*uAge)),mix(vec3(1.),k,uAge))*mix(vec3(1.),vec3(1.,.975,.88),uAge);}
   mat2 r1=mat2(.8,-.6,.6,.8),r2=mat2(.28,.96,-.96,.28);
   if(uDust>0.){ // poussières : tailles très inégales (beaucoup de minuscules, peu de grosses), formes irrégulières, en amas, plus ou moins nettes
     float dk=uDust*uDmK.x;
@@ -1323,6 +1340,10 @@ vec3 enc(vec3 c,int t){
   if(t==2)return mix(pow(c,vec3(1./1.8)),c*16.,lessThan(c,vec3(1./512.)));
   return mix(1.055*pow(c,vec3(1./2.4))-.055,c*12.92,lessThanEqual(c,vec3(.0031308)));
 }
+float shK(vec3 c,vec2 uv){ // netteté et clarté : gain de luminance ; la clarté s'efface sur les contours francs (pas de halo)
+  float lc=pow(max(dot(c,uLumW),1e-5),1./2.2),la=pow(max(dot(rd(uShA,uv),uLumW),1e-5),1./2.2),lb=pow(max(dot(rd(uShB,uv),uLumW),1e-5),1./2.2);
+  float dd=lc-la,cl=la-lb;dd/=1.+4.*abs(dd);cl*=exp(-cl*cl/.0144);
+  return pow(max(lc+uShAmt*dd+uShClar*cl*8.*lc*(1.-min(lc,1.)),0.)/lc,2.2);}
 void main(){
   vec2 uv=gl_FragCoord.xy*uA+uB;
   if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))){o=vec4(uBg,1.);return;}
@@ -1332,41 +1353,38 @@ void main(){
     if(uDmV>.5&&uMeasure<.5)uv=(uv-.5)*uWeave.z+.5+uWeave.xy; // l'image flotte un peu dans la fenêtre, comme une pellicule qui défile
     float zm=0.,zd=9.;if(uZOn>.5){zd=length((uv-uZC)*vec2(uAspect,1.)/uZR);zm=1.-smoothstep(1.-uZF,1.+uZF,zd);}
     vec4 mA=vec4(0.),mB=vec4(0.);if(uMOn>.5){mA=texture(uMA,uv);mB=texture(uMB,uv);} // masques au pinceau : part d'effet gommée, par outil
-    c=lensSample(uv);
+    c=lensSample(uv);float shM=uShOn>.5?1.-mB.a:0.;vec2 p=lensP(uv);float r=length(p);
     if(uLensOn>.5){
-      vec2 p=lensP(uv);float r=length(p);
       float w=clamp(uEdge*smoothstep(.15,1.,r)*1.25,0.,1.);
       if(w>0.){c=mix(c,rd(uLensA,uv),min(w*1.6,1.));c=mix(c,rd(uLensB,uv),max(w-.55,0.)*.9);}
       if(uSph>0.)c=mix(c,rd(uLensB,uv),uSph*.5);
-      if(uVeil>0.)c=c*(1.-uVeil*.1)+uVeil*.16*rd(uVeilT,uv)*uVeilTint;
-      if(uMicro!=0.)c=max(mix(rd(uLensB,uv),c,1.+uMicro*.9),0.);
+      if(uMicro!=0.){float Lc=pow(max(dot(c,uLumW),1e-5),1./2.2),q=Lc-pow(max(dot(rd(uLensB,uv),uLumW),1e-5),1./2.2);q/=1.+6.*abs(q);c*=pow(max(Lc+uMicro*.6*q,0.)/Lc,2.2);}
+    }
+    if(shM>0.)c*=mix(1.,shK(c,uv),shM); // avant voile, trait et reflets : la netteté ne doit pas les amplifier
+    if(uLensOn>.5){
+      if(uVeil>0.)c+=uVeil*.16*rd(uVeilT,uv)*uVeilTint;
       c*=mix(vec3(1.),uCornerTint,smoothstep(.2,1.15,r));
       if(uStreak>0.)c+=uStreak*3.*rd(uStreakT,uv)*uStreakCol;
       if(uGhost>0.){vec2 q=uv-.5-uGhM.xy;float gk=1.+uGhM.z;c+=uGhost*1.4*(ghS(.5-q*.55*gk)*vec3(.3,.9,.5)+ghS(.5-q*1.3/gk)*vec3(.95,.45,.2)*.7+ghS(.5-q*2.2*gk)*vec3(.45,.4,1.)*.5+ghS(.5+q*.4/gk)*vec3(.6,.3,.8)*.25);}
-      if(uFringe>0.){float hl=dot(ghS(uv),vec3(.3333));c+=uFringe*1.3*hl*(1.-smoothstep(.45,1.1,dot(c,vec3(.3333))))*vec3(.5,.08,1.);}
+      if(uFringe>0.){float Y=dot(c,uLumW),hl=max(dot(rd(uGhostT,uv)-c*smoothstep(.70,.94,pow(max(Y,0.),1./2.2)),vec3(.3333)),0.); // seulement ce qui déborde de la lumière
+        c+=uFringe*1.3*hl*(1.-smoothstep(.45,1.1,dot(c,vec3(.3333))))*vec3(.5,.08,1.);}
     }
-    if(uLensOn>.5){float lk=max(zm*uZLens,mA.r);if(lk>0.)c=mix(c,texture(uSrc,uv).rgb,lk);} // zone protégée : moins d'effet d'objectif
+    if(uLensOn>.5||uPrOn>.5){float lk=max(zm*uZLens,mA.r);if(lk>0.){ // zone protégée : moins d'effet d'objectif et de prisme, mais la même géométrie (sinon l'image se dédouble)
+      vec3 gz=texture(uSrc,.5+lensD(uv)).rgb;if(shM>0.&&uPrOn<.5)gz*=mix(1.,shK(gz*lensVg(uv)*uCoat,uv),shM);c=mix(c,gz,lk);}}
     vec3 cz=c;
-    if(uShOn>.5){
-      vec3 sa=rd(uShA,uv),sb=rd(uShB,uv);
-      float lc=pow(max(dot(c,uLumW),1e-5),1./2.2),la=pow(max(dot(sa,uLumW),1e-5),1./2.2),lb=pow(max(dot(sb,uLumW),1e-5),1./2.2);
-      float dd=lc-la;dd/=1.+4.*abs(dd);
-      float nl=lc+uShAmt*dd+uShClar*(la-lb)*4.*lc*(1.-min(lc,1.));
-      c=mix(c*pow(max(nl,0.)/lc,2.2),c,mB.a);
-    }
-    vec3 cd=c;
     if(uDiffOn>.5){
       float e=pow(max(dot(c,uLumW),0.),1./2.2),w=smoothstep(uDiffThr-.25,uDiffThr+.25,e);
       vec3 sc=(1.-uDiffHW)*rd(uDiffLin,uv)+uDiffHW*rd(uDiffHi,uv);
       c=c*(1.-uDiffA)+uDiffA*(sc*uDiffTint+uDiffHW*c*(1.-w));
-      c=.18*pow(max(c,0.)/.18,vec3(1.+uDiffCon));c=mix(c,cd,mA.g);
+      c=mix(c,max(c,cz),min(uDiffHW*1.3,1.)*smoothstep(.6,1.,max(cz.r,max(cz.g,cz.b)))); // une source plus forte que le blanc reste blanche : seul son halo s'ajoute
+      c=.18*pow(max(c,0.)/.18,vec3(1.+uDiffCon));c=mix(c,cz,mA.g);
     }
-    if(uGlowOn>.5)c+=uGlowAmt*uGlowTint*rd(uGlowT,uv)*(1.-mA.b);
+    if(uGlowOn>.5)c+=uGlowAmt*uGlowTint*rd(uGlowT,uv)*(1.-mA.b)*(1.-min(c,1.)); // mode écran : le halo s'ajoute sans brûler
     if(uHalOn>.5){float e=pow(max(dot(c,uLumW),0.),1./2.2);c+=uHalAmt*uHalTint*rd(uHalT,uv)*(1.-.85*smoothstep(.35,.95,e))*(1.-mA.a);}
     c=max(c,0.);
-    if(zm>0.){ // zone protégée : moins de diffusion, glow, halation (la netteté est gardée)
-      vec3 k=cz;if(uShOn>.5){vec3 sa=rd(uShA,uv);float lc=pow(max(dot(cz,uLumW),1e-5),1./2.2),la=pow(max(dot(sa,uLumW),1e-5),1./2.2),dd=lc-la;dd/=1.+4.*abs(dd);k=cz*pow(max(lc+uShAmt*dd,0.)/lc,2.2);}
-      c=mix(c,k,zm*uZDiff);}
+    if(zm>0.){ // zone protégée : moins de diffusion, glow, halation (netteté et clarté sont gardées)
+      c=mix(c,cz,zm*uZDiff);}
+    if(uMeasure<.5){c*=uFlick;if(uDmOn>.5&&uLeak>0.)c=lightLeak(c,uvG);} // la lumière vacille et fuit avant d'impressionner la pellicule
     if(uFilmOn>.5){
       vec3 f=max(uFM*c,0.);
       if(uBW>.5)f=vec3(max(dot(f,uBWw),0.));
@@ -1391,9 +1409,11 @@ void main(){
       c*=uWB;
       if(uConOn>.5)c=toneMix(c,uC,.5);
       c+=uFade*(1.-c);
-      float l=dot(c,uLumW),mx=max(c.r,max(c.g,c.b)),mn=min(c.r,min(c.g,c.b));
-      float k=uFSat*(1.+uVib*(1.-(mx-mn)/max(mx,1e-4)));
-      c=max(l+(c-l)*k,0.);
+      float l=dot(c,uLumW);
+      float k=uFSat;
+      if(uVib!=0.){vec3 lv=toLab(c);float Cv=length(lv.yz),sk=(1.-smoothstep(20.,65.,abs(mod(degrees(atan(lv.z,lv.y))+490.,360.)-180.)))*smoothstep(.02,.09,Cv); // vibrance : les couleurs ternes d'abord, la peau presque pas
+        k*=1.+uVib*.6*(1.-smoothstep(.04,.26,Cv))*(1.-.85*sk);}
+      c=max(gam(l+(c-l)*k,c,uLumW,1.),0.);
     }
     if(uColOn>.5){ // étalonnage couleur : ombres / tons moyens / hautes lumières, puis teinte-saturation-luminance par couleur
       vec3 lab=toLab(c);float L=lab.x,ws=1.-smoothstep(0.,.5,L),wh=smoothstep(.5,1.,L),wm=1.-ws-wh;
@@ -1405,7 +1425,7 @@ void main(){
       float cw=min(C/.04,1.),s=(1.+ds*cw)*mix(uCSatS,1.,smoothstep(0.,.45,L))*mix(1.,uCSatH,smoothstep(.55,1.,L));
       L*=1.+dl*min(C/.12,1.);
       float a=radians(dh*cw),ca=cos(a),sa=sin(a);
-      c=max(fromLab(vec3(L,vec2(ab.x*ca-ab.y*sa,ab.x*sa+ab.y*ca)*s)),0.);
+      c=max(gam(fromLab(vec3(L,vec2(ab.x*ca-ab.y*sa,ab.x*sa+ab.y*ca)*s)),c,uLumW,1.),0.);
     }
     c=mix(c,cf,mB.b);
     if(uRefOn>.5){ // image de référence : points noir/blanc, dominantes ombres/hautes lumières, saturation
@@ -1416,8 +1436,8 @@ void main(){
     }
     float l=dot(c,uLumW);
     if(l>1e-6)c*=pow(l,uLockG-1.);
-    if(uFinOn>.5)c*=exp2(uEV);
-    if(uMeasure<.5)c*=uFlick;
+    if(uFinOn>.5){c*=exp2(uEV);
+      if(uEV>0.){vec3 t=max(c-.7,0.);c=min(c,.7)+t/(1.+t*(1./.3-1./(exp2(uEV)-.7)));}} // épaule : le blanc d'origine arrive juste au blanc, sans brûler avant
     if(uMOn>.5&&uMeasure<.5){float mm=dot(mA,uMSelA)+dot(mB,uMSelB);c=mix(c,vec3(1.,.12,.08),.55*mm);}
   }
   if(uZShow>.5&&uZOn>.5&&uMeasure<.5){vec2 q=(uv-uZC)*vec2(uAspect,1.)/uZR;c=mix(c,vec3(1.,.72,.2),.85*(1.-smoothstep(.0,.025,abs(length(q)-1.))));}
@@ -1541,16 +1561,22 @@ function prepare(set,S){
   let ti=0,bd=1e9;L.forEach((l,i)=>{const d=Math.abs(Math.log(Math.max(l.rt.w,l.rt.h)/800));if(d<bd){bd=d;ti=i;}});
   const B=L[ti].rt;
   const hiPyr=(key,thr,knee)=>buildPyr(set,key,B.w,B.h,r=>pass(PR.extract,r,{uTex:B.tex,uThr:thr,uKnee:knee,uLumW:U.uLumW}));
-  if(nOn){T.uShA=gauss(set,L,.0008*st.net.rad,'sa').tex;T.uShB=gauss(set,L,.025,'sb').tex;}
+  if(nOn){const sp=.0008*st.net.rad*Math.max(set.W,set.H);
+    if(sp<1.6){const F=rt(set,'sf',set.W,set.H),a=rt(set,'sa~',set.W,set.H),b=rt(set,'sa',set.W,set.H); // flou plus fin que la demi-taille : calculé en pleine définition
+      pass(PR.lens,F,lensU);pass(PR.gauss,a,{uTex:F.tex,uDir:[1/set.W,0],uSigma:Math.max(sp,.2)});pass(PR.gauss,b,{uTex:a.tex,uDir:[0,1/set.H],uSigma:Math.max(sp,.2)});T.uShA=b.tex;}
+    else T.uShA=gauss(set,L,.0008*st.net.rad,'sa').tex;
+    T.uShB=gauss(set,L,.025,'sb').tex;}
   if(le.on){
-    if(ghOn){const g=hiPyr('gh',.82,.12);T.uGhostT=g[Math.min(2,g.length-1)].rt.tex;}
+    if(ghOn){const g=hiPyr('gh',.82,.12);T.uGhostT=gauss(set,g,.006,'ghb').tex;}
     if(le.edge>0||le.sph>0||le.micro!==0){T.uLensA=gauss(set,L,.001,'la').tex;T.uLensB=gauss(set,L,.0034,'lb').tex;}
     if(le.veil>0)T.uVeilT=gauss(set,L,.2,'lv').tex;
     if(sOn){
       const b=hiPyr('sk',.9,.08)[0].rt,w1=Math.max(4,Math.ceil(b.w/4)),w2=Math.max(4,Math.ceil(w1/4));
-      const d1=rt(set,'sk1',w1,b.h),d2=rt(set,'sk2',w2,b.h),a=rt(set,'sk3',w2,b.h),o=rt(set,'sk4',w2,b.h);
+      const d1=rt(set,'sk1',w1,b.h),d2=rt(set,'sk2',w2,b.h),o=rt(set,'sk4',w2,b.h);let a=rt(set,'sk3',w2,b.h);
       pass(PR.downx,d1,{uTex:b.tex,uTexel:[1/b.w,0]});pass(PR.downx,d2,{uTex:d1.tex,uTexel:[1/w1,0]});
-      pass(PR.gauss,a,{uTex:d2.tex,uDir:[1/w2,0],uSigma:.09*w2});pass(PR.gauss,o,{uTex:a.tex,uDir:[0,1/b.h],uSigma:1.3});
+      const sl=.09*w2*(le.streakLen||1),two=sl>7.5; // trait long : deux passes, le flou est limité à 24 pas
+      pass(PR.gauss,a,{uTex:d2.tex,uDir:[1/w2,0],uSigma:two?sl*Math.SQRT1_2:sl});if(two){pass(PR.gauss,d2,{uTex:a.tex,uDir:[1/w2,0],uSigma:sl*Math.SQRT1_2});a=d2;}
+      pass(PR.gauss,o,{uTex:a.tex,uDir:[0,1/b.h],uSigma:1.3});
       T.uStreakT=o.tex;
     }
   }
@@ -1565,11 +1591,12 @@ const DRAW0={uBypass:0,uSplit:-1,uMeasure:0,uLockG:1,uOutMode:0,uDither:0,uBg:[.
 function draw(set,S,target,vp,over){
   pass(PR.main,target,Object.assign({},DRAW0,S.U,S.lensU,set.T,{uSrc:set.in||set.src,uOrig:set.src},over),vp);
 }
-/* Médiane de luminance (linéaire) du rendu ou de l'original, mesurée sur l'aperçu, sans vignettage ni grain */
-function medianOf(set,S,bypass){
+/* Médiane de luminance (linéaire) du rendu ou de l'original, mesurée sur l'aperçu, sans vignettage ni grain, ni les luminosités
+   voulues (noirs relevés, ombres / tons moyens / hautes lumières) : le verrou ne doit pas les annuler */
+function medianOf(set,S,bypass){const U=S.U,z0=v=>[v[0],v[1],0];
   const k=256/Math.max(set.W,set.H),mw=Math.max(8,Math.round(set.W*k)),mh=Math.max(8,Math.round(set.H*k));
   if(!GLX.meas||GLX.meas.w!==mw||GLX.meas.h!==mh){if(GLX.meas)freeRT(GLX.meas);GLX.meas=mkRT(mw,mh,true);}
-  draw(set,S,GLX.meas,null,{uA:[1/mw,1/mh],uB:[0,0],uMeasure:1,uBypass:bypass?1:0,uVig:0,uEV:0,uGrainRes:256,uOrig:set.in||set.src}); // « avant » = ce qui entre dans ce nœud
+  draw(set,S,GLX.meas,null,{uA:[1/mw,1/mh],uB:[0,0],uMeasure:1,uBypass:bypass?1:0,uVig:0,uEV:0,uFade:0,uCSh:z0(U.uCSh),uCMi:z0(U.uCMi),uCHi:z0(U.uCHi),uGrainRes:256,uOrig:set.in||set.src}); // « avant » = ce qui entre dans ce nœud
   const n=mw*mh;if(!GLX.mpx||GLX.mpx.length!==n*4)GLX.mpx=new Uint8Array(n*4);const px=GLX.mpx,hs=GLX.mhs||(GLX.mhs=new Uint32Array(65281));gl.readPixels(0,0,mw,mh,gl.RGBA,gl.UNSIGNED_BYTE,px);
   hs.fill(0);for(let i=0;i<n;i++)hs[px[i*4]*255+px[i*4+1]]++; // médiane par comptage : même valeur qu'avec un tri, bien plus vite
   let r=n>>1,q=0;for(;q<65280;q++){r-=hs[q];if(r<0)break;}const A=Math.floor(q/255),B=q-A*255,e=(A+B/255)/255;return Math.fround(e*e);
@@ -1595,8 +1622,8 @@ function chainRun(img,set,L,fit,fresh){
     {const b=S.st.base;if(b&&b.on&&(b.ev||b.con||b.hi||b.sh||b.sat||b.temp||b.tint)){const lw=S.U.uLumW,gn=Math.pow(2,b.ev),hi=b.hi||0;
       if((b.con||b.hi||b.sh)&&(fit||!(F.bm>0)))F.bm=medianOf(set,S,true); // médiane de ce qui entre dans le nœud : pivot du contraste (le gris moyen de l'image ne bouge pas)
       const piv=Math.min(.6,Math.max(.02,Math.min(.5,Math.max(.03,(F.bm>0?F.bm:.18)*gn))*Math.pow(2,(b.piv||0)*1.5))),xw=Math.log2(1/piv),o=rt(set,'bs',W,H),
-        BU={uTex:inp||set.src,uGain:wb(b.temp,b.tint,WBA,lw).map(x=>x*gn),uLumW:lw,uConOn:b.con?1:0,uPiv:piv,uXW:xw,uHS:[hi<0?-Math.min(-hi*.9,.36*xw):0,hi>0?hi*.8:0,(b.sh||0)*1.4],uSat:1+(b.sat||0)};
-      toneU(BU,'uBC',{g:1+b.con*.5,sh:.5},xw);pass(PR.base,o,BU);set.in=o.tex;}}
+        BU={uTex:inp||set.src,uGain:wb(b.temp,b.tint,WBA,lw).map(x=>x*gn),uLumW:lw,uConOn:b.con?1:0,uPiv:piv,uXW:xw,uHS:[hi<0?hi*xw:0,hi>0?hi*Math.min(2.4,.8*xw):0,(b.sh||0)*1.4],uSat:1+(b.sat||0)};
+      toneU(BU,'uBC',{g:1+b.con*.35,sh:.5},xw);pass(PR.base,o,BU);set.in=o.tex;}}
     prepare(set,S);
     if(fit){const r=L[k].ref;F.refU=null;if(r&&r.on&&r.sig&&r.amt>0){F.refU=refFit(set,S,r);Object.assign(S.U,F.refU);}
       F.m=L[k].lock?lockGamma(set,S,[k,JSON.stringify(S.st.base)+JSON.stringify(S.st.vid)],same):{g:1};F.g=F.m.g;}
@@ -1614,14 +1641,14 @@ function sigOf(get,n){
   for(let i=0;i<n;i++){const p=get(i),r=Math.max(p[0],0),g=Math.max(p[1],0),b=Math.max(p[2],0);
     const l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b),m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b),s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);
     const L=.2104542553*l+.7936177850*m-.0040720468*s,A=1.9779984951*l-2.4285922050*m+.4505937099*s,B=.0259040371*l+.7827717662*m-.8086757660*s,C=Math.hypot(A,B);
-    Ls[i]=L;Cs[i]=C;const wn=Math.exp(-(C*C)/.0025),w1=wn*Math.exp(-Math.pow((L-.3)/.15,2)),w2=wn*Math.exp(-Math.pow((L-.75)/.15,2));
+    Ls[i]=L;Cs[i]=C;const wn=Math.exp(-(C*C)/.0008),w1=wn*Math.exp(-Math.pow((L-.3)/.15,2)),w2=wn*Math.exp(-Math.pow((L-.75)/.15,2));
     sw+=w1;sa+=w1*A;sb+=w1*B;hw+=w2;ha+=w2*A;hb+=w2*B;}
   Ls.sort();Cs.sort();const q=(a,p)=>a[Math.min(n-1,Math.floor(p*n))];
   return [q(Ls,.005),q(Ls,.995),q(Ls,.5),q(Cs,.5),q(Cs,.95),sw>0?sa/sw:0,sw>0?sb/sw:0,hw>0?ha/hw:0,hw>0?hb/hw:0,sw/n,hw/n];
 }
 function refFit(set,S,r){
   const k=256/Math.max(set.W,set.H),mw=Math.max(8,Math.round(set.W*k)),mh=Math.max(8,Math.round(set.H*k)),R0=rt(set,'refm',mw,mh,true);
-  draw(set,S,R0,null,{uA:[1/mw,1/mh],uB:[0,0],uRefOn:0,uGrainOn:0,uOutMode:1,uLockG:1,uVig:0});
+  draw(set,S,R0,null,{uA:[1/mw,1/mh],uB:[0,0],uRefOn:0,uGrainOn:0,uDmOn:0,uDmV:0,uFlick:[1,1,1],uOutMode:1,uLockG:1,uVig:0}); // sans grain, usure ni vacillement : ils fausseraient les noirs et les blancs mesurés
   const px=new Uint8Array(mw*mh*4);gl.readPixels(0,0,mw,mh,gl.RGBA,gl.UNSIGNED_BYTE,px);
   const t=new Float32Array(256);for(let i=0;i<256;i++)t[i]=trcDecode(i/255,S.U.uTRC);
   const T=sigOf(i=>[t[px[i*4]],t[px[i*4+1]],t[px[i*4+2]]],mw*mh),R=r.sig,cl=(v,a,b)=>Math.min(b,Math.max(a,v));
@@ -1702,8 +1729,8 @@ function resolve(st,img,refU){
     const gm=img.video?le.gmove:0;U.uGhM=[gm*.06*wob(vt*.55,61),gm*.06*wob(vt*.47,73),gm*.16*wob(vt*.4,89)];}
   U.uEdge=le.edge;U.uSph=le.sph;U.uVeil=le.veil;U.uStreak=le.streak;U.uVeilTint=wb(le.coatT,le.coatG,.35,lw);U.uGhost=le.ghost;U.uFringe=le.fringe;U.uMicro=le.micro;U.uStreakCol=STREAKC[le.streakCol]||STREAKC.bleu;U.uCornerTint=wb(le.cornerT,0,.3,lw);
   {const fk=st.flick;let fg=[1,1,1]; // Flicker : la lumière vacille d'une image à l'autre (vidéo seulement ; la moyenne reste celle de l'image)
-    if(fk&&fk.on&&fk.amt>0&&img.video){const t=img.video.currentTime,h=x=>{const q=Math.sin(x*127.1+311.7)*43758.5453;return (q-Math.floor(q))*2-1;},fr=Math.floor(t*24),sl=t*(1.5+fk.speed*6),i0=Math.floor(sl),u=sl-i0,sm=u*u*(3-2*u),
-      slow=h(i0*1.7)*(1-sm)+h((i0+1)*1.7)*sm,v=(1-fk.rnd)*Math.sin(6.2832*(3+fk.speed*21)*t)+fk.rnd*(.65*h(fr)+.6*slow),e=Math.pow(2,fk.amt*.9*v),w=fk.col*fk.amt*.25*(.6*h(fr+91)+.7*slow);
+    if(fk&&fk.on&&fk.amt>0&&img.video){const t=img.video.currentTime,h=x=>{const q=Math.sin(x*127.1+311.7)*43758.5453;return (q-Math.floor(q))*2-1;},fr=fclk(img),fps=img.fps?(img.fps>33?img.fps/2:img.fps):24,sl=t*(1.5+fk.speed*6),i0=Math.floor(sl),u=sl-i0,sm=u*u*(3-2*u),
+      slow=h(i0*1.7)*(1-sm)+h((i0+1)*1.7)*sm,v=(1-fk.rnd)*Math.sin(6.2832*(1+fk.speed*(.42*fps-1))*t)+fk.rnd*(.65*h(fr)+.6*slow),e=Math.pow(2,fk.amt*.9*v),w=fk.col*fk.amt*.25*(.6*h(fr+91)+.7*slow);
       fg=[e*(1+w),e,e*(1-w)];}
     U.uFlick=fg;}
   // Diffusion
@@ -1758,7 +1785,7 @@ function resolve(st,img,refU){
   const co=st.col;U.uColOn=co.on?1:0;U.uCSh=[co.sg*.045,co.st*.045,co.sl*.12];U.uCMi=[co.mg*.04,co.mt*.04,co.ml*.1];U.uCHi=[co.hg*.04,co.ht*.04,co.hl*.15];
   U.uCSatS=1+co.ssat;U.uCSatH=1+co.hsat;U.uCH=[];U.uCS=[];U.uCL=[];for(const k of 'ROYGCBM'){U.uCH.push(co['h'+k]*30);U.uCS.push(co['s'+k]);U.uCL.push(co['l'+k]*.3);}
   // Finitions
-  const fi=st.fin;U.uFinOn=fi.on?1:0;U.uEV=fi.ev;U.uFSat=1+fi.sat;U.uVib=fi.vib;U.uFade=fi.fade*.08;U.uWB=wb(fi.temp,fi.tint,.3,lw);
+  const fi=st.fin;U.uFinOn=fi.on?1:0;U.uEV=fi.ev;U.uFSat=1+fi.sat;U.uVib=fi.vib;U.uFade=fi.fade*fi.fade*.05;U.uWB=wb(fi.temp,fi.tint,.3,lw);
   U.uConOn=fi.con!==0?1:0;toneU(U,'uC',{g:1+fi.con*.5,sh:.5});
   Object.assign(U,{uRefOn:0,uRefAT:0,uRefAC:0,uRefSat:1,uRefT0:[0,1],uRefT1:[0,1],uRefSh:[0,0],uRefHi:[0,0]},refU||null);
   return S;
@@ -2046,7 +2073,7 @@ const R=(k,l,min,max,step,f)=>({k,l,min,max,step:step||.01,f:f||pct});
 const G=()=>R('g','Dosage global du groupe',0,1);
 const MODS=[
  {id:'vid',t:'Source vidéo',c:[{k:'cam',l:'Caméra / profil d\'enregistrement',type:'sel',opts:()=>VCAMS.map(c=>[c[0],c[1]])},
-   R('ev','Exposition de la source (log)',-2,2,.05,v=>(v>0?'+':'')+v.toFixed(2)+' IL'),R('roll','Douceur des hautes lumières (log)',0,1)]},
+   ...[R('ev','Exposition de la source (log)',-2,2,.05,v=>(v>0?'+':'')+v.toFixed(2)+' IL'),R('roll','Douceur des hautes lumières (log)',0,1)].map(c=>Object.assign(c,{show:()=>(VCAM_BY[state.vid.cam]||VCAMS[0])[2]>1}))]},
  {id:'base',t:'Réglages de base',c:[R('ev','Exposition',-3,3,.01,ev),R('con','Contraste',-1,1,.01,sgn),R('piv','Pivot du contraste (sombre ↔ clair)',-1,1,.01,sgn),
    R('hi','Hautes lumières',-1,1,.01,sgn),R('sh','Ombres',-1,1,.01,sgn),R('sat','Saturation',-1,1,.01,sgn),{type:'head',l:'Balance des blancs'},
    R('temp','Température (bleu ↔ jaune)',-1,1,.01,sgn),R('tint','Teinte (vert ↔ magenta)',-1,1,.01,sgn),{type:'wbpick'},G()]},
@@ -2056,7 +2083,7 @@ const MODS=[
    {type:'head',l:'Cadre et géométrie'},R('vig','Vignettage',0,1),R('shape','Forme du vignettage',0,1),R('dist','Distorsion (− coussinet, + barillet)',-1,1,.01,sgn),R('cornerT','Couleur des bords : froid ↔ chaud',-1,1,.01,sgn),
    {type:'head',l:'Piqué et douceur'},R('micro','Micro-contraste (− doux, + mordant)',-1,1,.01,sgn),R('edge','Perte de piqué aux bords',0,1),R('sph','Aberration sphérique (halo doux)',0,1),R('swirl','Flou tournant',0,1),
    {type:'head',l:'Couleur et franges'},R('ca','Aberration chromatique',0,1),R('fringe','Franges violettes autour des lumières',0,1),R('coatT','Traitement : froid ↔ chaud',-1,1,.01,sgn),R('coatG','Traitement : vert ↔ magenta',-1,1,.01,sgn),
-   {type:'head',l:'Flares et reflets'},R('veil','Flare voilant',0,1),R('ghost','Reflets internes (pastilles de flare)',0,1),R('gmove','Mouvement des reflets (en vidéo)',0,1),R('streak','Trait anamorphique',0,1),{k:'streakCol',l:'Couleur du trait',type:'sel',opts:()=>[['bleu','Bleu'],['ambre','Ambre'],['blanc','Blanc'],['rose','Rose'],['vert','Vert']],show:()=>state.lens.streak>0},
+   {type:'head',l:'Flares et reflets'},R('veil','Flare voilant',0,1),R('ghost','Reflets internes (pastilles de flare)',0,1),R('gmove','Mouvement des reflets (en vidéo)',0,1),R('streak','Trait anamorphique',0,1),Object.assign(R('streakLen','Longueur du trait',.3,3,.01,mul),{show:()=>state.lens.streak>0}),{k:'streakCol',l:'Couleur du trait',type:'sel',opts:()=>[['bleu','Bleu'],['ambre','Ambre'],['blanc','Blanc'],['rose','Rose'],['vert','Vert']],show:()=>state.lens.streak>0},
    G()]},
  {id:'prism',t:'Prisme',c:[{k:'type',l:'Type de prisme',type:'sel',opts:()=>[['facettes','Facettes — le sujet multiplié'],['bandes','Bandes parallèles'],['kaleido','Kaléidoscope'],['bords','Reflets sur les côtés']]},
    R('n','Nombre de facettes',2,8,1,v=>String(Math.round(v))),R('amt','Décalage des images',0,1),R('cen','Zone centrale nette',0,1),R('rot','Rotation du prisme',-180,180,1,v=>Math.round(v)+'°'),
@@ -3351,12 +3378,12 @@ function s8ToResolve(){const all=nodeStates(state),st=dosed(all[all.length-1]),P
   const fi=st.fin;P.p_S8Ev=fi.on?n(fi.ev):0;P.p_Con=0;P.p_Fade=0;P.p_Sat=0;P.p_S8Fin=fi.on?1:0; // finitions calculées comme dans l'application
   {const w=wb(fi.temp,fi.tint,.3,[.2126,.7152,.0722]);P.p_S8Wr=n(w[0]);P.p_S8Wg=n(w[1]);P.p_S8Wb=n(w[2]);
     const U={};toneU(U,'c',{g:1+fi.con*.5,sh:.5});P.p_S8Cg=fi.con?n(U['c.g'][0]):1;P.p_S8Chb=n(U['c.hb'][0]);P.p_S8Cya=n(U['c.ya'][0]);P.p_S8Ck=n(U['c.k']);
-    P.p_S8Fade=n(fi.fade*.08);P.p_S8Sat=n(1+fi.sat);P.p_S8Vib=n(fi.vib);}
+    P.p_S8Fade=n(fi.fade*fi.fade*.05);P.p_S8Sat=n(1+fi.sat);P.p_S8Vib=n(fi.vib);}
   const lw=[.2126,.7152,.0722],F=cur&&cur.nfit&&cur.nfit[all.length-1];
   {const b=st.base;P.p_S8BOn=0; // Base : mêmes calculs que l'application (pivot = gris moyen mesuré sur l'image)
     if(b&&b.on&&(b.ev||b.con||b.hi||b.sh||b.sat||b.temp||b.tint)){const gn=Math.pow(2,b.ev),hi=b.hi||0,bm=F&&F.bm>0?F.bm:.18;
       const piv=Math.min(.6,Math.max(.02,Math.min(.5,Math.max(.03,bm*gn))*Math.pow(2,(b.piv||0)*1.5))),xw=Math.log2(1/piv),g=wb(b.temp,b.tint,WBA,lw).map(x=>x*gn),U={};
-      toneU(U,'t',{g:1+b.con*.5,sh:.5},xw);
+      toneU(U,'t',{g:1+b.con*.35,sh:.5},xw);
       Object.assign(P,{p_S8BOn:1,p_S8BGr:n(g[0]),p_S8BGg:n(g[1]),p_S8BGb:n(g[2]),p_S8BPiv:n(piv),p_S8BXw:n(xw),p_S8BCg:b.con?n(U['t.g'][0]):1,p_S8BChb:n(U['t.hb'][0]),p_S8BCya:n(U['t.ya'][0]),p_S8BCk:n(U['t.k']),
         p_S8BHx:n(hi<0?-Math.min(-hi*.9,.36*xw):0),p_S8BHy:n(hi>0?hi*.8:0),p_S8BHz:n((b.sh||0)*1.4),p_S8BSat:n(1+(b.sat||0))});}}
   {const co=st.col;P.p_S8COn=co&&co.on?1:0; // Couleur
