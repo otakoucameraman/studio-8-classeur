@@ -7,12 +7,12 @@ cd "$(dirname "$0")/.."
 OUT=src-tauri/gphoto
 
 check() {
-  # Plus aucune référence à Homebrew, et le programme se lance.
+  # Plus aucune référence à Homebrew, et le programme se lance (sed et non head : head le couperait en route).
   if otool -L "$OUT"/bin/gphoto2 "$OUT"/lib/*.dylib "$OUT"/camlibs/*.so "$OUT"/iolibs/*.so | grep -E '/(opt/homebrew|usr/local)/'; then
     echo "Des chemins Homebrew restent dans le paquet" >&2; exit 1
   fi
-  CAMLIBS="$OUT/camlibs" IOLIBS="$OUT/iolibs" "$OUT/bin/gphoto2" --version | head -3
-  CAMLIBS="$OUT/camlibs" IOLIBS="$OUT/iolibs" "$OUT/bin/gphoto2" --list-cameras | head -3
+  CAMLIBS="$OUT/camlibs" IOLIBS="$OUT/iolibs" "$OUT/bin/gphoto2" --version | sed -n 1,3p
+  CAMLIBS="$OUT/camlibs" IOLIBS="$OUT/iolibs" "$OUT/bin/gphoto2" --list-cameras | sed -n 1,3p
   du -sh "$OUT"
 }
 
