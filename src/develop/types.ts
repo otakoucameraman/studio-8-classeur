@@ -46,10 +46,26 @@ export const newPortrait = (v: Partial<Record<PKey, number>> = {}): Portrait => 
 /** Quelque chose à faire ? Sinon, aucune analyse n'est lancée. */
 export const portraitActive = (p: Portrait) => p.on && p.impact > 0 && PKEYS.some((k) => p.v[k] !== 0);
 
+export type Chan = "rgb" | "luma" | "r" | "g" | "b";
+export const CHANS: Chan[] = ["rgb", "luma", "r", "g", "b"];
+export type LChan = "rgb" | "r" | "g" | "b";
+export const LCHANS: LChan[] = ["rgb", "r", "g", "b"];
+export type Curves = Record<Chan, Pt[]>;
+/** Niveaux d'une couche : noir d'entrée, milieu (−100…100), blanc d'entrée, noir de sortie, blanc de sortie (0…255). */
+export type Lev = [number, number, number, number, number];
+export type Levels = Record<LChan, Lev>;
+export const newLev = (): Lev => [0, 0, 255, 0, 255];
+export const newCurves = (): Curves => ({ rgb: [[0, 0], [1, 1]], luma: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] });
+export const newLevels = (): Levels => ({ rgb: newLev(), r: newLev(), g: newLev(), b: newLev() });
+export const flatCurve = (p: Pt[]) => p.length === 2 && p[0][0] === 0 && p[0][1] === 0 && p[1][0] === 1 && p[1][1] === 1;
+export const flatLev = (l: Lev) => l[0] === 0 && l[1] === 0 && l[2] === 255 && l[3] === 0 && l[4] === 255;
+
 export interface Dev {
   portrait: Portrait;
   adj: Adj;
-  curve: Pt[];
+  /** Courbes par couche (points de 0 à 1) ; `luma` change la lumière sans toucher aux couleurs. */
+  curves: Curves;
+  levels: Levels;
   hsl: [number, number, number][];
   grade: [Grade, Grade, Grade];
   vig: number; grain: number; bw: boolean;
@@ -61,7 +77,7 @@ export interface Dev {
 
 export const newDev = (): Dev => ({
   portrait: newPortrait(),
-  adj: noAdj(), curve: [[0, 0], [1, 1]], hsl: BANDS.map(() => [0, 0, 0]),
+  adj: noAdj(), curves: newCurves(), levels: newLevels(), hsl: BANDS.map(() => [0, 0, 0]),
   grade: [{ h: 220, s: 0, l: 0 }, { h: 30, s: 0, l: 0 }, { h: 45, s: 0, l: 0 }],
   vig: 0, grain: 0, bw: false, crop: null, heals: [], layers: [],
 });
@@ -84,8 +100,8 @@ const isNeutral = (a: Adj) => KEYS.every((k) => !a[k]);
 /** Rien n'a été touché : pas besoin de garder un fichier. */
 export function untouched(d: Dev): boolean {
   return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && d.portrait.tone === null && d.portrait.moles && d.portrait.impact === 100 && !d.layers.length && !d.heals.length && !d.crop && !d.vig && !d.grain && !d.bw
-    && d.hsl.every((b) => b.every((v) => !v)) && d.grade.every((g) => !g.s && !g.l) && d.curve.length === 2 && d.curve[0][1] === 0 && d.curve[1][1] === 1
-    && d.curve[0][0] === 0 && d.curve[1][0] === 1;
+    && d.hsl.every((b) => b.every((v) => !v)) && d.grade.every((g) => !g.s && !g.l) && CHANS.every((c) => flatCurve(d.curves[c]))
+    && LCHANS.every((c) => flatLev(d.levels[c]));
 }
 
 // ---------- masques <-> texte (PNG en niveaux de gris) ----------
@@ -123,7 +139,11 @@ export async function fromFile(o: unknown, w: number, h: number, raster: (s: Sha
   if (!o || typeof o !== "object") return d;
   const s = o as Partial<Dev> & { layers?: (Omit<Layer, "mask"> & { mask: string })[] };
   Object.assign(d.adj, s.adj);
-  if (Array.isArray(s.curve) && s.curve.length >= 2) d.curve = s.curve;
+  const pts = (v: unknown): v is Pt[] => Array.isArray(v) && v.length >= 2 && v.every((q) => Array.isArray(q) && q.length === 2 && q.every((n) => typeof n === "number" && n >= 0 && n <= 1));
+  // Fichiers d'avant les courbes par couche : une seule courbe, celle de l'ensemble.
+  const old = (s as { curve?: unknown }).curve; if (pts(old)) d.curves.rgb = old;
+  if (s.curves) for (const c of CHANS) if (pts(s.curves[c])) d.curves[c] = s.curves[c];
+  if (s.levels) for (const c of LCHANS) { const l = s.levels[c]; if (Array.isArray(l) && l.length === 5 && l.every((n) => typeof n === "number" && Number.isFinite(n))) d.levels[c] = [...l] as Lev; }
   if (Array.isArray(s.hsl) && s.hsl.length === 8) d.hsl = s.hsl;
   if (Array.isArray(s.grade) && s.grade.length === 3) d.grade = s.grade;
   d.vig = +(s.vig ?? 0) || 0; d.grain = +(s.grain ?? 0) || 0; d.bw = !!s.bw; d.crop = s.crop ?? null;

@@ -1,6 +1,6 @@
 // Développer : rendu de la photo par la carte graphique. Un seul passage, en lumière linéaire :
 // chaque calque ajoute ses réglages là où son masque est blanc, puis l'image est développée une fois.
-import { KEYS, MAX_LAYERS, portraitActive, type Adj, type Crop, type Dev, type Heal, type Key, type PKey } from "./types";
+import { CHANS, flatCurve, flatLev, KEYS, LCHANS, MAX_LAYERS, portraitActive, type Curves, type Lev, type Levels, type Adj, type Crop, type Dev, type Heal, type Key, type PKey } from "./types";
 import { halfTable, io, type Head } from "./io";
 import { bakeHeals } from "./heal";
 import { spotHeals, type Maps } from "./portrait";
@@ -11,12 +11,12 @@ void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-
 
 const FS = `#version 300 es
 precision highp float;precision highp int;precision highp sampler2D;precision highp sampler2DArray;
-uniform sampler2D uSrc,uBase,uLut;uniform sampler2DArray uMask;
+uniform sampler2D uSrc,uBase,uLut;float lut(float v,float r){return texture(uLut,vec2(clamp(v,0.,1.)*.9990234+.0004883,(r+.5)*.25)).r;}uniform sampler2DArray uMask;
 uniform vec2 uOut,uOff;uniform mat3 uM;uniform vec4 uRect;uniform vec2 uImg;
 uniform float uGain,uRaw,uPx,uVig,uGrain,uBW,uDither,uFine;uniform bool uBypass,uFlipY;
-uniform vec4 uG[${VEC}],uL[${MAX_LAYERS * VEC}],uLum[${MAX_LAYERS}];uniform float uOp[${MAX_LAYERS}];uniform int uN,uShow;uniform bool uGray,uHslOn,uGradeOn,uLutOn;
+uniform vec4 uG[${VEC}],uL[${MAX_LAYERS * VEC}],uLum[${MAX_LAYERS}];uniform float uOp[${MAX_LAYERS}];uniform int uN,uShow;uniform bool uGray,uHslOn,uGradeOn,uLutOn,uLumOn;
 uniform sampler2DArray uPz,uPw,uPb;uniform bool uPon;uniform vec4 uP[12];uniform vec3 uPlip,uPblush,uPhair,uPmatch,uPtone;
-uniform vec3 uH[8];uniform vec3 uGr[3];uniform mat3 uVigM;uniform float uClip;
+uniform vec3 uH[8];uniform vec3 uGr[3];uniform mat3 uVigM;uniform float uClip;uniform vec3 uAir;
 out vec4 o;
 const vec3 LW=vec3(.2126,.7152,.0722);
 uniform vec2 uCv;const float CN=1.32;
@@ -104,7 +104,9 @@ void main(){
    c*=exp2(g);
   }
   // Le portrait part de la couleur déjà nettoyée : ce qu'il remplace (tatouage, cheveu isolé) ne revient pas par la netteté ou la clarté.
-  vec2 ab=texture(uBase,uv).rg;float B=ab.x*L0+ab.y,rep=0.;if(uPon){float L1=ll(c);c*=portrait(uv,c,L1,ab.x*L1+ab.y,rep);}
+  vec4 ab4=texture(uBase,uv);vec2 ab=ab4.rg;float B=ab.x*L0+ab.y,rep=0.;if(uPon){float L1=ll(c);c*=portrait(uv,c,L1,ab.x*L1+ab.y,rep);}
+  // Voile : sa couleur (uAir) et son épaisseur en chaque point viennent de la photo ; on retire juste ce qu'il faut. En négatif, on en ajoute.
+  if(haze>0.){float te=max(1.-haze*(1.-clamp(ab4.b*L0+ab4.a,0.,1.)),.22);c=max(c-uAir*(1.-te),0.)/te;}else if(haze<0.)c=mix(c,uAir*(.55/max(dot(uAir,LW),1e-4)),-haze*.5);
   c*=vec3(exp2(temp*.75),exp2(-tint*.4),exp2(-temp*.75));c*=dot(s0,LW)>0.?max(dot(s0,LW),1e-6)/max(dot(s0*vec3(exp2(temp*.75),exp2(-tint*.4),exp2(-temp*.75)),LW),1e-6):1.;
   c*=exp2(ev);
   // Lumière locale : on déplace la « base » de l'image (douce, qui respecte les bords) et on garde les détails.
@@ -113,8 +115,9 @@ void main(){
   dl+=sh*(1.-smoothstep(-4.2,.6,z))*smoothstep(-11.,-6.,z)*2.4;
   dl+=wh*smoothstep(1.,3.6,z)*1.3;
   dl+=bl*(1.-smoothstep(-5.5,-1.6,z))*2.;
-  dl+=clar*(L0-B)*.85*(1.-rep);
-  if(haze!=0.){float v=haze*.28*exp2(min(B+ev,-.5));c=max(c-v,0.)/max(1.-haze*.28,.3);dl+=haze*(L0-B)*.35*(1.-rep);}
+  // Clarté : en positif, elle n'éclaircit plus ce qui est déjà très clair et n'assombrit plus ce qui est déjà très sombre.
+  {float d=L0-B;dl+=clar*d*.85*(clar>0.?(d>0.?1.-.75*smoothstep(1.,3.2,z):1.-.75*(1.-smoothstep(-8.,-4.5,z))):1.)*(1.-rep);}
+  if(haze!=0.)dl+=haze*(L0-B)*.2*(1.-rep);
   c*=exp2(dl);
   if(con!=0.)c=.18*pow(max(c,0.)/.18,vec3(1.+con*(con>0.?.55:.45)));
   if(uVig!=0.){vec2 v=(uVigM*vec3(fc,1.)).xy;float d=dot(v,v);c*=exp2(uVig*2.2*smoothstep(.25,2.1,d));}
@@ -123,7 +126,10 @@ void main(){
  y=max(y,0.);
  if(!uBypass){
   float over=max(max(y.r,y.g),y.b);if(over>1.){float l=min(dot(y,LW),1.);y=l+(y-l)*min(1.,(1.-l)/max(over-l,1e-5));}
-  if(uLutOn){vec3 g=enc(y);g=vec3(texture(uLut,vec2(g.r*.99609+.00195,.5)).r,texture(uLut,vec2(g.g*.99609+.00195,.5)).r,texture(uLut,vec2(g.b*.99609+.00195,.5)).r);y=mix(g/12.92,pow((g+.055)/1.055,vec3(2.4)),step(.04045,g));}
+  if(uLutOn){vec3 g=enc(y);g=vec3(lut(g.r,0.),lut(g.g,1.),lut(g.b,2.));
+   // Courbe « Luma » : la lumière bouge, la couleur garde ses proportions.
+   if(uLumOn){float l=dot(g,LW),l2=lut(l,3.);g=mix(vec3(l2),g*(l2/max(l,1e-4)),smoothstep(0.,.02,l));float o=max(max(g.r,g.g),g.b);if(o>1.)g=l2+(g-l2)*min(1.,(1.-l2)/max(o-l2,1e-5));}
+   y=mix(g/12.92,pow((g+.055)/1.055,vec3(2.4)),step(.04045,g));}
   vec3 k=lab(y);float C=length(k.yz),h=atan(k.z,k.y);if(h<0.)h+=6.28318;
   float dh=hue*.6,ds=1.,dL=0.;
   if(uHslOn){vec3 v=vec3(0.);for(int i=0;i<8;i++){float a=HC[i],n=HC[(i+1)%8];if(n<a)n+=6.28318;float q=h<a-1e-4&&i==7?h+6.28318:h;if(q>=a&&q<n){float t=(q-a)/(n-a);t=t*t*(3.-2.*t);v=mix(uH[i],uH[(i+1)%8],t);}}
@@ -196,14 +202,29 @@ export function curveFor(h: { raw: boolean; gain: number }): [number, number] {
 
 interface Tex { tex: WebGLTexture; x: number; y: number; w: number; h: number; px: number }
 
+export const LUT_N = 1024;
+/** Niveaux d'une couche, comme dans Capture One : points noir et blanc d'entrée, milieu, puis cibles de sortie. Tout entre 0 et 1. */
+export function levelAt(l: Lev, x: number): number {
+  const lo = l[0] / 255, hi = Math.max(lo + 1 / 255, l[2] / 255), p = Math.min(0.95, Math.max(0.05, 0.5 - l[1] * 0.0045));
+  const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
+  return (l[3] + Math.pow(t, Math.log(0.5) / Math.log(p)) * (l[4] - l[3])) / 255;
+}
+/** Table des tons : trois lignes (rouge, vert, bleu : niveaux puis courbes) et une quatrième pour la courbe « Luma ». */
+export function lutTable(d: { curves: Curves; levels: Levels }): Float32Array {
+  const N = LUT_N, o = new Float32Array(N * 4), at = (t: Float32Array, x: number) => { const f = Math.min(1, Math.max(0, x)) * (N - 1), i = Math.min(N - 2, Math.floor(f)); return t[i] + (t[i + 1] - t[i]) * (f - i); };
+  const all = curveTable(d.curves.rgb, N);
+  (["r", "g", "b"] as const).forEach((c, k) => { const own = curveTable(d.curves[c], N); for (let i = 0; i < N; i++) o[k * N + i] = at(own, at(all, levelAt(d.levels[c], levelAt(d.levels.rgb, i / (N - 1))))); });
+  o.set(curveTable(d.curves.luma, N), 3 * N); return o;
+}
+
 /** Courbe lissée (sans dépassement) passant par les points, en 256 valeurs. */
-export function curveTable(pts: [number, number][]): Float32Array {
-  const p = [...pts].sort((a, b) => a[0] - b[0]), n = p.length, t = new Float32Array(256);
+export function curveTable(pts: [number, number][], N = 256): Float32Array {
+  const p = [...pts].sort((a, b) => a[0] - b[0]), n = p.length, t = new Float32Array(N);
   const d: number[] = [], m: number[] = [];
   for (let i = 0; i < n - 1; i++) d.push((p[i + 1][1] - p[i][1]) / Math.max(1e-5, p[i + 1][0] - p[i][0]));
   for (let i = 0; i < n; i++) m.push(i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i]));
-  for (let i = 0, k = 0; i < 256; i++) {
-    const x = i / 255;
+  for (let i = 0, k = 0; i < N; i++) {
+    const x = i / (N - 1);
     if (x <= p[0][0]) { t[i] = p[0][1]; continue; }
     if (x >= p[n - 1][0]) { t[i] = p[n - 1][1]; continue; }
     while (x > p[k + 1][0]) k++;
@@ -274,25 +295,38 @@ export class Engine {
   dropDetail() { if (this.detail) this.gl.deleteTexture(this.detail.tex); this.detail = null; }
 
   /** Filtre guidé : base = a × L + b, calculée en petit, valable à toutes les définitions. */
+  private air: [number, number, number] = [1, 1, 1];
+  /** Cartes calculées une fois par photo : la lumière locale (rg) et l'épaisseur du voile (ba), chacune sous forme « a × lumière du point + b » pour suivre les bords. */
   private setBase() {
-    const { w, h, raw, gain } = this.head!, px = this.healed!, T = halfTable(), k = Math.max(1, Math.max(w, h) / 560), W = Math.max(4, Math.round(w / k)), H = Math.max(4, Math.round(h / k)), L = new Float32Array(W * H);
+    const { w, h, raw, gain } = this.head!, px = this.healed!, T = halfTable(), k = Math.max(1, Math.max(w, h) / 560), W = Math.max(4, Math.round(w / k)), H = Math.max(4, Math.round(h / k)), N = W * H, L = new Float32Array(N), C = new Float32Array(N * 3);
     const [S, M] = curveFor(this.head!), ci = (y: number) => { y = Math.min(1, Math.max(1e-7, y)); return ((S * y) / (M - y)) ** (1 / CN); };
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let a = 0, n = 0;
+      let a = 0, n = 0, sr = 0, sg = 0, sb = 0;
       const y0 = Math.floor((y * h) / H), y1 = Math.max(y0 + 1, Math.floor(((y + 1) * h) / H)), x0 = Math.floor((x * w) / W), x1 = Math.max(x0 + 1, Math.floor(((x + 1) * w) / W));
       for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) {
         const q = (j * w + i) * 3; let r = T[px[q]], g = T[px[q + 1]], b = T[px[q + 2]];
         if (raw) { r *= gain; g *= gain; b *= gain; } else { r = ci(r); g = ci(g); b = ci(b); }
-        a += Math.log2(Math.max(1e-5, 0.2126 * r + 0.7152 * g + 0.0722 * b)); n++;
+        a += Math.log2(Math.max(1e-5, 0.2126 * r + 0.7152 * g + 0.0722 * b)); sr += r; sg += g; sb += b; n++;
       }
-      L[y * W + x] = a / n;
+      const o = y * W + x; L[o] = a / n; C[o * 3] = sr / n; C[o * 3 + 1] = sg / n; C[o * 3 + 2] = sb / n;
     }
     const R = Math.round(Math.max(W, H) * 0.03), box = (s: Float32Array) => boxBlur(s, W, H, R);
-    const mu = box(L), sq = new Float32Array(L.length); for (let i = 0; i < L.length; i++) sq[i] = L[i] * L[i];
-    const m2 = box(sq), A = new Float32Array(L.length), Bt = new Float32Array(L.length);
-    for (let i = 0; i < L.length; i++) { const v = Math.max(0, m2[i] - mu[i] * mu[i]); A[i] = v / (v + 0.35); Bt[i] = mu[i] * (1 - A[i]); }
-    const a = box(A), b = box(Bt), rg = new Float32Array(L.length * 2); for (let i = 0; i < L.length; i++) { rg[i * 2] = a[i]; rg[i * 2 + 1] = b[i]; }
-    const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.base); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, W, H, 0, gl.RG, gl.FLOAT, rg);
+    const mu = box(L), sq = new Float32Array(N); for (let i = 0; i < N; i++) sq[i] = L[i] * L[i];
+    const m2 = box(sq), A = new Float32Array(N), Bt = new Float32Array(N), va = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const v = Math.max(0, m2[i] - mu[i] * mu[i]); va[i] = v; A[i] = v / (v + 0.35); Bt[i] = mu[i] * (1 - A[i]); }
+    const a = box(A), b = box(Bt);
+    // Voile. Là où même la couleur la plus faible reste claire, sur tout un voisinage, c'est qu'un voile recouvre l'image.
+    const rm = Math.max(1, Math.round(Math.max(W, H) * 0.012)), dark = new Float32Array(N); for (let i = 0; i < N; i++) dark[i] = Math.min(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
+    const dk = minBlur(dark, W, H, rm), order = Array.from(dk.keys()).sort((p, q) => dk[q] - dk[p]).slice(0, Math.max(4, Math.round(N * 0.002))), air = [0, 0, 0];
+    for (const i of order) for (let c = 0; c < 3; c++) air[c] += C[i * 3 + c] / order.length;
+    // Couleur du voile : celle des points les plus voilés, sans laisser une dominante forte s'installer.
+    const am = Math.max(air[0], air[1], air[2], 1e-3); this.air = air.map((v) => Math.max(v, am * 0.8)) as [number, number, number];
+    for (let i = 0; i < N; i++) dark[i] = Math.min(1, C[i * 3] / this.air[0], C[i * 3 + 1] / this.air[1], C[i * 3 + 2] / this.air[2]);
+    const t0 = minBlur(dark, W, H, rm); for (let i = 0; i < N; i++) t0[i] = 1 - 0.9 * t0[i];
+    const mt = box(t0), lt = new Float32Array(N); for (let i = 0; i < N; i++) lt[i] = L[i] * t0[i];
+    const cr = box(lt), At = new Float32Array(N), Btt = new Float32Array(N); for (let i = 0; i < N; i++) { At[i] = (cr[i] - mu[i] * mt[i]) / (va[i] + 0.08); Btt[i] = mt[i] - At[i] * mu[i]; }
+    const at = box(At), bt = box(Btt), out = new Float32Array(N * 4); for (let i = 0; i < N; i++) { out[i * 4] = a[i]; out[i * 4 + 1] = b[i]; out[i * 4 + 2] = at[i]; out[i * 4 + 3] = bt[i]; }
+    const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.base); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.FLOAT, out);
   }
 
   /** Toutes les réparations de la photo : boutons trouvés par le portrait, puis celles faites à la main. */
@@ -337,9 +371,8 @@ export class Engine {
   }
 
   private setLut(d: Dev) {
-    const k = JSON.stringify(d.curve); if (k === this.lutKey) return; this.lutKey = k;
-    const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.lut); const t = curveTable(d.curve), h = new Uint16Array(256); t.forEach((v, i) => (h[i] = Math.round(v * 65535)));
-    const f = new Float32Array(t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, 256, 1, 0, gl.RED, gl.FLOAT, f);
+    const k = JSON.stringify([d.curves, d.levels]); if (k === this.lutKey) return; this.lutKey = k;
+    const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.lut); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, LUT_N, 4, 0, gl.RED, gl.FLOAT, lutTable(d));
   }
 
   private pack(a: Adj): number[] {
@@ -360,7 +393,7 @@ export class Engine {
       gl.uniform3f(u("uPlip"), ...(LIPS[pt.lip] ?? LIPS[0])[2]); gl.uniform3f(u("uPblush"), ...(BLUSH[pt.blush] ?? BLUSH[0])[2]); gl.uniform3f(u("uPhair"), ...(HAIR[pt.hair] ?? HAIR[0])[2]); gl.uniform3f(u("uPmatch"), ...this.maps!.match); gl.uniform3f(u("uPtone"), ...(pt.tone ?? this.maps!.tone));
     }
     gl.uniform2f(u("uOut"), o.w, o.h); gl.uniform2f(u("uOff"), ...(o.off ?? [0, 0])); gl.uniformMatrix3fv(u("uM"), false, o.m); gl.uniform2f(u("uImg"), fullW, fullH);
-    gl.uniform1f(u("uGain"), gain); gl.uniform1f(u("uRaw"), raw ? 1 : 0); gl.uniform2f(u("uCv"), ...curveFor(this.head)); gl.uniform1f(u("uVig"), d.vig / 100); gl.uniform1f(u("uGrain"), d.grain / 100); gl.uniform1f(u("uBW"), d.bw ? 1 : 0); gl.uniform1f(u("uDither"), o.dither ?? 1 / 255);
+    gl.uniform1f(u("uGain"), gain); gl.uniform1f(u("uRaw"), raw ? 1 : 0); gl.uniform2f(u("uCv"), ...curveFor(this.head)); gl.uniform3f(u("uAir"), ...this.air); gl.uniform1f(u("uVig"), d.vig / 100); gl.uniform1f(u("uGrain"), d.grain / 100); gl.uniform1f(u("uBW"), d.bw ? 1 : 0); gl.uniform1f(u("uDither"), o.dither ?? 1 / 255);
     gl.uniform1i(u("uBypass"), o.bypass ? 1 : 0); gl.uniform1i(u("uFlipY"), o.flip === false ? 0 : 1);
     // Vignettage : coordonnées -1..1 dans l'image recadrée.
     gl.uniformMatrix3fv(u("uVigM"), false, mul3([2 / o.geo.w, 0, 0, 0, 2 / o.geo.h, 0, -1, -1, 1], o.view));
@@ -373,7 +406,7 @@ export class Engine {
     gl.uniform1i(u("uHslOn"), d.hsl.some((b) => b.some((v) => v)) ? 1 : 0); gl.uniform3fv(u("uH[0]"), d.hsl.flat().map((v) => v / 100));
     gl.uniform1i(u("uGradeOn"), d.grade.some((g) => g.s || g.l) ? 1 : 0);
     gl.uniform3fv(u("uGr[0]"), d.grade.flatMap((g) => [Math.cos((g.h * Math.PI) / 180) * (g.s / 100) * 0.09, Math.sin((g.h * Math.PI) / 180) * (g.s / 100) * 0.09, g.l / 100]));
-    gl.uniform1i(u("uLutOn"), d.curve.length > 2 || d.curve[0].join() !== "0,0" || d.curve[1].join() !== "1,1" ? 1 : 0);
+    gl.uniform1i(u("uLutOn"), CHANS.every((c) => flatCurve(d.curves[c])) && LCHANS.every((c) => flatLev(d.levels[c])) ? 0 : 1); gl.uniform1i(u("uLumOn"), flatCurve(d.curves.luma) ? 0 : 1);
     for (const [k, t] of (o.src ? [o.src] : [this.main, this.detail]).entries()) {
       if (!t) continue;
       gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.uniform4f(u("uRect"), t.x, t.y, t.w, t.h); gl.uniform1f(u("uPx"), t.px); gl.uniform1f(u("uFine"), k > 0 ? 1 : 0);
@@ -423,6 +456,13 @@ export class Engine {
 }
 
 /** Moyenne glissante (deux passages), bords compris. */
+/** Plus petite valeur dans un carré de côté 2r + 1 (deux passes, lignes puis colonnes). */
+export function minBlur(s: Float32Array, w: number, h: number, r: number): Float32Array {
+  const t = new Float32Array(s.length), o = new Float32Array(s.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let m = Infinity; for (let i = Math.max(0, x - r), e = Math.min(w - 1, x + r); i <= e; i++) m = Math.min(m, s[y * w + i]); t[y * w + x] = m; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let m = Infinity; for (let j = Math.max(0, y - r), e = Math.min(h - 1, y + r); j <= e; j++) m = Math.min(m, t[j * w + x]); o[y * w + x] = m; }
+  return o;
+}
 export function boxBlur(s: Float32Array, w: number, h: number, r: number): Float32Array {
   const t = new Float32Array(s.length), o = new Float32Array(s.length); r = Math.max(1, Math.min(r, Math.min(w, h) - 1));
   for (let y = 0; y < h; y++) {

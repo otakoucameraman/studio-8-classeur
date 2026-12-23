@@ -2,15 +2,17 @@
 import { api, dirname, fileUrl, isTauri, pickFolder, reveal, type Entry } from "../api";
 import { closeMenu, contextMenu, type MenuItem } from "../menu";
 import { confirmBox, h, modal, progressBar, settings, toast } from "../ui";
-import { apply3, BLUSH, curveTable, Engine, geometry, HAIR, inv3, LIPS, mul3, type Geo } from "./engine";
+import { apply3, BLUSH, curveTable, Engine, levelAt, geometry, HAIR, inv3, LIPS, mul3, type Geo } from "./engine";
 import { makeHeal } from "./heal";
 import { PARTS, objectMask, partsMask, scanPeople, subjectMask, type Part, type Scan } from "./ia";
 import { halfTable, io } from "./io";
 import { toneAt, guideOf, NOBODY, prepare, spotHeals } from "./portrait";
 import { combine, feather, magic, rasterShape, refine, Stroke, type Guide } from "./masks";
-import { BANDS, cloneDev, fromFile, MAX_LAYERS, maskSize, newDev, newPortrait, noAdj, portraitActive, toFile, untouched, type Adj, type Crop, type Dev, type Grade, type Key, type Layer, type PKey, type Pt, type Shape } from "./types";
+import { BANDS, CHANS, cloneDev, flatCurve, flatLev, fromFile, LCHANS, newCurves, newLev, newLevels, MAX_LAYERS, maskSize, newDev, newPortrait, noAdj, portraitActive, toFile, untouched, type Adj, type Crop, type Dev, type Grade, type Chan, type Key, type Layer, type LChan, type PKey, type Pt, type Shape } from "./types";
 
-type Tool = "tone" | "main" | "crop" | "brush" | "magic" | "ia" | "linear" | "radial" | "heal" | "clone" | "erase" | "emagic" | "eia" | "wb";
+/** Pipettes lancées depuis le panneau : leur bouton y reste allumé tant qu'elles sont armées. */
+const PICK = new Set<string>(["tone", "lvb", "lvw", "curve"]);
+type Tool = "tone" | "lvb" | "lvw" | "curve" | "main" | "crop" | "brush" | "magic" | "ia" | "linear" | "radial" | "heal" | "clone" | "erase" | "emagic" | "eia" | "wb";
 const PREVIEW = 2560;
 
 const svg = (d: string) => { const s = h("span.dv-ic"); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`; return s; };
@@ -48,7 +50,7 @@ const STYLES: [string, Adj, Tool][] = [
 
 const LIGHT: [Key, string][] = [["ev", "Exposition"], ["con", "Contraste"], ["hi", "Hautes lumières"], ["sh", "Ombres"], ["wh", "Blancs"], ["bl", "Noirs"]];
 const COLOR: [Key, string][] = [["temp", "Température"], ["tint", "Teinte"], ["vib", "Vibrance"], ["sat", "Saturation"], ["hue", "Nuance"]];
-const DETAIL: [Key, string][] = [["clar", "Clarté"], ["tex", "Texture"], ["haze", "Voile (retirer)"], ["soft", "Peau douce"], ["sharp", "Netteté"], ["nr", "Bruit"]];
+const DETAIL: [Key, string][] = [["clar", "Clarté"], ["tex", "Texture"], ["haze", "Voile"], ["soft", "Peau douce"], ["sharp", "Netteté"], ["nr", "Bruit"]];
 /** Retouche portrait : ce qu'on voit dans chaque rubrique. */
 type PTab = "visage" | "corps" | "teint" | "yeux" | "bouche" | "maquillage" | "cheveux";
 const PTABS: [PTab, string, [PKey, string, string][]][] = [
@@ -111,7 +113,7 @@ export class Develop {
 
   choose(list: Entry[], path: string) { this.list = list.filter((e) => e.kind === "raw" || e.kind === "image"); this.wantPath = path; this.picked = new Set([path]); }
   /** « Retouche » : même photo, mais le panneau ne montre que la retouche du portrait. */
-  setMode(retouch: boolean) { if (this.retouch === retouch) return; this.retouch = retouch; this.showSpots = false; if (this.tool === "tone" || (retouch && !RTOOLS.has(this.tool))) this.tool = "main"; if (retouch) this.act = -1; if (this.ready) { this.fix(); this.paint(true); } }
+  setMode(retouch: boolean) { if (this.retouch === retouch) return; this.retouch = retouch; this.showSpots = false; if (PICK.has(this.tool) || (retouch && !RTOOLS.has(this.tool))) this.tool = "main"; if (retouch) this.act = -1; if (this.ready) { this.fix(); this.paint(true); } }
   hide() { if (!this.visible) return; this.visible = false; void this.flush(); }
   async show(list: Entry[], cur: string | null) {
     this.visible = true;
@@ -252,6 +254,7 @@ export class Develop {
     if (e.button !== 0) return;
     const p = this.toImg(e);
     if (t === "wb") return this.pickWhite(p);
+    if (t === "lvb" || t === "lvw" || t === "curve") return this.pickTone(p, t);
     if (t === "tone") { if (p[0] >= 0 && p[1] >= 0 && p[0] < 1 && p[1] < 1) { this.mark(); this.dev.portrait.tone = toneAt(this.head, this.engine!.healed!, this.engine!.mw, this.engine!.mh, p); this.changed(true); } return this.setTool("main"); }
     if (t === "linear" || t === "radial") return this.dragShape(e, t);
     if (t === "crop") return;
@@ -516,7 +519,7 @@ export class Develop {
   // ---------- barre d'outils ----------
 
   private setTool(t: Tool) {
-    if (this.retouch && !RTOOLS.has(t)) return; const crop = this.tool === "crop" || t === "crop", tone = this.tool === "tone" || t === "tone"; this.tool = t; if (crop) this.zoom = 0; if (t === "crop") this.engine?.dropDetail();
+    if (this.retouch && !RTOOLS.has(t)) return; const crop = this.tool === "crop" || t === "crop", tone = PICK.has(this.tool) || PICK.has(t); this.tool = t; if (crop) this.zoom = 0; if (t === "crop") this.engine?.dropDetail();
     this.drawTools(); this.cursorAt(null); if (crop || tone) this.drawPanel(); this.layout(); this.paint(crop);
   }
   private drawTools() {
@@ -531,6 +534,8 @@ export class Develop {
     if (t === "linear" || t === "radial") o.push(h("span.muted.small", t === "linear" ? "Tirez depuis le côté à régler. Maj : bien droit." : "Tirez depuis le centre. Maj : cercle parfait."));
     if (t === "wb") o.push(h("span.muted.small", "Cliquez sur quelque chose de gris ou de blanc."));
     if (t === "tone") o.push(h("span.muted.small", "Cliquez sur la peau qui a le teint voulu."));
+    if (t === "lvb" || t === "lvw") o.push(h("span.muted.small", t === "lvb" ? "Cliquez sur ce qui doit être noir." : "Cliquez sur ce qui doit être blanc."));
+    if (t === "curve") o.push(h("span.muted.small", "Cliquez dans la photo : un point se pose sur la courbe à cet endroit."));
     if (t === "main") o.push(this.entry ? h("span.strong.dv-name", this.entry.name) : null);
     this.opts.replaceChildren(...o.filter((x): x is HTMLElement => !!x), h("div.grow"), this.info,
       h("button.small", { title: "Ajuster à la fenêtre (F)", onclick: () => { this.zoom = 0; this.paint(true); } }, "Ajuster"), h("button.small", { title: "Taille réelle (1)", onclick: () => this.zoomTo(1) }, "100 %"),
@@ -563,6 +568,7 @@ export class Develop {
     const top = this.panel.scrollTop, d = this.dev, l = this.act >= 0 ? d.layers[this.act] : null, a = l ? l.adj : d.adj, zero = (list: [Key, string][]) => () => list.forEach(([k]) => (a[k] = 0));
     this.drawTools();
     if (this.tool === "crop") { this.panel.replaceChildren(this.cropPanel()); return; }
+    this.redraw = [];
     if (this.retouch) { this.panel.replaceChildren(this.hist, this.actions(), ...this.portraitPanel()); this.panel.scrollTop = top; this.drawHist(); return; }
     const where = l ? h("p.dv-where", "Réglages du calque ", h("b", l.name)) : null;
     this.panel.replaceChildren(this.hist, this.actions(), this.sec("masques", "Calques et masques", () => this.masks()), ...(where ? [where] : []),
@@ -570,7 +576,8 @@ export class Develop {
       this.sec("couleur", "Couleur", () => [l ? null : h("div.row", h("button.small" + (this.tool === "wb" ? ".primary" : ""), { onclick: () => this.setTool("wb") }, "Pipette"), h("label.check", h("input", { type: "checkbox", checked: d.bw, onchange: (e: Event) => { this.mark(); d.bw = (e.target as HTMLInputElement).checked; this.changed(); } }), "Noir et blanc")), ...this.keysOf(a, COLOR)], zero(COLOR)),
       this.sec("details", "Détails et peau", () => this.keysOf(a, DETAIL), zero(DETAIL)),
       ...(l ? [] : [
-        this.sec("courbe", "Courbe", () => [this.curveBox()], () => (d.curve = [[0, 0], [1, 1]])),
+        this.sec("niveaux", "Niveaux", () => this.levelsBox(), () => (d.levels = newLevels())),
+        this.sec("courbe", "Courbe", () => this.curveBox(), () => { d.curves = newCurves(); this.csel = -1; }),
         this.sec("tsl", "Couleurs une par une", () => this.hslBox(), () => (d.hsl = BANDS.map(() => [0, 0, 0]))),
         this.sec("teintes", "Teinter ombres et lumières", () => ["Ombres", "Tons moyens", "Hautes lumières"].map((n, i) => this.wheel2(n, d.grade[i])), () => d.grade.forEach((g) => { g.s = 0; g.l = 0; })),
         this.sec("effets", "Effets", () => [this.slider("Vignettage", d.vig, -100, 100, (v) => (d.vig = v)), this.slider("Grain", d.grain, 0, 100, (v) => (d.grain = v))], () => { d.vig = 0; d.grain = 0; }),
@@ -649,14 +656,119 @@ export class Develop {
     this.mark(); const a = this.dev.adj; a.ev = Math.round(ev * 20) / 20; a.hi = -Math.round(Math.min(70, hi * 260)); a.sh = Math.round(Math.min(45, lo * 130)); a.con = Math.round(Math.max(0, 18 - (q(0.97) - q(0.03)) * 20)); a.vib = 8; this.changed(true);
   }
 
-  private curveBox(): HTMLElement {
-    const S = 232, c = h("canvas.dv-curve") as unknown as HTMLCanvasElement; c.width = S * 2; c.height = S * 2; let sel = -1; const p = this.dev.curve;
-    const draw = () => { const x = c.getContext("2d")!; x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, S, S); x.strokeStyle = "#3a3a40"; x.lineWidth = 1; for (let i = 1; i < 4; i++) { x.beginPath(); x.moveTo((i * S) / 4, 0); x.lineTo((i * S) / 4, S); x.moveTo(0, (i * S) / 4); x.lineTo(S, (i * S) / 4); x.stroke(); } x.strokeStyle = "#e8e8ea"; x.lineWidth = 1.6; x.beginPath(); curveTable(p).forEach((v, i) => x.lineTo((i / 255) * S, (1 - v) * S)); x.stroke(); p.forEach((q, i) => { x.fillStyle = i === sel ? "#f2b33d" : "#e8e8ea"; x.beginPath(); x.arc(q[0] * S, (1 - q[1]) * S, 4, 0, 7); x.fill(); }); };
+  private cchan: Chan = "rgb"; private lchan: LChan = "rgb"; private csel = -1;
+  /** Histogramme de la photo avant les niveaux et les courbes (une table par couleur), et de quoi redessiner les deux outils. */
+  private pre: Float32Array[] | null = null; private redraw: (() => void)[] = [];
+  /** Le même histogramme, vu après les niveaux (et après la courbe d'ensemble pour une courbe de couleur). */
+  private histFor(c: 0 | 1 | 2, withAll: boolean): Float32Array {
+    const o = new Float32Array(256), d = this.dev, k = (["r", "g", "b"] as const)[c], all = withAll ? curveTable(d.curves.rgb) : null; if (!this.pre) return o;
+    for (let i = 0; i < 256; i++) { let v = levelAt(d.levels[k], levelAt(d.levels.rgb, i / 255)); if (all) v = all[Math.round(v * 255)]; o[Math.min(255, Math.max(0, Math.round(v * 255)))] += this.pre[c][i]; }
+    return o;
+  }
+  private tabs<T extends string>(list: [T, string][], cur: T, set: (c: T) => void, used: (c: T) => boolean): HTMLElement {
+    return h("div.dv-tabs", ...list.map(([c, n]) => h("button" + (c === cur ? ".on" : "") + (used(c) ? ".set" : ""), { onclick: () => { set(c); this.drawPanel(); } }, n)));
+  }
+  private pickBtn(t: Tool, label: string, title: string) { return h("button.small" + (this.tool === t ? ".primary" : ""), { title, onclick: () => this.setTool(this.tool === t ? "main" : t) }, label); }
+
+  private levelsBox(): HTMLElement[] {
+    const W = 232, H = 112, PAD = 9, TOP = 14, BOT = 16, ch = this.lchan, c = h("canvas.dv-levels") as unknown as HTMLCanvasElement; c.width = W * 2; c.height = H * 2;
+    const COL: Record<LChan, string> = { rgb: "#e8e8ea", r: "#e0453f", g: "#55b352", b: "#3f78dc" }, lev = () => this.dev.levels[ch];
+    const X = (v: number) => PAD + (v / 255) * (W - PAD * 2), midX = () => { const l = lev(); return l[0] + (0.5 - l[1] * 0.0045) * (l[2] - l[0]); };
+    const nums: HTMLInputElement[] = [];
+    const draw = () => {
+      const x = c.getContext("2d")!, l = lev(); x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, W, H);
+      if (this.pre) {
+        const list = ch === "rgb" ? [0, 1, 2] : [LCHANS.indexOf(ch) - 1], top = Math.max(1, ...list.map((k) => [...this.pre![k].subarray(3, 252)].sort((p, q) => q - p)[4]));
+        x.globalCompositeOperation = "lighter";
+        for (const k of list) { x.fillStyle = ch === "rgb" ? ["#7a3030", "#2f6a36", "#30508f"][k] : COL[ch] + "aa"; x.beginPath(); x.moveTo(X(0), H - BOT); for (let i = 0; i < 256; i++) x.lineTo(X(i), H - BOT - Math.min(1, this.pre![k][i] / top) ** 0.6 * (H - BOT - TOP - 4)); x.lineTo(X(255), H - BOT); x.fill(); }
+        x.globalCompositeOperation = "source-over";
+      }
+      x.strokeStyle = "#3a3a40"; x.lineWidth = 1; x.strokeRect(X(0) + 0.5, TOP + 0.5, X(255) - X(0) - 1, H - BOT - TOP - 1);
+      // Chaque repère d'entrée (en bas) est relié à sa cible de sortie (en haut).
+      const link = (a: number, b: number, col: string) => { x.strokeStyle = col; x.beginPath(); x.moveTo(X(a), H - BOT); x.lineTo(X(b), TOP); x.stroke(); };
+      link(l[0], l[3], "#9a9aa0"); link(midX(), (l[3] + l[4]) / 2, "#6c6c72"); link(l[2], l[4], "#9a9aa0");
+      const tri = (v: number, up: boolean, fill: string) => { const px = X(v), y = up ? H - BOT : TOP; x.fillStyle = fill; x.strokeStyle = fill === "#1c1c1f" ? "#a4a4aa" : "#0b0b0c"; x.beginPath(); x.moveTo(px, y); x.lineTo(px - 6, y + (up ? 11 : -11)); x.lineTo(px + 6, y + (up ? 11 : -11)); x.closePath(); x.fill(); x.stroke(); };
+      tri(l[0], true, "#1c1c1f"); tri(midX(), true, "#8c8c92"); tri(l[2], true, "#f4f4f6"); tri(l[3], false, "#1c1c1f"); tri(l[4], false, "#f4f4f6");
+      nums.forEach((n, i) => { if (document.activeElement !== n) n.value = String(Math.round(l[i])); });
+    };
+    this.redraw.push(draw);
+    const put = (i: number, v: number) => {
+      const l = lev();
+      if (i === 0) l[0] = Math.round(Math.min(l[2] - 2, Math.max(0, v))); else if (i === 2) l[2] = Math.round(Math.max(l[0] + 2, Math.min(255, v)));
+      else if (i === 1) l[1] = Math.round(Math.min(100, Math.max(-100, v))); else if (i === 3) l[3] = Math.round(Math.min(l[4], Math.max(0, v))); else l[4] = Math.round(Math.max(l[3], Math.min(255, v)));
+    };
+    let grab = -1;
+    const val = (e: MouseEvent) => { const r = c.getBoundingClientRect(); return (((e.clientX - r.left) / r.width) * W - PAD) / (W - PAD * 2) * 255; };
+    const move = (e: PointerEvent) => { const l = lev(), v = val(e); if (grab === 1) put(1, (0.5 - Math.min(0.95, Math.max(0.05, (v - l[0]) / Math.max(1, l[2] - l[0])))) / 0.0045); else put(grab, v); draw(); this.changed(); };
+    c.addEventListener("pointerdown", (e) => {
+      const r = c.getBoundingClientRect(), y = ((e.clientY - r.top) / r.height) * H, v = val(e), l = lev(), list: [number, number][] = y < H * 0.36 ? [[3, l[3]], [4, l[4]]] : [[0, l[0]], [1, midX()], [2, l[2]]];
+      // Le plus proche ; à égalité (repères superposés), celui qui peut partir du côté où l'on tire.
+      const best = list.map(([i, p]) => [i, Math.abs(p - v)] as [number, number]).sort((p, q) => p[1] - q[1] || (v > list[0][1] ? q[0] - p[0] : p[0] - q[0]))[0];
+      if (best[1] > 22) return; grab = best[0]; c.setPointerCapture(e.pointerId); this.mark(); move(e);
+    });
+    c.addEventListener("pointermove", (e) => { if (grab >= 0 && e.buttons) move(e); });
+    const end = () => { if (grab >= 0) { grab = -1; this.drawTools(); } }; c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
+    c.addEventListener("dblclick", (e) => { const r = c.getBoundingClientRect(), y = ((e.clientY - r.top) / r.height) * H, v = val(e), l = lev(), d = newLev(), list: [number, number][] = y < H * 0.36 ? [[3, l[3]], [4, l[4]]] : [[0, l[0]], [1, midX()], [2, l[2]]], best = list.map(([i, p]) => [i, Math.abs(p - v)] as [number, number]).sort((p, q) => p[1] - q[1])[0]; if (best[1] > 22) return; this.mark(); l[best[0]] = d[best[0]]; draw(); this.changed(); });
+    const num = (i: number, title: string) => { const n = h("input", { type: "text", title, "aria-label": title, value: String(lev()[i]) }) as HTMLInputElement; nums[i] = n; n.addEventListener("focus", () => n.select()); n.addEventListener("keydown", (e) => { if (e.key === "Enter") n.blur(); if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); this.mark(); put(i, lev()[i] + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1)); n.value = String(lev()[i]); draw(); this.changed(); } }); n.addEventListener("change", () => { const v = parseFloat(n.value.replace(",", ".")); this.mark(); put(i, Number.isFinite(v) ? v : newLev()[i]); n.value = String(lev()[i]); draw(); this.changed(); }); return n; };
+    const auto = () => {
+      if (!this.pre) return; const list = ch === "rgb" ? [0, 1, 2] : [LCHANS.indexOf(ch) - 1], ends = list.map((k) => { const b = this.pre![k], n = b.reduce((p, q) => p + q, 0); let lo = 0, hi = 255, s = 0; for (; lo < 254 && (s += b[lo]) < n * 0.001; lo++); s = 0; for (; hi > 1 && (s += b[hi]) < n * 0.001; hi--); return [lo, hi]; });
+      const lo = Math.min(...ends.map((q) => q[0])), hi = Math.max(...ends.map((q) => q[1])); this.mark(); const l = lev(); l[0] = Math.min(lo, 253); l[2] = Math.max(hi, l[0] + 2); this.changed(true);
+    };
+    draw();
+    return [this.tabs<LChan>([["rgb", "RVB"], ["r", "Rouge"], ["g", "Vert"], ["b", "Bleu"]], ch, (v) => (this.lchan = v), (v) => !flatLev(this.dev.levels[v])),
+      h("div.dv-io", h("span.muted.small", "Sortie"), num(3, "Noir de sortie"), h("div.grow"), num(4, "Blanc de sortie")), c,
+      h("div.dv-io", num(0, "Point noir"), h("div.grow"), num(1, "Milieu (−100 à 100)"), h("div.grow"), num(2, "Point blanc")),
+      h("div.row", h("button.small", { title: "Placer le point noir et le point blanc au bord de l'histogramme", onclick: auto }, "Auto"), this.pickBtn("lvb", "Pipette noir", "Cliquer dans la photo sur ce qui doit être noir"), this.pickBtn("lvw", "Pipette blanc", "Cliquer dans la photo sur ce qui doit être blanc")),
+      h("span.hint", "Tirez les repères. Double-clic sur un repère : le remettre à sa place.")];
+  }
+
+  private curveBox(): HTMLElement[] {
+    const S = 232, ch = this.cchan, c = h("canvas.dv-curve") as unknown as HTMLCanvasElement; c.width = S * 2; c.height = S * 2; const p = this.dev.curves[ch];
+    const COL: Record<Chan, string> = { rgb: "#e8e8ea", luma: "#f0d68a", r: "#e0453f", g: "#55b352", b: "#3f78dc" };
+    if (this.csel >= p.length) this.csel = -1;
+    const inN = h("input", { type: "text", title: "Entrée (0 à 255)", "aria-label": "Entrée" }) as HTMLInputElement, outN = h("input", { type: "text", title: "Sortie (0 à 255)", "aria-label": "Sortie" }) as HTMLInputElement;
+    const fields = () => { const q = this.csel >= 0 ? p[this.csel] : null; for (const [n, i] of [[inN, 0], [outN, 1]] as [HTMLInputElement, number][]) { n.disabled = !q; if (document.activeElement !== n) n.value = q ? String(Math.round(q[i] * 255)) : ""; } };
+    const draw = () => {
+      const x = c.getContext("2d")!; x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, S, S);
+      if (this.pre) {
+        const hs = ch === "rgb" || ch === "luma" ? [0, 1, 2].map((k) => this.histFor(k as 0 | 1 | 2, ch === "luma")) : [this.histFor((CHANS.indexOf(ch) - 2) as 0 | 1 | 2, true)], sum = new Float32Array(256); hs.forEach((b) => b.forEach((v, i) => (sum[i] += v)));
+        const top = Math.max(1, [...sum.subarray(3, 252)].sort((a, b) => b - a)[4]); x.fillStyle = ch === "rgb" || ch === "luma" ? "#34343a" : COL[ch] + "44"; x.beginPath(); x.moveTo(0, S); for (let i = 0; i < 256; i++) x.lineTo((i / 255) * S, S - Math.min(1, sum[i] / top) ** 0.6 * (S - 8)); x.lineTo(S, S); x.fill();
+      }
+      x.strokeStyle = "#3a3a40"; x.lineWidth = 1; for (let i = 1; i < 4; i++) { x.beginPath(); x.moveTo((i * S) / 4, 0); x.lineTo((i * S) / 4, S); x.moveTo(0, (i * S) / 4); x.lineTo(S, (i * S) / 4); x.stroke(); }
+      x.beginPath(); x.moveTo(0, S); x.lineTo(S, 0); x.stroke();
+      // Les autres courbes déjà réglées restent visibles, en retrait.
+      for (const o of CHANS) if (o !== ch && !flatCurve(this.dev.curves[o])) { x.strokeStyle = COL[o] + "66"; x.lineWidth = 1; x.beginPath(); curveTable(this.dev.curves[o]).forEach((v, i) => x.lineTo((i / 255) * S, (1 - v) * S)); x.stroke(); }
+      x.strokeStyle = COL[ch]; x.lineWidth = 1.6; x.beginPath(); curveTable(p).forEach((v, i) => x.lineTo((i / 255) * S, (1 - v) * S)); x.stroke();
+      p.forEach((q, i) => { x.fillStyle = i === this.csel ? "#f2b33d" : COL[ch]; x.beginPath(); x.arc(q[0] * S, (1 - q[1]) * S, 4, 0, 7); x.fill(); }); fields();
+    };
+    this.redraw.push(draw);
     const at = (e: PointerEvent): Pt => { const r = c.getBoundingClientRect(), k = (v: number) => Math.min(1, Math.max(0, v)); return [k((e.clientX - r.left) / r.width), k(1 - (e.clientY - r.top) / r.height)]; };
-    c.addEventListener("pointerdown", (e) => { const m = at(e); c.setPointerCapture(e.pointerId); this.mark(); sel = p.findIndex((q) => Math.hypot(q[0] - m[0], q[1] - m[1]) < 0.06); if (sel < 0) { p.push(m); p.sort((a, b) => a[0] - b[0]); sel = p.indexOf(m); } draw(); this.changed(); });
-    c.addEventListener("pointermove", (e) => { if (sel < 0 || !e.buttons) return; const m = at(e), lo = sel ? p[sel - 1][0] + 0.01 : 0, hi = sel < p.length - 1 ? p[sel + 1][0] - 0.01 : 1; p[sel] = [Math.min(hi, Math.max(lo, m[0])), m[1]]; draw(); this.changed(); });
-    c.addEventListener("dblclick", () => { if (sel > 0 && sel < p.length - 1) { p.splice(sel, 1); sel = -1; draw(); this.changed(); } }); draw();
-    return h("div", c, h("span.hint", "Cliquez pour ajouter un point, double-clic pour l'enlever."));
+    c.addEventListener("pointerdown", (e) => { const m = at(e); c.setPointerCapture(e.pointerId); this.mark(); this.csel = p.findIndex((q) => Math.hypot(q[0] - m[0], q[1] - m[1]) < 0.06); if (this.csel < 0) { p.push(m); p.sort((a, b) => a[0] - b[0]); this.csel = p.indexOf(m); } draw(); this.changed(); });
+    c.addEventListener("pointermove", (e) => { const sel = this.csel; if (sel < 0 || !e.buttons) return; const m = at(e), lo = sel ? p[sel - 1][0] + 0.01 : 0, hi = sel < p.length - 1 ? p[sel + 1][0] - 0.01 : 1; p[sel] = [Math.min(hi, Math.max(lo, m[0])), m[1]]; draw(); this.changed(); });
+    c.addEventListener("pointerup", () => this.drawTools());
+    c.addEventListener("dblclick", () => { const sel = this.csel; if (sel > 0 && sel < p.length - 1) { p.splice(sel, 1); this.csel = -1; draw(); this.changed(); } });
+    const typed = (n: HTMLInputElement, i: 0 | 1) => { n.addEventListener("focus", () => n.select()); n.addEventListener("keydown", (e) => { if (e.key === "Enter") n.blur(); }); n.addEventListener("change", () => { const sel = this.csel, v = parseFloat(n.value.replace(",", ".")); if (sel < 0 || !Number.isFinite(v)) return fields(); this.mark(); const lo = i ? 0 : sel ? p[sel - 1][0] + 0.01 : 0, hi = i ? 1 : sel < p.length - 1 ? p[sel + 1][0] - 0.01 : 1, q: Pt = [p[sel][0], p[sel][1]]; q[i] = Math.min(hi, Math.max(lo, v / 255)); p[sel] = q; n.value = String(Math.round(q[i] * 255)); draw(); this.changed(); }); };
+    typed(inN, 0); typed(outN, 1);
+    const READY: [string, Pt[]][] = [["Droite (aucun effet)", [[0, 0], [1, 1]]], ["Contraste doux", [[0, 0], [0.25, 0.22], [0.75, 0.78], [1, 1]]], ["Contraste fort", [[0, 0], [0.25, 0.17], [0.75, 0.83], [1, 1]]], ["Ombres plus claires", [[0, 0], [0.25, 0.31], [0.6, 0.62], [1, 1]]], ["Ombres plus denses", [[0, 0], [0.25, 0.19], [0.6, 0.6], [1, 1]]], ["Hautes lumières retenues", [[0, 0], [0.5, 0.5], [0.78, 0.75], [1, 0.96]]], ["Noirs relevés (film)", [[0, 0.06], [0.25, 0.24], [0.75, 0.77], [1, 0.97]]], ["Cinq points à régler", [[0, 0], [0.25, 0.25], [0.5, 0.5], [0.75, 0.75], [1, 1]]]];
+    const sel = h("select.small", { title: "Courbes toutes prêtes", "aria-label": "Courbes toutes prêtes", onchange: () => { const i = +(sel as HTMLSelectElement).value; if (i < 0) return; this.mark(); this.dev.curves[ch] = READY[i][1].map((q) => [q[0], q[1]] as Pt); this.csel = -1; this.changed(true); } }, h("option", { value: "-1" }, "Courbes prêtes…"), ...READY.map(([n], i) => h("option", { value: String(i) }, n)));
+    draw();
+    return [this.tabs<Chan>([["rgb", "RVB"], ["luma", "Luma"], ["r", "Rouge"], ["g", "Vert"], ["b", "Bleu"]], ch, (v) => { this.cchan = v; this.csel = -1; }, (v) => !flatCurve(this.dev.curves[v])), c,
+      h("div.dv-io", h("span.muted.small", "Entrée"), inN, h("span.muted.small", "Sortie"), outN, h("div.grow"), this.pickBtn("curve", "Pipette", "Cliquer dans la photo pour poser un point sur la courbe")), h("div.row", sel),
+      h("span.hint", ch === "luma" ? "Luma : change la lumière sans toucher aux couleurs. Double-clic sur un point : l'enlever." : "Cliquez pour ajouter un point, double-clic pour l'enlever.")];
+  }
+
+  /** Pipettes des niveaux et de la courbe : on lit la photo telle qu'elle arrive devant l'outil concerné. */
+  private pickTone(p: Pt, t: "lvb" | "lvw" | "curve") {
+    if (p[0] < 0 || p[1] < 0 || p[0] >= 1 || p[1] >= 1) return; const d = this.dev, ch = this.cchan, flat = newCurves();
+    const curves = t !== "curve" || ch === "rgb" ? flat : ch === "luma" ? { ...d.curves, luma: flat.luma } : { ...flat, rgb: d.curves.rgb };
+    const s = this.engine!.snapshot({ ...d, curves, levels: t === "curve" ? d.levels : newLevels() }, 640, true), c = [0, 0, 0]; let n = 0;
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const q = (Math.min(s.h - 1, Math.max(0, Math.floor(p[1] * s.h) + j)) * s.w + Math.min(s.w - 1, Math.max(0, Math.floor(p[0] * s.w) + i))) * 4; for (let k = 0; k < 3; k++) c[k] += s.data[q + k]; n++; }
+    const lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / n; this.mark();
+    if (t === "curve") {
+      const v = ch === "rgb" || ch === "luma" ? lum : c[CHANS.indexOf(ch) - 2] / n, x = Math.min(0.99, Math.max(0.01, v / 255)), pts = d.curves[ch]; let i = pts.findIndex((q) => Math.abs(q[0] - x) < 0.02);
+      if (i < 0) { const m: Pt = [x, curveTable(pts)[Math.round(x * 255)]]; pts.push(m); pts.sort((a, b) => a[0] - b[0]); i = pts.indexOf(m); } this.csel = i; this.openSecs.add("courbe");
+    } else { const l = d.levels[this.lchan], v = Math.round(this.lchan === "rgb" ? lum : c[LCHANS.indexOf(this.lchan) - 1] / n); if (t === "lvb") l[0] = Math.min(v, l[2] - 2, 253); else l[2] = Math.max(v, l[0] + 2); }
+    this.setTool("main"); this.changed(true);
   }
   private band = 0;
   private hslBox(): HTMLElement[] {
@@ -676,6 +788,11 @@ export class Develop {
     for (let i = 0; i < s.data.length; i += 4) if (s.data[i + 3]) for (let c = 0; c < 3; c++) b[c][s.data[i + c]]++;
     const x = this.hist.getContext("2d")!, W = 256, H = 72, top = Math.max(1, ...b.map((q) => [...q.subarray(3, 252)].sort((a, c) => c - a)[4])); x.clearRect(0, 0, W, H); x.globalCompositeOperation = "lighter";
     ["#c23b3b", "#3c9a45", "#3f6fd0"].forEach((col, c) => { x.fillStyle = col; x.beginPath(); x.moveTo(0, H); for (let i = 0; i < 256; i++) x.lineTo(i, H - Math.min(1, b[c][i] / top) ** 0.6 * (H - 4)); x.lineTo(W, H); x.fill(); }); x.globalCompositeOperation = "source-over";
+    if (!this.retouch && !this.before && (this.openSecs.has("niveaux") || this.openSecs.has("courbe"))) {
+      const q = this.engine!.snapshot({ ...this.dev, curves: newCurves(), levels: newLevels() }, 256), pre = [new Float32Array(256), new Float32Array(256), new Float32Array(256)];
+      for (let i = 0; i < q.data.length; i += 4) if (q.data[i + 3]) for (let c = 0; c < 3; c++) pre[c][q.data[i + c]]++;
+      this.pre = pre; this.redraw = this.redraw.filter((f) => { try { f(); return true; } catch { return false; } });
+    }
   }
 
   // ---------- bande de photos, copier-coller, export ----------
