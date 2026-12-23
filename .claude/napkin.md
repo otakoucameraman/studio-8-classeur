@@ -7,23 +7,27 @@
 - Each item includes date + "Do instead".
 
 ## Execution & Validation (Highest Priority)
-1. **[2026-12-23] Un push sur `main` publie une version (1 à 2 h, Mac + Windows)**
+1. **[2026-12-23] Un écart de rendu se mesure, il ne se juge pas à l'œil sur une planche réduite**
+   Do instead: comparer deux captures pixel à pixel (PIL `ImageChops.difference`) ou lire la mire `vrai/mire.png` avant de conclure à un défaut ; et tester sur de vraies photos de toutes carnations, pas seulement sur l'image de démonstration.
+2. **[2026-12-23] Un push sur `main` publie une version (1 à 2 h, Mac + Windows)**
    Do instead: travailler sur la branche ; ne pousser sur `main` que sur un « oui » explicite pour cette version.
-2. **[2026-12-23] La CI ne lance pas les tests Rust**
+3. **[2026-12-23] La CI ne lance pas les tests Rust**
    Do instead: lancer `cargo test --lib` dans `src-tauri` (et `npx tsc --noEmit`, `npm run build`) avant chaque commit qui touche le moteur.
-3. **[2026-12-23] `public/studio8/index.html` est modifié ici (478 Ko, un seul fichier)**
+4. **[2026-12-23] `public/studio8/index.html` est modifié ici (478 Ko, un seul fichier)**
    Do instead: l'éditer par remplacement exact vérifié (une seule occurrence) ; ne jamais relancer `scripts/sync-studio8.mjs` sans `--ecraser` voulu.
-4. **[2026-12-23] Un rendu ne se juge pas sur le code**
+5. **[2026-12-23] Un rendu ne se juge pas sur le code**
    Do instead: rendre l'image de démonstration avant/après à 100 % et regarder les captures avant de dire qu'un outil est amélioré.
-5. **[2026-12-23] Le job macos-latest peut être annulé faute de machine**
+6. **[2026-12-23] Le job macos-latest peut être annulé faute de machine**
    Do instead: relancer les jobs en échec (`rerun-failed-jobs`) ; la version reste en brouillon tant que tous les builds ne sont pas verts.
 
 ## Shell & Command Reliability
-1. **[2026-12-23] Ne pas modifier les sources pendant un essai navigateur ou un build**
+1. **[2026-12-23] Dans `public/studio8/index.html`, plusieurs instructions tiennent sur une même ligne**
+   Do instead: n'y jamais ajouter de commentaire `//` (il efface la suite de la ligne, rendu noir) ; écrire `/* … */`, puis refaire un rendu avant de conclure.
+2. **[2026-12-23] Ne pas modifier les sources pendant un essai navigateur ou un build**
    Do instead: finir l'essai, puis éditer ; pour un essai en parallèle, servir une copie du fichier sur un autre port.
-2. **[2026-12-23] GraphQL GitHub est bloqué ; suppression/édition de releases aussi**
+3. **[2026-12-23] GraphQL GitHub est bloqué ; suppression/édition de releases aussi**
    Do instead: `gh api` en REST uniquement ; ne pas tenter de modifier une release.
-3. **[2026-12-23] `innerText` d'un `<select>` ne contient pas le texte des options sous WebKit**
+4. **[2026-12-23] `innerText` d'un `<select>` ne contient pas le texte des options sous WebKit**
    Do instead: lire `selectedOptions[0].textContent`.
 
 ## Domain Behavior Guardrails

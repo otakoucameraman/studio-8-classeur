@@ -558,7 +558,7 @@ If you want to offset all timestamps of a track such that the first one is zero,
 const STOCKS=[
  // --- Négatif couleur ---
  {id:'portra160',n:'Style Portra 160',c:'neg',d:'Doux, peau naturelle, grain fin',g:.93,sh:.8,toe:-.1,bal:[.02,0,-.03],ht:[.02,0,-.02],sat:.93,shi:.85,dens:.15,x:.05,h:{G:-4,B:-3,R:3},s:{O:-.04,G:-.08},gr:.3},
- {id:'portra400',n:'Style Portra 400',c:'neg',d:'Polyvalent, tons chair chauds',g:.96,sh:.8,toe:-.08,bal:[.03,0,-.04],st:[-.02,0,.02],ht:[.03,0,-.03],sat:.97,shi:.85,dens:.18,x:.06,h:{G:-5,B:-4,R:4,Y:-3},s:{G:-.08,O:-.03,B:-.05},gr:.5},
+ {id:'portra400',n:'Style Portra 400',c:'neg',d:'Polyvalent, tons chair chauds',g:1,sh:.8,toe:-.05,bal:[.03,0,-.04],st:[-.02,0,.02],ht:[.03,0,-.03],sat:.99,shi:.85,dens:.18,x:.06,h:{G:-5,B:-4,R:4,Y:-3},s:{G:-.08,O:-.01,B:-.05},gr:.5},
  {id:'portra800',n:'Style Portra 800',c:'neg',d:'Chaud, plus de grain, ombres riches',g:1,sh:.75,bal:[.04,0,-.05],st:[-.02,.02,0],ht:[.03,0,-.03],sat:1,shi:.85,dens:.2,x:.06,h:{G:-4,B:-5,R:4},s:{G:-.05},gr:.72},
  {id:'ektar100',n:'Style Ektar 100',c:'neg',d:'Saturé, contrasté, bleus profonds',g:1.14,sh:.55,toe:.2,bal:[0,0,.01],st:[0,-.01,.03],sat:1.18,dens:.3,x:.12,h:{B:-6,C:4,R:-2,G:3},s:{B:.12,R:.08,C:.1},l:{B:-.06},gr:.22},
  {id:'gold200',n:'Style Gold 200',c:'neg',d:'Doré, souvenirs de vacances',g:1.05,sh:.65,toe:.05,bal:[.07,.01,-.09],st:[.02,.01,-.03],ht:[.04,.01,-.05],sat:1.08,dens:.22,x:.06,h:{G:-8,Y:-4,B:-4,R:5},s:{Y:.1,O:.05,B:-.08},gr:.55},
@@ -645,8 +645,8 @@ const PRINTS=[
  {id:'baryte',n:'Baryté neutre',g:1.1,toe:.25,sh:.6,sat:1},
  {id:'barytechaud',n:'Baryté ton chaud',g:1.08,toe:.2,sh:.6,st:[.06,.015,-.08],ht:[.035,.01,-.045],sat:1},
  {id:'selenium',n:'Baryté ton froid',g:1.12,toe:.28,sh:.55,st:[-.03,-.012,.05],ht:[-.008,0,.015],sat:1},
- {id:'cinedense',n:'Positif cinéma dense',g:1.3,toe:.55,sh:.4,st:[-.035,.005,.045],ht:[.03,.008,-.035],sat:1.14},
- {id:'bleach',n:'Sans blanchiment (bleach bypass)',g:1.34,toe:.5,sh:.45,st:[-.01,0,.015],sat:.58}
+ {id:'cinedense',n:'Positif cinéma dense',g:1.13,toe:.62,sh:.3,st:[-.035,.005,.045],ht:[.025,.008,-.03],sat:1.1},
+ {id:'bleach',n:'Sans blanchiment (bleach bypass)',g:1.26,toe:.55,sh:.4,st:[-.01,0,.015],sat:.58}
 ];
 const PRINT_BY={};PRINTS.forEach(s=>PRINT_BY[s.id]=s);
 
@@ -965,7 +965,7 @@ const DEF={
  lens:{on:false,preset:'neutre',...LENS0,vig:.08,gmove:.4,g:1},
  diff:{on:false,fam:'brume',str:.25,amt:1,size:1,g:1},
  glow:{on:false,thr:.75,rad:1,spread:.4,amt:.3,col:'#fff2e0',g:1},
- hal:{on:true,thr:.7,rad:1,amt:.3,col:'#ff5a2a',link:true,g:1},
+ hal:{on:true,thr:.78,rad:1,amt:.3,col:'#ff5a2a',link:true,g:1},
  film:{on:true,stock:'portra400',mix:1,push:0,exp:0,bwf:'none',print:'none',pmix:1,ptemp:0,ptint:0,g:1},
  grain:{on:true,fmt:'35',amt:.35,lum:.6,col:.4,sharp:.5,link:true,g:1},
  fin:{on:true,ev:0,con:0,fade:0,sat:0,vib:0,temp:0,tint:0,g:1},
@@ -1203,7 +1203,7 @@ uniform float uEdge,uSph,uVeil,uStreak,uGhost,uFringe,uMicro;uniform vec3 uGhM;u
 vec3 ghS(vec2 p){vec2 m=smoothstep(vec2(0.),vec2(.12),p)*smoothstep(vec2(0.),vec2(.12),1.-p);return max(texture(uGhostT,p).rgb,0.)*m.x*m.y;}
 uniform float uDiffOn,uDiffA,uDiffHW,uDiffCon,uDiffThr;uniform vec3 uDiffTint;
 uniform float uGlowOn,uGlowAmt;uniform vec3 uGlowTint;
-uniform float uHalOn,uHalAmt;uniform vec3 uHalTint;
+uniform float uHalOn,uHalAmt,uHalThr;uniform vec3 uHalTint,uHalSelf;
 struct Tone{vec3 g;vec3 hb;vec3 ya;vec3 bal;vec3 st;vec3 ht;float toe;float k;float bl;};
 uniform Tone uF,uP,uC;
 uniform float uFilmOn,uFilmMix,uBW,uSat,uSatSh,uSatHi,uDens,uPrintOn,uPSat;uniform mat3 uFM;uniform vec3 uBWw,uPGain;
@@ -1380,7 +1380,8 @@ void main(){
       c=.18*pow(max(c,0.)/.18,vec3(1.+uDiffCon));c=mix(c,cz,mA.g);
     }
     if(uGlowOn>.5)c+=uGlowAmt*uGlowTint*rd(uGlowT,uv)*(1.-mA.b)*(1.-min(c,1.)); // mode écran : le halo s'ajoute sans brûler
-    if(uHalOn>.5){float e=pow(max(dot(c,uLumW),0.),1./2.2);c+=uHalAmt*uHalTint*rd(uHalT,uv)*(1.-.85*smoothstep(.35,.95,e))*(1.-mA.a);}
+    if(uHalOn>.5){float e=pow(max(dot(c,uLumW),0.),1./2.2); /* seul l'excédent venu des voisins s'ajoute : une grande plage claire (robe blanche, visage au flash) reste neutre, le halo ne sort qu'en bordure */
+      c+=uHalAmt*uHalTint*max(rd(uHalT,uv)-uHalSelf*c*smoothstep(uHalThr-.15,uHalThr+.15,e),0.)*(1.-mA.a);}
     c=max(c,0.);
     if(zm>0.){ // zone protégée : moins de diffusion, glow, halation (netteté et clarté sont gardées)
       c=mix(c,cz,zm*uZDiff);}
@@ -1413,7 +1414,9 @@ void main(){
       float k=uFSat;
       if(uVib!=0.){vec3 lv=toLab(c);float Cv=length(lv.yz),sk=(1.-smoothstep(20.,65.,abs(mod(degrees(atan(lv.z,lv.y))+490.,360.)-180.)))*smoothstep(.02,.09,Cv); // vibrance : les couleurs ternes d'abord, la peau presque pas
         k*=1.+uVib*.6*(1.-smoothstep(.04,.26,Cv))*(1.-.85*sk);}
-      c=max(gam(l+(c-l)*k,c,uLumW,1.),0.);
+      if(k!=1.){vec3 ls=toLab(c),t=fromLab(vec3(ls.x,ls.yz*k));
+        if(k>1.&&min(t.r,min(t.g,t.b))<0.){float a=1.,b=k;for(int i=0;i<6;i++){float m=.5*(a+b);vec3 u=fromLab(vec3(ls.x,ls.yz*m));if(min(u.r,min(u.g,u.b))<0.)b=m;else a=m;}t=fromLab(vec3(ls.x,ls.yz*a));} /* hors gamut : on s'arrête à la saturation maximale de cette teinte, au lieu de la tordre */
+        c=max(gam(t,c,uLumW,1.),0.);} /* saturation à teinte constante : en RVB linéaire, les peaux viraient au jaune orangé */
     }
     if(uColOn>.5){ // étalonnage couleur : ombres / tons moyens / hautes lumières, puis teinte-saturation-luminance par couleur
       vec3 lab=toLab(c);float L=lab.x,ws=1.-smoothstep(0.,.5,L),wh=smoothstep(.5,1.,L),wm=1.-ws-wh;
@@ -1663,7 +1666,7 @@ function refFit(set,S,r){
 const XW=Math.log2(1/.18),Z3=[0,0,0];
 const spf=(z,k)=>Math.max(z,0)+Math.log(1+Math.exp(-k*Math.abs(z)))/k;
 function toneU(U,p,t,XWp){const XW=XWp||XW0; // XWp : blanc à XWp diaphs au-dessus du pivot (réglages de base : pivot = médiane de l'image)
-  const sh=t.sh==null?.5:t.sh,k=5+(1.2-5)*sh,m=.12+.85*sh,toe=Math.max(-.4,t.toe||0),gc=t.gc||Z3,bal=t.bal||Z3,g=[],hb=[],ya=[];
+  const sh=t.sh==null?.5:t.sh,k=5+(1.2-5)*sh,m=.1+.5*sh,toe=Math.max(-.4,t.toe||0),gc=t.gc||Z3,bal=t.bal||Z3,g=[],hb=[],ya=[];
   for(let c=0;c<3;c++){const gg=(t.g||1)*(1+gc[c]),xw=XW+bal[c],h=Math.max(0,(XW+m-gg*xw)/(xw*xw)),ylw=gg*xw+h*xw*xw;
     let lo=-4,hi=16;for(let i=0;i<48;i++){const mid=(lo+hi)/2;if(spf(mid,k)-spf(mid-ylw,k)<XW)lo=mid;else hi=mid;}
     g.push(gg);hb.push(h);ya.push((lo+hi)/2);}
@@ -1751,7 +1754,7 @@ function resolve(st,img,refU){
   if(hk&&hk.bw){const m=(ht[0]+ht[1]+ht[2])/3;for(let i=0;i<3;i++)ht[i]=m+(ht[i]-m)*.12;}
   const hC=[ht[0],ht[1]+.5*Math.max(ht[0]-ht[1],0),ht[2]],hF=[ht[0],ht[1]*.5,ht[2]*.55];
   S.hal={sig:[.0024,.008,.021].map(s=>s*ha.rad*hR),w:[hC.map(v=>v*.5),ht.map(v=>v*.34),hF.map(v=>v*.16)]};
-  U.uHalOn=ha.on&&ha.amt>0?1:0;U.uHalAmt=ha.amt*1.6*hS;U.uHalTint=[1,1,1];
+  U.uHalOn=ha.on&&ha.amt>0?1:0;U.uHalAmt=ha.amt*1.6*hS;U.uHalTint=[1,1,1];U.uHalThr=ha.thr;U.uHalSelf=[0,1,2].map(i=>hC[i]*.5+ht[i]*.34+hF[i]*.16);
   // Pellicule
   const f=st.film,sk=STOCK_BY[f.stock]||STOCKS[0],push=f.push,isBW=!!sk.bw;
   const fexp=Math.max(-3,Math.min(3,+f.exp||0));U.uFilmOn=f.on?1:0;U.uFilmMix=f.mix;U.uBW=isBW?1:0;
@@ -1766,7 +1769,7 @@ function resolve(st,img,refU){
   const K='ROYGCBM';U.uHue=[];U.uHS=[];U.uHL=[];
   for(let i=0;i<7;i++){U.uHue.push((sk.h||{})[K[i]]||0);U.uHS.push((sk.s||{})[K[i]]||0);U.uHL.push((sk.l||{})[K[i]]||0);}
   const pr=PRINT_BY[f.print]||PRINTS[0],pm=f.pmix;
-  U.uPrintOn=pr.id!=='none'&&pm>0?1:0;U.uPSat=lerp(1,pr.sat||1,pm);U.uPGain=wb(f.ptemp,f.ptint,.25,lw);
+  U.uPrintOn=pr.id!=='none'&&pm>0?1:0;U.uPSat=lerp(1,1+((pr.sat||1)-1)*((pr.sat||1)>1?.5:1),pm);/* en densité, un même chiffre sature davantage (peaux foncées surtout) : la hausse est divisée par deux */U.uPGain=wb(f.ptemp,f.ptint,.25,lw);
   toneU(U,'uP',{g:lerp(1,pr.g||1,pm),toe:(pr.toe||0)*pm,sh:pr.sh,st:sc3(pr.st,pm),ht:sc3(pr.ht,pm),bl:(pr.bl||0)*pm});
   // Grain
   const gr=st.grain,fmt=GRAIN_FMT.find(q=>q[0]===gr.fmt)||GRAIN_FMT[2],link=gr.link&&f.on;
