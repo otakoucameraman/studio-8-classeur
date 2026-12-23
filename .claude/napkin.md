@@ -38,6 +38,11 @@
 3. **[2026-12-23] Le DCTL exporté par Looks doit suivre le rendu de l'application**
    Do instead: quand un outil de Looks change (halation, grain…), accorder les paramètres exportés (`p_Hal…`) dans la même passe.
 
+4. **[2026-12-23] Mode connecté : ne jamais supposer qu'il y a une carte dans l'appareil**
+   Do instead: Nikon a deux réglages de destination (`capturetarget` pour le déclenchement à distance, `recordingmedia` pour le bouton du boîtier) : régler les deux ; pas de `--filename` avec `%C`, il fait refuser la visée ; tester sur l'appareil réel.
+5. **[2026-12-23] Un outil de couleur par teinte emporte la peau et les lèvres**
+   Do instead: tenir compte aussi de l'intensité (saturation / lumière) et vérifier le visage en gros plan sur une peau foncée.
+
 ## User Directives
 1. **[2026-12-23] Tout en français, court, niveau débutant, une étape et une question à la fois**
    Do instead: réponses brèves en français ; recommander au lieu de lister des options.

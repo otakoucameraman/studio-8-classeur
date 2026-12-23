@@ -11,10 +11,12 @@ import { iaModel, iaMoney, iaPrice } from "../ia-models";
 import { toneAt, guideOf, NOBODY, prepare, spotHeals } from "./portrait";
 import { combine, feather, magic, rasterShape, refine, Stroke, type Guide } from "./masks";
 import { BANDS, CHANS, cloneDev, flatCurve, flatLev, fromFile, iaOn, iaRefs, LCHANS, newCurves, newLev, newLevels, MAX_LAYERS, maskSize, newDev, newPortrait, noAdj, portraitActive, toFile, untouched, type Adj, type Crop, type Dev, type Grade, type Chan, type Key, type Layer, type LChan, type PKey, type Pt, type Shape } from "./types";
+import { cssOf, FAMILIES, INKS, lchOf, LOOKS } from "./couleurs";
+import { MAX_PLAGES, newSel, RENDUS, type Rendu } from "./types";
 
 /** Pipettes lancées depuis le panneau : leur bouton y reste allumé tant qu'elles sont armées. */
-const PICK = new Set<string>(["tone", "lvb", "lvw", "curve"]);
-type Tool = "tone" | "lvb" | "lvw" | "curve" | "main" | "crop" | "brush" | "magic" | "ia" | "linear" | "radial" | "heal" | "clone" | "erase" | "emagic" | "eia" | "wb";
+const PICK = new Set<string>(["tone", "lvb", "lvw", "curve", "plage"]);
+type Tool = "plage" | "tone" | "lvb" | "lvw" | "curve" | "main" | "crop" | "brush" | "magic" | "ia" | "linear" | "radial" | "heal" | "clone" | "erase" | "emagic" | "eia" | "wb";
 const PREVIEW = 2560;
 
 const svg = (d: string) => { const s = h("span.dv-ic"); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`; return s; };
@@ -95,7 +97,7 @@ export class Develop {
   private clip: unknown = null; private raf = 0; private histTimer = 0; private detailTimer = 0; private saveTimer = 0; private loadId = 0; private detailId = 0;
   private dirty = false; private saving: Promise<void> = Promise.resolve();
   private stage: HTMLElement; private over: HTMLElement; private panel: HTMLElement; private bar: HTMLElement; private opts: HTMLElement; private strip: HTMLElement; private hist: HTMLCanvasElement; private wait: HTMLElement; private info: HTMLElement;
-  private visible = false; private openSecs = new Set(["masques", "p_visage", "lumiere", "couleur", "details"]); private wantPath: string | null = null; private people = new Set<Part>(["visage"]); private separate = false;
+  private visible = false; private openSecs = new Set(["masques", "p_visage", "lumiere", "couleur", "details", "selective"]); private wantPath: string | null = null; private people = new Set<Part>(["visage"]); private separate = false;
   busy = false;
   /** Retouche IA : ce que porte l'aperçu, ce qui est rangé à côté de la photo, et les choix du panneau. */
   private iaKey = "[]"; private iaInfo: IaEntry[] = []; private iaPx = new Map<string, Uint16Array>(); private iaLoading = false; private iaAgain = false;
@@ -145,7 +147,7 @@ export class Develop {
   private async open(path: string, again = false) {
     const e = this.list.find((x) => x.path === path); if (!e || (this.exporting && !again)) return;
     const id = ++this.loadId; await this.flush(); if (id !== this.loadId) return;
-    this.entry = e; this.guideKeep = null; this.scanKeep = null; this.source = this.offset = null; this.healSel = -1; this.act = -1; this.undo = []; this.redo = []; this.showMask = "off";
+    this.entry = e; this.guideKeep = null; this.scanKeep = null; this.source = this.offset = null; this.healSel = -1; this.act = -1; this.undo = []; this.redo = []; this.showMask = "off"; this.zoneOn = false; this.psel = 0;
     if (!this.picked.has(path)) this.picked = new Set([path]);
     this.drawStrip(); this.setWait("Ouverture de la photo…");
     try {
@@ -218,7 +220,7 @@ export class Develop {
     this.raf = requestAnimationFrame(() => {
       this.raf = 0; if (!this.ready || !this.visible) return;
       const geo = this.geo, v = this.view(), show = this.act >= 0 && (this.showMask !== "off" || this.flash > 0) ? this.act : -1;
-      this.engine!.draw(this.dev, { w: this.canvas.width, h: this.canvas.height, geo, view: v, m: mul3(geo.m, v), show: this.before ? -1 : show, gray: this.showMask === "gray", bypass: this.before, whole: this.tool === "crop" });
+      this.engine!.draw(this.dev, { w: this.canvas.width, h: this.canvas.height, geo, view: v, m: mul3(geo.m, v), show: this.before ? -1 : show, zone: this.zoneOn && !this.before && !this.retouch && this.act < 0 && this.openSecs.has("avance") ? this.psel : -1, gray: this.showMask === "gray", bypass: this.before, whole: this.tool === "crop" });
       this.drawOver(); clearTimeout(this.histTimer); this.histTimer = window.setTimeout(() => this.drawHist(), 120);
       this.info.textContent = `${Math.round((this.z) * 100)} %  ·  ${geo.w} × ${geo.h}`;
     });
@@ -267,6 +269,7 @@ export class Develop {
     const p = this.toImg(e);
     if (t === "wb") return this.pickWhite(p);
     if (t === "lvb" || t === "lvw" || t === "curve") return this.pickTone(p, t);
+    if (t === "plage") return this.pickPlage(p);
     if (t === "tone") { if (p[0] >= 0 && p[1] >= 0 && p[0] < 1 && p[1] < 1) { this.mark(); this.dev.portrait.tone = toneAt(this.head, this.engine!.healed!, this.engine!.mw, this.engine!.mh, p); this.changed(true); } return this.setTool("main"); }
     if (t === "linear" || t === "radial") return this.dragShape(e, t);
     if (t === "crop") return;
@@ -636,6 +639,7 @@ export class Develop {
     if (t === "wb") o.push(h("span.muted.small", "Cliquez sur quelque chose de gris ou de blanc."));
     if (t === "tone") o.push(h("span.muted.small", "Cliquez sur la peau qui a le teint voulu."));
     if (t === "lvb" || t === "lvw") o.push(h("span.muted.small", t === "lvb" ? "Cliquez sur ce qui doit être noir." : "Cliquez sur ce qui doit être blanc."));
+    if (t === "plage") o.push(h("span.muted.small", "Cliquez dans la photo sur la couleur à régler."));
     if (t === "curve") o.push(h("span.muted.small", "Cliquez dans la photo : un point se pose sur la courbe à cet endroit."));
     if (t === "main") o.push(this.entry ? h("span.strong.dv-name", this.entry.name) : null);
     this.opts.replaceChildren(...o.filter((x): x is HTMLElement => !!x), h("div.grow"), this.info,
@@ -674,13 +678,15 @@ export class Develop {
     const where = l ? h("p.dv-where", "Réglages du calque ", h("b", l.name)) : null;
     this.panel.replaceChildren(this.hist, this.actions(), this.sec("masques", "Calques et masques", () => this.masks()), ...(where ? [where] : []),
       this.sec("lumiere", "Lumière", () => [l ? null : h("div.row", h("button.small", { title: "Exposition, hautes lumières et ombres calculées pour cette photo", onclick: () => this.auto() }, "Auto")), ...this.keysOf(a, LIGHT)], zero(LIGHT)),
-      this.sec("couleur", "Couleur", () => [l ? null : h("div.row", h("button.small" + (this.tool === "wb" ? ".primary" : ""), { onclick: () => this.setTool("wb") }, "Pipette"), h("label.check", h("input", { type: "checkbox", checked: d.bw, onchange: (e: Event) => { this.mark(); d.bw = (e.target as HTMLInputElement).checked; this.changed(); } }), "Noir et blanc")), ...this.keysOf(a, COLOR)], zero(COLOR)),
+      this.sec("couleur", "Couleur", () => [l ? null : this.lookRow(), l ? null : h("div.row", h("button.small" + (this.tool === "wb" ? ".primary" : ""), { onclick: () => this.setTool("wb") }, "Pipette"), h("label.check", h("input", { type: "checkbox", checked: d.bw, onchange: (e: Event) => { this.mark(); d.bw = (e.target as HTMLInputElement).checked; this.changed(); } }), "Noir et blanc")), ...this.keysOf(a, COLOR)], () => { zero(COLOR)(); if (!l) d.rendu = "standard"; }),
       this.sec("details", "Détails et peau", () => this.keysOf(a, DETAIL), zero(DETAIL)),
       ...(l ? [] : [
         this.sec("niveaux", "Niveaux", () => this.levelsBox(), () => (d.levels = newLevels())),
         this.sec("courbe", "Courbe", () => this.curveBox(), () => { d.curves = newCurves(); this.csel = -1; }),
         this.sec("tsl", "Couleurs une par une", () => this.hslBox(), () => (d.hsl = BANDS.map(() => [0, 0, 0]))),
-        this.sec("teintes", "Teinter ombres et lumières", () => ["Ombres", "Tons moyens", "Hautes lumières"].map((n, i) => this.wheel2(n, d.grade[i])), () => d.grade.forEach((g) => { g.s = 0; g.l = 0; })),
+        this.sec("selective", "Correction sélective" + (d.sel.some((q) => q.some((v) => v)) ? "  •" : ""), () => this.selBox(), () => (d.sel = newSel())),
+        this.sec("avance", "Éditeur de couleurs avancé" + (d.plages.length ? "  •" : ""), () => this.plageBox(), () => { d.plages = []; this.zoneOn = false; }),
+        this.sec("teintes", "Teinter ombres et lumières", () => [this.wheel2("Général", d.master), ...["Ombres", "Tons moyens", "Hautes lumières"].map((n, i) => this.wheel2(n, d.grade[i]))], () => [d.master, ...d.grade].forEach((g) => { g.s = 0; g.l = 0; })),
         this.sec("effets", "Effets", () => [this.slider("Vignettage", d.vig, -100, 100, (v) => (d.vig = v)), this.slider("Grain", d.grain, 0, 100, (v) => (d.grain = v))], () => { d.vig = 0; d.grain = 0; }),
       ]));
     this.panel.scrollTop = top; this.drawHist();
@@ -862,14 +868,45 @@ export class Develop {
   private pickTone(p: Pt, t: "lvb" | "lvw" | "curve") {
     if (p[0] < 0 || p[1] < 0 || p[0] >= 1 || p[1] >= 1) return; const d = this.dev, ch = this.cchan, flat = newCurves();
     const curves = t !== "curve" || ch === "rgb" ? flat : ch === "luma" ? { ...d.curves, luma: flat.luma } : { ...flat, rgb: d.curves.rgb };
-    const s = this.engine!.snapshot({ ...d, curves, levels: t === "curve" ? d.levels : newLevels() }, 640, true), c = [0, 0, 0]; let n = 0;
-    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const q = (Math.min(s.h - 1, Math.max(0, Math.floor(p[1] * s.h) + j)) * s.w + Math.min(s.w - 1, Math.max(0, Math.floor(p[0] * s.w) + i))) * 4; for (let k = 0; k < 3; k++) c[k] += s.data[q + k]; n++; }
-    const lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / n; this.mark();
+    const c = this.colorAt({ ...d, curves, levels: t === "curve" ? d.levels : newLevels() }, p), lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; this.mark();
     if (t === "curve") {
-      const v = ch === "rgb" || ch === "luma" ? lum : c[CHANS.indexOf(ch) - 2] / n, x = Math.min(0.99, Math.max(0.01, v / 255)), pts = d.curves[ch]; let i = pts.findIndex((q) => Math.abs(q[0] - x) < 0.02);
+      const v = ch === "rgb" || ch === "luma" ? lum : c[CHANS.indexOf(ch) - 2], x = Math.min(0.99, Math.max(0.01, v / 255)), pts = d.curves[ch]; let i = pts.findIndex((q) => Math.abs(q[0] - x) < 0.02);
       if (i < 0) { const m: Pt = [x, curveTable(pts)[Math.round(x * 255)]]; pts.push(m); pts.sort((a, b) => a[0] - b[0]); i = pts.indexOf(m); } this.csel = i; this.openSecs.add("courbe");
-    } else { const l = d.levels[this.lchan], v = Math.round(this.lchan === "rgb" ? lum : c[LCHANS.indexOf(this.lchan) - 1] / n); if (t === "lvb") l[0] = Math.min(v, l[2] - 2, 253); else l[2] = Math.max(v, l[0] + 2); }
+    } else { const l = d.levels[this.lchan], v = Math.round(this.lchan === "rgb" ? lum : c[LCHANS.indexOf(this.lchan) - 1]); if (t === "lvb") l[0] = Math.min(v, l[2] - 2, 253); else l[2] = Math.max(v, l[0] + 2); }
     this.setTool("main"); this.changed(true);
+  }
+  /** Couleur moyenne (0 à 255) autour d'un point de la photo, développée avec ces réglages. */
+  private colorAt(d: Dev, p: Pt): [number, number, number] {
+    const s = this.engine!.snapshot(d, 640, true), c: [number, number, number] = [0, 0, 0];
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const q = (Math.min(s.h - 1, Math.max(0, Math.floor(p[1] * s.h) + j)) * s.w + Math.min(s.w - 1, Math.max(0, Math.floor(p[0] * s.w) + i))) * 4; for (let k = 0; k < 3; k++) c[k] += s.data[q + k] / 25; }
+    return c;
+  }
+  private lookRow(): HTMLElement {
+    const d = this.dev; return h("div.dv-look", h("span", "Rendu de départ"), h("select.small", { title: "La base de la photo, avant vos réglages : " + LOOKS[d.rendu].tip, "aria-label": "Rendu de départ", onchange: (e: Event) => { this.mark(); d.rendu = (e.target as HTMLSelectElement).value as Rendu; this.changed(true); } }, ...RENDUS.map((k) => h("option", { value: k, selected: k === d.rendu, title: LOOKS[k].tip }, LOOKS[k].name))),
+      h("span.hint", LOOKS[d.rendu].tip + "."));
+  }
+  private fam = 0;
+  private selBox(): HTMLElement[] {
+    const q = this.dev.sel[this.fam];
+    return [h("div.dv-bands", ...FAMILIES.map(([n, c], i) => h("button" + (i === this.fam ? ".on" : "") + (this.dev.sel[i].some((v) => v) ? ".set" : ""), { title: n, "aria-label": n, style: `--c:${c}`, onclick: () => { this.fam = i; this.drawPanel(); } }))), h("div.muted.small", FAMILIES[this.fam][0]),
+      ...INKS.map(([n, cls, tip], k) => { const s = this.slider(n, q[k], -100, 100, (v) => (q[k] = v), { cls }); s.title = tip; return s; }),
+      h("span.hint", "Choisissez une couleur de la photo, puis dosez. Cyan à droite : moins de rouge ; à gauche : plus de rouge.")];
+  }
+  private psel = 0; private zoneOn = false;
+  private plageBox(): (HTMLElement | null)[] {
+    const l = this.dev.plages, full = l.length >= MAX_PLAGES; this.psel = Math.max(0, Math.min(this.psel, l.length - 1)); const p = l[this.psel], pick = this.pickBtn("plage", "Pipette", full ? `${MAX_PLAGES} couleurs au maximum : supprimez-en une` : "Cliquer dans la photo sur la couleur à régler") as HTMLButtonElement; pick.disabled = full;
+    return [h("div.row.dv-plages", pick, ...l.map((q, i) => h("button.dv-pl" + (i === this.psel ? ".on" : "") + (q.dh || q.ds || q.dl ? ".set" : ""), { title: `Couleur ${i + 1}`, "aria-label": `Couleur ${i + 1}`, style: `--c:${cssOf(q)}`, onclick: () => { this.psel = i; this.changedView(); } }))),
+      ...(p ? [this.slider("Teinte", p.dh, -100, 100, (v) => (p.dh = v)), this.slider("Saturation", p.ds, -100, 100, (v) => (p.ds = v)), this.slider("Luminosité", p.dl, -100, 100, (v) => (p.dl = v)), this.slider("Étendue", p.w, 0, 100, (v) => (p.w = v), { def: 10 }), this.slider("Douceur", p.f, 0, 100, (v) => (p.f = v), { def: 20 }),
+        h("div.row", h("label.check.grow", { title: "La couleur choisie reste visible, le reste passe en gris" }, h("input", { type: "checkbox", checked: this.zoneOn, onchange: (e: Event) => { this.zoneOn = (e.target as HTMLInputElement).checked; this.paint(); } }), "Voir la zone"), h("button.small", { title: "Supprimer cette couleur", onclick: () => { this.mark(); l.splice(this.psel, 1); this.changed(true); } }, "Supprimer"))]
+        : [h("span.hint", `Prenez la pipette et cliquez sur une couleur de la photo : une robe, un ciel, la peau… Jusqu'à ${MAX_PLAGES} couleurs.`)])];
+  }
+  /** La couleur est lue juste avant l'éditeur : après le rendu, les courbes et la correction sélective, sans les réglages de couleur qui suivent. */
+  private pickPlage(p: Pt) {
+    if (p[0] < 0 || p[1] < 0 || p[0] >= 1 || p[1] >= 1) return; const d = this.dev, off = (a: Adj): Adj => ({ ...a, sat: 0, vib: 0, hue: 0 }), n = newDev();
+    if (d.plages.length >= MAX_PLAGES) return this.setTool("main");
+    const { h: hue, c, l } = lchOf(...this.colorAt({ ...d, adj: off(d.adj), layers: d.layers.map((q) => ({ ...q, adj: off(q.adj) })), hsl: n.hsl, grade: n.grade, master: n.master, plages: [], bw: false, grain: 0 }, p));
+    if (c < 0.02) { toast("Ce point est presque gris : cliquez sur une vraie couleur."); return; }
+    this.mark(); d.plages.push({ h: hue, c, l, w: 10, f: 20, dh: 0, ds: 0, dl: 0 }); this.psel = d.plages.length - 1; this.setTool("main"); this.changed(true);
   }
   private band = 0;
   private hslBox(): HTMLElement[] {
