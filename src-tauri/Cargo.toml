@@ -41,6 +41,7 @@ unicode-normalization = "0.1.26"
 rawler = "0.8"
 rayon = "1"
 half = "2"
+base64 = "0.23"
 sha2 = "0.10"
 
 [profile.dev.package."*"]

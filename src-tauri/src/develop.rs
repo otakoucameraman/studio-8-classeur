@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 type R<T> = Result<T, String>;
-type Px = [f16; 3];
+pub(crate) type Px = [f16; 3];
 
 /// Réglages de développement : « DSC_1.NEF » -> « DSC_1.NEF.s8dev », à côté de la photo.
 pub fn sidecar(path: &Path) -> PathBuf {
@@ -30,20 +30,20 @@ pub fn sidecar(path: &Path) -> PathBuf {
 }
 
 /// Photo en lumière linéaire (primaires sRGB), déjà remise à l'endroit.
-struct Img {
-    w: usize,
-    h: usize,
-    px: Vec<Px>,
+pub(crate) struct Img {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) px: Vec<Px>,
     /// Vrai RAW décodé ; sinon image déjà développée (JPEG, TIFF, aperçu de l'appareil).
-    raw: bool,
+    pub(crate) raw: bool,
     /// Luminosité à appliquer pour retrouver celle de l'aperçu de l'appareil.
-    gain: f32,
-    note: String,
+    pub(crate) gain: f32,
+    pub(crate) note: String,
 }
 
 // ---------- courbe de base (la même que dans engine.ts) ----------
 
-const CURVE_N: f32 = 1.32;
+pub(crate) const CURVE_N: f32 = 1.32;
 
 /// Le gris moyen reste à 18 % ; le blanc du capteur (`white`) devient blanc.
 fn curve(x: f32, white: f32) -> f32 {
@@ -313,7 +313,7 @@ fn cache() -> &'static Mutex<Vec<(String, Arc<Img>)>> {
     C.get_or_init(Default::default)
 }
 
-fn get(path: &str) -> R<Arc<Img>> {
+pub(crate) fn get(path: &str) -> R<Arc<Img>> {
     let p = Path::new(path);
     let m = fs::metadata(p).map_err(|_| "La photo est introuvable : le disque est-il branché ?".to_string())?;
     let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
