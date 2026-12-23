@@ -386,6 +386,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       ok: Array.from({ length: 36 }, (_, i) => `DSC_${String(1000 + i * 3)}`),
       missing: ["DSC_1108", "DSC_1112", "DSC_1140"], extra: ["DSC_1205", "DSC_1206"], duplicates: [["DSC_1031", ["DSC_1031", "DSC_1031-2"]]],
     };
+    case "ia_key_test": return "Démo (aucun appel à Google)";
     case "online_ping": return null;
     // Galerie toute neuve de la démo : le client n'a encore rien ouvert.
     case "gallery_selection": if ((projects.find((x) => x.path === args.project) as { gallery?: { id: string } } | undefined)?.gallery?.id === "N3wGa11eryX9pQ2m") return { picked: [], validated: false, updated: now, comment: "", opened: 0, validatedAt: null };

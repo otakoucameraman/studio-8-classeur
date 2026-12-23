@@ -234,6 +234,8 @@ export const api = {
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),
   archiveProject: (path: string, archive: string, job?: string) => call<Report>("archive_project", { path, archive, job }),
   exportJpeg: (req: Record<string, unknown>, job?: string) => call<ExportReport>("export_jpeg", { req, job }),
+  /** Retouche IA : vérifie la clé Google sans rien dépenser ; renvoie le nom du modèle vu par Google. */
+  iaKeyTest: (key: string, model: string) => call<string>("ia_key_test", { key, model }),
   onlinePing: (cfg: OnlineCfg) => call<void>("online_ping", { cfg }),
   galleryPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job?: string) => call<PublishReport>("gallery_publish", { cfg, req, job }),
   gallerySelection: (cfg: OnlineCfg, project: string) => call<Selection>("gallery_selection", { cfg, project }),

@@ -1,6 +1,7 @@
 // Réglages et enregistrement des disques.
 import { appVersion, checkForUpdate } from "./updates";
 import { api, Category, COLORS, DriveConfig, setAutostart, Volume } from "./api";
+import { IA_MODELS, iaClean, iaModel, iaMoney, iaPrice } from "./ia-models";
 import { app, CATEGORY_LABEL, exportFolderPath, fmtSize, h, layoutTree, modal, MONTHS, saveSettings, sendAiPrefs, settings, shootFolderPath, toast, accessHelp } from "./ui";
 
 export async function refreshVolumes() {
@@ -151,7 +152,7 @@ export function openSettings(tab = "general") {
   const m = modal("Réglages", { wide: true });
   const tabs: [string, string, () => HTMLElement][] = [
     ["general", "Général", general], ["paniers", "Couleurs et paniers", paniers], ["delais", "Délais", delais],
-    ["disques", "Disques et dossiers", disques], ["online", "Sélection en ligne", online], ["claude", "Claude", claude], ["raccourcis", "Raccourcis", raccourcis],
+    ["disques", "Disques et dossiers", disques], ["online", "Sélection en ligne", online], ["claude", "Claude", claude], ["ia", "Retouche IA", retoucheIa], ["raccourcis", "Raccourcis", raccourcis],
   ];
   const nav = h("nav.tabs-v");
   const pane = h("div.tab-pane");
@@ -289,6 +290,39 @@ function claude(): HTMLElement {
       h("span.hint", "À créer sur console.anthropic.com (facturée à l'usage, séparément de l'abonnement Claude). Elle reste sur cet ordinateur.")),
     organizeModelField(),
     h("p.muted.small", "Seules des vignettes réduites (512 px) et les noms de fichiers sont envoyés à Claude, et uniquement quand vous cliquez sur un bouton ✦."));
+}
+
+/** Retouche IA : la clé Google du photographe, le modèle Nano Banana et la taille rendue, avec le prix. */
+function retoucheIa(): HTMLElement {
+  const o = settings.ia;
+  const status = h("span.small.muted");
+  const price = h("p");
+  const note = h("span.hint");
+  const size = h("select", { onchange: () => { o.size = (size as HTMLSelectElement).value; save(); } }) as HTMLSelectElement;
+  const model = h("select", { onchange: () => { o.model = (model as HTMLSelectElement).value; save(); } },
+    IA_MODELS.map((m) => h("option", { value: m.id, selected: m.id === o.model }, m.name))) as HTMLSelectElement;
+  const paint = () => {
+    const m = iaModel(o.model);
+    size.replaceChildren(...Object.keys(m.sizes).map((k) => h("option", { value: k, selected: k === o.size }, `${k} : ${iaMoney(m.sizes[k], o.fcfa)}`)));
+    note.textContent = m.note + (m.mask ? "" : " Il refait toute l'image : pas de retouche limitée à une zone.");
+    price.replaceChildren("Chaque envoi coûtera environ ", h("strong", iaMoney(iaPrice(o), o.fcfa)), ", payé directement à Google. Le prix exact est affiché avant chaque envoi.");
+  };
+  const save = () => { Object.assign(o, iaClean(o)); saveSettings(); status.textContent = ""; paint(); };
+  paint();
+  return h("div",
+    h("p", "La retouche IA envoie la photo (ou seulement la zone à retoucher) à Google, avec votre propre clé : vous payez Google directement, sans intermédiaire."),
+    h("label.field", h("span", "Clé Google AI Studio"), h("input", { type: "password", value: o.googleKey, placeholder: "AIza…", autocomplete: "off", oninput: (e: Event) => { o.googleKey = (e.target as HTMLInputElement).value.trim(); saveSettings(); status.textContent = ""; } }),
+      h("span.hint", "À créer sur aistudio.google.com, avec le paiement activé (ces modèles n'ont pas de formule gratuite). Elle reste sur cet ordinateur.")),
+    h("label.field", h("span", "Modèle"), model, note),
+    h("label.field", h("span", "Taille de l'image rendue"), size, h("span.hint", "Plus grand = plus de détail, plus cher et plus lent. 2K suffit pour une zone (visage, cheveux) ; 4K ou 8K pour refaire une image entière.")),
+    h("label.field", h("span", "Francs CFA pour 1 dollar"), h("input", { type: "number", min: "100", max: "5000", step: "1", value: String(o.fcfa), onchange: (e: Event) => { o.fcfa = Number((e.target as HTMLInputElement).value); save(); (e.target as HTMLInputElement).value = String(o.fcfa); } })),
+    price,
+    h("div.row", h("button.small", { onclick: async () => {
+      status.textContent = "Test…"; status.className = "small muted";
+      try { const n = await api.iaKeyTest(o.googleKey, o.model); status.textContent = `✓ Clé reconnue par Google (${n}). Rien n'a été dépensé.`; status.className = "ok-text small"; }
+      catch (e) { status.textContent = "✕ " + e; status.className = "err-text small"; }
+    } }, "Tester la clé"), status),
+    h("p.muted.small", "Le test vérifie la clé, pas le paiement : si le paiement n'est pas activé chez Google, le premier envoi sera refusé et rien ne sera débité. Google indique ne pas utiliser les photos des comptes payants pour entraîner ses modèles."));
 }
 
 /** Modèle utilisé par « Ranger avec Claude » et « Ranger tout le disque ». */

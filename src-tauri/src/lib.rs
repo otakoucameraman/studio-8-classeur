@@ -9,6 +9,7 @@ mod export;
 mod files;
 mod fsops;
 mod habits;
+mod ia;
 mod agent;
 mod agent_memory;
 mod dictation;
@@ -696,6 +697,14 @@ async fn delivered_in(dir: String) -> R<Vec<String>> {
     blocking(move || Ok(fsops::delivered_in(&dir))).await
 }
 
+// ---------- retouche IA ----------
+
+/// Vérifie la clé Google sans envoyer de photo ; renvoie le nom du modèle vu par Google.
+#[tauri::command]
+async fn ia_key_test(key: String, model: String) -> R<String> {
+    blocking(move || ia::key_test(&key, &model)).await
+}
+
 // ---------- sélection client en ligne ----------
 
 #[tauri::command]
@@ -1033,6 +1042,7 @@ pub fn run() {
             source_doubles,
             archive_project,
             export_jpeg,
+            ia_key_test,
             online_ping,
             move_paths,
             copy_paths,
