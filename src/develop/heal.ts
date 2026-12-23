@@ -69,7 +69,7 @@ function measure(px: Uint16Array, w: number, h: number, pts: number[][], r: numb
 }
 
 /** Prépare une retouche. Sans source : l'endroit voisin qui ressemble le plus est choisi tout seul. */
-export function makeHeal(px: Uint16Array, w: number, h: number, pts: Pt[], r: number, clone: boolean, source: Pt | null, soft = 0.45, op = 1): Heal {
+export function makeHeal(px: Uint16Array, w: number, h: number, pts: Pt[], r: number, clone: boolean, source: Pt | null, soft = 0.45, op = 1, avoid?: (x: number, y: number) => number): Heal {
   const long = Math.max(w, h), R = r * long, P = pts.map((p) => [p[0] * w, p[1] * h]);
   let dx = 0, dy = 0;
   if (source) { dx = source[0] * w; dy = source[1] * h; }
@@ -78,7 +78,7 @@ export function makeHeal(px: Uint16Array, w: number, h: number, pts: Pt[], r: nu
     for (const k of [2.3, 3.2, 4.6]) for (let a = 0; a < 16; a++) {
       const t = (a / 16) * 2 * Math.PI, X = Math.cos(t) * (k * R + span * 0.5), Y = Math.sin(t) * (k * R + span * 0.5);
       if (P.some((p) => segDist(p[0] + X, p[1] + Y, P) < 1.9 * R)) continue;
-      const c = measure(px, w, h, P, R, X, Y).cost * (1 + k * 0.03); if (c < best) { best = c; dx = X; dy = Y; }
+      const c = measure(px, w, h, P, R, X, Y).cost * (1 + k * 0.03) + (avoid ? avoid((P[0][0] + X) / w, (P[0][1] + Y) / h) : 0); if (c < best) { best = c; dx = X; dy = Y; }
     }
     if (best === Infinity) { dx = P[0][0] > w / 2 ? -3 * R : 3 * R; }
   }

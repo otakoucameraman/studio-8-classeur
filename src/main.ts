@@ -20,19 +20,21 @@ import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, 
 import { contextMenu } from "./menu";
 import { app, h, loadSettings, saveSettings, settings, toast } from "./ui";
 
-type Tab = "projets" | "bibliotheque" | "trier" | "developper" | "looks" | "importer" | "studio" | "equipe" | "assistant";
+type Tab = "projets" | "bibliotheque" | "trier" | "developper" | "retouche" | "looks" | "importer" | "studio" | "equipe" | "assistant";
 
 async function main() {
   await loadSettings();
   const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), developper: h("main.view.dev"), looks: h("main.view.lk"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
-    (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
+    // « Retouche » est le même écran que « Développer », sur la même photo : seul le panneau change.
+    const page = t === "retouche" ? "developper" : t;
+    (Object.keys(views) as (keyof typeof views)[]).forEach((k) => views[k].classList.toggle("active", k === page));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
     if (t !== "assistant") lastTab = t;
     if (t === "projets") projects.refresh();
     if (t === "bibliotheque") library.show();
-    if (t === "developper") void develop.show(browser.view, browser.view[browser.cur]?.path ?? null); else develop.hide();
+    if (page === "developper") { develop.setMode(t === "retouche"); void develop.show(browser.view, browser.view[browser.cur]?.path ?? null); } else develop.hide();
     if (t === "looks") looks.show(); else looks.hide();
     if (t === "studio") studio.show(); else studio.hide();
     if (t === "equipe") team.show();
@@ -42,7 +44,7 @@ async function main() {
   const drivesBox = h("div.drives");
   const top = h("header.top",
     h("div.brand", h("span.logo"), "Studio 8 Sélection"),
-    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["developper", "Développer", "Lumière, couleurs, calques, masques et retouche"], ["looks", "Looks", "Studio 8 : pellicules, tirages, objectifs, grain et montage vidéo"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["developper", "Développer", "Lumière, couleurs, contraste, calques et masques"], ["retouche", "Retouche", "Peau, yeux, dents, maquillage, cheveux, barbe et tatouages"], ["looks", "Looks", "Studio 8 : pellicules, tirages, objectifs, grain et montage vidéo"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
@@ -197,7 +199,7 @@ async function main() {
   setInterval(() => void projects.pollSelections(), 5 * 60_000);
   // Un import préparé mais pas lancé compte aussi : ses réponses seraient perdues.
   setBusyCheck(() => importer.busy || !importer.idle() || develop.busy || looks.busy || studio.running || runningJobs > 0 || claudeWorking());
-  setTabCheck(() => (Object.keys(views) as Tab[]).find((k) => views[k].classList.contains("active")) ?? "projets");
+  setTabCheck(() => (Object.keys(views) as (keyof typeof views)[]).find((k) => views[k].classList.contains("active")) ?? "projets");
   startUpdateChecks();
 
   // Le dossier affiché et les projets s'actualisent tout seuls.

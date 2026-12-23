@@ -2,12 +2,13 @@
 // Modèles Google MediaPipe (Apache 2.0), téléchargés une fois par develop.rs.
 import type { FaceLandmarker, ImageSegmenter, InteractiveSegmenter, NormalizedLandmark } from "@mediapipe/tasks-vision";
 import { io } from "./io";
-import { combine, refine, resizeMask, type Guide } from "./masks";
+import { combine, guide, refine, resizeMask, type Guide } from "./masks";
+import { beardMask, tattooMask } from "./marques";
 import type { Pt } from "./types";
 
 export const PARTS = [
   ["corps", "Peau du corps"], ["visage", "Peau du visage"], ["iris", "Pupille et iris"], ["sclere", "Sclère"],
-  ["sourcils", "Sourcils"], ["levres", "Lèvres"], ["cheveux", "Cheveux"], ["vetements", "Vêtements"],
+  ["sourcils", "Sourcils"], ["levres", "Lèvres"], ["cheveux", "Cheveux"], ["barbe", "Barbe"], ["tatouages", "Tatouages"], ["vetements", "Vêtements"],
 ] as const;
 export type Part = (typeof PARTS)[number][0];
 
@@ -51,7 +52,7 @@ function blend(out: Six, W: number, H: number, b: Box, s: { w: number; h: number
 
 export interface Scan { w: number; h: number; six: Six; faces: Pt[][]; guide: Guide; person: number }
 
-const boxOf = (f: Pt[], w: number, h: number): Box => { const xs = f.map((p) => p[0] * w), ys = f.map((p) => p[1] * h), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; };
+export const boxOf = (f: Pt[], w: number, h: number): Box => { const xs = f.map((p) => p[0] * w), ys = f.map((p) => p[1] * h), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; };
 
 /** Visages de l'image entière, puis de quatre quarts agrandis (photos de groupe, plans larges). */
 function findFaces(d: FaceLandmarker, c: HTMLCanvasElement): Pt[][] {
@@ -83,14 +84,14 @@ export async function scanPeople(g: Guide): Promise<Scan> {
   return { w: W, h: H, six, faces: fs, guide: g, person: p / (W * H) };
 }
 
-const LIPS_OUT = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185];
-const LIPS_IN = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191];
-const EYES = [[33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466]];
-const BROWS = [[70, 63, 105, 66, 107, 55, 65, 52, 53, 46], [300, 293, 334, 296, 336, 285, 295, 282, 283, 276]];
-const IRIS = [[468, 469, 470, 471, 472], [473, 474, 475, 476, 477]];
+export const LIPS_OUT = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185];
+export const LIPS_IN = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191];
+export const EYES = [[33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466]];
+export const BROWS = [[70, 63, 105, 66, 107, 55, 65, 52, 53, 46], [300, 293, 334, 296, 336, 285, 295, 282, 283, 276]];
+export const IRIS = [[468, 469, 470, 471, 472], [473, 474, 475, 476, 477]];
 
 /** Dessine des formes blanches sur noir à la taille du masque. */
-function paint(w: number, h: number, f: (x: CanvasRenderingContext2D, path: (pts: Pt[]) => void) => void): Uint8Array {
+export function paint(w: number, h: number, f: (x: CanvasRenderingContext2D, path: (pts: Pt[]) => void) => void): Uint8Array {
   const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d", { willReadFrequently: true })!;
   x.fillStyle = "#000"; x.fillRect(0, 0, w, h); x.fillStyle = "#fff";
   const smooth = (p: Pt[]) => { x.beginPath(); p.forEach((a, i) => { const b = p[(i + 1) % p.length], mx = ((a[0] + b[0]) / 2) * w, my = ((a[1] + b[1]) / 2) * h; if (!i) { const z = p[p.length - 1]; x.moveTo(((z[0] + a[0]) / 2) * w, ((z[1] + a[1]) / 2) * h); } x.quadraticCurveTo(a[0] * w, a[1] * h, mx, my); }); x.closePath(); x.fill(); };
@@ -113,6 +114,8 @@ export function partsMask(s: Scan, parts: Part[], w: number, h: number): Uint8Ar
     }
   }
   const add = (m: Uint8Array, k: number) => { out = combine.add(out, softly(m, w, h, s, k)) as Uint8Array<ArrayBuffer>; };
+  if (has("barbe")) out = combine.add(out, beardMask(s, w, h)) as Uint8Array<ArrayBuffer>;
+  if (has("tatouages")) out = combine.add(out, tattooMask(s, w, h)) as Uint8Array<ArrayBuffer>;
   if (has("levres")) add(paint(w, h, (x, p) => { pick(LIPS_OUT).forEach(p); x.fillStyle = "#000"; pick(LIPS_IN).forEach(p); }), 0.012);
   if (has("sourcils")) add(refine(paint(w, h, (_x, p) => BROWS.forEach((b) => pick(b).forEach(p))), w, h, s.guide, 4), 0.012);
   const eyes = has("iris") || has("sclere") ? paint(w, h, (_x, p) => EYES.forEach((e) => pick(e).forEach(p))) : null;
@@ -122,6 +125,13 @@ export function partsMask(s: Scan, parts: Part[], w: number, h: number): Uint8Ar
     if (has("sclere")) add(combine.sub(eyes, iris), 0.006);
   }
   return out;
+}
+
+/** Cheveux, peau du corps et peau du visage d'un coup, contours recalés sur la photo (portrait.ts). */
+export function skinMasks(s: Scan, w: number, h: number): Uint8Array[] {
+  const k = Math.min(1, 1100 / Math.max(s.guide.w, s.guide.h)), c = document.createElement("canvas"); c.width = Math.round(s.guide.w * k); c.height = Math.round(s.guide.h * k);
+  const x = c.getContext("2d", { willReadFrequently: true })!; x.imageSmoothingQuality = "high"; x.drawImage(canvasOf(s.guide), 0, 0, c.width, c.height); const g = x.getImageData(0, 0, c.width, c.height), f = guide(g, 4, 2e-4);
+  return [1, 2, 3].map((n) => { const m = resizeMask(s.six[n], s.w, s.h, g.width, g.height); for (let i = 0; i < m.length; i++) m[i] = Math.min(1, Math.max(0, (m[i] - 0.5) * 1.6 + 0.5)); return Uint8Array.from(resizeMask(f(m), g.width, g.height, w, h), (v) => Math.round(255 * Math.min(1, Math.max(0, (v - 0.5) * 1.35 + 0.5)))); });
 }
 
 /** Bord adouci en proportion de la taille des visages. */

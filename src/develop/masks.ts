@@ -73,13 +73,17 @@ export function resizeMask(m: ArrayLike<number>, w: number, h: number, W: number
 }
 
 /** Filtre guidé en couleur : le masque (0 à 1, taille du guide) s'accroche aux vrais contours de la photo. */
-export function guided(m: Float32Array, g: Guide, r: number, eps: number): Float32Array {
+export const guided = (m: Float32Array, g: Guide, r: number, eps: number): Float32Array => guide({ width: g.w, height: g.h, data: g.data }, r, eps)(m);
+/** Le même, préparé une fois pour plusieurs masques de la même photo. */
+export function guide(p: { width: number; height: number; data: ArrayLike<number> }, r: number, eps: number): (m: Float32Array) => Float32Array {
+  const g = { w: p.width, h: p.height, data: p.data };
   const n = g.w * g.h, B = (f: (i: number) => number) => { const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = f(i); return boxBlur(a, g.w, g.h, r); };
   const R = new Float32Array(n), G = new Float32Array(n), U = new Float32Array(n);
   for (let i = 0; i < n; i++) { R[i] = g.data[i * 4] / 255; G[i] = g.data[i * 4 + 1] / 255; U[i] = g.data[i * 4 + 2] / 255; }
-  const mr = boxBlur(R, g.w, g.h, r), mg = boxBlur(G, g.w, g.h, r), mb = boxBlur(U, g.w, g.h, r), mp = boxBlur(m, g.w, g.h, r);
+  const mr = boxBlur(R, g.w, g.h, r), mg = boxBlur(G, g.w, g.h, r), mb = boxBlur(U, g.w, g.h, r);
   const rr = B((i) => R[i] * R[i]), rg = B((i) => R[i] * G[i]), rb = B((i) => R[i] * U[i]), gg = B((i) => G[i] * G[i]), gb = B((i) => G[i] * U[i]), bb = B((i) => U[i] * U[i]);
-  const pr = B((i) => m[i] * R[i]), pg = B((i) => m[i] * G[i]), pb = B((i) => m[i] * U[i]);
+  return (m) => {
+  const mp = boxBlur(m, g.w, g.h, r), pr = B((i) => m[i] * R[i]), pg = B((i) => m[i] * G[i]), pb = B((i) => m[i] * U[i]);
   const ar = new Float32Array(n), ag = new Float32Array(n), ab = new Float32Array(n), b = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = rr[i] - mr[i] * mr[i] + eps, c = rg[i] - mr[i] * mg[i], d = rb[i] - mr[i] * mb[i], e = gg[i] - mg[i] * mg[i] + eps, f = gb[i] - mg[i] * mb[i], k = bb[i] - mb[i] * mb[i] + eps;
@@ -91,6 +95,7 @@ export function guided(m: Float32Array, g: Guide, r: number, eps: number): Float
   const Ar = boxBlur(ar, g.w, g.h, r), Ag = boxBlur(ag, g.w, g.h, r), Ab = boxBlur(ab, g.w, g.h, r), Bb = boxBlur(b, g.w, g.h, r), o = new Float32Array(n);
   for (let i = 0; i < n; i++) o[i] = Math.min(1, Math.max(0, Ar[i] * R[i] + Ag[i] * G[i] + Ab[i] * U[i] + Bb[i]));
   return o;
+  };
 }
 
 /** « Améliorer » : contours recalés sur la photo, franchise du bord réglable. Le masque peut être plus grand que le guide. */

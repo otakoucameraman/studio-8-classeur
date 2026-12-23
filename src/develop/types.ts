@@ -29,7 +29,25 @@ export interface Layer {
 export interface Grade { h: number; s: number; l: number }
 export interface Crop { cx: number; cy: number; w: number; h: number; angle: number }
 
+/** Retouche portrait : 0 à 100, sauf texture, lumière, chaleur (-100 à 100). f_ : visage, b_ : cou et corps. */
+export const PKEYS = ["f_even", "f_soft", "f_tex", "f_tone", "b_even", "b_soft", "b_tex", "b_tone", "f_shine", "f_light", "f_warm", "f_spot", "b_shine", "b_light", "b_warm", "b_spot",
+  "w_front", "w_eyes", "w_smile", "circles", "iris_l", "iris_c", "iris_s", "scl_l", "scl_w", "teeth_l", "teeth_w", "match", "lip_c", "lip_l", "blush", "brow", "contour", "glow", "hair_shine", "hair_l", "hair_c", "beard_l", "beard_s", "tattoo", "hair_soft", "hair_fly", "t_hue", "t_sat", "t_lum"] as const;
+export type PKey = (typeof PKEYS)[number];
+export interface Portrait {
+  on: boolean; impact: number; v: Record<PKey, number>;
+  /** Grains de beauté gardés ; taches gardées une par une (position). */
+  moles: boolean; keep: Pt[];
+  /** Couleurs choisies (rang dans les nuanciers). */
+  lip: number; blush: number; hair: number;
+  /** Teint de référence choisi à la pipette (log2 R/V, log2 B/V, lumière) ; null : celui du visage. */
+  tone: [number, number, number] | null;
+}
+export const newPortrait = (v: Partial<Record<PKey, number>> = {}): Portrait => ({ on: false, impact: 100, v: { ...(Object.fromEntries(PKEYS.map((k) => [k, 0])) as Record<PKey, number>), ...v }, moles: true, keep: [], lip: 0, blush: 0, hair: 0, tone: null });
+/** Quelque chose à faire ? Sinon, aucune analyse n'est lancée. */
+export const portraitActive = (p: Portrait) => p.on && p.impact > 0 && PKEYS.some((k) => p.v[k] !== 0);
+
 export interface Dev {
+  portrait: Portrait;
   adj: Adj;
   curve: Pt[];
   hsl: [number, number, number][];
@@ -42,6 +60,7 @@ export interface Dev {
 }
 
 export const newDev = (): Dev => ({
+  portrait: newPortrait(),
   adj: noAdj(), curve: [[0, 0], [1, 1]], hsl: BANDS.map(() => [0, 0, 0]),
   grade: [{ h: 220, s: 0, l: 0 }, { h: 30, s: 0, l: 0 }, { h: 45, s: 0, l: 0 }],
   vig: 0, grain: 0, bw: false, crop: null, heals: [], layers: [],
@@ -64,7 +83,7 @@ export function cloneDev(d: Dev): Dev {
 const isNeutral = (a: Adj) => KEYS.every((k) => !a[k]);
 /** Rien n'a été touché : pas besoin de garder un fichier. */
 export function untouched(d: Dev): boolean {
-  return isNeutral(d.adj) && !d.layers.length && !d.heals.length && !d.crop && !d.vig && !d.grain && !d.bw
+  return isNeutral(d.adj) && PKEYS.every((k) => !d.portrait.v[k]) && !d.layers.length && !d.heals.length && !d.crop && !d.vig && !d.grain && !d.bw
     && d.hsl.every((b) => b.every((v) => !v)) && d.grade.every((g) => !g.s && !g.l) && d.curve.length === 2 && d.curve[0][1] === 0 && d.curve[1][1] === 1
     && d.curve[0][0] === 0 && d.curve[1][0] === 1;
 }
@@ -109,6 +128,7 @@ export async function fromFile(o: unknown, w: number, h: number, raster: (s: Sha
   if (Array.isArray(s.grade) && s.grade.length === 3) d.grade = s.grade;
   d.vig = +(s.vig ?? 0) || 0; d.grain = +(s.grain ?? 0) || 0; d.bw = !!s.bw; d.crop = s.crop ?? null;
   d.heals = Array.isArray(s.heals) ? s.heals : [];
+  if (s.portrait) d.portrait = { ...d.portrait, ...s.portrait, v: { ...d.portrait.v, ...s.portrait.v } };
   for (const l of s.layers ?? []) {
     const mask = l.shape ? raster(l.shape) : await textToMask(l.mask, w, h);
     d.layers.push({ ...l, adj: { ...noAdj(), ...l.adj }, mask });

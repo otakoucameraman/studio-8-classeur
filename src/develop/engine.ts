@@ -1,8 +1,9 @@
 // Développer : rendu de la photo par la carte graphique. Un seul passage, en lumière linéaire :
 // chaque calque ajoute ses réglages là où son masque est blanc, puis l'image est développée une fois.
-import { KEYS, MAX_LAYERS, type Adj, type Crop, type Dev, type Heal, type Key } from "./types";
+import { KEYS, MAX_LAYERS, portraitActive, type Adj, type Crop, type Dev, type Heal, type Key, type PKey } from "./types";
 import { halfTable, io, type Head } from "./io";
 import { bakeHeals } from "./heal";
+import { spotHeals, type Maps } from "./portrait";
 
 const VEC = 5; // 17 réglages rangés par quatre
 const VS = `#version 300 es
@@ -14,6 +15,7 @@ uniform sampler2D uSrc,uBase,uLut;uniform sampler2DArray uMask;
 uniform vec2 uOut,uOff;uniform mat3 uM;uniform vec4 uRect;uniform vec2 uImg;
 uniform float uGain,uRaw,uPx,uVig,uGrain,uBW,uDither,uFine;uniform bool uBypass,uFlipY;
 uniform vec4 uG[${VEC}],uL[${MAX_LAYERS * VEC}],uLum[${MAX_LAYERS}];uniform float uOp[${MAX_LAYERS}];uniform int uN,uShow;uniform bool uGray,uHslOn,uGradeOn,uLutOn;
+uniform sampler2DArray uPz,uPw,uPb;uniform bool uPon;uniform vec4 uP[11];uniform vec3 uPlip,uPblush,uPhair,uPmatch,uPtone;
 uniform vec3 uH[8];uniform vec3 uGr[3];uniform mat3 uVigM;uniform float uClip;
 out vec4 o;
 const vec3 LW=vec3(.2126,.7152,.0722);
@@ -31,6 +33,46 @@ vec3 unlab(vec3 c){vec3 l=vec3(c.x+.3963377774*c.y+.2158037573*c.z,c.x-.10556134
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
 vec3 enc(vec3 c){c=clamp(c,0.,1.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
+float lim(float d,float a){return d/sqrt(1.+d*d/(a*a*.36));}
+// Retouche portrait : un facteur par couleur, calculé à partir des cartes de portrait.ts.
+vec3 portrait(vec2 uv,vec3 c,float L,float base){
+ vec4 z0=texture(uPz,vec3(uv,0.)),z1=texture(uPz,vec3(uv,1.)),z2=texture(uPw,vec3(uv,0.)),z3=texture(uPw,vec3(uv,1.)),z4=texture(uPw,vec3(uv,2.));
+ if(z0==vec4(0.)&&z1==vec4(0.)&&z3==vec4(0.)&&z4==vec4(0.))return vec3(1.);
+ vec4 A=texture(uPb,vec3(uv,0.)),B=texture(uPb,vec3(uv,1.));
+ vec3 s=max(c,1e-5);vec2 cur=clamp(vec2(log2(s.r/s.g),log2(s.b/s.g)),-6.,6.),q=vec2(0.);float g=0.;
+ vec4 S=z0.r*uP[0]+z0.g*uP[1],V=z0.r*uP[2]+z0.g*uP[3];
+ float skin=step(.004,z0.r+z0.g),fine=clamp(L-A.r,-1.2,1.2)*skin,d1=A.g*skin,d2=A.b*skin,d3=A.a*skin;
+ // Dodge & burn : creux éclaircis, bosses assombries, sans toucher au grain de peau. Puis lissage par fréquences.
+ g+=S.x*(lim(d1,.30)*.45+lim(d2,.34)*.80+lim(d3,.40)*.18);
+ g+=S.y*(lim(d1,.34)*.45+lim(d2,.34)*.12-lim(fine,.30)*.50);
+ g+=S.z*fine*(S.z>0.?.9:.55);
+ float w=dot(z2.rgb,uP[4].xyz)*(1.-.5*S.x);g+=w*(max(d1,0.)*.9+max(d2,0.)*.75+max(-fine,0.)*.7);
+ float ci=z0.b*uP[4].w;g+=ci*(B.b*.85+(lim(d1,.3)*.35+lim(d2,.35)*.3)*(1.-S.x));
+ float sp=max(0.,-(d1+d2+d3*.45)-.14);g-=V.x*sp*.8;
+ q+=B.xy*skin*clamp(S.w*.8+V.x*smoothstep(0.,.45,sp)*.7+ci*.55,0.,1.);
+ g+=V.y*.7;q+=V.z*vec2(.16,-.26);
+ q+=z0.g*uP[7].z*uPmatch.xy;g+=z0.g*uP[7].z*uPmatch.z*.4;
+ // Teint : toute la peau ramenée vers un même teint. Nuance et saturation se règlent à part, puis la lumière des grandes zones.
+ vec3 U=uP[10].xyz*clamp(z0.r+z0.g,0.,1.);if(U.x+U.y+U.z>0.){vec2 now=cur+q;float r0=length(now),r1=length(uPtone.xy),a0=atan(now.y,now.x),da=atan(uPtone.y,uPtone.x)-a0;da-=6.28318*floor(da/6.28318+.5);
+  float a=a0+da*U.x*.9,r=mix(r0,r1,U.y*.9);q+=r*vec2(cos(a),sin(a))-now;g+=U.z*.75*lim(uPtone.z-(A.r+A.g+A.b+A.a),.9);}
+ // Tatouage estompé : lumière et couleur de la peau nue autour, avec un peu de grain. Barbe : lumière et relief.
+ float tt=z4.g*uP[7].w;if(tt>0.){vec4 K=texture(uPb,vec3(uv,2.));g+=tt*(clamp(K.r-L,-2.5,6.)+(noise(uv*uImg/max(uImg.x,uImg.y)*1500.)-.5)*.09);q+=tt*(K.gb-cur);}
+ g+=z4.r*(uP[9].z*.9+uP[9].w*(L-base)*.6);
+ // Yeux, dents.
+ float it=L-base;g+=z1.r*(uP[5].x*1.1+uP[5].y*it*.5);q+=z1.r*uP[5].z*cur*.8;
+ g+=z1.g*uP[5].w*.6;q-=z1.g*uP[6].x*.75*(cur-vec2(.02,.02));
+ g+=z1.b*uP[6].y*.6;q-=z1.b*uP[6].z*.8*(cur-vec2(.10,-.17));
+ // Maquillage.
+ g+=z1.a*(uP[7].x*.5+uP[6].w*uPlip.z);q+=z1.a*uP[6].w*(uPlip.xy-cur)*.8;
+ q+=z2.a*uP[7].y*uPblush.xy;g+=z2.a*uP[7].y*uPblush.z;
+ g+=-z3.r*uP[8].x*.62+z3.g*uP[8].y*.55-z3.b*uP[8].z*.8;
+ // Cheveux.
+ float hl=smoothstep(.0,1.1,it);g+=z0.a*(uP[8].w*(it*.45+hl*.4)+uP[9].x*.9);
+ q+=z0.a*uP[9].y*(uPhair.xy-cur)*.85;g+=z0.a*uP[9].y*uPhair.z*(.6+.4*smoothstep(-1.,.6,it));
+ // Mèches lissées le long de leur sens ; cheveux isolés ramenés à ce qu'il y a autour.
+ g+=z0.a*uP[2].w*(B.a-A.r)*.95;float fw=z4.b*uP[3].w;if(fw>0.)g+=fw*clamp(B.a-L,-2.5,2.5);
+ vec3 e=exp2(vec3(q.x,0.,q.y));return e*exp2(clamp(g,-2.5,2.5+tt*4.))*max(dot(s,LW),1e-6)/max(dot(s*e,LW),1e-6);
+}
 const float HC[8]=float[8](.506,.96,1.92,2.48,3.40,4.61,5.24,5.72);
 void main(){
  vec2 fc=gl_FragCoord.xy;if(uFlipY)fc.y=uOut.y-fc.y;fc+=uOff;
@@ -60,10 +102,11 @@ void main(){
    if(w2>0.){float d=L0-m2/w2;g+=tex*d*1.3;g-=clamp(soft,0.,1.)*d*.85*(1.-smoothstep(.25,.7,abs(d)));}
    c*=exp2(g);
   }
+  vec2 ab=texture(uBase,uv).rg;float B=ab.x*L0+ab.y;if(uPon)c*=portrait(uv,s0,L0,B);
   c*=vec3(exp2(temp*.75),exp2(-tint*.4),exp2(-temp*.75));c*=dot(s0,LW)>0.?max(dot(s0,LW),1e-6)/max(dot(s0*vec3(exp2(temp*.75),exp2(-tint*.4),exp2(-temp*.75)),LW),1e-6):1.;
   c*=exp2(ev);
   // Lumière locale : on déplace la « base » de l'image (douce, qui respecte les bords) et on garde les détails.
-  vec2 ab=texture(uBase,uv).rg;float B=ab.x*L0+ab.y,z=B+ev+2.474,dl=0.;
+  float z=B+ev+2.474,dl=0.;
   dl+=hi*smoothstep(-.3,3.4,z)*1.5;
   dl+=sh*(1.-smoothstep(-4.2,.6,z))*smoothstep(-11.,-6.,z)*2.4;
   dl+=wh*smoothstep(1.,3.6,z)*1.3;
@@ -100,6 +143,19 @@ void main(){
  e+=(hash(fc)-.5)*uDither;
  o=vec4(e,1.);
 }`;
+
+/** Rangement des réglages du portrait dans uP, quatre par quatre (même ordre que dans le rendu). */
+const SHADER_ORDER: (PKey | "")[] = ["f_even", "f_soft", "f_tex", "f_tone", "b_even", "b_soft", "b_tex", "b_tone", "f_shine", "f_light", "f_warm", "hair_soft", "b_shine", "b_light", "b_warm", "hair_fly",
+  "w_front", "w_eyes", "w_smile", "circles", "iris_l", "iris_c", "iris_s", "scl_l", "scl_w", "teeth_l", "teeth_w", "lip_c", "lip_l", "blush", "match", "tattoo", "contour", "glow", "brow", "hair_shine", "hair_l", "hair_c", "beard_l", "beard_s", "t_hue", "t_sat", "t_lum", ""];
+type Tint = [string, string, [number, number, number]];
+/** Nuanciers : nom, pastille, puis log2(R/V), log2(B/V), lumière. */
+const tint = (name: string, hex: string, light: number): Tint => {
+  const c = [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2); return [name, hex, [Math.log2(c[0] / c[1]), Math.log2(c[2] / c[1]), light]];
+};
+export const LIPS: Tint[] = [tint("Rose naturel", "#c4767a", 0), tint("Nude", "#b98268", 0.05), tint("Corail", "#d9604f", 0), tint("Rouge", "#b3202c", -0.35), tint("Framboise", "#b52c5a", -0.25), tint("Prune", "#6e2743", -0.7), tint("Brun", "#7c4334", -0.45)];
+/** Blush : décalage ajouté à la peau, pas une couleur posée dessus. */
+export const BLUSH: Tint[] = [["Rose", "#e08a92", [0.42, 0.14, -0.05]], ["Pêche", "#e8997a", [0.4, -0.12, 0]], ["Corail", "#dd7462", [0.55, -0.02, -0.06]], ["Brique", "#a5523e", [0.55, -0.12, -0.18]], ["Prune", "#8f3f58", [0.6, 0.25, -0.22]]];
+export const HAIR: Tint[] = [tint("Noir", "#1c1a1b", -0.7), tint("Châtain", "#5a3a28", 0.25), tint("Caramel", "#9a6337", 0.8), tint("Blond", "#c9a26a", 1.5), tint("Cuivré", "#9c4a22", 0.6), tint("Rouge", "#8a1f22", 0.35), tint("Bordeaux", "#571a26", 0.1), tint("Bleu nuit", "#2b3558", 0.3), tint("Violet", "#5b3470", 0.4), tint("Gris", "#a5a5a8", 1.3)];
 
 export interface Geo {
   /** Taille de l'image de sortie (recadrée) en pixels pleine définition. */
@@ -160,6 +216,7 @@ export class Engine {
   private prog: WebGLProgram;
   private loc = new Map<string, WebGLUniformLocation | null>();
   private base: WebGLTexture; private lut: WebGLTexture; private masks: WebGLTexture | null = null;
+  private zones: WebGLTexture | null = null; private wide: WebGLTexture | null = null; private bands: WebGLTexture | null = null; maps: Maps | null = null;
   private maskKey = ""; private uploaded: (Uint8Array | null)[] = [];
   private lutKey = "";
   main: Tex | null = null; detail: Tex | null = null;
@@ -198,7 +255,19 @@ export class Engine {
     const gl = this.gl; if (this.main) gl.deleteTexture(this.main.tex); this.dropDetail();
     this.head = head; this.orig = px; this.healed = px; this.healKeys = []; this.mw = mw; this.mh = mh;
     this.main = { tex: this.upload(head.w, head.h, px), x: 0, y: 0, w: 1, h: 1, px: Math.max(head.fullW, head.fullH) / Math.max(head.w, head.h) };
-    this.setBase(); this.uploaded = []; this.maskKey = "";
+    this.setBase(); this.setMaps(null); this.uploaded = []; this.maskKey = "";
+  }
+  /** Cartes du portrait (portrait.ts) ; null : rien à retoucher. */
+  setMaps(m: Maps | null) {
+    const gl = this.gl; for (const t of [this.zones, this.wide, this.bands]) if (t) gl.deleteTexture(t); this.maps = m;
+    const make = (n: number, fmt: number, type: number, src: ArrayBufferView[], k = 1) => {
+      const w = m ? Math.ceil(this.mw / k) : 1, h = m ? Math.ceil(this.mh / k) : 1;
+      const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, fmt, w, h, n);
+      for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, p, gl.LINEAR);
+      for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, p, gl.CLAMP_TO_EDGE);
+      src.forEach((s, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w, h, 1, gl.RGBA, type, s)); return t;
+    };
+    this.zones = make(2, gl.RGBA8, gl.UNSIGNED_BYTE, m?.zones ?? []); this.wide = make(3, gl.RGBA8, gl.UNSIGNED_BYTE, m?.wide ?? [], 2); this.bands = make(3, gl.RGBA16F, gl.HALF_FLOAT, m?.bands ?? []);
   }
   dropDetail() { if (this.detail) this.gl.deleteTexture(this.detail.tex); this.detail = null; }
 
@@ -223,6 +292,9 @@ export class Engine {
     const a = box(A), b = box(Bt), rg = new Float32Array(L.length * 2); for (let i = 0; i < L.length; i++) { rg[i * 2] = a[i]; rg[i * 2 + 1] = b[i]; }
     const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.base); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, W, H, 0, gl.RG, gl.FLOAT, rg);
   }
+
+  /** Toutes les réparations de la photo : boutons trouvés par le portrait, puis celles faites à la main. */
+  heals(d: Dev): Heal[] { return this.maps ? [...spotHeals(this.maps, d.portrait).map((q) => q.heal), ...d.heals] : d.heals; }
 
   /** Retouches : appliquées sur l'aperçu, la suite du rendu ne voit que l'image réparée. */
   setHeals(list: Heal[]) {
@@ -278,8 +350,13 @@ export class Engine {
     this.setMasks(d); this.setLut(d);
     gl.useProgram(this.prog); gl.bindFramebuffer(gl.FRAMEBUFFER, o.fb ?? null); gl.viewport(0, 0, o.w, o.h);
     const u = (n: string) => this.u(n), { fullW, fullH, gain, raw } = this.head;
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.base); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.lut); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.masks); gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1i(u("uSrc"), 0); gl.uniform1i(u("uBase"), 1); gl.uniform1i(u("uLut"), 2); gl.uniform1i(u("uMask"), 3);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.base); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.lut); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.masks); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.zones); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.bands); gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.wide); gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(u("uSrc"), 0); gl.uniform1i(u("uBase"), 1); gl.uniform1i(u("uLut"), 2); gl.uniform1i(u("uMask"), 3); gl.uniform1i(u("uPz"), 4); gl.uniform1i(u("uPb"), 5); gl.uniform1i(u("uPw"), 6);
+    const pt = d.portrait, pon = !!this.maps && portraitActive(pt); gl.uniform1i(u("uPon"), pon ? 1 : 0);
+    if (pon) {
+      gl.uniform4fv(u("uP[0]"), SHADER_ORDER.map((k) => (k ? (pt.v[k] / 100) * (pt.impact / 100) : 0)));
+      gl.uniform3f(u("uPlip"), ...(LIPS[pt.lip] ?? LIPS[0])[2]); gl.uniform3f(u("uPblush"), ...(BLUSH[pt.blush] ?? BLUSH[0])[2]); gl.uniform3f(u("uPhair"), ...(HAIR[pt.hair] ?? HAIR[0])[2]); gl.uniform3f(u("uPmatch"), ...this.maps!.match); gl.uniform3f(u("uPtone"), ...(pt.tone ?? this.maps!.tone));
+    }
     gl.uniform2f(u("uOut"), o.w, o.h); gl.uniform2f(u("uOff"), ...(o.off ?? [0, 0])); gl.uniformMatrix3fv(u("uM"), false, o.m); gl.uniform2f(u("uImg"), fullW, fullH);
     gl.uniform1f(u("uGain"), gain); gl.uniform1f(u("uRaw"), raw ? 1 : 0); gl.uniform2f(u("uCv"), ...curveFor(this.head)); gl.uniform1f(u("uVig"), d.vig / 100); gl.uniform1f(u("uGrain"), d.grain / 100); gl.uniform1f(u("uBW"), d.bw ? 1 : 0); gl.uniform1f(u("uDither"), o.dither ?? 1 / 255);
     gl.uniform1i(u("uBypass"), o.bypass ? 1 : 0); gl.uniform1i(u("uFlipY"), o.flip === false ? 0 : 1);
@@ -317,7 +394,7 @@ export class Engine {
   /** Export en pleine définition, morceau par morceau : la photo doit être ouverte dans ce moteur. */
   async export(path: string, d: Dev, opts: { deep: boolean; finish: Record<string, unknown>; progress?: (k: number) => void }): Promise<string> {
     const gl = this.gl, { fullW, fullH } = this.head!, geo = geometry(fullW, fullH, d.crop), id = await io.sheet(geo.w, geo.h, opts.deep), S = 1536, float = opts.deep && !!gl.getExtension("EXT_color_buffer_float");
-    this.setHeals(d.heals);
+    const heals = this.heals(d); this.setHeals(heals);
     const t = this.tex(gl.NEAREST); if (float) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, S, S, 0, gl.RGBA, gl.FLOAT, null); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, S, S, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
     const total = Math.ceil(geo.w / S) * Math.ceil(geo.h / S); let n = 0; const head = this.head;
@@ -325,7 +402,7 @@ export class Engine {
       for (let y = 0; y < geo.h; y += S) for (let x = 0; x < geo.w; x += S) {
         const w = Math.min(S, geo.w - x), h = Math.min(S, geo.h - y), cs = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([a, b]) => apply3(geo.m, a, b)), M = 24;
         const x0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[0])) * fullW) - M), x1 = Math.min(fullW, Math.ceil(Math.max(...cs.map((c) => c[0])) * fullW) + M), y0 = Math.max(0, Math.floor(Math.min(...cs.map((c) => c[1])) * fullH) - M), y1 = Math.min(fullH, Math.ceil(Math.max(...cs.map((c) => c[1])) * fullH) + M);
-        const r = await io.region(path, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), d.heals);
+        const r = await io.region(path, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), heals);
         if (this.head !== head) throw new Error("La photo a changé pendant l'export.");
         const src: Tex = { tex: this.upload(r.w, r.h, r.px), x: r.x / fullW, y: r.y / fullH, w: r.w / fullW, h: r.h / fullH, px: 1 }, I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
         this.draw(d, { w, h, off: [x, y], geo, view: I, m: geo.m, fb, src, flip: false, dither: opts.deep ? 0 : 1 / 255 });
