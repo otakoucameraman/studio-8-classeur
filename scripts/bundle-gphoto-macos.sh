@@ -5,9 +5,33 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=src-tauri/gphoto
+
+check() {
+  # Plus aucune référence à Homebrew, et le programme se lance.
+  if otool -L "$OUT"/bin/gphoto2 "$OUT"/lib/*.dylib "$OUT"/camlibs/*.so "$OUT"/iolibs/*.so | grep -E '/(opt/homebrew|usr/local)/'; then
+    echo "Des chemins Homebrew restent dans le paquet" >&2; exit 1
+  fi
+  CAMLIBS="$OUT/camlibs" IOLIBS="$OUT/iolibs" "$OUT/bin/gphoto2" --version | head -3
+  CAMLIBS="$OUT/camlibs" IOLIBS="$OUT/iolibs" "$OUT/bin/gphoto2" --list-cameras | head -3
+  du -sh "$OUT"
+}
+
+# Mac Intel : Homebrew n'y fournit plus de paquets tout faits et recompile tout pendant des heures,
+# jusqu'à l'échec. On reprend le gphoto2 (2.5.32) déjà livré et vérifié dans notre version 0.1.44.
+# shortcut: pilote Intel figé, à refabriquer si gphoto2 doit évoluer.
+if [ "$(uname -m)" = x86_64 ]; then
+  T=$(mktemp -d)
+  curl -fsSL --retry 5 -o "$T/app.tgz" https://github.com/otakoucameraman/studio-8-classeur/releases/download/v0.1.44/Studio.8.Selection_x64.app.tar.gz
+  echo "60fa1bd36cc0626733331776487c02bcba5c03ab3d3dc2b879780c5975c0e499  $T/app.tgz" | shasum -a 256 -c -
+  tar xzf "$T/app.tgz" -C "$T"
+  rm -rf "$OUT"
+  cp -R "$T"/*.app/Contents/Resources/gphoto "$OUT"
+  check
+  exit 0
+fi
+
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
-# Sur les Mac Intel, Homebrew peut échouer à « lier » un paquet sans rapport
-# (python…) alors que gphoto2 est bien installé : on vérifie le résultat plutôt
+# Homebrew peut échouer à « lier » un paquet sans rapport (python…) alors que gphoto2 est bien installé : on vérifie le résultat plutôt
 # que le code de retour.
 brew list gphoto2 >/dev/null 2>&1 || brew install gphoto2 || true
 brew list dylibbundler >/dev/null 2>&1 || brew install dylibbundler || true
@@ -34,10 +58,4 @@ dylibbundler -of -b -cd -ns "${FIX[@]}" -d "$OUT/lib" -p @loader_path/../lib
 # Les fichiers modifiés doivent être re-signés (signature locale) pour se lancer.
 find "$OUT" -type f \( -name '*.dylib' -o -name '*.so' -o -path '*/bin/*' \) -exec codesign --force -s - {} \;
 
-# Vérification : plus aucune référence à Homebrew.
-if otool -L "$OUT"/bin/gphoto2 "$OUT"/lib/*.dylib "$OUT"/camlibs/*.so "$OUT"/iolibs/*.so | grep -E '/(opt/homebrew|usr/local)/'; then
-  echo "Des chemins Homebrew restent dans le paquet" >&2; exit 1
-fi
-CAMLIBS="$OUT/camlibs" IOLIBS="$OUT/iolibs" "$OUT/bin/gphoto2" --version | head -3
-CAMLIBS="$OUT/camlibs" IOLIBS="$OUT/iolibs" "$OUT/bin/gphoto2" --list-cameras | head -3
-du -sh "$OUT"
+check
