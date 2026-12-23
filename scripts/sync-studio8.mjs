@@ -6,6 +6,10 @@ import { join } from "node:path";
 
 const src = process.argv[2];
 if (!src) throw new Error("Indiquez le dossier de studio-8-vision-app.");
+// Depuis décembre 2026, public/studio8/index.html est retravaillé ici (grain, halation…) : le recopier
+// effacerait ce travail. Ne relancer qu'en connaissance de cause, avec « --ecraser ».
+if (!process.argv.includes("--ecraser"))
+  throw new Error("public/studio8/index.html est maintenant modifié dans ce dépôt. Ajoutez --ecraser pour le remplacer quand même.");
 let t = readFileSync(join(src, "index.html"), "utf8");
 const swap = (what, from, to) => {
   const n = t.split(from).length - 1;

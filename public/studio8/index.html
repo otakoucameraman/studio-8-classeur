@@ -963,7 +963,7 @@ const DEF={
  lens:{on:false,preset:'neutre',...LENS0,vig:.08,gmove:.4,g:1},
  diff:{on:false,fam:'brume',str:.25,amt:1,size:1,g:1},
  glow:{on:false,thr:.75,rad:1,spread:.4,amt:.3,col:'#fff2e0',g:1},
- hal:{on:true,thr:.7,rad:1,amt:.3,col:'#ff5a2a',g:1},
+ hal:{on:true,thr:.7,rad:1,amt:.3,col:'#ff5a2a',link:true,g:1},
  film:{on:true,stock:'portra400',mix:1,push:0,bwf:'none',print:'none',pmix:1,ptemp:0,ptint:0,g:1},
  grain:{on:true,fmt:'35',amt:.35,lum:.6,col:.4,sharp:.5,link:true,g:1},
  fin:{on:true,ev:0,con:0,fade:0,sat:0,vib:0,temp:0,tint:0,g:1},
@@ -1305,11 +1305,15 @@ vec3 damage(vec3 c,vec2 uv,vec2 q){ // usure du film : couleurs passées, fuite 
   return c;
 }
 vec3 grainN(vec2 q){
+  // Trois tailles de grains mêlées. La couche bleue d'une pellicule est la plus grossière : son grain est
+  // tiré à part, un quart plus gros. Le grain descend jusqu'au pixel de la sortie, pas plus fin.
   vec3 n=vec3(0.);float tw=0.;
   for(int k=0;k<3;k++){
     float fr=uGrainN*(k==0?.55:(k==1?1.:1.9)),w=k==0?(1.-uGrainSharp)*.9:(k==1?1.:uGrainSharp*1.2+.15);
-    float eff=min(fr,uGrainRes*.62),an=float(k)*1.1+.3;mat2 R=mat2(cos(an),-sin(an),sin(an),cos(an));
-    n+=w*(eff/fr)*vnoise(R*q*eff+float(k)*17.31,uint(k)+uint(uSeed));tw+=w*w;}
+    float eff=min(fr,uGrainRes),an=float(k)*1.1+.3;mat2 R=mat2(cos(an),-sin(an),sin(an),cos(an));
+    vec3 g=vnoise(R*q*eff+float(k)*17.31,uint(k)+uint(uSeed));
+    g.b=vnoise(R*q*eff*.78+float(k)*41.7+9.,uint(k)+7u+uint(uSeed)).b;
+    n+=w*(eff/fr)*g;tw+=w*w;}
   return n/sqrt(tw)*1.9;
 }
 vec3 enc(vec3 c,int t){
@@ -1519,7 +1523,7 @@ function gauss(set,lv,sigFrac,key){
 function mixdown(set,key,rs,ws,tint){
   let best=rs[0];rs.forEach(r=>{if(r.w>best.w)best=r;});
   const out=rt(set,key,best.w,best.h),v={};
-  for(let i=0;i<3;i++){v['uT'+i]=rs[i]?rs[i].tex:null;const w=rs[i]?ws[i]:0;v['uW'+i]=[w,w,w];}
+  for(let i=0;i<3;i++){v['uT'+i]=rs[i]?rs[i].tex:null;const w=rs[i]?ws[i]:0;v['uW'+i]=Array.isArray(w)?w:[w,w,w];}
   pass(PR.mix,out,v);return out;
 }
 function prepare(set,S){
@@ -1710,8 +1714,15 @@ function resolve(st,img,refU){
   S.glow={sig:[.008,.024,.07].map(s=>s*gw.rad),w:gws.map(w=>w/gs)};
   U.uGlowOn=gw.on&&gw.amt>0?1:0;U.uGlowAmt=gw.amt*1.3;U.uGlowTint=hexLin(gw.col);
   // Halation
-  const ha=st.hal;S.hal={sig:[.0028,.009].map(s=>s*ha.rad),w:[.6,.4]};
-  U.uHalOn=ha.on&&ha.amt>0?1:0;U.uHalAmt=ha.amt*1.6;U.uHalTint=hexLin(ha.col);
+  // La lumière qui traverse la pellicule rebondit sur le dos du film : un cœur serré, plus jaune (elle
+  // retouche les couches rouge et verte), puis une frange large, rouge seule. « Suivre la pellicule » :
+  // forte sans couche anti-halo (800T), faible sur l'inversible, presque neutre en noir et blanc.
+  const ha=st.hal,hk=ha.link!==false&&st.film.on?(STOCK_BY[st.film.stock]||STOCKS[0]):null,ht=hexLin(ha.col);
+  const hS=hk?(hk.id==='cine800t'?1.9:hk.c==='slide'?.5:hk.c==='bw'?.8:hk.c==='cine'?.85:1):1,hR=hk&&hk.id==='cine800t'?1.35:1;
+  if(hk&&hk.bw){const m=(ht[0]+ht[1]+ht[2])/3;for(let i=0;i<3;i++)ht[i]=m+(ht[i]-m)*.12;}
+  const hC=[ht[0],ht[1]+.5*Math.max(ht[0]-ht[1],0),ht[2]],hF=[ht[0],ht[1]*.5,ht[2]*.55];
+  S.hal={sig:[.0024,.008,.021].map(s=>s*ha.rad*hR),w:[hC.map(v=>v*.5),ht.map(v=>v*.34),hF.map(v=>v*.16)]};
+  U.uHalOn=ha.on&&ha.amt>0?1:0;U.uHalAmt=ha.amt*1.6*hS;U.uHalTint=[1,1,1];
   // Pellicule
   const f=st.film,sk=STOCK_BY[f.stock]||STOCKS[0],push=f.push,isBW=!!sk.bw;
   U.uFilmOn=f.on?1:0;U.uFilmMix=f.mix;U.uBW=isBW?1:0;
@@ -2051,7 +2062,7 @@ const MODS=[
    {k:'str',l:'Force',type:'chips',opts:DIFF_STR},
    R('amt','Intensité',0,2,.01,mul),R('size','Étendue du halo',.4,2.5,.01,mul),G()]},
  {id:'glow',t:'Glow / bloom',c:[R('thr','Seuil',.2,1),R('rad','Rayon',.3,3,.01,mul),R('spread','Répartition (serré ↔ large)',0,1),R('amt','Force',0,1),{k:'col',l:'Teinte',type:'color'},G()]},
- {id:'hal',t:'Halation',c:[R('thr','Seuil',.2,1),R('rad','Rayon',.3,3,.01,mul),R('amt','Force',0,1),{k:'col',l:'Teinte',type:'color'},G()]},
+ {id:'hal',t:'Halation',c:[R('thr','Seuil',.2,1),R('rad','Rayon',.3,3,.01,mul),R('amt','Force',0,1),{k:'col',l:'Teinte',type:'color'},{k:'link',l:'Suivre la pellicule (force et couleur)',type:'check'},G()]},
  {id:'film',t:'Pellicule',c:[
    {k:'stock',l:'Émulsion',type:'stock',hint:()=>STOCK_BY[state.film.stock].d},
    R('mix','Force',0,1),R('push','Poussé / retenu',-2,2,.1,v=>(v>0?'+':'')+v.toFixed(1)+' IL'),
