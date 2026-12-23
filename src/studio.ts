@@ -87,7 +87,7 @@ export class Studio {
     this.mode = settings.tether.mode;
     root.append(h("div.studio", this.setup, this.live));
     listen<TetherShot>("tether-shot", (s) => this.onShot(s));
-    listen<string>("tether-error", (e) => toast(e, "err", 8000));
+    listen<string>("tether-error", (e) => { if (e.startsWith("Visée en direct arrêtée")) { this.liveOn = false; this.feed.removeAttribute("src"); this.renderLive(); } toast(e, "err", 8000); });
     listen<TetherStatus>("tether-status", (s) => this.onStatus(s));
     listen<TetherPreview>("tether-preview", (p) => this.onFrame(p));
     listen<TetherDownload>("tether-download", (p) => this.dlBar?.set(p.done, p.total, p.name));
@@ -582,7 +582,7 @@ export class Studio {
       this.dest ? h("span.path.small", { title: this.dest }, this.dest) : null,
       this.dest ? h("button.small", { onclick: () => reveal(this.dest) }, "Afficher le dossier") : null,
       this.dest ? h("button.small", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: this.dest })) }, "Trier") : null);
-    if (s?.state === "reconnexion" && s.message) this.bar.append(h("span.small.muted", s.message));
+    if (s?.message) this.bar.append(h("span.small.muted", s.message));
   }
 
   paintStage() {

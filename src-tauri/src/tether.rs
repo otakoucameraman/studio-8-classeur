@@ -368,6 +368,8 @@ fn capture_one_running() -> bool {
 
 const BUSY: &str = "Capture One est ouvert : il garde l'appareil photo pour lui. Deux solutions : fermez Capture One puis relancez, ou choisissez la source « Dossier surveillé » (Capture One déclenche, Studio 8 Sélection range chaque photo).";
 
+const NO_CARD: &str = "Pas de carte mémoire dans l'appareil (ou carte verrouillée). Mettez une carte, ou décochez « Garder aussi les photos sur la carte de l'appareil ».";
+
 /// Aide affichée quand aucun appareil n'est trouvé, selon la marque.
 pub const HELP_NOT_FOUND: &str = "Appareil introuvable. Vérifiez qu'il est allumé et branché directement sur l'ordinateur (pas via un écran ou un hub). Sony (A1 II…) : Menu › Réseau/Connexion › Mode connexion USB : « Prise de vue à distance (PC Remote) », et Destination d'enregistrement : « PC + Appareil ». Nikon Z : USB réglé sur « MTP/PTP ». Canon : coupez le Wi-Fi de l'appareil.";
 
@@ -424,7 +426,7 @@ pub fn explain(msg: &str) -> String {
         return "La carte mémoire est pleine : videz-la ou changez de carte.".into();
     }
     if m.contains("store not available") || m.contains("no memory card") || m.contains("no card") || m.contains("storage not available") {
-        return "Pas de carte mémoire dans l'appareil (ou carte verrouillée). Mettez une carte, ou choisissez de ne pas garder les photos sur la carte.".into();
+        return NO_CARD.into();
     }
     if m.contains("device busy") || code == Some(-110) || m.contains("camera is busy") {
         return "L'appareil est occupé (il enregistre encore la photo précédente). Réessayez dans un instant.".into();
@@ -619,6 +621,19 @@ fn parse_summary(out: &str) -> (Option<String>, Option<String>) {
         }
     }
     (man.filter(|s| !s.is_empty()), model.filter(|s| !s.is_empty()))
+}
+
+/// Pas de carte dans l'appareil, d'après la réponse à `summary`. Sans carte, un Nikon refuse de décrire
+/// son logement (la commande échoue), n'en annonce aucun, ou annonce une capacité nulle.
+/// Fiche sans rubrique « Storage » : on ne sait pas, donc false.
+fn no_card(out: &str) -> bool {
+    if out.to_lowercase().contains("store not available") {
+        return true;
+    }
+    let Some((_, storage)) = out.split_once("Storage Devices Summary:") else { return false };
+    // Olympus annonce ses cartes autrement (« Slot 1 Remaining Images »).
+    !storage.contains("Remaining Images:")
+        && !storage.lines().filter_map(|l| l.trim().strip_prefix("Maximum Capability:")).any(|v| v.split_whitespace().next().is_some_and(|n| n != "0"))
 }
 
 /// Nom lisible de l'appareil : « Nikon Z 6_2 », « Sony ILCE-1M2 », « Canon EOS R6m2 ».
@@ -1213,6 +1228,9 @@ struct Engine {
     brand: String,
     battery: Option<String>,
     configs: Vec<String>,
+    /// Pas de carte dans l'appareil : les photos passent par sa mémoire interne, droit vers le disque.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    no_card: bool,
     last_status: Option<TetherStatus>,
     ingest: Arc<Mutex<Ingest>>,
 }
@@ -1497,9 +1515,14 @@ impl Engine {
         if not_camera(&out) {
             return Err(Fail::Lost(HELP_NOT_FOUND.into()));
         }
+        self.no_card = no_card(&out);
         match gp_error(&out) {
             Some(e) if is_lost(&e) => return Err(Fail::Lost(explain(&e))),
-            Some(_) => {}
+            // Fiche refusée (Nikon sans carte) : le nom vient de la détection.
+            Some(_) => {
+                self.camera = which.iter().skip_while(|a| *a != "--camera").nth(1).cloned();
+                self.brand = self.camera.clone().unwrap_or_default();
+            }
             None => {
                 let (man, model) = parse_summary(&out);
                 self.brand = format!("{} {}", man.as_deref().unwrap_or(""), model.as_deref().unwrap_or(""));
@@ -1515,15 +1538,45 @@ impl Engine {
             Some(_) => self.configs.clear(),
             None => self.configs = parse_list_config(&out),
         }
+        self.set_target(&mut sh)?;
+        self.read_battery(&mut sh)?;
+        Ok(sh)
+    }
+
+    /// Où l'appareil écrit la photo. `capturetarget` ne vaut que pour le bouton de l'application ;
+    /// le déclencheur d'un Nikon suit `recordingmedia`, sur « carte » par défaut : sans carte il reste bloqué.
+    fn set_target(&self, sh: &mut Shell) -> Result<(), Fail> {
+        let mut lines = Vec::new();
+        // Sony n'a aucun des deux réglages : sans importance.
         if let Some(ct) = self.has("capturetarget") {
-            // Sony n'a pas ce réglage : sans importance.
-            let idx = if self.keep { 1 } else { 0 };
-            if let Err(Fail::Lost(m)) = self.gp(&mut sh, &format!("set-config-index {ct}={idx}"), T_NORMAL) {
+            lines.push(format!("set-config-index {ct}={}", if self.keep && !self.no_card { 1 } else { 0 }));
+        }
+        if let Some(rm) = self.has("recordingmedia") {
+            lines.push(format!("set-config {rm}={}", if self.no_card { "SDRAM" } else { "Card" }));
+        }
+        for l in lines {
+            if let Err(Fail::Lost(m)) = self.gp(sh, &l, T_NORMAL) {
                 return Err(Fail::Lost(m));
             }
         }
-        self.read_battery(&mut sh)?;
-        Ok(sh)
+        Ok(())
+    }
+
+    /// Bouton « Déclencher ». Si l'appareil réclame une carte, on passe par sa mémoire interne et on réessaie.
+    fn trigger(&mut self, sh: &mut Shell) -> Result<Reply, Fail> {
+        let r = self.gp(sh, "capture-image-and-download", T_LONG);
+        if !self.no_card && matches!(&r, Err(Fail::Msg(m)) if m == NO_CARD) && self.has("capturetarget").is_some() {
+            self.no_card = true;
+            self.set_target(sh)?;
+            self.connected();
+            return self.gp(sh, "capture-image-and-download", T_LONG).map(|_| Reply::Done);
+        }
+        r.map(|_| Reply::Done)
+    }
+
+    fn connected(&mut self) {
+        let note = self.no_card.then(|| "Pas de carte dans l'appareil : les photos vont directement sur le disque.".to_string());
+        self.status("connecte", note);
     }
 
     fn connect_and_run(&mut self, rx: &mpsc::Receiver<Cmd>) -> Flow {
@@ -1531,7 +1584,7 @@ impl Engine {
             Ok(sh) => sh,
             Err(Fail::Lost(m) | Fail::Msg(m)) => return if self.stopped() { Flow::Stop } else { Flow::Lost(m) },
         };
-        self.status("connecte", None);
+        self.connected();
         let flow = self.session(&mut sh, rx);
         if matches!(flow, Flow::Stop | Flow::Again) {
             if self.live {
@@ -1542,6 +1595,12 @@ impl Engine {
             }
             if matches!(flow, Flow::Stop) {
                 self.drain(&mut sh);
+            }
+            // L'appareil retrouve son réglage normal (écrire sur la carte).
+            if self.no_card {
+                if let Some(rm) = self.has("recordingmedia") {
+                    let _ = sh.run(&format!("set-config {rm}=Card"), Duration::from_secs(3));
+                }
             }
             sh.quit();
         }
@@ -1626,6 +1685,7 @@ impl Engine {
     fn session(&mut self, sh: &mut Shell, rx: &mpsc::Receiver<Cmd>) -> Flow {
         let mut last_batt = Instant::now();
         let mut last_frame = Instant::now() - Duration::from_secs(1);
+        let mut live_since = Instant::now();
         let (mut idle_errs, mut prev_errs) = (0u32, 0u32);
         loop {
             if self.stopped() {
@@ -1647,13 +1707,16 @@ impl Engine {
                             let _ = reply.send(self.download(&dest, only_new));
                             return if self.stopped() { Flow::Stop } else { Flow::Again };
                         }
-                        Job::Trigger => self.gp(sh, "capture-image-and-download", T_LONG).map(|_| Reply::Done),
+                        Job::Trigger => self.trigger(sh),
                         Job::Live(on) => {
                             if !on && self.live {
                                 if let Some(v) = self.has("viewfinder") {
                                     let _ = self.gp(sh, &format!("set-config {v}=0"), T_NORMAL);
                                 }
+                                // La visée fait passer un Nikon sur sa mémoire interne : on remet la destination choisie.
+                                let _ = self.set_target(sh);
                             }
+                            live_since = Instant::now();
                             self.live = on;
                             prev_errs = 0;
                             Ok(Reply::Done)
@@ -1690,7 +1753,9 @@ impl Engine {
                     Err(Fail::Lost(m)) => return Flow::Lost(m),
                     Err(Fail::Msg(m)) => {
                         prev_errs += 1;
-                        if prev_errs >= 3 {
+                        // Un hybride met parfois quelques secondes à donner sa première image.
+                        std::thread::sleep(Duration::from_millis(150));
+                        if prev_errs >= 3 && live_since.elapsed() > Duration::from_secs(5) {
                             self.live = false;
                             let _ = self.app.emit("tether-error", format!("Visée en direct arrêtée : {m}"));
                         }
@@ -1719,7 +1784,7 @@ impl Engine {
                 if let Err(Fail::Lost(m)) = self.read_battery(sh) {
                     return Flow::Lost(m);
                 }
-                self.status("connecte", None);
+                self.connected();
             }
         }
     }
@@ -2092,6 +2157,7 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                 brand: String::new(),
                 battery: None,
                 configs: Vec::new(),
+                no_card: false,
                 last_status: None,
                 ingest,
             };
@@ -2171,6 +2237,18 @@ mod tests {
         let (m, md) = parse_summary(CANON_SUMMARY);
         assert_eq!(camera_label(m.as_deref(), md.as_deref()).as_deref(), Some("Canon EOS R6m2"));
         assert_eq!(camera_label(Some("FUJIFILM"), Some("X-T5")).as_deref(), Some("Fujifilm X-T5"));
+    }
+
+    #[test]
+    fn camera_without_card() {
+        let store = |cap: &str| format!("{NIKON_SUMMARY}\nStorage Devices Summary:\nstore_00010001:\n\tStorageDescription: None\n\tStorage Type: Removable RAM (memory card)\n\tMaximum Capability: {cap}\n\tFree Space (Images): 12\n\nDevice Property Summary:\n");
+        assert!(!no_card(&store("31914983424 (30436 MB)")));
+        assert!(no_card(&store("0 (0 MB)")));
+        assert!(no_card(&format!("{NIKON_SUMMARY}\nStorage Devices Summary:\n\nDevice Property Summary:\n")));
+        assert!(no_card("*** Error ***\nPTP Store Not Available\n*** Error (-1: 'Unspecified error') ***"));
+        // On ne sait pas : on ne change rien.
+        assert!(!no_card(NIKON_SUMMARY) && !no_card("*** Error (-1: 'Unspecified error') ***"));
+        assert_eq!(explain("PTP Store Not Available"), NO_CARD);
     }
 
     #[test]

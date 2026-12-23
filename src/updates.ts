@@ -105,7 +105,9 @@ export async function checkForUpdate(manual = false): Promise<void> {
         prog.set(1, 1, "Installation…");
         await install(up);
       } catch (e) {
-        toast("Échec de la mise à jour : " + e, "err", 9000);
+        // Lancée depuis le DMG ou Téléchargements, macOS fait tourner l'application depuis une copie verrouillée : elle ne peut pas se remplacer.
+        const locked = /AppTranslocation|Read-only file system|os error 30/i.test(String(e));
+        toast(locked ? "Mise à jour impossible ici : quittez Studio 8 Sélection, glissez-la dans le dossier Applications, puis rouvrez-la depuis ce dossier." : "Échec de la mise à jour : " + e, "err", locked ? 20000 : 9000);
         (go as HTMLButtonElement).disabled = false; (later as HTMLButtonElement).disabled = false;
       }
     } }, "Mettre à jour maintenant");
