@@ -1,6 +1,8 @@
 // Album de livraison en ligne : les photos finies d'un shooting, présentées comme un catalogue,
 // que le client télécharge en haute définition depuis un lien. Même serveur que la sélection en ligne.
-import { api, basename, copyText, dirname, Entry, fileUrl, Gallery, join, listen, notify, openUrl, pickFolder, pickPhotos, Project, ProjectEntry } from "./api";
+import { api, basename, copyText, Design, dirname, Entry, fileUrl, Gallery, join, listen, notify, openUrl, pickFolder, pickPhotos, Project, ProjectEntry } from "./api";
+import { preview } from "./album-art";
+import { roomField } from "./settings-view";
 import { cfg, onlineReady, sendWhatsApp, setupHelp } from "./online";
 import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportFolder, isExportsPlace, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
@@ -63,7 +65,7 @@ export async function openAlbum(dir: string, files: string[] = [], onChange: () 
 
 /** L'occasion change le dessin et les mots de l'album ; les couleurs, elles, viennent toujours des photos. */
 const THEMES: [id: string, name: string, message: string, thanks: string][] = [
-  ["", "Simple", "Voici vos photos. Prenez le temps de les regarder.", ""],
+  ["", "Aucune", "Voici vos photos. Prenez le temps de les regarder.", ""],
   ["noel", "Noël", "Joyeux Noël. Voici vos photos, à partager avec ceux que vous aimez.", "Pour votre confiance, et pour ces moments partagés.\nTrès belles fêtes à vous et à vos proches."],
   ["mariage", "Mariage", "Voici les images de votre mariage. Prenez le temps de revivre cette journée.", "Pour votre confiance, et pour la place que vous nous avez faite ce jour-là.\nTous nos vœux de bonheur à vous deux."],
   ["anniversaire", "Anniversaire", "Joyeux anniversaire. Voici vos photos, pour garder ce jour longtemps.", "Pour votre confiance, et pour ces moments partagés.\nTrès belle année à vous."],
@@ -100,6 +102,18 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const g = p.album?.url ? p.album : null, words = (id: string) => { const t = THEMES.find((x) => x[0] === id)!; return [t[2], t[3] || o.thanks]; };
   let theme = g?.theme ?? guessTheme(p, dir);
   const message = area(g?.message || words(theme)[0], 2), thanks = area(g?.thanks || words(theme)[1], 4);
+  // Le dessin : par Claude, nouveau pour chaque album, ou la page simple.
+  let art: Design | null = g?.design ?? null, artOf = "", byClaude = edit ? !!art : o.claude && !!settings.claudeKey;
+  const said = (el: HTMLTextAreaElement, i: 0 | 1) => { const v = el.value.trim(); return [words(theme)[i], [art?.message, art?.thanks][i]].includes(v) ? "" : v; };
+  const artSeg = h("div.seg"), artHint = h("span.hint");
+  const paintArt = () => {
+    artSeg.replaceChildren(...([[true, "Par Claude"], [false, "Simple"]] as const).map(([v, t]) => h("button" + (byClaude === v ? ".on" : ""), { onclick: () => {
+      if (v && !settings.claudeKey) return toast("Ajoutez votre clé Claude dans Réglages → Claude pour qu'il dessine vos albums.", "err", 8000);
+      byClaude = o.claude = v; saveSettings(); paintArt();
+    } }, t)));
+    artHint.textContent = byClaude ? "Claude regarde vos photos (en petit) et invente une page pour ce client : couleurs, lettres, mise en page, dessin et mots. Vous la voyez avant l'envoi." : "La même page pour tous ; les couleurs viennent de la photo de couverture.";
+  };
+  paintArt();
   const themeSeg = h("div.seg");
   const paintTheme = () => themeSeg.replaceChildren(...THEMES.map(([id, t]) => h("button" + (theme === id ? ".on" : ""), { onclick: () => {
     // Les mots suivent l'occasion, sauf ceux que le photographe a écrits lui-même.
@@ -134,24 +148,37 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const paintDays = () => daySeg.replaceChildren(...([[14, "2 semaines"], [30, "1 mois"], [0, "Toujours"]] as const).map(([v, t]) => h("button" + (days === v ? ".on" : ""), { onclick: () => { days = v; paintDays(); } }, t)));
   paintDays();
   const prog = progressBar(); prog.el.style.display = "none";
-  const go = h("button.primary", { disabled: true, onclick: async () => {
+  const look = () => {
+    if (!name.value.trim()) { toast(`Écrivez le nom du ${who} : il est sur la couverture de l'album`); return name.focus(); }
+    const photos = [...list.filter((e) => e.path === cover), ...list.filter((e) => e.path !== cover)], now = photos.map((e) => e.path).join("\n");
+    // Photos changées depuis le dessin : il garde son style, la page les range elle-même.
+    if (art && artOf && artOf !== now) art = { ...art, rows: [] };
+    artOf = now;
+    preview({ photos, claude: byClaude, design: byClaude ? art : null, own: { message: said(message, 0), thanks: said(thanks, 1) }, occasion: theme ? THEMES.find((x) => x[0] === theme)![1] : "", past: o.looks, key: settings.claudeKey,
+      album: () => ({ client: name.value.trim(), date: date.value.trim(), studio: studio.value.trim(), message: message.value.trim(), thanks: thanks.value.trim(), theme, days }),
+      drawn: (d) => { const a = said(message, 0), b = said(thanks, 1); art = d; if (!a) message.value = d.message; if (!b) thanks.value = d.thanks; },
+      go: edit ? "Mettre l'album à jour" : "Créer le lien", send: (d) => void send(d) });
+  };
+  const go = h("button.primary", { disabled: true, onclick: look }, "Voir l'album") as HTMLButtonElement;
+  const send = async (design: Design | null) => {
     if (!name.value.trim()) { toast(`Écrivez le nom du ${who} : il est sur la couverture de l'album`); return name.focus(); }
     const order = [cover, ...list.map((e) => e.path).filter((x) => x !== cover)];
     if (sending) return toast("Un album est déjà en cours d'envoi. Attendez qu'il soit fini.");
     sending = go.disabled = true; prog.el.style.display = "";
-    o.studio = studio.value.trim(); if (!theme) o.thanks = thanks.value.trim(); o.dlDays = days; saveSettings();
+    o.studio = studio.value.trim(); if (!theme && !design) o.thanks = thanks.value.trim(); o.dlDays = days; saveSettings();
     let rec = p;
     const job = "alb" + Date.now().toString(36);
     const off = await listen<{ done: number; total: number; name: string; job?: string }>("copy-progress", (x) => { if (x.job === job) prog.set(x.done, x.total, x.name); });
     try {
       if (!at) [at, rec] = await api.albumNew(dirOf(), own);
-      rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, pin: pin.value.trim(), days, maxGo: o.maxGo }, job);
+      rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, design, pin: pin.value.trim(), days, maxGo: o.maxGo }, job);
       if (rec.media === "album") rec.client = name.value.trim();
       if (own) delivered.add(own);
+      if (design) { const f = [...new Set(design.css.match(/Bodoni|Cormorant|Garamond|Gloock|Italiana|Pinyon|Jost|DM Sans|Syne|Fredoka|Big Shoulders/g))]; o.looks = [`${design.concept} (${f.join(", ")})`, ...o.looks].slice(0, 6); saveSettings(); }
       m.close(); onChange(); void status(at, rec, onChange, edit ? "edit" : "new");
     } catch (e) { toast("Album non envoyé : " + e, "err", 12000); go.disabled = false; prog.el.style.display = "none"; }
     finally { sending = false; off(); }
-  } }, edit ? "Mettre l'album à jour" : "Créer le lien") as HTMLButtonElement;
+  };
 
   const prev = src.before ?? [];
   m.body.append(
@@ -161,10 +188,10 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     h("div.grid2.alb",
       h("div", h("div.row", count, h("div.grow"), h("button.small", { onclick: async () => { const d = await pickFolder("Dossier des photos finies", dirOf()); if (d) void load(d); } }, "Changer de dossier…"),
         h("button.small", { onclick: async () => { const l = await pickPhotos("Photos à ajouter", dirOf()), add = (await entries(l)).filter((e) => !list.some((x) => x.path === e.path)); list = [...list, ...add]; paint(); } }, "Ajouter des photos…")),
-        warn, h("div.small.muted", "Cliquez sur une photo pour la mettre en couverture."), grid, room),
+        warn, h("div.small.muted", "Cliquez sur une photo pour la mettre en couverture."), grid, room, roomField(() => paintRoom())),
       h("div",
         h("label.field", h("span", "Nom sur la couverture"), name), h("label.field", h("span", "Date"), date),
-        h("div.field", h("span", "Occasion"), themeSeg, h("span.hint", "Elle change le dessin et les mots. Les couleurs de l'album viennent de la photo de couverture.")),
+        h("div.field", h("span", "Dessin de l'album"), artSeg, artHint), h("div.field", h("span", "Occasion"), themeSeg, h("span.hint", "Elle change le dessin et les mots.")),
         h("label.field", h("span", "Mot d'ouverture"), message), h("label.field", h("span", "Après « Merci »"), thanks),
         h("label.field", h("span", "Nom du studio"), studio),
         h("div.field", h("span", "Téléchargement possible pendant"), daySeg, h("span.hint", "Ensuite, les fichiers en haute définition s'effacent en ligne pour libérer votre espace. Le lien marche toujours et l'album reste visible. Vos photos sur le disque ne bougent pas.")),
@@ -172,7 +199,8 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     prog.el);
   m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), go);
   const dirOf = () => list[0]?.dir ?? dir;
-  api.onlineUsage(cfg()).then((u) => { room.textContent = `Votre espace en ligne : ${fmtSize(u.used)} utilisés sur ${Math.max(10, o.maxGo)} Go${o.maxGo > 10 ? "" : " gratuits"}.`; }, () => {});
+  let used = -1; const paintRoom = () => { if (used >= 0) room.textContent = `Votre espace en ligne : ${fmtSize(used)} utilisés sur ${Math.max(10, o.maxGo)} Go${o.maxGo > 10 ? "" : " gratuits"}.`; };
+  api.onlineUsage(cfg()).then((u) => { used = u.used; paintRoom(); }, () => {});
   if (files.length) { list = await entries(files); paint(); }
   else await load(own && dir === own ? await api.deliveryFolder(own).catch(() => dir) : dir);
 }

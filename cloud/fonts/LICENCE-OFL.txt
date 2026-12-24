@@ -1,4 +1,14 @@
 Copyright 2020 The Bodoni Moda Project Authors (https://github.com/indestructible-type/Bodoni) BodoniModa-Italic[opsz,wght].ttf: Copyright 2020 The Bodoni Moda Project Authors (https://github.com/indestructible-type/Bodoni)
+Copyright 2015 The Cormorant Project Authors (github.com/CatharsisFonts/Cormorant)
+Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12)
+Copyright 2022 The Gloock Project Authors (https://github.com/duartp/gloock)
+Copyright (c) 2011 by Santiago Orozco (hi@typemade.mx) with reserved name Italiana
+Copyright 2022 The PinyonScript Project Authors (https://github.com/SorkinType/Pinyon)
+Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type/Jost)
+Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)
+Copyright 2019 The Syne Project Authors (https://gitlab.com/bonjour-monde/fonderie/syne-typeface)
+Copyright 2016 The Fredoka Project Authors (https://github.com/hafontia/Fredoka-One)
+Copyright 2019 The Big Shoulders Project Authors (https://github.com/xotypeco/big_shoulders)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

@@ -413,7 +413,7 @@ export interface Settings {
   /** Tableau d'équipe : dossier partagé (Drive, Dropbox…) et nom de ce poste. */
   team: { dir: string; name: string; people: string[] };
   /** Sélection client en ligne (serveur Cloudflare du studio). */
-  online: { url: string; token: string; studio: string; maxEdge: number; days: number; watermark: boolean; mark: { position: string; opacity: number; scale: number }; dlDays: number; maxGo: number; thanks: string };
+  online: { url: string; token: string; studio: string; maxEdge: number; days: number; watermark: boolean; mark: { position: string; opacity: number; scale: number }; dlDays: number; maxGo: number; thanks: string; /** L'album est dessiné par Claude. */ claude: boolean; /** Idées des derniers albums, pour que Claude change à chaque fois. */ looks: string[] };
   /** Couleur choisie pour un dossier (chemin → teinte) ; les sous-dossiers en héritent. */
   folderColors: Record<string, string>;
   /** Numéro WhatsApp du client, par dossier de projet. */
@@ -486,7 +486,7 @@ export const DEFAULTS: Settings = {
   tether: { mode: "camera", watch: "", backup: "", keepOnCard: true },
   shootView: { view: "photo", strip: "auto", th: 80, grid: 150 },
   team: { dir: "", name: "", people: [] },
-  online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true, mark: { position: "center", opacity: 0.35, scale: 0.45 }, dlDays: 14, maxGo: 10,
+  online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true, mark: { position: "center", opacity: 0.35, scale: 0.45 }, dlDays: 14, maxGo: 10, claude: true, looks: [],
     thanks: "Pour votre confiance, et pour ces moments partagés.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les." },
   folderColors: {},
   clientPhones: {},

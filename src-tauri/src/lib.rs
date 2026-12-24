@@ -1,4 +1,5 @@
 mod ai;
+mod album_art;
 mod already;
 mod captureone;
 mod clients;
@@ -988,6 +989,12 @@ async fn ai_suggest_import(key: String, files: Vec<String>, hint: String) -> R<a
     ai::suggest_import(&key, &files, &hint).await
 }
 
+/// Claude regarde les photos et dessine l'album de ce client. Rien n'est envoyé en ligne ici.
+#[tauri::command]
+async fn album_design(key: String, ask: album_art::Ask) -> R<album_art::Drawn> {
+    album_art::draw(&key, ask).await
+}
+
 #[tauri::command]
 async fn ai_places(key: String, covers: Vec<String>) -> R<ai::PlaceNames> {
     ai::places(&key, &covers).await
@@ -1205,6 +1212,7 @@ pub fn run() {
             people::people_meet,
             people::people_known,
             ai_places,
+            album_design,
             people::people_stop,
             people::people_name,
             people::people_differ,

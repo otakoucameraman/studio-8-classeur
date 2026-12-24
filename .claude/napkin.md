@@ -22,7 +22,7 @@
 7. **[2026-12-24] La partie Windows ne se voit qu'au moment de publier**
    Do instead: avant de proposer une version, `apt-get install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64` puis `cargo check --target x86_64-pc-windows-gnu` (3 min), et effacer ce dossier de `target` ensuite.
 8. **[2026-12-24] La page du client se publie avant l'application, et avec ses 4 fichiers**
-   Do instead: déployer `worker.js`, `album.html`, `gallery.html`, `zip.js` ensemble ; d'abord les essais `live::` contre `wrangler dev --test-scheduled`.
+   Do instead: déployer `worker.js`, `album.html`, `gallery.html`, `zip.js` ensemble ; d'abord les essais `live::` contre `wrangler dev --test-scheduled` ; `fonts/` aussi. L'aperçu de l'application (`src/album-art.ts`) et la consigne de Claude (`album_art.rs`) lisent `album.html` directement : garder `window.S8`, `defects()` et les noms de classes.
 
 ## Shell & Command Reliability
 1. **[2026-12-23] Dans `public/studio8/index.html`, plusieurs instructions tiennent sur une même ligne**

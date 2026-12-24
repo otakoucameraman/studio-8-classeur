@@ -280,10 +280,16 @@ function online(): HTMLElement {
       try { await api.onlinePing({ url: o.url, token: o.token }); status.textContent = "✓ Connexion réussie"; status.className = "ok-text small"; }
       catch (e) { status.textContent = "✕ " + e; status.className = "err-text small"; }
     } }, "Tester la connexion"), status),
-    h("label.field", h("span", "Espace en ligne pour les photos"), h("select", { onchange: (e: Event) => { o.maxGo = +(e.target as HTMLSelectElement).value; saveSettings(); } },
-      ...[10, 50, 100, 200, 500].map((n) => h("option", { value: n, selected: n === o.maxGo }, n === 10 ? "10 Go : gratuit" : `${n} Go : jusqu'à ${(Math.round((n - 10) * 0.0185 * FCFA_PER_USD / 10) * 10).toLocaleString("fr-FR")} FCFA par mois`))),
-      h("span.hint", "Les 10 premiers Go sont gratuits. Au-delà, Cloudflare vous fait payer seulement la place vraiment utilisée. L'application ne dépasse jamais votre choix.")),
+    roomField(),
     h("p.muted.small", "Ensuite : Projets → « En ligne » pour faire choisir le client, « Livrer au client » pour envoyer les photos finies."));
+}
+
+/** Place achetée chez Cloudflare : dans les réglages et dans la fenêtre d'un album. */
+export function roomField(change: () => void = () => {}): HTMLElement {
+  const o = settings.online;
+  return h("label.field", h("span", "Espace en ligne pour les photos"), h("select", { onchange: (e: Event) => { o.maxGo = +(e.target as HTMLSelectElement).value; saveSettings(); change(); } },
+    ...[10, 50, 100, 200, 500].map((n) => h("option", { value: n, selected: n === o.maxGo }, n === 10 ? "10 Go : gratuit" : `${n} Go : jusqu'à ${(Math.round((n - 10) * 0.0185 * FCFA_PER_USD / 10) * 10).toLocaleString("fr-FR")} FCFA par mois`))),
+    h("span.hint", "Les 10 premiers Go sont gratuits. Au-delà, Cloudflare vous fait payer seulement la place vraiment utilisée. L'application ne dépasse jamais votre choix."));
 }
 
 function claude(): HTMLElement {

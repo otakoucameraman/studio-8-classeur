@@ -15,7 +15,22 @@ import PAGE from "./gallery.html";
 import ALBUM from "./album.html";
 import BODONI from "./fonts/bodoni.woff2";
 import BODONI_I from "./fonts/bodoni-italique.woff2";
+import CORMORANT from "./fonts/cormorant.woff2";
+import CORMORANT_ITALIQUE from "./fonts/cormorant-italique.woff2";
+import GARAMOND from "./fonts/garamond.woff2";
+import GARAMOND_ITALIQUE from "./fonts/garamond-italique.woff2";
+import GLOOCK from "./fonts/gloock.woff2";
+import ITALIANA from "./fonts/italiana.woff2";
+import PINYON from "./fonts/pinyon.woff2";
+import JOST from "./fonts/jost.woff2";
+import JOST_ITALIQUE from "./fonts/jost-italique.woff2";
+import DMSANS from "./fonts/dmsans.woff2";
+import SYNE from "./fonts/syne.woff2";
+import FREDOKA from "./fonts/fredoka.woff2";
+import BIGSHOULDERS from "./fonts/bigshoulders.woff2";
 import { zipSize, zipStream } from "./zip.js";
+
+const FONTS = { droit: BODONI, italique: BODONI_I, cormorant: CORMORANT, "cormorant-italique": CORMORANT_ITALIQUE, garamond: GARAMOND, "garamond-italique": GARAMOND_ITALIQUE, gloock: GLOOCK, italiana: ITALIANA, pinyon: PINYON, jost: JOST, "jost-italique": JOST_ITALIQUE, dmsans: DMSANS, syne: SYNE, fredoka: FREDOKA, bigshoulders: BIGSHOULDERS };
 
 const ID = /^[A-Za-z0-9]{10,40}$/;
 const NAME = /^[^/\\]{1,180}\.jpg$/;
@@ -95,6 +110,17 @@ async function change(env, id, edit) {
   }
 }
 
+/** Le dessin de l'album fait par Claude : du style, des traits et l'ordre des photos, jamais de code ni d'adresse. */
+function drawing(d) {
+  if (!d || typeof d.css !== "string" || d.css.length > 40000 || /<\/|@import|url\(|@font-face|\\/i.test(d.css)) return null;
+  const list = (x) => (Array.isArray(x) ? x : []);
+  return {
+    css: d.css,
+    motif: list(d.motif).filter((p) => typeof p === "string" && p.length <= 6000 && /^\s*[Mm][\s\d,.+\-eEMmLlHhVvCcSsQqTtAaZz]*$/.test(p)).slice(0, 80),
+    rows: list(d.rows).slice(0, 120).map((r) => ({ style: String(r?.style || "").replace(/[^a-z0-9 -]/g, "").slice(0, 60), photos: list(r?.photos).filter(Number.isInteger), say: String(r?.say || "").slice(0, 200) })),
+  };
+}
+
 /** Le studio a répondu : la demande de temps du client est close. */
 const answered = (env, id) => change(env, id, ({ keep, ...s }) => (keep ? s : null));
 
@@ -102,7 +128,7 @@ async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 3 });
+  if (parts[0] === "ping") return json({ ok: true, album: 4 });
   // Place prise sur le stockage gratuit.
   if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE });
   // /api/admin/g/<id>/...
@@ -155,6 +181,7 @@ async function admin(req, env, parts) {
       out.date = String(m.date || "").slice(0, 60);
       out.thanks = String(m.thanks || "").slice(0, 1200);
       out.theme = ["noel", "mariage", "anniversaire", "naissance"].includes(m.theme) ? m.theme : "";
+      out.design = drawing(m.design);
     }
     if (m.pin === undefined && old) out.pinHash = old.pinHash; // PIN inchangé
     else if (m.pin) out.pinHash = await sha256(out.salt + ":" + String(m.pin));
@@ -215,7 +242,7 @@ async function client(req, env, parts, url) {
   if (!what && req.method === "GET") {
     // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
     if (!s.opened && !url.searchParams.has("apercu")) await change(env, id, (s) => (s.opened ? null : { ...s, opened: Date.now() }));
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", photos: m.photos, expires: m.expires, until: m.until || 0, hd: hd(m), keep: !!s.keep });
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, photos: m.photos, expires: m.expires, until: m.until || 0, hd: hd(m), keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   // Le client demande plus de temps (album ou téléchargement) : le studio le voit dans l'application.
@@ -341,7 +368,9 @@ export default {
       if (parts[0] === "a" && ID.test(parts[1] || "")) return new Response(await albumPage(env, parts[1], url), { headers: PAGE_HEADERS });
       if ((parts[0] === "full" || parts[0] === "zip") && parts.length === 3) return await download(req, env, ctx, parts[0], parts[1], parts[2], url);
       if (parts[0] === "font" && parts.length === 2) {
-        return new Response(parts[1] === "italique.woff2" ? BODONI_I : BODONI, { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable" } });
+        const f = parts[1].replace(/\.woff2$/, "");
+        if (!Object.hasOwn(FONTS, f)) return new Response("police introuvable", { status: 404 });
+        return new Response(FONTS[f], { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable" } });
       }
       return new Response("Planche · sélection client", { headers: { "content-type": "text/plain; charset=utf-8" } });
     } catch (e) {

@@ -7,6 +7,19 @@
 <meta name="theme-color" content="#121314">
 <title>Album</title>
 <style>
+@font-face{font-family:"Cormorant";src:url(/font/cormorant.woff2) format("woff2");font-weight:300 700;font-display:swap}
+@font-face{font-family:"Cormorant";src:url(/font/cormorant-italique.woff2) format("woff2");font-weight:300 700;font-style:italic;font-display:swap}
+@font-face{font-family:"Garamond";src:url(/font/garamond.woff2) format("woff2");font-weight:400 800;font-display:swap}
+@font-face{font-family:"Garamond";src:url(/font/garamond-italique.woff2) format("woff2");font-weight:400 800;font-style:italic;font-display:swap}
+@font-face{font-family:"Gloock";src:url(/font/gloock.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Italiana";src:url(/font/italiana.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Pinyon";src:url(/font/pinyon.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Jost";src:url(/font/jost.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Jost";src:url(/font/jost-italique.woff2) format("woff2");font-weight:100 900;font-style:italic;font-display:swap}
+@font-face{font-family:"DM Sans";src:url(/font/dmsans.woff2) format("woff2");font-weight:100 1000;font-display:swap}
+@font-face{font-family:"Syne";src:url(/font/syne.woff2) format("woff2");font-weight:400 800;font-display:swap}
+@font-face{font-family:"Fredoka";src:url(/font/fredoka.woff2) format("woff2");font-weight:300 700;font-display:swap}
+@font-face{font-family:"Big Shoulders";src:url(/font/bigshoulders.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:Bodoni;src:url(/font/droit.woff2) format("woff2");font-weight:400 900;font-display:swap}
 @font-face{font-family:Bodoni;src:url(/font/italique.woff2) format("woff2");font-weight:400 900;font-style:italic;font-display:swap}
 :root{--paper:#fff;--ink:#121314;--soft:#6a6d70;--line:#dcdedf;--hold:#eceded;--mark:#6a6d70;--glow:#fff;--gap:clamp(14px,3vw,44px);--air:clamp(72px,13vw,190px);
@@ -53,6 +66,7 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 .open{padding:var(--air) var(--gap);max-width:1500px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:40px}
 .motif{display:block;flex:none;height:clamp(150px,25vw,340px);width:auto;color:var(--mark)}
 .motif *{fill:none;stroke:currentColor;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}
+.cover .motif,.thanks .motif{display:none}
 @media (max-width:760px){.open{flex-direction:column-reverse;align-items:flex-start;gap:34px}}
 .open p{font:400 clamp(25px,3.9vw,52px)/1.28 var(--serif);letter-spacing:-.01em;margin:0;max-width:21em;white-space:pre-line;text-wrap:pretty}
 
@@ -70,6 +84,7 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 .solo{padding:0 var(--gap)}
 .solo .pl{width:min(58%,calc(86vh*var(--r)))}
 .solo.right .pl{margin-left:auto}
+.say{font:400 clamp(21px,2.6vw,36px)/1.35 var(--serif);margin:0;padding:0 var(--gap);max-width:26em;text-wrap:pretty}
 @media (max-width:640px){
  .plates{gap:clamp(40px,12vw,64px)}
  .pair{gap:8px;padding:0 8px}.trio{grid-template-columns:1fr 1fr;gap:8px;padding:0 8px}.trio>:first-child{grid-column:1/-1}
@@ -144,29 +159,79 @@ dialog::backdrop{background:#0c0d0e}
 </dialog>
 <script>
 "use strict";
+/** Aperçu dans l'application, avant l'envoi : les photos viennent de l'ordinateur, rien n'est téléchargé ni compté. */
+const demo = window.S8;
 const id = location.pathname.split("/")[2] || "", $ = (x) => document.getElementById(x);
 const preview = new URLSearchParams(location.search).has("apercu");
 let pin = ""; try { pin = sessionStorage.getItem("pin-" + id) || ""; } catch {}
 const el = (t, a = {}, ...c) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) { if (v == null || v === false) continue; if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k in e && k !== "style") e[k] = v; else e.setAttribute(k, v); } e.append(...c.filter((x) => x != null)); return e; };
 const q = (v) => { const l = [v, pin && "p=" + encodeURIComponent(pin), preview && "apercu"].filter(Boolean); return l.length ? "?" + l.join("&") : ""; };
 // `v` : une photo refaite sous le même nom a une autre adresse, le navigateur ne remontre pas l'ancienne.
-const web = (p) => `/img/${id}/${encodeURIComponent(p.n)}${q("v=" + (p.c || 0))}`, full = (p) => `/full/${id}/${encodeURIComponent(p.n)}${q()}`;
+const web = (p) => demo ? demo.img[p.n] : `/img/${id}/${encodeURIComponent(p.n)}${q("v=" + (p.c || 0))}`, full = (p) => `/full/${id}/${encodeURIComponent(p.n)}${q()}`;
 const size = (n) => n >= 1e9 ? (n / 1e9).toFixed(1).replace(".", ",") + " Go" : n >= 1e6 ? Math.round(n / 1e6) + " Mo" : Math.max(1, Math.round(n / 1e3)) + " Ko";
 const day = (t) => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 const many = (n) => n > 1 ? n + " photos" : "1 photo";
 const wide = (p) => p.w >= p.h;
 let G = null;
 
-function save(url, name) { const a = el("a", { href: url, download: name }); document.body.append(a); a.click(); a.remove(); }
+function save(url, name) { if (demo) return; const a = el("a", { href: url, download: name }); document.body.append(a); a.click(); a.remove(); }
 
 async function load() {
+  if (demo) { G = demo.album; await dress(); return document.fonts.ready.then(() => parent.postMessage({ album: demo.key, at: innerWidth, defects: broken ?? defects() }, "*")); }
   let r, j;
   try { r = await fetch(`/api/g/${id}${preview ? "?apercu" : ""}`, { headers: pin ? { "x-pin": pin } : {} }); j = await r.json(); }
   catch { return tell("Pas de connexion", "Vérifiez votre connexion internet, puis réessayez.", el("button", { className: "big", onclick: () => location.reload() }, "Réessayer")); }
   if (r.status === 401) return askPin(j.error);
   if (!r.ok || j.kind !== "album") return tell("Album introuvable", "Il a peut-être expiré. Écrivez au studio pour recevoir un nouveau lien.");
   try { if (pin) sessionStorage.setItem("pin-" + id, pin); } catch {}
-  G = j; if (G.hd === undefined) G.hd = true; $("lbd").hidden = !G.hd; await tint(); show();
+  G = j; if (G.hd === undefined) G.hd = true; await dress();
+}
+/** Le dessin fait par Claude pour ce client. S'il cache le nom, une photo ou le bouton sur cet écran, la page reprend son dessin simple. */
+let broken = null;
+async function dress() {
+  $("lbd").hidden = !G.hd;
+  if (G.design) {
+    const s = el("style", { id: "art" }); s.textContent = G.design.css; document.head.append(s);
+    show(); const l = defects(); if (!l.some((d) => d.grave)) return skin();
+    broken = l;
+    s.remove(); G.design = null;
+  }
+  await tint(); show();
+}
+const skin = () => { document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim(); };
+/** Ce qui ne va pas sur cet écran, avec des mots que Claude peut suivre pour corriger. */
+function defects() {
+  const out = [], W = innerWidth, say = (t, grave = false) => out.push({ t, grave }), one = (s) => $("album").querySelector(s), all = (s) => [...$("album").querySelectorAll(s)], box = (e) => e.getBoundingClientRect();
+  const seen = (e) => { const r = box(e); if (r.width < 4 || r.height < 4) return false; for (let x = e; x && x !== document.documentElement; x = x.parentElement) { const s = getComputedStyle(x); if (s.display === "none" || s.visibility === "hidden" || (+s.opacity < .15 && !x.getAnimations().length)) return false; } return true; };
+  const over = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const rgba = (c) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = c; dot.fillRect(0, 0, 1, 1); return dot.getImageData(0, 0, 1, 1).data; };
+  const light = (c) => { const [r, g, b] = [0, 1, 2].map((i) => { const v = c[i] / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  const ground = (e) => { for (let x = e; x; x = x.parentElement) { const s = getComputedStyle(x); if (s.backgroundImage !== "none") return null; const c = rgba(s.backgroundColor); if (c[3] > 200) return c; } return [255, 255, 255, 255]; };
+  const pls = all(".pl"), rects = pls.map(box), num = pls.map((e) => +e.dataset.k), cover = one(".cover .im");
+  const words = [["Le nom du client", one("h1"), true], ["Le lien « Télécharger » de la couverture", one(".go")], ["Le mot d'ouverture", one(".open p")], ["Le titre « Merci »", one(".thanks h2")], ["Le texte du merci", one(".thanks p")], ["Le titre du téléchargement", one(".dl h2")], ["Le texte du téléchargement", one(".dl .sub")], ["La date limite", one(".until")], ["Le bouton de téléchargement", one(".big"), true], ...all(".say").map((e) => ["La phrase « " + e.textContent.slice(0, 30) + " »", e])];
+  for (const [n, e, vital] of words) {
+    if (!e) continue; if (!seen(e)) { say(n + " est invisible", !!vital); continue; }
+    const g = document.createRange(); g.selectNodeContents(e); const r = box(g), w = getComputedStyle(e);
+    if (r.left < -2 || r.right > W + 2) say(`${n} sort de l'écran (de ${Math.round(r.left)} à ${Math.round(r.right)} px)`, !!vital && (r.left < -30 || r.right > W + 30));
+    if (parseFloat(w.fontSize) < 14) say(`${n} est écrit trop petit (${w.fontSize})`);
+    if (cover && one(".cover").contains(e) && over(r, box(cover)) > 0) continue; // sur la photo : au photographe de juger
+    const a = ground(e), b = rgba(w.color); if (!a) continue; const [x, y] = [light(a), light(b)].sort((p, q) => q - p), c = (x + .05) / (y + .05);
+    if (c < 4) say(`${n} se lit mal (contraste ${c.toFixed(1)}, il en faut 4,5)`);
+    if (!vital) rects.forEach((q, i) => { if (over(r, q) > r.width * r.height * .05) say(`${n} passe sur la photo ${num[i]}`); });
+  }
+  const name = one("h1")?.firstChild; // un nom ne se coupe pas au milieu d'un mot
+  if (name) for (const m of name.data.matchAll(/\S+/g)) { const g = document.createRange(); g.setStart(name, m.index); g.setEnd(name, m.index + m[0].length); const t = [...g.getClientRects()].map((r) => r.top); if (Math.max(...t) - Math.min(...t) > 8) { say(`Le mot « ${m[0]} » du nom est coupé en deux lignes : lettres trop grandes`); break; } }
+  rects.forEach((r, i) => {
+    const p = G.photos[num[i] - 1], n = "La photo " + num[i], cut = 1 - Math.min(r.width / r.height / (p.w / p.h), p.w / p.h / (r.width / r.height));
+    if (!seen(pls[i])) return say(n + " est invisible", true);
+    if (r.width < Math.min(120, W * .28)) say(`${n} est trop petite (${Math.round(r.width)} px de large)`);
+    if (r.left < -W * .02 - 2 || r.right > W * 1.02 + 2) say(n + " sort de l'écran sur le côté");
+    if (cut > .06) say(`${n} est coupée de ${Math.round(cut * 100)} %`);
+    if (r.height > innerHeight * 1.45) say(`${n} est plus haute que l'écran (${Math.round(r.height)} px pour ${innerHeight})`);
+    for (let j = i + 1; j < rects.length; j++) if (over(r, rects[j]) > Math.min(r.width * r.height, rects[j].width * rects[j].height) * .04) say(`Les photos ${num[i]} et ${num[j]} se superposent`);
+  });
+  return out;
 }
 function tell(t, m, ...more) { $("gate").hidden = false; $("gate").replaceChildren(el("div", {}, el("h2", {}, t), el("p", {}, m), ...more)); }
 function askPin(e) {
@@ -203,9 +268,10 @@ async function tint() {
   } catch {}
 }
 
-/** Un dessin au trait pour l'occasion. */
+/** Un dessin au trait : celui de Claude, sinon celui de l'occasion. */
 function motif() {
-  const p = [], n = (v) => v.toFixed(1), line = (d) => p.push(`<path d="${d}"/>`);
+  if (G.design) return G.design.motif?.length ? lines(G.design.motif, "0 0 200 300") : null;
+  const p = [], n = (v) => v.toFixed(1), line = (d) => p.push(d);
   if (G.theme === "noel") { // branche de sapin
     const twig = (x, y, a, l, step = 6.5) => { // une tige et ses aiguilles, plus courtes vers la pointe
       line(`M${n(x)} ${n(y)}l${n(Math.cos(a) * l)} ${n(Math.sin(a) * l)}`);
@@ -225,8 +291,11 @@ function motif() {
     line("M124 66A84 84 0 1 0 176 196A72 72 0 0 1 124 66z");
     for (const [x, y, r] of [[158, 118, 17], [186, 70, 9], [148, 164, 7], [176, 24, 6]]) line(`M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}z`);
   } else return null;
-  const s = el("span"); s.innerHTML = `<svg class="motif" viewBox="-14 -4 228 308" aria-hidden="true">${p.join("")}</svg>`;
-  return s.firstChild;
+  return lines(p, "-14 -4 228 308");
+}
+function lines(l, view) {
+  const make = (t, a) => { const e = document.createElementNS("http://www.w3.org/2000/svg", t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
+  const s = make("svg", { class: "motif", viewBox: view, "aria-hidden": "true" }); s.append(...l.map((d) => make("path", { d }))); return s;
 }
 
 /** Mise en page : une photo large respire seule, deux portraits se répondent, une photo seule change de côté. */
@@ -241,12 +310,17 @@ function plates(l) {
   }
   return out;
 }
+/** Les groupes choisis par Claude ; une photo qu'il aurait oubliée suit à la fin. */
+function groups() {
+  const rest = G.photos.map((_, k) => k).slice(1), rows = G.design?.rows ?? [], used = new Set(rows.flatMap((r) => r.photos)), late = rest.filter((k) => !used.has(k + 1));
+  return [...rows.map((r) => [r.style, r.photos.map((n) => n - 1), r.say]), ...plates(late.map((k) => G.photos[k])).map(([c, l]) => [c, l.map((i) => late[i]), ""])];
+}
 function plate(k) {
   // « loading » avant « src » : sinon l'iPhone charge toutes les photos d'un coup.
   const p = G.photos[k], im = el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, decoding: "async", alt: "Photo " + (k + 1) });
   const ok = () => im.classList.add("in"); im.complete ? ok() : im.addEventListener("load", ok);
   im.addEventListener("error", ok);
-  return el("button", { className: "pl", style: `--r:${p.w / p.h || 1}`, "aria-label": `Voir la photo ${k + 1} en grand`, onclick: () => openAt(k) }, im);
+  return el("button", { className: "pl", "data-k": k + 1, style: `--r:${p.w / p.h || 1}`, "aria-label": `Voir la photo ${k + 1} en grand`, onclick: () => openAt(k) }, im);
 }
 
 function show() {
@@ -254,16 +328,16 @@ function show() {
   const phone = matchMedia("(hover:none)").matches && canShare();
   const zip = () => { save(`/zip/${id}/${encodeURIComponent(`Photos ${name}`.replace(/[\\/:*?"<>|]/g, " ").trim())}.zip${q()}`, ""); note.textContent = "Le téléchargement a commencé. Selon votre connexion, il peut prendre quelques minutes."; };
   const note = el("p", { className: "note", role: "status" });
-  const rest = ph.slice(1);
+  const drawn = !!G.design, rows = groups();
   $("album").replaceChildren(
     el("header", { className: "cover " + (wide(first) ? "land" : "port") },
-      el("div", { className: "im" }, el("img", { src: web(first), width: first.w, height: first.h, alt: "", fetchPriority: "high" })),
+      el("div", { className: "im" }, el("img", { src: web(first), width: first.w, height: first.h, alt: "", fetchPriority: "high" })), drawn ? motif() : null,
       el("div", { className: "tx" }, el("div", { className: "studio" }, G.studio),
         el("div", {}, el("h1", { className: Math.max(...name.split(/\s+/).map((x) => x.length)) > 9 || name.length > 16 ? "long" : name.length < 6 ? "short" : "" }, name),
-          el("div", { className: "foot" }, el("span", {}, G.date || day(Date.now())), G.hd ? el("a", { className: "b go", href: "#photos-hd" }, "Télécharger mes photos") : null)))),
+          el("div", { className: "foot" }, el("span", {}, G.date || day(Date.now())), G.hd ? el("a", { className: "b go", href: "#photos-hd", onclick: (e) => { e.preventDefault(); $("photos-hd").scrollIntoView(); } }, "Télécharger mes photos") : null)))),
     G.message ? el("section", { className: "open" }, el("p", {}, G.message), motif()) : el("div", { style: "height:var(--air)" }),
-    rest.length ? el("section", { className: "plates", "aria-label": "Vos photos" }, ...plates(rest).map(([c, l]) => el("div", { className: c }, ...l.map((k) => plate(k + 1))))) : null,
-    el("section", { className: "thanks" }, el("div", { className: "in" }, el("h2", {}, "Merci"), el("div", {}, el("p", {}, G.thanks), el("div", { className: "studio" }, G.studio)))),
+    rows.length ? el("section", { className: "plates", "aria-label": "Vos photos" }, ...rows.map(([c, l, t]) => el("div", { className: c }, ...l.map(plate), t ? el("p", { className: "say" }, t) : null))) : null,
+    el("section", { className: "thanks" }, el("div", { className: "in" }, el("h2", {}, "Merci"), el("div", {}, el("p", {}, G.thanks), el("div", { className: "studio" }, G.studio))), drawn ? motif() : null),
     el("section", { className: "dl", id: "photos-hd" }, ...(G.hd ? [
       el("h2", {}, ph.length > 1 ? "Vos photos en haute définition" : "Votre photo en haute définition"),
       el("p", { className: "sub" }, `${many(ph.length)}, ${size(total)}. Qualité d'origine, prêtes à imprimer.`),
@@ -286,7 +360,7 @@ function keepBox() {
   const done = () => { t.textContent = "Votre demande est envoyée au studio."; b.remove(); };
   t.textContent = !G.hd ? "Vous n'avez pas gardé vos photos ? Le studio peut les remettre en téléchargement." : G.until ? "Les photos téléchargées sont à vous pour toujours." : `Votre album reste disponible jusqu'au ${day(G.expires)}. Les photos téléchargées sont à vous pour toujours.`;
   b.addEventListener("click", async () => {
-    b.disabled = true;
+    if (demo) return; b.disabled = true;
     try { const r = await fetch(`/api/g/${id}/keep${preview ? "?apercu" : ""}`, { method: "POST", headers: pin ? { "x-pin": pin } : {} }); if (!r.ok) throw 0; done(); }
     catch { b.disabled = false; t.textContent = "La demande n'est pas partie. Vérifiez votre connexion, puis réessayez."; }
   });
@@ -294,7 +368,7 @@ function keepBox() {
 }
 
 // ---------- téléphone : les photos vont directement dans la pellicule ----------
-function canShare() { try { return !!navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], "a.jpg", { type: "image/jpeg" })] }); } catch { return false; } }
+function canShare() { if (demo) return false; try { return !!navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], "a.jpg", { type: "image/jpeg" })] }); } catch { return false; } }
 /** Par lots : un téléphone n'aime pas recevoir 300 Mo d'un coup, et Android en refuse plus de 50 à la fois. */
 function lots() {
   const out = [[]]; let n = 0;

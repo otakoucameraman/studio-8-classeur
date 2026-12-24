@@ -1,5 +1,5 @@
 // Données fictives pour travailler sur l'interface dans un navigateur, hors application.
-import { fileUrl } from "./api";
+import { type Design, fileUrl } from "./api";
 import { exportFolderPath, isExportFolder, shootFolderPath } from "./ui";
 const DAY = 86_400_000;
 const now = Date.now();
@@ -467,11 +467,16 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "album_publish": {
       const r = args.req as { files: string[]; project: string; pin: string; days: number }, total = r.files.length;
       for (let i = 1; i <= total; i++) { emit("copy-progress", { done: i, total, name: `Awa_${i}.jpg`, job: args.job }); await new Promise((ok) => setTimeout(ok, 40)); }
-      const album = { id: "A1bumDem0Pq7xY" + freeAlbums.size, url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xY" + freeAlbums.size, published: now, count: total, pin: r.pin, expires: 0, until: r.days ? now + r.days * DAY : 0, files: Object.fromEntries(r.files.map((f) => [f.split("/").pop()!, f])), cover: r.files[0].split("/").pop(), appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
+      const album = { id: "A1bumDem0Pq7xY" + freeAlbums.size, url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xY" + freeAlbums.size, published: now, count: total, pin: r.pin, expires: 0, until: r.days ? now + r.days * DAY : 0, files: Object.fromEntries(r.files.map((f) => [f.split("/").pop()!, f])), cover: r.files[0].split("/").pop(), appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, design: (args.req as { design: Design | null }).design, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
       const p = projects.find((x) => x.path === r.project) as Record<string, unknown> | undefined;
       if (p) p.album = album;
       const f = freeAlbums.get(r.project); if (f) { f.album = album; f.client = (args.req as { client: string }).client; }
       return album;
+    }
+    case "album_design": { // démo : le premier dessin a un défaut (nom trop grand), le second le corrige
+      const q = args.ask as { photos: string[]; defects: string[]; wish: string }, hue = Math.floor(Math.random() * 360); await new Promise((ok) => setTimeout(ok, 900));
+      return { usd: 0.12, design: { concept: q.wish ? `Comme demandé : ${q.wish}.` : "Une affiche de cinéma, dans la couleur de la robe.", message: "Voici vos photos. Gardez-les près de vous.", thanks: "Merci pour votre confiance.\nÀ très bientôt.", motif: ["M20 280Q100 20 180 280", "M60 200H140"],
+        rows: q.photos.slice(1).map((_, i) => ({ style: i % 3 ? "inset" : "solo", photos: [i + 2], say: "" })), css: `:root{--paper:hsl(${hue} 40% 95%);--ink:hsl(${hue} 60% 16%);--soft:hsl(${hue} 20% 36%);--mark:hsl(${hue} 60% 40%);--glow:hsl(${hue} 80% 82%);--serif:Gloock,serif;--sans:Jost,sans-serif}${q.defects.length ? "" : ".open p{color:var(--paper)}"}` } };
     }
     case "album_state": return { picked: [], validated: false, updated: now, comment: "", opened: now - 7200_000, validatedAt: null, downloaded: now - 3600_000, keep: now - 1800_000 };
     case "album_remove": return null;

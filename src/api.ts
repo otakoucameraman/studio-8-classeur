@@ -94,7 +94,9 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   /** Coups de cœur et petites notes du client (noms en ligne). */
   notes?: Record<string, Remark>;
   /** Album de livraison : occasion et textes choisis. */
-  theme?: string; message?: string; thanks?: string; cover?: string; until?: number }
+  theme?: string; message?: string; thanks?: string; cover?: string; until?: number; design?: Design | null }
+/** Album dessiné par Claude : du style, des traits et l'ordre des photos (numéros à partir de 1, la couverture). */
+export interface Design { concept: string; message: string; thanks: string; motif: string[]; rows: { style: string; photos: number[]; say: string }[]; css: string }
 /** Ce que le client dit d'une photo dans sa galerie. */
 export interface Remark { love: boolean; text: string }
 export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null; downloaded?: number | null; keep?: number | null;
@@ -273,6 +275,7 @@ export const api = {
   albumKeep: (cfg: OnlineCfg, project: string, date: number, until: boolean) => call<Gallery>("album_keep", { cfg, project, date, until }),
   albumRemove: (cfg: OnlineCfg, project: string) => call<void>("album_remove", { cfg, project }),
   onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number }>("online_usage", { cfg }),
+  albumDesign: (key: string, ask: Record<string, unknown>) => call<{ design: Design; usd: number }>("album_design", { key, ask }),
   aiPlaces: (key: string, covers: string[]) => call<{ places: { index: number; name: string }[] }>("ai_places", { key, covers }),
   openDiskAccessSettings: () => call<void>("open_disk_access_settings"),
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),

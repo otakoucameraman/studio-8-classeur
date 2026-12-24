@@ -54,6 +54,9 @@ pub struct Gallery {
     pub notes: BTreeMap<String, Remark>,
     /// Album de livraison : occasion et textes choisis.
     pub theme: String,
+    /// Dessin fait par Claude pour cet album (voir album_art.rs), ou rien.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub design: Option<crate::album_art::Design>,
     pub message: String,
     pub thanks: String,
     /// Photo de couverture (nom en ligne).
@@ -107,6 +110,8 @@ pub struct AlbumReq {
     /// Occasion : « noel », « mariage », « anniversaire », « naissance », ou rien.
     #[serde(default)]
     pub theme: String,
+    #[serde(default)]
+    pub design: Option<crate::album_art::Design>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -487,6 +492,9 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     if ping["album"].as_u64().unwrap_or(0) < 3 {
         return Err("la page en ligne du studio n'est pas encore à jour pour les albums".into());
     }
+    if req.design.is_some() && ping["album"].as_u64().unwrap_or(0) < 4 {
+        return Err("la page en ligne du studio n'est pas encore à jour pour les dessins de Claude : choisissez « Simple » en attendant".into());
+    }
     let mut g = proj.album.clone().unwrap_or_default();
     if g.id.is_empty() {
         g.id = new_id()?;
@@ -572,12 +580,13 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     let until = if req.days > 0 { ((projects::now() / DAY) + req.days as u64 + 1) * DAY - 1 } else { 0 };
     let m = serde_json::json!({
         "kind": "album", "title": if proj.media == FREE { &req.client } else { &proj.name }, "client": req.client, "date": req.date, "studio": req.studio,
-        "message": req.message, "thanks": req.thanks, "theme": req.theme, "photos": photos, "until": until, "pin": req.pin.trim(),
+        "message": req.message, "thanks": req.thanks, "theme": req.theme, "design": req.design, "photos": photos, "until": until, "pin": req.pin.trim(),
     });
     check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
     g.url = format!("{base}/a/{}", g.id);
     // Gardés pour la prochaine mise à jour de l'album.
     (g.theme, g.message, g.thanks) = (req.theme.clone(), req.message.clone(), req.thanks.clone());
+    g.design = req.design.clone();
     g.published = projects::now();
     g.count = total as u32;
     let online = |i: usize| photos[i]["n"].as_str().unwrap_or_default().to_string();
@@ -1355,7 +1364,7 @@ mod live {
         };
         projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
         let path = t.to_string_lossy().into_owned();
-        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), days: 14, max_go: 0, theme: "noel".into() };
+        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), design: None, message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), days: 14, max_go: 0, theme: "noel".into() };
         let g = publish_album(None, &cfg, req(&files, "2468")).unwrap();
         assert_eq!((g.count as usize, g.files.len()), (files.len(), files.len()));
         let c = http().unwrap();
@@ -1450,6 +1459,15 @@ mod live {
         assert!(album_state(&cfg, &path).unwrap().keep.is_none());
         let g4 = projects::load(&t).unwrap().album.unwrap();
         assert_eq!((get(format!("/full/{}/{}", g.id, urlencode(&g4.cover))).bytes().unwrap().to_vec(), seen()["hd"].as_bool()), (fs::read(&files[0]).unwrap(), Some(true)));
+        // Le dessin de Claude arrive au client, et reste dans la fiche pour la prochaine mise à jour.
+        let art = crate::album_art::Design { css: ":root{--ink:#123}".into(), motif: vec!["M0 0L9 9".into()], rows: vec![crate::album_art::Row { style: "x-duo".into(), photos: vec![3, 2], say: "Un \"mot\"".into() }], ..Default::default() };
+        let d = publish_album(None, &cfg, AlbumReq { design: Some(art), ..req(&files, "") }).unwrap();
+        let seen: serde_json::Value = get(format!("/api/g/{}", d.id)).json().unwrap();
+        assert_eq!((seen["design"]["css"].as_str(), seen["design"]["rows"][0]["photos"][0].as_u64(), seen["design"]["motif"][0].as_str()), (Some(":root{--ink:#123}"), Some(3), Some("M0 0L9 9")));
+        assert_eq!(projects::load(&t).unwrap().album.unwrap().design.unwrap().rows[0].style, "x-duo");
+        for f in ["droit", "pinyon", "big"] {
+            assert_eq!(get(format!("/font/{f}.woff2")).status(), if f == "big" { 404 } else { 200 });
+        }
         album_remove(&cfg, &path).unwrap();
         assert_eq!(get(format!("/api/g/{}", g.id)).status(), 404);
         // Envoi abandonné (des photos, aucun manifeste) : gardé 6 jours, effacé après 7.
