@@ -251,7 +251,7 @@ body.fxed .mact{display:none}
 .chips{display:flex;gap:4px}
 .chips button{flex:1 1 0;padding:4px 0;font-variant-numeric:tabular-nums}
 #dFilm{width:min(1180px,calc(100vw - 24px))}
-#dFilm .dbody{max-height:calc(100vh - 170px);overflow:auto}
+#dFilm[open]{display:flex;flex-direction:column}#dFilm .dbody{flex:1 1 auto;min-height:0;overflow:auto;align-content:start}
 #fgCat{flex-wrap:wrap}#fgCat button{flex:0 1 auto;padding:6px 12px}
 #fgG{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 #fgG button{padding:0;display:grid;gap:0;overflow:hidden;text-align:left;border-radius:8px;align-content:start}
@@ -732,6 +732,8 @@ const ARG_LIST=[
  ['provia','Provia 100F','Diapositive neutre et précise',.25,.85,''],['velvia','Velvia 50','Diapositive éclatante, paysage',.2,.8,''],['kodachrome','Kodachrome 64','Diapositive mythique : rouges profonds',.3,.9,''],
  ['ektachrome','Ektachrome 100','Diapositive claire et propre',.25,.85,''],['fp100c','Fuji FP-100C','Instantané à arracher',.3,.95,''],
  ['trix','Tri-X 400','Noir et blanc de reportage',.8,1.1,'polymax'],['xx5222','Double-X 5222','Noir et blanc de cinéma',.75,1.05,'polymax']];
+/* Dosage du labo : contraste des ombres adouci pour les pellicules les plus dures, afin que les peaux ne foncent pas (un tiers de l'écart est gardé, c'est le caractère du film) */
+const ARG_DOUX={portra160:.98,portra400:.96,gold200:.93,ektar:.58,pro400h:.81,pro160s:.9,superia:.7,reala:.71,c200:.73,natura:.62,vista:.47,v250d:.99,v200t:.99,v500t:.98,eterna500:.77,provia:.96,velvia:.9,fp100c:.71};
 const ARG_PAP=[['auto','Automatique (celui de la pellicule)'],['endura','Kodak Portra Endura : papier portrait'],['premier','Kodak Endura Premier : papier plus contrasté'],['crystal','Fuji Crystal Archive : papier doux'],
  ['k2383','Kodak 2383 : copie de cinéma'],['k2393','Kodak 2393 : copie de cinéma, noirs plus denses'],['f3523','Fuji Eterna-CP : copie de cinéma japonaise']];
 const argCle=id=>typeof id==='string'&&id.startsWith('arg_')?id.slice(4):null;
@@ -741,7 +743,7 @@ STOCK_CATS.unshift(['arg','Argentique : vraies fiches Kodak, Fuji, Agfa']);
 const ARG_TEX=new Map();
 function argTex(st,poids,sansLum){
   const f=st.film,k=argCle(f.stock),sk=STOCK_BY[f.stock],pap=f.paper==='auto'||!ARG_DATA.pap[f.paper]?sk.pap:f.paper,c=1+.35*f.pcon,
-    o={exp:Math.max(-3,Math.min(3,f.exp)),push:f.push,lum:sansLum?0:f.plum,bas:.6*c,haut:1.3*c,dir:.18,rgb:[.12*f.ptemp-.05*f.ptint,.1*f.ptint,-.12*f.ptemp-.05*f.ptint],bw:poids},cle=JSON.stringify([k,pap,o]);
+    o={exp:Math.max(-3,Math.min(3,f.exp)),push:f.push,lum:sansLum?0:f.plum,bas:.6*c*(ARG_DOUX[k]||1),haut:1.3*c,dir:.18,rgb:[.12*f.ptemp-.05*f.ptint,.1*f.ptint,-.12*f.ptemp-.05*f.ptint],bw:poids},cle=JSON.stringify([k,pap,o]);
   let t=ARG_TEX.get(cle);if(t){ARG_TEX.delete(cle);ARG_TEX.set(cle,t);return t;}
   const d=argLut(ARG_DATA,k,pap,o);for(let i=0;i<d.length;i++)d[i]=Math.pow(d[i],1/2.2);
   t=gl.createTexture();gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_3D,t);gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA16F,ARG_N,ARG_N,ARG_N);
@@ -4155,7 +4157,7 @@ async function filmGrid(){
       const px=new Uint8ClampedArray(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,px);freeRT(r);img.nfit=keep;
       c.getContext('2d').putImageData(new ImageData(px,w,h),0,0);dirty=true;invalidate();}};
   for(const [c,n] of STOCK_CATS){const b=el('button',null,n.split(' : ')[0]);b._c=c;b.onclick=()=>{cat=c;fill();};chips.append(b);}
-  $('#fgX').onclick=()=>D.close();D.onclose=()=>{fgRun++;dirty=true;invalidate();};D.showModal();fill();
+  $('#fgX').onclick=()=>D.close();window.s8Ask&&window.s8Ask(true);D.onclose=()=>{fgRun++;window.s8Ask&&window.s8Ask(false);dirty=true;invalidate();};D.showModal();fill();
 }
 function main(){
   let ok=false;try{ok=initGL(canvas);}catch(e){console.error(e);}

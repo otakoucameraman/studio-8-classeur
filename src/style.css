@@ -1167,6 +1167,7 @@ iframe.looks { position: absolute; left: 78px; top: 0; width: calc(100% - 78px);
 .lk-wait > iframe.looks { clip-path: inset(0 0 0 calc(100% - 300px)); pointer-events: none; }
 .lk-tell .dv-stage { background: none; pointer-events: none; z-index: 3; } .lk-tell .lk-pic { display: none; } .lk-tell > iframe.looks { pointer-events: none; }
 .lk-ask > iframe.looks, .lk-free > iframe.looks { clip-path: none; pointer-events: auto; }
+.lk-ask > iframe.looks { z-index: 3; } /* une fenêtre de Looks passe devant la barre, le panneau et la pellicule */
 .lk-free .dv-opts, .lk-free .dv-strip, .lk-free > .dv-panel { display: none; }
 nav.tabs button.tab-looks .ico-svg { color: #ffb14a; }
 @media (max-width: 1760px) { nav.tabs button { padding-left: 9px; padding-right: 9px; gap: 6px; } }
