@@ -287,6 +287,18 @@ fn decode_file(path: &Path) -> R<DynamicImage> {
     Ok(img)
 }
 
+/// Profil de couleur d'une photo (Adobe RGB, ProPhoto…), à remettre dans le JPEG qu'on en tire : sans lui, elle
+/// paraît terne. Un profil CMJN ou gris n'irait pas sur nos pixels, toujours en RVB.
+pub fn icc(path: &Path) -> Option<Vec<u8>> {
+    if scan::kind_of(&ext_of(path)) != Some("image") {
+        return None;
+    }
+    let mut r = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    r.no_limits();
+    let mut d = r.into_decoder().ok()?;
+    d.icc_profile().ok()?.filter(|p| p.get(16..20) == Some(b"RGB "))
+}
+
 /// Image pour l'analyse : l'aperçu déjà préparé s'il existe (disque externe épargné), sinon la photo.
 pub fn working(path: &Path, edge: u32) -> R<DynamicImage> {
     if let Some(img) = preview_cache_path(path).and_then(|p| fs::read(p).ok()).and_then(|b| image::load_from_memory(&b).ok()) {
