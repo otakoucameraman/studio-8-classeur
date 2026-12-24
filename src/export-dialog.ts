@@ -1,5 +1,6 @@
 // Fenêtre « Exporter des JPEG pour le client » : choix des photos, réglages tout prêts, filigrane, aperçu.
 import { runJob } from "./jobs";
+import { livePreview } from "./live-preview";
 import { api, COLORS, fileUrl, pickFile, pickFolder, reveal } from "./api";
 import { activeChips, Filters, Host, openAdvanced, Photo, rateBar, Shots, sortControl, sorter } from "./filters";
 import { exportDest, finishedHint, h, isExportFolder, isExportsPlace, modal, noteExport, plural, saveSettings, settings, toast } from "./ui";
@@ -58,29 +59,24 @@ function picker(pool: Photo[], chosen: Set<string>, changed: () => void) {
 export function openExport(pool: Photo[], initial: string[], baseFolder: string, projectName: string) {
   if (!pool.length) return void toast("Aucune photo à exporter ici.");
   const chosen = new Set(initial);
-  const m = modal("Exporter en JPEG", { wide: true, onClose: () => pick.stop() });
+  const m = modal("Exporter en JPEG", { wide: true, onClose: () => { pick.stop(); live.stop(); } });
   const wm = settings.watermark;
   const st = { preset: settings.presets[0], maxEdge: settings.presets[0].maxEdge as number | null, quality: settings.presets[0].quality, useWm: settings.presets[0].watermark, dest: "" };
   wm.position = settings.presets[0].position; wm.opacity = settings.presets[0].opacity; wm.scale = settings.presets[0].scale;
 
-  const prevImg = h("img", { src: fileUrl("preview", pool[0].path) }) as HTMLImageElement;
-  const overlay = h("div.wm-layer");
-  const preview = h("div.wm-preview", prevImg, overlay);
+  const prevImg = h("img", { alt: "" }) as HTMLImageElement, prevNote = h("p.muted.small");
+  const preview = h("div.wm-preview", prevImg);
+  const live = livePreview(prevImg, () => {
+    const f = page === 2 ? pick.files()[0] : undefined;
+    return f ? { files: [f], maxEdge: Math.min(st.maxEdge ?? 2048, 2048), quality: st.quality, watermark: st.useWm ? { ...wm } : null } : null;
+  }, (err) => { prevNote.textContent = err ? "Aperçu impossible : " + err : "La première photo choisie, telle qu'elle sera exportée. Le filigrane évite les visages."; });
+  const drawOverlay = () => void live.draw();
+  let page: 1 | 2 = 1;
 
-  const drawOverlay = () => {
-    overlay.replaceChildren();
-    overlay.className = "wm-layer pos-" + wm.position;
-    if (!st.useWm) return;
-    const make = () => wm.logo
-      ? h("img.wm-logo", { src: fileUrl("full", wm.logo), style: `width:${wm.scale * 100}%;opacity:${wm.opacity}` })
-      : h("span.wm-text", { style: `font-size:${Math.max(6, wm.scale * 100 / Math.max(4, wm.text.length) * 1.75)}cqw;opacity:${wm.opacity}` }, wm.text);
-    if (wm.position === "tile") for (let i = 0; i < 18; i++) overlay.append(make()); else overlay.append(make());
-  };
-
-  const sizeSel = h("select", { onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value; st.maxEdge = v ? +v : null; } },
+  const sizeSel = h("select", { onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value; st.maxEdge = v ? +v : null; drawOverlay(); } },
     ...[["800", "800 px (très léger)"], ["1000", "1000 px"], ["1600", "1600 px (sélection)"], ["2048", "2048 px"], ["3000", "3000 px"], ["", "Taille d'origine"]].map(([v, t]) => h("option", { value: v, selected: String(st.maxEdge ?? "") === v }, t)));
   const qLabel = h("span.val", String(st.quality));
-  const q = h("input", { type: "range", min: 20, max: 100, value: st.quality, oninput: (e: Event) => { st.quality = +(e.target as HTMLInputElement).value; qLabel.textContent = String(st.quality); } }) as HTMLInputElement;
+  const q = h("input", { type: "range", min: 20, max: 100, value: st.quality, oninput: (e: Event) => { st.quality = +(e.target as HTMLInputElement).value; qLabel.textContent = String(st.quality); drawOverlay(); } }) as HTMLInputElement;
   const wmOn = h("input", { type: "checkbox", checked: st.useWm, onchange: (e: Event) => { st.useWm = (e.target as HTMLInputElement).checked; wmBox.classList.toggle("off", !st.useWm); drawOverlay(); } }) as HTMLInputElement;
   const text = h("input", { type: "text", value: wm.text, oninput: (e: Event) => { wm.text = (e.target as HTMLInputElement).value; drawOverlay(); } });
   const logoName = h("span.muted.small", wm.logo ? wm.logo.split(/[\\/]/).pop() : "aucun");
@@ -126,7 +122,7 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
   const settingsBox = h("div",
     h("div.presets", ...presetBtns),
     h("div.export-grid",
-      h("div", preview, h("p.muted.small", "Aperçu indicatif du filigrane sur la première photo choisie.")),
+      h("div", preview, prevNote),
       h("div.export-form",
         h("label.field", h("span", "Taille"), sizeSel),
         h("label.field", h("span", "Qualité JPEG ", qLabel), q),
@@ -139,11 +135,11 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
   const step = (n: 1 | 2) => {
     step1.classList.toggle("on", n === 1); step2.classList.toggle("on", n === 2);
     pick.el.style.display = n === 1 ? "" : "none"; settingsBox.style.display = n === 2 ? "" : "none";
-    if (n === 2 && chosen.size) { const src = fileUrl("preview", pick.files()[0]); if (prevImg.getAttribute("src") !== src) prevImg.src = src; }
+    page = n;
+    drawOverlay();
   };
   m.body.append(h("div.seg.exp-steps", step1, step2), pick.el, settingsBox);
   step(1);
-  drawOverlay();
   go.addEventListener("click", async () => {
     const files = pick.files();
     saveSettings();

@@ -176,32 +176,77 @@ fn cached_stamp(wm: &Watermark, img_w: u32) -> Option<std::sync::Arc<RgbaImage>>
     v
 }
 
-pub fn apply_watermark(img: &mut RgbImage, wm: &Watermark) {
-    let Some(st) = cached_stamp(wm, img.width()) else { return };
+/// Gauche, haut, droite, bas, en pixels.
+type Zone = [i64; 4];
+
+/// Visages à ne pas couvrir.
+fn faces(img: &RgbImage) -> Vec<Zone> {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    crate::people::face_boxes(img)
+        .unwrap_or_default()
+        .iter()
+        .map(|[x, y, bw, bh]| [x * w, y * h, (x + bw) * w, (y + bh) * h].map(|v| v as i64))
+        .collect()
+}
+
+fn covers(x: i64, y: i64, st: &RgbaImage, z: &Zone) -> bool {
+    x < z[2] && x + st.width() as i64 > z[0] && y < z[3] && y + st.height() as i64 > z[1]
+}
+
+/// Pose le filigrane sans jamais couvrir un visage.
+pub fn apply_watermark(img: &mut RgbImage, wm: &Watermark, faces: &[Zone]) {
+    let op = wm.opacity.clamp(0.02, 1.0);
+    // Portrait très serré : plus de place autour du visage, le filigrane rapetisse.
+    for k in [1.0, 0.75, 0.55, 0.4, 0.3, 0.2] {
+        let Some(st) = cached_stamp(&Watermark { scale: wm.scale * k, ..wm.clone() }, img.width()) else { return };
+        let at = places(img, &st, &wm.position, faces);
+        if !at.is_empty() {
+            return at.into_iter().for_each(|(x, y)| blend(img, &st, x, y, op));
+        }
+    }
+    // Le visage remplit la photo : petit, tout en bas.
+    if let Some(st) = cached_stamp(&Watermark { scale: wm.scale * 0.2, ..wm.clone() }, img.width()) {
+        let (x, y) = ((img.width() as i64 - st.width() as i64) / 2, img.height() as i64 - st.height() as i64);
+        blend(img, &st, x, y, op);
+    }
+}
+
+/// Où poser le filigrane ; vide s'il n'y a pas la place.
+fn places(img: &RgbImage, st: &RgbaImage, position: &str, faces: &[Zone]) -> Vec<(i64, i64)> {
     let (iw, ih) = (img.width() as i64, img.height() as i64);
     let (sw, sh) = (st.width() as i64, st.height() as i64);
     let margin = (iw.min(ih) as f32 * 0.03) as i64;
-    let op = wm.opacity.clamp(0.02, 1.0);
-    match wm.position.as_str() {
-        "bottom-right" => blend(img, &st, iw - sw - margin, ih - sh - margin, op),
-        "bottom-left" => blend(img, &st, margin, ih - sh - margin, op),
-        "tile" => {
-            let (gx, gy) = (sw + sw / 2, sh * 3);
-            let mut row = 0;
-            let mut y = -sh / 2;
-            while y < ih {
-                let shift = if row % 2 == 0 { 0 } else { gx / 2 };
-                let mut x = -shift;
-                while x < iw {
-                    blend(img, &st, x, y, op);
-                    x += gx;
-                }
-                y += gy;
-                row += 1;
+    let free = |x: i64, y: i64| !faces.iter().any(|z| covers(x, y, st, z));
+    if position == "tile" {
+        let (gx, gy) = (sw + sw / 2, sh * 3);
+        let mut out = Vec::new();
+        for (row, y) in (-sh / 2..ih).step_by(gy.max(1) as usize).enumerate() {
+            let shift = if row % 2 == 0 { 0 } else { gx / 2 };
+            let (mut put, moved): (Vec<i64>, Vec<i64>) = (-shift..iw).step_by(gx.max(1) as usize).partition(|x| free(*x, y));
+            // Ceux qui tombaient sur un visage se rangent juste à côté, s'il reste de la place.
+            for x in moved {
+                let beside = faces.iter().filter(|z| covers(x, y, st, z)).flat_map(|z| [z[0] - sw, z[2]]);
+                let ok = beside.filter(|b| free(*b, y) && *b > -sw / 3 && *b < iw - sw * 2 / 3 && put.iter().all(|p| (p - b).abs() >= sw + sw / 6)).min_by_key(|b| (b - x).abs());
+                put.extend(ok);
             }
+            out.extend(put.into_iter().map(|x| (x, y)));
         }
-        _ => blend(img, &st, (iw - sw) / 2, (ih - sh) / 2, op),
+        // Rien que des bouts coupés par le bord ne protège pas la photo.
+        let whole = out.iter().any(|(x, y)| *x >= 0 && *y >= 0 && x + sw <= iw && y + sh <= ih);
+        return if whole || faces.is_empty() { out } else { Vec::new() };
     }
+    let want = match position {
+        "bottom-right" => (iw - sw - margin, ih - sh - margin),
+        "bottom-left" => (margin, ih - sh - margin),
+        _ => ((iw - sw) / 2, (ih - sh) / 2),
+    };
+    if free(want.0, want.1) {
+        return vec![want];
+    }
+    // La place libre la plus proche, en entier dans la photo.
+    let steps = |want: i64, room: i64| (0..=40).map(move |i| i * room / 40).chain([want]).filter(move |v| (0..=room).contains(v));
+    let (rx, ry) = (iw - sw, ih - sh);
+    steps(want.1, ry).flat_map(|y| steps(want.0, rx).map(move |x| (x, y))).filter(|(x, y)| free(*x, *y)).min_by_key(|(x, y)| (x - want.0).pow(2) + (y - want.1).pow(2)).into_iter().collect()
 }
 
 pub fn unique(p: PathBuf) -> PathBuf {
@@ -219,23 +264,26 @@ pub fn unique(p: PathBuf) -> PathBuf {
 
 /// Prépare une photo en JPEG (taille, filigrane) : renvoie les octets et les dimensions.
 pub fn render_jpeg(src: &Path, max_edge: Option<u32>, quality: u8, wm: Option<&Watermark>) -> Result<(Vec<u8>, u32, u32), String> {
-    finish(src, sized(src, max_edge)?, quality, wm)
+    let img = sized(src, max_edge)?;
+    let faces = if wm.is_some() { faces(&img) } else { Vec::new() };
+    finish(src, img, quality, wm, &faces)
 }
 
 /// La même photo que `render_jpeg`, pour l'aperçu : elle reste en mémoire pendant qu'on règle le filigrane.
 pub fn preview_jpeg(src: &Path, max_edge: u32, quality: u8, wm: Option<&Watermark>) -> Result<Vec<u8>, String> {
-    static LAST: Mutex<Option<(String, RgbImage)>> = Mutex::new(None);
+    static LAST: Mutex<Option<(String, RgbImage, Vec<Zone>)>> = Mutex::new(None);
     let key = render::key(src, &format!("apercu{max_edge}")).ok_or("photo introuvable")?;
-    let kept = LAST.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, i)| i.clone());
-    let img = match kept {
-        Some(i) => i,
+    let kept = LAST.lock().unwrap().as_ref().filter(|l| l.0 == key).map(|(_, i, f)| (i.clone(), f.clone()));
+    let (img, faces) = match kept {
+        Some(x) => x,
         None => {
             let i = sized(src, Some(max_edge))?;
-            *LAST.lock().unwrap() = Some((key, i.clone()));
-            i
+            let f = faces(&i);
+            *LAST.lock().unwrap() = Some((key, i.clone(), f.clone()));
+            (i, f)
         }
     };
-    finish(src, img, quality, wm).map(|r| r.0)
+    finish(src, img, quality, wm, &faces).map(|r| r.0)
 }
 
 fn sized(src: &Path, max_edge: Option<u32>) -> Result<RgbImage, String> {
@@ -246,9 +294,9 @@ fn sized(src: &Path, max_edge: Option<u32>) -> Result<RgbImage, String> {
     })
 }
 
-fn finish(src: &Path, mut rgb: RgbImage, quality: u8, wm: Option<&Watermark>) -> Result<(Vec<u8>, u32, u32), String> {
+fn finish(src: &Path, mut rgb: RgbImage, quality: u8, wm: Option<&Watermark>, faces: &[Zone]) -> Result<(Vec<u8>, u32, u32), String> {
     if let Some(wm) = wm {
-        apply_watermark(&mut rgb, wm);
+        apply_watermark(&mut rgb, wm, faces);
     }
     let mut buf = Vec::new();
     let mut e = JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100));
@@ -374,6 +422,45 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Mosaïque ou filigrane seul : jamais sur un visage, et toujours au moins un filigrane sur la photo.
+    #[test]
+    fn the_watermark_never_covers_a_face() {
+        let grey = RgbImage::from_pixel(800, 1200, image::Rgb([100; 3]));
+        let one = vec![[250, 200, 550, 600]];
+        let group = vec![[60, 300, 200, 480], [320, 280, 470, 470], [600, 310, 750, 490]];
+        let close = vec![[60, 40, 740, 1100]];
+        for faces in [&one, &group, &close] {
+            for position in ["tile", "center", "bottom-right", "bottom-left"] {
+                for scale in [0.1, 0.45, 0.9] {
+                    let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, position: position.into(), opacity: 1.0, scale };
+                    let mut img = grey.clone();
+                    apply_watermark(&mut img, &wm, faces);
+                    let marked = img.enumerate_pixels().filter(|(_, _, p)| p.0 != [100; 3]).map(|(x, y, _)| (x as i64, y as i64)).collect::<Vec<_>>();
+                    assert!(marked.len() > 100, "{position} {scale} : plus de filigrane");
+                    assert!(!marked.iter().any(|(x, y)| faces.iter().any(|z| (z[0]..z[2]).contains(x) && (z[1]..z[3]).contains(y))), "{position} {scale} : visage couvert");
+                }
+            }
+        }
+    }
+
+    /// Vraies photos : S8_PHOTOS=dossier S8_SORTIE=dossier cargo test … -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_photos_with_a_watermark() {
+        let (Ok(from), Ok(to)) = (std::env::var("S8_PHOTOS"), std::env::var("S8_SORTIE")) else { return };
+        for e in fs::read_dir(from).unwrap().flatten() {
+            for position in ["tile", "center"] {
+                let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, position: position.into(), opacity: 0.6, scale: if position == "tile" { 0.25 } else { 0.45 } };
+                let img = sized(&e.path(), Some(1600)).unwrap();
+                let t = std::time::Instant::now();
+                let f = faces(&img);
+                let ms = t.elapsed().as_millis();
+                fs::write(Path::new(&to).join(format!("{}-{position}.jpg", e.file_name().to_string_lossy())), finish(&e.path(), img, 80, Some(&wm), &f).unwrap().0).unwrap();
+                println!("{} {position} {} visage(s) {ms} ms", e.file_name().to_string_lossy(), f.len());
+            }
+        }
+    }
+
     /// TIFF en Adobe RGB (Capture One) : le JPEG garde son profil, sinon les couleurs sont ternes.
     #[test]
     fn the_color_profile_follows_the_photo() {
@@ -420,7 +507,7 @@ mod bench {
         eprintln!("redimension Lanczos3 {:?}", t.elapsed());
         let mut rgb = small.to_rgb8();
         let t = Instant::now();
-        apply_watermark(&mut rgb, &wm);
+        apply_watermark(&mut rgb, &wm, &[]);
         eprintln!("filigrane {:?}", t.elapsed());
         let t = Instant::now();
         let _ = render_jpeg(&src, Some(2048), 85, Some(&wm)).unwrap();

@@ -34,10 +34,8 @@ fn s<E: std::fmt::Display>(e: E) -> String {
 const ZOO: &str = "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models";
 const HUB: &str = "https://huggingface.co/opencv";
 /// Nom, adresses (la seconde sert de secours), empreinte SHA-256.
-fn sources() -> [(&'static str, Vec<String>, &'static str); 3] {
+fn sources() -> [(&'static str, Vec<String>, &'static str); 2] {
     [
-        ("visages", vec![format!("{ZOO}/face_detection_yunet/face_detection_yunet_2023mar.onnx"), format!("{HUB}/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx")],
-            "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
         ("personnes-qui", vec![format!("{ZOO}/face_recognition_sface/face_recognition_sface_2021dec.onnx"), format!("{HUB}/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx")],
             "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
         ("decors", vec!["https://media.githubusercontent.com/media/onnx/models/main/validated/vision/classification/mobilenet/model/mobilenetv2-12.onnx".into()],
@@ -54,6 +52,9 @@ struct Brain {
     who: Model,
     place: Model,
 }
+
+/// Le détecteur de visages est dans l'application : il marche sans internet.
+const YUNET: &[u8] = include_bytes!("../assets/visages.onnx");
 
 fn plan(bytes: &[u8], size: usize, output: Option<&str>) -> R<Model> {
     let onnx = tract_onnx::onnx();
@@ -151,7 +152,7 @@ fn brain(dir: &Path, stop: &dyn Fn() -> bool) -> R<Arc<Brain>> {
         let (name, urls, sum) = &sources()[i];
         fetch(dir, name, urls, sum, NET, stop)
     };
-    let x = Arc::new(Brain { find: plan(&get(0)?, FIND, None)?, who: plan(&get(1)?, 112, None)?, place: plan(&get(2)?, PLACE, Some("463"))? });
+    let x = Arc::new(Brain { find: plan(YUNET, FIND, None)?, who: plan(&get(0)?, 112, None)?, place: plan(&get(1)?, PLACE, Some("463"))? });
     *b = Some(x.clone());
     Ok(x)
 }
@@ -190,10 +191,10 @@ struct Hit {
     score: f32,
 }
 
-/// Visages d'une image, au plus grand côté `FIND`.
-fn find(m: &Model, img: &RgbImage, min: f32) -> R<Vec<Hit>> {
+/// Visages d'une image, au plus grand côté `size`.
+fn find(m: &Model, img: &RgbImage, min: f32, size: usize) -> R<Vec<Hit>> {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let mut t = tract_ndarray::Array4::<f32>::zeros((1, 3, FIND, FIND));
+    let mut t = tract_ndarray::Array4::<f32>::zeros((1, 3, size, size));
     for (x, y, p) in img.enumerate_pixels() {
         // Ce modèle attend l'ordre bleu, vert, rouge.
         for c in 0..3 {
@@ -205,7 +206,7 @@ fn find(m: &Model, img: &RgbImage, min: f32) -> R<Vec<Hit>> {
     let mut hits: Vec<Hit> = Vec::new();
     for (k, stride) in [8usize, 16, 32].into_iter().enumerate() {
         let (cls, obj, bb, kp) = (view(k)?, view(3 + k)?, view(6 + k)?, view(9 + k)?);
-        let cols = FIND / stride;
+        let cols = size / stride;
         let st = stride as f32;
         for i in 0..cols * cols {
             let sc = (cls[[0, i, 0]].clamp(0.0, 1.0) * obj[[0, i, 0]].clamp(0.0, 1.0)).sqrt();
@@ -359,25 +360,76 @@ fn place(m: &Model, img: &RgbImage, bodies: &[[f32; 4]]) -> R<Vec<f32>> {
 /// Part de la forme (le reste : les couleurs) dans la ressemblance de deux décors.
 const SHAPE: f32 = 0.6;
 
+/// Photo tournée de `quarter` quarts de tour.
+fn turn(img: &RgbImage, quarter: u8) -> RgbImage {
+    match quarter {
+        0 => img.clone(),
+        1 => image::imageops::rotate90(img),
+        2 => image::imageops::rotate180(img),
+        _ => image::imageops::rotate270(img),
+    }
+}
+
+/// Boîte remise dans le sens de la photo, en parts de l'image (0 à 1).
+fn upright([x0, y0, bw, bh]: [f32; 4], quarter: u8, img: &RgbImage) -> [f32; 4] {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let b = match quarter {
+        0 => [x0, y0, bw, bh],
+        2 => [w - x0 - bw, h - y0 - bh, bw, bh],
+        1 => [y0, h - x0 - bw, bh, bw],
+        _ => [w - y0 - bh, x0, bh, bw],
+    };
+    [b[0] / w, b[1] / h, b[2] / w, b[3] / h]
+}
+
+/// Où sont les visages (x, y, largeur, hauteur, en parts de l'image), avec le front, les cheveux et un peu
+/// d'air : le filigrane les évite. La grande image trouve les petits visages, la petite les très gros plans et
+/// les têtes à l'envers. On préfère en voir un de trop qu'en oublier un.
+pub(crate) fn face_boxes(img: &RgbImage) -> R<Vec<[f32; 4]>> {
+    static P: [OnceLock<R<Model>>; 3] = [const { OnceLock::new() }; 3];
+    const SIZES: [usize; 3] = [960, 320, 640];
+    let mut all: [(f32, Vec<[f32; 4]>); 4] = Default::default();
+    let mut pass = |i: usize, quarters: &[u8]| -> R<bool> {
+        let size = SIZES[i];
+        let m = P[i].get_or_init(|| plan(YUNET, size, None)).as_ref().map_err(String::clone)?;
+        let k = (size as f32 / img.width().max(img.height()).max(1) as f32).min(1.0);
+        let small = image::imageops::thumbnail(img, ((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1));
+        for &q in quarters {
+            for x in find(m, &turn(&small, q), 0.6, size)? {
+                let [x0, y0, w, h] = x.b;
+                let a = &mut all[q as usize];
+                a.0 = a.0.max(x.score);
+                a.1.push(upright([x0 - w * 0.2, y0 - h * 0.35, w * 1.4, h * 1.5], q, &small));
+            }
+        }
+        Ok(all.iter().any(|a| !a.1.is_empty()))
+    };
+    pass(0, &[0])?;
+    if !pass(1, &[0, 1, 2, 3])? {
+        pass(2, &[1, 2, 3])?;
+    }
+    // Le sens où un visage se voit le mieux est le bon.
+    Ok(all.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or_default().1)
+}
+
 fn look(b: &Brain, img: &DynamicImage) -> R<Seen> {
     let img = img.thumbnail(FIND as u32, FIND as u32).to_rgb8();
     // Une petite image n'est pas agrandie : le détecteur n'y gagnerait rien.
     let mut turned = img.clone();
-    let mut hits = find(&b.find, &img, 0.75)?;
+    let mut hits = find(&b.find, &img, 0.75, FIND)?;
     let mut quarter = 0u8;
     if hits.is_empty() {
         // Modèle allongé, tête en bas : on tourne la photo.
         let mut best = 0.0;
         for q in [2u8, 1, 3] {
-            let t = match q { 1 => image::imageops::rotate90(&img), 2 => image::imageops::rotate180(&img), _ => image::imageops::rotate270(&img) };
-            let f = find(&b.find, &t, 0.85)?;
+            let t = turn(&img, q);
+            let f = find(&b.find, &t, 0.85, FIND)?;
             let top = f.first().map_or(0.0, |x| x.score);
             if top > best {
                 (best, hits, turned, quarter) = (top, f, t, q);
             }
         }
     }
-    let (w, h) = (img.width() as f32, img.height() as f32);
     let mut faces = Vec::new();
     for x in hits.iter().filter(|x| x.b[2].min(x.b[3]) >= 24.0).take(60) {
         let v = who(&b.who, &turned, &x.kps)?;
@@ -390,15 +442,7 @@ fn look(b: &Brain, img: &DynamicImage) -> R<Seen> {
         });
         let mut pic = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut pic, 82).encode_image(&small).map_err(s)?;
-        // Boîte remise dans le sens de la photo.
-        let [x0, y0, bw, bh] = x.b;
-        let b = match quarter {
-            0 => [x0, y0, bw, bh],
-            2 => [w - x0 - bw, h - y0 - bh, bw, bh],
-            1 => [y0, h - x0 - bw, bh, bw],
-            _ => [w - y0 - bh, x0, bh, bw],
-        };
-        faces.push(Face { b: [b[0] / w, b[1] / h, b[2] / w, b[3] / h], score: x.score, v, pic });
+        faces.push(Face { b: upright(x.b, quarter, &img), score: x.score, v, pic });
     }
     let bodies: Vec<[f32; 4]> = faces.iter().map(|f| {
         let [x, y, w, h] = f.b;

@@ -2,6 +2,7 @@
 // le client choisit depuis un lien, et Studio 8 Sélection récupère les originaux choisis.
 import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFile, pickFolder, Project, ProjectEntry, reveal, Selection, Remark, fileUrl } from "./api";
 import { openAlbum } from "./album";
+import { livePreview } from "./live-preview";
 import { CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, h, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
 /** « client » ou « modèle » (shooting perso), en minuscules pour les phrases. */
@@ -266,8 +267,7 @@ export function setupHelp() {
 function publishForm(p: ProjectEntry, onChange: () => void, adding = false, start?: Start) {
   const o = settings.online;
   const w = qui(p.category);
-  const m = modal((adding ? "Ajouter des photos · " : `Faire choisir le ${w} · `) + p.name, { wide: true, onClose: () => { closed = true; URL.revokeObjectURL(big.src); } });
-  let closed = false;
+  const m = modal((adding ? "Ajouter des photos · " : `Faire choisir le ${w} · `) + p.name, { wide: true, onClose: () => live.stop() });
   const st = { source: "", files: [] as Entry[], onlyRated: false, maxEdge: o.maxEdge || 1600, wm: o.watermark, days: o.days || 60 };
   const count = h("div.strong", "Recherche des photos…");
   const srcLabel = h("div.path", "…");
@@ -293,29 +293,10 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
   const quality = () => (st.maxEdge <= 1200 ? 55 : 62);
   const watermark = () => (st.wm ? { text: wm.text || "©", logo: wm.logo, ...mark } : null);
   const strip = h("div.exp-grid.send-grid"), big = h("img", { draggable: false, alt: "" }) as HTMLImageElement, bigName = h("div.small.muted");
-  let shown: Entry[] | null = null, drawing = false, again = false;
-  /** Une image à la fois ; pendant ce temps, seul le dernier réglage compte. */
-  const draw = async () => {
-    if (drawing) { again = true; return; }
-    drawing = true;
-    do {
-      again = false;
-      const s = shown;
-      if (!s) { big.removeAttribute("src"); bigName.textContent = ""; break; }
-      try {
-        const url = URL.createObjectURL(new Blob([await api.galleryPreview(s.map((e) => e.path), st.maxEdge, quality(), watermark())], { type: "image/jpeg" }));
-        URL.revokeObjectURL(big.src);
-        if (closed) { URL.revokeObjectURL(url); break; }
-        big.src = url;
-        await big.decode().catch(() => {}); // le nom ne change qu'avec l'image
-        bigName.textContent = `${s[0].name} · telle que le ${w} la verra`;
-      } catch (e) {
-        big.removeAttribute("src");
-        bigName.textContent = `${s[0].name} : aperçu impossible (${e})`;
-      }
-    } while (again);
-    drawing = false;
-  };
+  let shown: Entry[] | null = null;
+  const live = livePreview(big, () => shown && { files: shown.map((e) => e.path), maxEdge: st.maxEdge, quality: quality(), watermark: watermark() },
+    (err) => { bigName.textContent = !shown ? "" : err ? `${shown[0].name} : aperçu impossible (${err})` : `${shown[0].name} · telle que le ${w} la verra`; });
+  const draw = live.draw;
   /** En plein écran ; un clic ou Échap revient à la fenêtre, sans la fermer. */
   const enlarge = () => {
     if (!big.src) return;
@@ -402,6 +383,7 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
     h("label.field", h("span", "Texte"), markText, hint), logo,
     h("label.field", h("span", "Position"), h("select", { onchange: (e: Event) => { mark.position = (e.target as HTMLSelectElement).value; void draw(); } },
       ...[["center", "Au centre"], ["tile", "Partout (mosaïque)"], ["bottom-right", "En bas à droite"], ["bottom-left", "En bas à gauche"]].map(([v, t]) => h("option", { value: v, selected: mark.position === v }, t)))),
+    h("p.muted.small", "Le filigrane évite toujours les visages."),
     h("div.grid2", h("label.field", h("span", "Visibilité"), slider(5, 100, "opacity")), h("label.field", h("span", "Taille"), slider(5, 90, "scale"))));
   // Le nom du studio changé ici suit dans le filigrane, tant que celui-ci n'est que « © » et ce nom.
   let was = studio.value;

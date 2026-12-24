@@ -226,13 +226,6 @@ dl.exif dt { color: var(--fg3); } dl.exif dd { margin: 0; overflow-wrap: anywher
 .send-big img { max-width: 96vw; max-height: 96vh; }
 .modal .send-grid .exp-ph { border-color: transparent; }
 .modal .send-grid .exp-ph.seen { border-color: var(--accent); }
-.wm-layer { position: absolute; inset: 0; display: flex; pointer-events: none; padding: 3%; }
-.wm-layer.pos-center { align-items: center; justify-content: center; }
-.wm-layer.pos-bottom-right { align-items: flex-end; justify-content: flex-end; }
-.wm-layer.pos-bottom-left { align-items: flex-end; justify-content: flex-start; }
-.wm-layer.pos-tile { flex-wrap: wrap; align-content: space-around; justify-content: space-around; gap: 6% 10%; overflow: hidden; }
-.wm-text { color: #fff; font-weight: 800; text-shadow: 0.06em 0.06em 0 rgba(0,0,0,.45); white-space: nowrap; }
-.wm-logo { height: auto; }
 .wm-box.off { opacity: .35; pointer-events: none; }
 .export-form .field { margin: 8px 0; }
 .val { color: var(--accent); font-weight: 600; }
