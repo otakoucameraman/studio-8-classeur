@@ -882,9 +882,8 @@ export class Browser {
       { label: "Livrer les photos finies au client…", action: () => void openAlbum(path, [], () => this.afterSend()) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
       { label: "✦ Ranger avec Claude…", action: () => openOrganizer(path, { refresh: () => { this.refreshTreeIcons(); void this.reload([path, dirname(path)]); } }) },
-      "-",
-      { label: "Supprimer le dossier…", key: "Suppr", danger: true, action: () => this.deleteFolder(path) },
     ];
+    if (!app.volumes.some((v) => v.path === path)) items.push("-", { label: "Supprimer le dossier…", key: "Suppr", danger: true, action: () => this.deleteFolder(path) });
     contextMenu(ev, items);
   }
 
