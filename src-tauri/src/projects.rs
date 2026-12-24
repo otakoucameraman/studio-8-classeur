@@ -89,9 +89,11 @@ pub fn save(dir: &Path, p: &Project) -> Result<(), String> {
     // laisse pas un fichier de projet à moitié écrit.
     let s = serde_json::to_string_pretty(p).map_err(|e| e.to_string())?;
     let tmp = dir.join(".planche.json.tmp");
-    fs::write(&tmp, s).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, dir.join(FILE)).map_err(|e| e.to_string())
+    crate::write_safe(&tmp, &dir.join(FILE), s.as_bytes())
 }
+
+/// Lire puis réécrire une fiche : un seul à la fois, sinon le dernier efface le changement de l'autre.
+static SHEET: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Projet qui contient `path`. Une fiche posée par erreur sur un dossier de rangement
 /// (CLIENT, un mois…) ou de travail (CaptureOne…) n'est pas un projet.
@@ -102,7 +104,9 @@ pub fn find_root(path: &Path) -> Option<PathBuf> {
 /// Enregistre une activité (étoiles, couleurs, copie) sur le projet qui contient `path`.
 pub fn touch(path: &Path) {
     if let Some(root) = find_root(path) {
-        if let Some(mut p) = load(&root) {
+        let _one = SHEET.lock().unwrap_or_else(|e| e.into_inner());
+        // Rafale d'étoiles : une écriture toutes les 5 secondes suffit (disque externe lent).
+        if let Some(mut p) = load(&root).filter(|p| now().abs_diff(p.last_activity) >= 5_000) {
             p.last_activity = now();
             let _ = save(&root, &p);
         }
@@ -189,6 +193,7 @@ pub(crate) fn own_exports(dir: &Path, p: &mut Project) {
 /// Champs modifiés à l'écran, fusionnés dans la fiche sur le disque. Une nouvelle date ne perd pas
 /// les retouches déjà rangées sous l'ancienne.
 pub fn update(dir: &Path, patch: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    let _one = SHEET.lock().unwrap_or_else(|e| e.into_inner());
     let cur = load(dir).ok_or("projet introuvable (.planche.json)")?;
     let old = export_dir(dir);
     let mut v = serde_json::to_value(&cur).map_err(|e| e.to_string())?;
