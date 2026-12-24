@@ -75,6 +75,14 @@ function guessTheme(p: Project, where: string): string {
 
 /** Un envoi à la fois : deux envois du même dossier en même temps se mélangeraient. */
 let sending = false;
+/** « DIAWARA - 24 décembre » : le nom, et la date écrite à la suite (l'année vient des dossiers au-dessus). */
+function nameAndDate(name: string, dir: string): [string, string] {
+  const m = /^(.*\S)\s+[-–]\s+(\d{1,2}(?:er)?\s+\p{L}+)(\s+20\d\d)?$/u.exec(name.normalize("NFC"));
+  if (!m) return [name, ""];
+  const year = m[3]?.trim() ?? dir.split(/[\\/]/).reverse().map((x) => /(?:^|\D)(20\d\d)$/.exec(x)?.[1]).find(Boolean);
+  return [m[1], year ? `${m[2]} ${year}` : m[2]];
+}
+
 /** Nouvel envoi (`at` vide), ou modification voulue d'un album déjà en ligne (`at` : sa fiche). */
 async function form(src: { dir: string; own: string; p: Project; before?: Sent[]; at?: string }, onChange: () => void, files: string[]) {
   const { dir, own, p } = src, edit = !!src.at;
@@ -85,7 +93,8 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const grid = h("div.alb-grid"), count = h("div.strong", "Recherche des photos…"), room = h("div.small.muted"), warn = h("div.small.warn-text");
   const input = (value: string, placeholder = "") => h("input", { type: "text", value, placeholder, spellcheck: false }) as HTMLInputElement;
   const area = (value: string, rows: number) => h("textarea", { rows }, value) as HTMLTextAreaElement;
-  const name = input(p.client || (!own && !edit && isExportFolder(p.name) ? "" : p.name.charAt(0).toUpperCase() + p.name.slice(1)), "Ex. Awa Koné"), date = input(p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : ""), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
+  const [short, day] = nameAndDate(p.name, dir);
+  const name = input(p.client || (!own && !edit && isExportFolder(p.name) ? "" : short.charAt(0).toUpperCase() + short.slice(1)), "Ex. Awa Koné"), date = input(p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : day), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
   const g = p.album?.url ? p.album : null, words = (id: string) => { const t = THEMES.find((x) => x[0] === id)!; return [t[2], t[3] || o.thanks]; };
   let theme = g?.theme ?? guessTheme(p, dir);
   const message = area(g?.message || words(theme)[0], 2), thanks = area(g?.thanks || words(theme)[1], 4);

@@ -182,8 +182,8 @@ function guessCategory(path: string): Category | null {
 // Dossier de travail d'une séance (RAW, CaptureOne, Sélection, ancien Livraison, jpg, Ori_Evoto…) : la séance est au-dessus.
 const isRawDir = (p: string) => /^\d*[ _-]*(raw|brut|bruts|originals?|originaux|captureone|s[ée]lections?|s[ée]lection client .+|livraisons?|jpe?g|ext|exports?|ori_evoto\d*|aretoucher\d*|à retoucher)$/i.test(basename(p).trim());
 
-/** Petite fenêtre : suivre le dossier comme projet avant d'envoyer. */
-export function askTrack(folder: string): Promise<[string, Project] | null> {
+/** Petite fenêtre : suivre le dossier comme projet avant d'envoyer. « album » : envoyer les photos sans projet. */
+function askTrack(folder: string): Promise<[string, Project] | "album" | null> {
   // Depuis « 01_RAW », c'est le dossier au-dessus qui est le projet.
   const root = isRawDir(folder) ? dirname(folder) : folder;
   return new Promise((res) => {
@@ -213,15 +213,20 @@ export function askTrack(folder: string): Promise<[string, Project] | null> {
         const name = client.value.trim();
         if (name) { p.client = name; await api.updateProject(root, { client: name }).catch(() => {}); }
         done = true; m.close(); res([root, p]);
-      } catch (e) { toast("Impossible de créer le projet : " + e, "err", 8000); (ok as HTMLButtonElement).disabled = false; }
+      } catch {
+        // Ce dossier ne peut pas être un projet : jamais une raison de ne pas envoyer ses photos.
+        toast("Ce dossier ne peut pas devenir un projet : ses photos partent en album, sans projet.", "info", 8000);
+        album();
+      }
     } }, "Continuer");
+    const album = () => { done = true; m.close(); res("album"); };
     m.body.append(
       h("p", h("strong", "Ce dossier n'est pas encore un projet."), " C'est quel type de séance ?"),
       h("div.path", root),
       cats,
       h("label.field", who, client),
     );
-    m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), ok);
+    m.foot.append(h("button", { title: "Un album en ligne à télécharger, sans créer de projet", onclick: album }, "Livrer sans projet"), h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), ok);
     paint();
   });
 }
@@ -235,8 +240,10 @@ export async function sendToClient(folder: string, opts: { files?: string[]; onC
   if (!found) {
     // Photos déjà retouchées : il n'y a plus rien à choisir, on les livre.
     if (await api.finishedPlace(folder).catch(() => false)) return openAlbum(folder, opts.files, onChange);
-    found = await askTrack(folder);
-    if (!found) return;
+    const asked = await askTrack(folder);
+    if (asked === "album") return openAlbum(folder, opts.files, onChange);
+    if (!asked) return;
+    found = asked;
     toast("Projet créé : il apparaît dans l'onglet Projets", "ok");
     onChange();
   }
