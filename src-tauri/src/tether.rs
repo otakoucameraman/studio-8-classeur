@@ -96,6 +96,8 @@ struct Running {
     _watcher: Option<notify::RecommendedWatcher>,
     /// Mode camera : de quoi ranger les dernières photos du dossier de réception à l'arrêt.
     flush: Option<Flush>,
+    /// Mode folder : fermé quand les dernières photos du dossier surveillé sont rangées.
+    folder_done: Option<mpsc::Receiver<()>>,
     _in_use: crate::diskorg::UseGuard,
 }
 
@@ -118,6 +120,8 @@ impl Flush {
         let mut left: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && is_media(p) && !is_preview(p)).collect();
         left.sort();
         let mut ing = lock(&self.ingest);
+        // Dernière chance : un nouvel échec doit se voir.
+        ing.failed.clear();
         for p in left {
             ing.take(&self.app, &p, true);
         }
@@ -145,6 +149,8 @@ struct Ingest {
     pairs: HashMap<String, (String, Instant)>,
     count: usize,
     last_touch: Option<Instant>,
+    /// Photos dont la copie a échoué : réessayées, mais annoncées une seule fois.
+    failed: HashSet<PathBuf>,
 }
 
 impl Ingest {
@@ -161,6 +167,7 @@ impl Ingest {
             pairs: HashMap::new(),
             count: 0,
             last_touch: None,
+            failed: HashSet::new(),
         }
     }
 
@@ -198,14 +205,28 @@ impl Ingest {
         files::unique(self.dest.join(name))
     }
 
+    /// La photo n'a pas pu être rangée : son numéro reste libre pour le prochain essai (`n` : avant l'essai).
+    fn give_back(&mut self, src: &Path, n: u32) {
+        if self.n == n {
+            return;
+        }
+        self.n = n;
+        let key = src.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if let Some((s, _)) = self.pairs.remove(&key) {
+            self.existing.remove(&s.to_lowercase());
+        }
+    }
+
     /// `moved` : le fichier est dans notre dossier de réception, on peut le déplacer.
-    fn take(&mut self, app: &AppHandle, src: &Path, moved: bool) {
+    /// Rend faux si la photo n'a pas pu être rangée (à réessayer).
+    fn take(&mut self, app: &AppHandle, src: &Path, moved: bool) -> bool {
         // Déjà rangé par un autre passage (dernier passage à l'arrêt) : rien à faire.
         if !src.is_file() {
-            return;
+            return true;
         }
         let orig = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let src_md = fs::metadata(src).ok();
+        let n = self.n;
         let target = self.target_for(src);
         let mut error = None;
         let ok = if moved {
@@ -216,9 +237,13 @@ impl Ingest {
             files::copy_verified(src, &target).map(|_| ())
         };
         if let Err(e) = ok {
-            let _ = app.emit("tether-error", format!("{} : {e}", src.display()));
-            return;
+            self.give_back(src, n);
+            if self.failed.insert(src.to_path_buf()) {
+                let _ = app.emit("tether-error", format!("{} : {e}", src.display()));
+            }
+            return false;
         }
+        self.failed.remove(src);
         if moved {
             if let Some(md) = &src_md {
                 record_received(&self.dest, &orig, md, &target);
@@ -254,6 +279,7 @@ impl Ingest {
             self.last_touch = Some(Instant::now());
             projects::touch(&self.dest);
         }
+        true
     }
 }
 
@@ -1533,6 +1559,28 @@ impl Shell {
         })
     }
 
+    /// Reçoit les photos encore dans l'appareil tant qu'il en arrive : `gap` au plus après la
+    /// dernière, `max` en tout. Faux : il en reste peut-être.
+    fn drain(&mut self, gap: Duration, max: Duration) -> bool {
+        let last = Instant::now() + max;
+        let mut end = last.min(Instant::now() + gap);
+        let mut quiet = 0;
+        while quiet < 2 && Instant::now() < end {
+            let Ok(out) = self.run("wait-event-and-download 500ms", Duration::from_secs(10)) else { return false };
+            if let Some(e) = gp_error(&out) {
+                // Appareil sans événements (-6) : rien à attendre de lui.
+                return gp_code(&e) == Some(-6);
+            }
+            if saved_files(&out).is_empty() {
+                quiet += 1;
+            } else {
+                quiet = 0;
+                end = last.min(Instant::now() + gap);
+            }
+        }
+        quiet >= 2
+    }
+
     fn quit(&mut self) {
         use std::io::Write;
         if self.closed {
@@ -1699,23 +1747,14 @@ impl Engine {
 
     /// À l'arrêt : quelques `wait-event-and-download` courts jusqu'à ce que plus rien n'arrive
     /// (photos encore dans la mémoire tampon de l'appareil, ou en cours de transfert ; sans
-    /// « Garder sur la carte » elles ne sont nulle part ailleurs). Plafonné à quelques secondes.
+    /// « Garder sur la carte » elles ne sont nulle part ailleurs). On continue tant que des photos
+    /// arrivent (DRAIN_MAX au plus).
     fn drain(&mut self, sh: &mut Shell) {
         if sh.closed {
             return;
         }
-        let end = Instant::now() + Duration::from_secs(8);
-        let mut quiet = 0;
-        while quiet < 2 && Instant::now() < end {
-            let Ok(out) = sh.run("wait-event-and-download 500ms", Duration::from_secs(10)) else { break };
-            if gp_error(&out).is_some() {
-                break;
-            }
-            if saved_files(&out).is_empty() {
-                quiet += 1;
-            } else {
-                quiet = 0;
-            }
+        if !sh.drain(Duration::from_secs(8), DRAIN_MAX) {
+            let _ = self.app.emit("tether-error", LEFT_IN_CAMERA);
         }
     }
 
@@ -1954,7 +1993,7 @@ impl Engine {
         loop {
             if self.stopped() {
                 // --capture-tethered télécharge seul : on lui laisse le temps de vider l'appareil
-                // (le dossier de réception ne bouge plus pendant ~1 s, 8 s au plus) avant l'arrêt.
+                // (le dossier de réception ne bouge plus pendant ~1 s, DRAIN_MAX au plus) avant l'arrêt.
                 let snap = |d: &Path| -> Vec<(String, u64)> {
                     let mut v: Vec<(String, u64)> = fs::read_dir(d)
                         .map(|rd| rd.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.metadata().map(|m| m.len()).unwrap_or(0))).collect())
@@ -1962,7 +2001,7 @@ impl Engine {
                     v.sort();
                     v
                 };
-                let end = Instant::now() + Duration::from_secs(8);
+                let end = Instant::now() + DRAIN_MAX;
                 let (mut last, mut since) = (snap(&self.staging), Instant::now());
                 while Instant::now() < end && since.elapsed() < Duration::from_millis(1200) {
                     if !matches!(lock(&self.slot).as_mut().map(|c| c.try_wait()), Some(Ok(None))) {
@@ -1974,6 +2013,9 @@ impl Engine {
                         last = now;
                         since = Instant::now();
                     }
+                }
+                if since.elapsed() < Duration::from_millis(1200) {
+                    let _ = self.app.emit("tether-error", LEFT_IN_CAMERA);
                 }
                 return Flow::Stop;
             }
@@ -2069,8 +2111,11 @@ fn cancel_download() {
 }
 
 /// Délai laissé au moteur pour vider l'appareil (photos en mémoire tampon ou en cours de transfert)
-/// avant d'arrêter gphoto2 de force.
+/// avant d'arrêter gphoto2 de force, compté depuis la dernière photo rangée.
 const DRAIN_WAIT: Duration = Duration::from_secs(12);
+/// Même si des photos arrivent encore, l'arrêt finit (la fermeture de l'application l'attend).
+const DRAIN_MAX: Duration = Duration::from_secs(300);
+const LEFT_IN_CAMERA: &str = "Des photos sont peut-être restées dans l'appareil : vérifiez s'il en manque avant de l'éteindre.";
 
 fn stop_session() {
     let r = lock(&RUN).take();
@@ -2078,19 +2123,162 @@ fn stop_session() {
         r.stop.store(true, Ordering::SeqCst);
         if let Some(e) = r.engine {
             drop(e.tx);
-            // Le moteur voit l'arrêt, récupère ce qui reste dans l'appareil (quelques secondes au
-            // plus) puis ferme gphoto2. Il n'est tué que s'il ne rend pas la main à temps
-            // (déclenchement long, appareil figé).
-            if let Err(mpsc::RecvTimeoutError::Timeout) = e.done.recv_timeout(DRAIN_WAIT) {
+            // Le moteur voit l'arrêt, récupère ce qui reste dans l'appareil puis ferme gphoto2. Il
+            // n'est tué que si plus rien n'arrive et qu'il ne rend pas la main (déclenchement long,
+            // appareil figé).
+            let received = || r.flush.as_ref().map_or(0, |f| lock(&f.ingest).count);
+            let mut n = received();
+            while let Err(mpsc::RecvTimeoutError::Timeout) = e.done.recv_timeout(DRAIN_WAIT) {
+                let now = received();
+                if now > n {
+                    n = now;
+                    continue;
+                }
                 kill_slot(&e.slot);
                 let _ = e.done.recv_timeout(Duration::from_secs(5));
+                break;
             }
             kill_slot(&e.slot);
         }
         if let Some(f) = r.flush {
             f.run();
         }
+        // Le dossier surveillé (et son disque réservé) n'est lâché qu'une fois les dernières photos rangées.
+        if let Some(d) = r.folder_done {
+            let _ = d.recv_timeout(DRAIN_MAX);
+        }
     }
+}
+
+// ---------- dossier surveillé ----------
+
+/// Arrêt demandé : temps laissé aux dernières photos, repoussé tant que l'une d'elles s'écrit encore.
+const FOLDER_WAIT: Duration = Duration::from_secs(15);
+/// Copie échouée (fichier verrouillé, disque débranché) : nouvel essai après ce délai.
+const RETRY: Duration = Duration::from_secs(5);
+
+/// Fichier attendu : dernière taille vue, et depuis quand.
+type Pending = HashMap<PathBuf, (u64, Instant)>;
+
+/// Retire de `p` les fichiers complets (taille stable). Le booléen : un fichier s'écrit encore.
+fn settled(p: &mut Pending) -> (Vec<PathBuf>, bool) {
+    let (mut ready, mut moving) = (Vec::new(), false);
+    p.retain(|path, (size, since)| {
+        let Ok(md) = fs::metadata(path) else { return false };
+        let now = md.len();
+        if now != *size {
+            *size = now;
+            *since = Instant::now();
+            moving = true;
+            return true;
+        }
+        if now > 0 && since.elapsed() >= Duration::from_millis(400) {
+            ready.push(path.clone());
+            return false;
+        }
+        true
+    });
+    (ready, moving)
+}
+
+/// Photo du dossier surveillé déjà vue : là avant la séance, ou rangée pendant.
+struct Known {
+    size: u64,
+    mtime: u64,
+    at: Instant,
+    /// Heure de prise de vue, lue au rangement seulement.
+    shot: Option<String>,
+}
+
+impl Known {
+    fn of(path: &Path, md: &fs::Metadata, read: bool) -> Known {
+        Known { size: md.len(), mtime: scan::ms(md.modified()), at: Instant::now(), shot: if read { crate::preview::capture_time(path) } else { None } }
+    }
+
+    /// Le fichier a changé : est-ce une photo à ranger (la première copie était incomplète, ou une autre
+    /// photo a pris ce nom), ou la même, étiquetée ou retouchée par un logiciel ?
+    fn new_photo(&self, path: &Path, md: &fs::Metadata) -> bool {
+        if (md.len(), scan::ms(md.modified())) == (self.size, self.mtime) {
+            return false;
+        }
+        let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        // Une vidéo peut mettre longtemps à s'écrire.
+        let unfinished = md.len() > self.size && (scan::kind_of(&ext) == Some("video") || self.at.elapsed() < PAIR_TTL);
+        unfinished || (self.shot.is_some() && crate::preview::capture_time(path).is_some_and(|t| Some(t) != self.shot))
+    }
+}
+
+/// Le même chemin, que le système l'annonce en entier ou par un raccourci.
+fn real(p: &Path) -> PathBuf {
+    match (p.parent().and_then(|d| d.canonicalize().ok()), p.file_name()) {
+        (Some(d), Some(n)) => d.join(n),
+        _ => p.to_path_buf(),
+    }
+}
+
+/// Les photos déjà dans le dossier surveillé : celles d'avant la séance ne sont pas à ranger.
+fn known_in(dir: &Path, out: &mut HashMap<PathBuf, Known>) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => known_in(&p, out),
+            Ok(t) if t.is_file() && is_media(&p) => {
+                if let Ok(md) = fs::metadata(&p) {
+                    let k = Known::of(&p, &md, false);
+                    out.insert(p, k);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Range chaque photo complète du dossier surveillé. À l'arrêt, attend celles qui s'écrivent encore.
+/// `take` : range une photo, faux si elle est à réessayer.
+fn follow_folder(mut take: impl FnMut(&Path) -> bool, warn: impl Fn(String), pending: Arc<Mutex<Pending>>, mut done: HashMap<PathBuf, Known>, stop: Arc<AtomicBool>) {
+    // Arrêt demandé : (depuis quand, limite).
+    let mut halt: Option<(Instant, Instant)> = None;
+    loop {
+        if halt.is_none() && stop.load(Ordering::SeqCst) {
+            halt = Some((Instant::now(), Instant::now() + FOLDER_WAIT));
+        }
+        if let Some((since, end)) = halt {
+            let left: Vec<String> = lock(&pending).keys().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+            // Une demi-seconde au moins : le système annonce les fichiers avec un peu de retard.
+            if left.is_empty() && since.elapsed() >= Duration::from_millis(500) {
+                return;
+            }
+            if Instant::now() >= end || since.elapsed() >= DRAIN_MAX {
+                warn(not_filed(left));
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        let (ready, mut busy) = settled(&mut lock(&pending));
+        for path in ready {
+            let Ok(md) = fs::metadata(&path) else { continue };
+            // Le logiciel de la marque peut toucher le fichier plusieurs fois.
+            let id = real(&path);
+            if done.get(&id).is_some_and(|k| !k.new_photo(&path, &md)) {
+                continue;
+            }
+            if take(&path) {
+                done.insert(id, Known::of(&path, &md, true));
+                busy = true;
+            } else {
+                lock(&pending).entry(path).or_insert((md.len(), Instant::now() + RETRY));
+            }
+        }
+        if let Some((_, end)) = halt.as_mut().filter(|_| busy) {
+            *end = Instant::now() + FOLDER_WAIT;
+        }
+    }
+}
+
+fn not_filed(mut names: Vec<String>) -> String {
+    names.sort();
+    let more = if names.len() > 5 { "…" } else { "" };
+    format!("Pas rangé dans le projet ({}) : {}{more}. Tout est encore dans le dossier surveillé.", names.len(), names[..names.len().min(5)].join(", "))
 }
 
 pub fn running() -> bool {
@@ -2186,11 +2374,13 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                 return Err("le dossier surveillé et la destination doivent être deux dossiers séparés".into());
             }
             // Fichier en cours d'écriture : on attend que sa taille ne bouge plus.
-            let pending: Arc<Mutex<HashMap<PathBuf, (u64, Instant)>>> = Arc::default();
+            let pending: Arc<Mutex<Pending>> = Arc::default();
             let p2 = pending.clone();
             let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
                 if let Ok(ev) = res {
-                    if matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Modify(_)) {
+                    // Une étiquette ou un autre attribut n'est pas une nouvelle photo.
+                    let attr = matches!(ev.kind, notify::EventKind::Modify(notify::event::ModifyKind::Metadata(_)));
+                    if !attr && matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Modify(_)) {
                         let mut p = p2.lock().unwrap_or_else(|e| e.into_inner());
                         for path in ev.paths.into_iter().filter(|x| is_media(x)) {
                             p.insert(path, (u64::MAX, Instant::now()));
@@ -2199,43 +2389,19 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                 }
             })
             .map_err(|e| e.to_string())?;
+            let mut known = HashMap::new();
+            known_in(&w, &mut known);
             watcher.watch(&watch, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
             let (stop2, ing, app2) = (stop_flag.clone(), ingest.clone(), app.clone());
+            let (done_tx, done_rx) = mpsc::channel::<()>();
             std::thread::spawn(move || {
-                let mut done: HashMap<PathBuf, (u64, u64)> = HashMap::new();
-                while !stop2.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(250));
-                    let ready: Vec<PathBuf> = {
-                        let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
-                        let mut ready = Vec::new();
-                        p.retain(|path, (size, since)| {
-                            let Ok(md) = fs::metadata(path) else { return false };
-                            let now = md.len();
-                            if now != *size {
-                                *size = now;
-                                *since = Instant::now();
-                                return true;
-                            }
-                            if now > 0 && since.elapsed() >= Duration::from_millis(400) {
-                                ready.push(path.clone());
-                                return false;
-                            }
-                            true
-                        });
-                        ready
-                    };
-                    for path in ready {
-                        // Le logiciel de la marque peut toucher le fichier plusieurs fois.
-                        let Some(key) = fs::metadata(&path).map(|m| (m.len(), scan::ms(m.modified()))).ok() else { continue };
-                        if done.get(&path) == Some(&key) {
-                            continue;
-                        }
-                        done.insert(path.clone(), key);
-                        ing.lock().unwrap_or_else(|e| e.into_inner()).take(&app2, &path, false);
-                    }
-                }
+                let _done = done_tx;
+                let warn = |m: String| {
+                    let _ = app2.emit("tether-error", m);
+                };
+                follow_folder(|p| lock(&ing).take(&app2, p, false), warn, pending, known, stop2);
             });
-            *lock(&RUN) = Some(Running { stop: stop_flag, engine: None, _watcher: Some(watcher), flush: None, _in_use: in_use });
+            *lock(&RUN) = Some(Running { stop: stop_flag, engine: None, _watcher: Some(watcher), flush: None, folder_done: Some(done_rx), _in_use: in_use });
         }
         "camera" => {
             let g = gphoto_path().ok_or("gphoto2 n'est pas installé sur cet ordinateur")?;
@@ -2286,6 +2452,7 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                 engine: Some(EngineHandle { tx, slot, done: done_rx }),
                 _watcher: None,
                 flush: Some(flush),
+                folder_done: None,
                 _in_use: in_use,
             });
         }
@@ -2322,6 +2489,78 @@ mod tests {
         assert_eq!(next.file_name().unwrap(), "Awa_003.NEF");
         assert!(is_media(Path::new("a/IMG_1.CR3")) && !is_media(Path::new("a/.tmp.NEF")) && !is_media(Path::new("a/x.txt")));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn failed_copy_gives_its_number_back() {
+        let base = std::env::temp_dir().join("planche_tether_rendu");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let req = TetherReq { mode: "folder".into(), watch: None, dest: base.to_string_lossy().into_owned(), backup: None, pattern: Some("{projet}_{n}".into()), project: "Awa".into(), keep_on_card: true };
+        let mut ing = Ingest::new(&req);
+        let name = |ing: &mut Ingest, p: &str| ing.target_for(Path::new(p)).file_name().unwrap().to_string_lossy().into_owned();
+        let n = ing.n;
+        assert_eq!(name(&mut ing, "/w/DSC_1.NEF"), "Awa_001.NEF");
+        ing.give_back(Path::new("/w/DSC_1.NEF"), n);
+        assert_eq!(name(&mut ing, "/w/DSC_2.NEF"), "Awa_001.NEF");
+        // Le JPEG échoue : le RAW, déjà rangé, garde son numéro.
+        let n = ing.n;
+        assert_eq!(name(&mut ing, "/w/DSC_2.JPG"), "Awa_001.JPG");
+        ing.give_back(Path::new("/w/DSC_2.JPG"), n);
+        assert_eq!(name(&mut ing, "/w/DSC_2.JPG"), "Awa_001.JPG");
+        assert_eq!(name(&mut ing, "/w/DSC_1.NEF"), "Awa_002.NEF");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn known_photos_are_not_new_shots() {
+        let d = std::env::temp_dir().join("planche_tether_connu");
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("hier")).unwrap();
+        let (a, v) = (d.join("hier/DSC_1.NEF"), d.join("C0001.MP4"));
+        fs::write(&a, b"photo").unwrap();
+        fs::write(&v, b"debut").unwrap();
+        let mut known = HashMap::new();
+        known_in(&d.canonicalize().unwrap(), &mut known);
+        assert_eq!(known.len(), 2);
+        let md = |p: &Path| fs::metadata(p).unwrap();
+        // Étiquette : ni la taille ni la date ne changent.
+        assert!(!known[&real(&a)].new_photo(&a, &md(&a)));
+        // Retouchée par un logiciel longtemps après.
+        fs::write(&a, b"photo et ses reglages").unwrap();
+        fs::write(&v, b"debut, suite et fin").unwrap();
+        let old = |k: &Path| Known { at: Instant::now() - Duration::from_secs(120), shot: Some("2026:12:24 10:00:00".into()), ..known[&real(k)] };
+        assert!(!old(&a).new_photo(&a, &md(&a)));
+        // Première copie incomplète, ou longue vidéo : à reprendre.
+        assert!(known[&real(&a)].new_photo(&a, &md(&a)));
+        assert!(old(&v).new_photo(&v, &md(&v)));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stopping_waits_for_the_last_photo() {
+        let d = std::env::temp_dir().join("planche_tether_arret");
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("DSC_9.NEF");
+        fs::write(&p, b"deb").unwrap();
+        let pending: Arc<Mutex<Pending>> = Arc::default();
+        lock(&pending).insert(p.clone(), (u64::MAX, Instant::now()));
+        // « Arrêter » pendant que la photo s'écrit encore ; la première copie échoue.
+        let writer = std::thread::spawn({
+            let p = p.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(300));
+                fs::write(&p, b"debut et fin").unwrap();
+            }
+        });
+        let mut tries = Vec::new();
+        follow_folder(|x| { tries.push(fs::read(x).unwrap()); tries.len() > 1 }, |m| panic!("{m}"), pending.clone(), HashMap::new(), Arc::new(AtomicBool::new(true)));
+        writer.join().unwrap();
+        assert_eq!(tries, vec![b"debut et fin".to_vec(); 2]);
+        assert!(lock(&pending).is_empty());
+        assert_eq!(not_filed(vec!["b.NEF".into(), "a.NEF".into()]), "Pas rangé dans le projet (2) : a.NEF, b.NEF. Tout est encore dans le dossier surveillé.");
+        let _ = fs::remove_dir_all(&d);
     }
 
     const NIKON_SUMMARY: &str = "Camera summary:\nManufacturer: Nikon Corporation\nModel: Z 6_2\n  Version: V1.60\n  Serial Number: 000006012345\nVendor Extension ID: 0xa (1.0)\n\nCapture Formats: JPEG\nDisplay Formats: Association/Directory, Defined Type, JPEG, DSC, Apple Quicktime, MS AVI\n";
@@ -2513,6 +2752,29 @@ mod tests {
     }
 
     /// Faux appareil « Directory Browse » de gphoto2 : un dossier joue la carte.
+    /// Faux gphoto2 : `n` photos encore en route, une par commande, puis plus rien.
+    #[cfg(unix)]
+    fn slow_camera(n: u32, end: &str) -> Shell {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(format!("stty -echo; i=0; printf 'gphoto2: {{/tmp}} /> '; while read l; do sleep 0.1; i=$((i+1)); if [ $i -le {n} ]; then echo \"Saving file as DSC_$i.NEF\"; else {end}; fi; printf 'gphoto2: {{/tmp}} /> '; done"));
+        Shell::spawn(c, &Slot::default(), Duration::from_secs(5)).unwrap()
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn stopping_empties_the_camera() {
+        let (gap, max) = (Duration::from_millis(500), Duration::from_secs(20));
+        // Rafale plus longue que le délai : tout est reçu quand même.
+        let t = Instant::now();
+        assert!(slow_camera(12, ":").drain(gap, max));
+        assert!(t.elapsed() > Duration::from_millis(1300), "{:?}", t.elapsed());
+        // Encore des photos au plafond, ou erreur : on le dit.
+        assert!(!slow_camera(100, ":").drain(gap, Duration::from_secs(1)));
+        assert!(!slow_camera(1, "echo \"*** Error (-1: 'Unspecified error') ***\"").drain(gap, max));
+        // Appareil sans événements : rien à signaler.
+        assert!(slow_camera(0, "echo \"*** Error (-6: 'Unsupported operation') ***\"").drain(gap, max));
+    }
+
     #[cfg(unix)]
     fn fake_card(name: &str) -> (PathBuf, Vec<String>) {
         let card = std::env::temp_dir().join(name);
