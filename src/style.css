@@ -221,11 +221,20 @@ dl.exif dt { color: var(--fg3); } dl.exif dd { margin: 0; overflow-wrap: anywher
 .send-see .wm-box .field { margin: 8px 0; }
 .send-see + .send-grid { height: 150px; margin-bottom: 8px; }
 .send-see .wm-preview { aspect-ratio: 4/3; cursor: zoom-in; }
-.send-see .warn { color: var(--warn); }
+.wm-box .warn { color: var(--warn); }
 .send-big { position: fixed; inset: 0; z-index: 999; background: rgba(0,0,0,.92); display: grid; place-items: center; cursor: zoom-out; }
 .send-big img { max-width: 96vw; max-height: 96vh; }
 .modal .send-grid .exp-ph { border-color: transparent; }
 .modal .send-grid .exp-ph.seen { border-color: var(--accent); }
+.wm-font { flex: 1; min-width: 0; text-align: left; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wm-box input[type=color] { width: 34px; height: 28px; padding: 2px; flex: none; }
+.wm-box .row select { flex: 0 1 130px; min-width: 0; }
+.wm-drop { display: none; } .wm-drop.on { display: block; margin: -2px 0 8px; border: 1px solid var(--line); border-radius: var(--r); padding: 6px; background: var(--bg3); }
+.wm-drop input { width: 100%; }
+.wm-fonts { max-height: 230px; overflow-y: auto; margin-top: 6px; }
+.wm-fonts button { display: block; width: 100%; text-align: left; font-size: 17px; line-height: 1.3; padding: 5px 8px; background: none; border: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; content-visibility: auto; contain-intrinsic-size: auto 32px; }
+.wm-fonts button:hover { background: var(--bg4, #ffffff14); } .wm-fonts button.on { color: var(--accent); }
+.look-exp { grid-template-columns: 1.7fr 1fr; } .look-exp .wm-preview { aspect-ratio: auto; height: min(62vh, 640px); }
 .wm-box.off { opacity: .35; pointer-events: none; }
 .export-form .field { margin: 8px 0; }
 .val { color: var(--accent); font-weight: 600; }

@@ -2,7 +2,7 @@
 
 use crate::files::{apply_pattern, Progress};
 use crate::render;
-use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
+use ab_glyph::{point, Font, FontArc, FontRef, PxScale, ScaleFont};
 use image::codecs::jpeg::JpegEncoder;
 use image::{imageops, DynamicImage, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,13 @@ pub struct Watermark {
     pub text: String,
     /// Logo PNG (avec transparence) : prioritaire sur le texte s'il est fourni.
     pub logo: Option<String>,
-    /// center | bottom-right | bottom-left | tile
+    /// Nom PostScript d'une police installée (`fonts`) ; absente de cet ordinateur : la police de l'application.
+    #[serde(default)]
+    pub font: Option<String>,
+    /// « #rrggbb » ; blanc sinon.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// center | tile | top | bottom | left | right | top-left | top-right | bottom-left | bottom-right
     pub position: String,
     /// 0.0 – 1.0
     pub opacity: f32,
@@ -52,38 +58,124 @@ pub struct ExportReport {
     pub dest: String,
 }
 
-fn text_mask(text: &str, size: f32) -> (u32, u32, Vec<f32>) {
-    let font = FontRef::try_from_slice(FONT).expect("police intégrée");
+/// Polices installées sur cet ordinateur.
+fn font_db() -> &'static fontdb::Database {
+    static DB: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db
+    })
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct FontInfo {
+    pub id: String,
+    pub family: String,
+    pub style: String,
+}
+
+/// Les polices qui savent écrire un nom, par famille puis de la plus fine à la plus grasse.
+pub fn fonts() -> Vec<FontInfo> {
+    let db = font_db();
+    let mut l: Vec<(String, u16, bool, FontInfo)> = db
+        .faces()
+        .filter(|f| !f.post_script_name.is_empty() && !f.post_script_name.starts_with('.'))
+        .filter(|f| {
+            let has = |d: &[u8], i: u32| FontRef::try_from_slice_and_index(d, i).is_ok_and(|x| "Aeé".chars().all(|c| x.glyph_id(c).0 != 0 && x.outline(x.glyph_id(c)).is_some()));
+            db.with_face_data(f.id, has).unwrap_or(false)
+        })
+        .filter_map(|f| {
+            let family = f.families.first()?.0.clone();
+            let italic = f.style != fontdb::Style::Normal;
+            // « Helvetica-LightOblique », « Futura-CondensedMedium » : le style est dit après le tiret.
+            let said = f.post_script_name.split_once('-').map(|(_, s)| s.to_string()).unwrap_or_default();
+            let mut style = String::new();
+            for c in said.chars() {
+                if c.is_uppercase() && style.chars().last().is_some_and(|p| p.is_lowercase()) {
+                    style.push(' ');
+                }
+                style.push(c);
+            }
+            (!family.starts_with('.')).then(|| (family.to_lowercase(), f.weight.0, italic, FontInfo { id: f.post_script_name.clone(), family, style }))
+        })
+        .collect();
+    l.sort_by(|a, b| (&a.0, a.1, a.2, &a.3.id).cmp(&(&b.0, b.1, b.2, &b.3.id)));
+    l.dedup_by(|a, b| a.3.id == b.3.id);
+    l.into_iter().map(|x| x.3).collect()
+}
+
+fn own_font() -> FontArc {
+    FontArc::try_from_slice(FONT).expect("police intégrée")
+}
+
+fn font(id: Option<&str>) -> FontArc {
+    use std::collections::HashMap;
+    static OPEN: std::sync::OnceLock<Mutex<HashMap<String, FontArc>>> = std::sync::OnceLock::new();
+    let Some(id) = id.filter(|i| !i.is_empty()) else { return own_font() };
+    if let Some(f) = OPEN.get_or_init(Default::default).lock().unwrap().get(id) {
+        return f.clone();
+    }
+    let db = font_db();
+    let read = |f: &fontdb::FaceInfo| db.with_face_data(f.id, |d, i| ab_glyph::FontVec::try_from_vec_and_index(d.to_vec(), i).ok()).flatten();
+    let Some(f) = db.faces().find(|f| f.post_script_name == id).and_then(read).map(FontArc::from) else { return own_font() };
+    let mut open = OPEN.get_or_init(Default::default).lock().unwrap();
+    if open.len() > 24 {
+        open.clear();
+    }
+    open.insert(id.to_string(), f.clone());
+    f
+}
+
+fn text_mask(text: &str, font: &FontArc, size: f32) -> (u32, u32, Vec<f32>) {
+    let own = own_font();
     let sf = font.as_scaled(PxScale::from(size));
     let mut x = 0.0;
-    let mut glyphs = Vec::new();
+    let mut outlines = Vec::new();
     let mut prev = None;
     for c in text.chars() {
         let id = font.glyph_id(c);
+        // Signe absent de la police choisie (« © » d'une écriture à la main) : celui de l'application.
+        if id.0 == 0 && !c.is_whitespace() {
+            let of = own.as_scaled(PxScale::from(size * 0.8));
+            let g = own.glyph_id(c);
+            outlines.extend(own.outline_glyph(g.with_scale_and_position(size * 0.8, point(x, sf.ascent()))));
+            x += of.h_advance(g);
+            prev = None;
+            continue;
+        }
         if let Some(p) = prev {
             x += sf.kern(p, id);
         }
-        glyphs.push(id.with_scale_and_position(size, point(x, sf.ascent())));
+        outlines.extend(font.outline_glyph(id.with_scale_and_position(size, point(x, sf.ascent()))));
         x += sf.h_advance(id);
         prev = Some(id);
     }
-    let w = x.ceil().max(1.0) as u32 + 2;
-    let h = (sf.ascent() - sf.descent()).ceil().max(1.0) as u32 + 2;
+    // Les boucles d'une écriture débordent souvent de la ligne : tout doit tenir.
+    let (mut x0, mut y0, mut x1, mut y1) = (0f32, 0f32, x.max(1.0), (sf.ascent() - sf.descent()).max(1.0));
+    for o in &outlines {
+        let b = o.px_bounds();
+        (x0, y0, x1, y1) = (x0.min(b.min.x), y0.min(b.min.y), x1.max(b.max.x), y1.max(b.max.y));
+    }
+    let (x0, y0) = (x0.floor(), y0.floor());
+    let (w, h) = ((x1 - x0).ceil() as u32 + 2, (y1 - y0).ceil() as u32 + 2);
     let mut m = vec![0f32; (w * h) as usize];
-    for g in glyphs {
-        if let Some(o) = font.outline_glyph(g) {
-            let b = o.px_bounds();
-            o.draw(|gx, gy, c| {
-                let px = b.min.x as i32 + gx as i32;
-                let py = b.min.y as i32 + gy as i32;
-                if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h {
-                    let i = (py as u32 * w + px as u32) as usize;
-                    m[i] = m[i].max(c);
-                }
-            });
-        }
+    for o in outlines {
+        let b = o.px_bounds();
+        o.draw(|gx, gy, c| {
+            let (px, py) = ((b.min.x - x0) as u32 + gx, (b.min.y - y0) as u32 + gy);
+            if px < w && py < h {
+                let i = (py * w + px) as usize;
+                m[i] = m[i].max(c);
+            }
+        });
     }
     (w, h, m)
+}
+
+fn rgb_of(c: Option<&str>) -> [u8; 3] {
+    let v = c.and_then(|c| c.strip_prefix('#')).filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok()).unwrap_or(0xffffff);
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
 
 /// Filigrane rendu une fois : masque RGBA à poser sur chaque photo.
@@ -97,18 +189,22 @@ fn stamp(wm: &Watermark, img_w: u32) -> Option<RgbaImage> {
     if wm.text.trim().is_empty() {
         return None;
     }
-    let (w100, _, _) = text_mask(&wm.text, 100.0);
+    let font = font(wm.font.as_deref());
+    let (w100, _, _) = text_mask(&wm.text, &font, 100.0);
     let size = 100.0 * target as f32 / w100 as f32;
-    let (w, h, m) = text_mask(&wm.text, size);
+    let (w, h, m) = text_mask(&wm.text, &font, size);
+    let color = rgb_of(wm.color.as_deref());
     let shadow = (size / 18.0).max(1.0) as u32;
     let mut out = RgbaImage::new(w + shadow, h + shadow);
-    // Ombre légère pour rester lisible sur les zones claires.
+    // Ombre légère (claire sous un texte sombre) pour rester lisible partout.
+    let dark = 0.3 * color[0] as f32 + 0.59 * color[1] as f32 + 0.11 * (color[2] as f32) < 110.0;
+    let under = if dark { 255 } else { 0u8 };
     for y in 0..h {
         for x in 0..w {
             let a = m[(y * w + x) as usize];
             if a > 0.0 {
                 let p = out.get_pixel_mut(x + shadow, y + shadow);
-                p.0 = [0, 0, 0, (a * 110.0) as u8];
+                p.0 = [under, under, under, (a * 110.0) as u8];
             }
         }
     }
@@ -119,8 +215,8 @@ fn stamp(wm: &Watermark, img_w: u32) -> Option<RgbaImage> {
                 let p = out.get_pixel_mut(x, y);
                 let below = p.0[3] as f32 / 255.0;
                 let alpha = a + below * (1.0 - a);
-                let v = (255.0 * a / alpha.max(0.001)) as u8;
-                p.0 = [v, v, v, (alpha * 255.0) as u8];
+                let v = |c: u8| ((c as f32 * a + under as f32 * below * (1.0 - a)) / alpha.max(0.001)) as u8;
+                p.0 = [v(color[0]), v(color[1]), v(color[2]), (alpha * 255.0) as u8];
             }
         }
     }
@@ -159,7 +255,7 @@ fn cached_stamp(wm: &Watermark, img_w: u32) -> Option<std::sync::Arc<RgbaImage>>
     static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<RgbaImage>>>>> = OnceLock::new();
     // Le logo remplacé sur le disque (même nom) est relu : sa date et sa taille font partie de la clé.
     let stamp_of = |l: &String| fs::metadata(l).ok().map(|m| (m.len(), m.modified().ok()));
-    let key = format!("{}|{:?}|{:?}|{}|{img_w}", wm.text, wm.logo, wm.logo.as_ref().map(stamp_of), wm.scale);
+    let key = format!("{}|{:?}|{:?}|{:?}|{:?}|{}|{img_w}", wm.text, wm.font, wm.color, wm.logo, wm.logo.as_ref().map(stamp_of), wm.scale);
     let cache = CACHE.get_or_init(Default::default);
     if let Some(v) = cache.lock().unwrap().get(&key) {
         return v.clone();
@@ -235,11 +331,10 @@ fn places(img: &RgbImage, st: &RgbaImage, position: &str, faces: &[Zone]) -> Vec
         let whole = out.iter().any(|(x, y)| *x >= 0 && *y >= 0 && x + sw <= iw && y + sh <= ih);
         return if whole || faces.is_empty() { out } else { Vec::new() };
     }
-    let want = match position {
-        "bottom-right" => (iw - sw - margin, ih - sh - margin),
-        "bottom-left" => (margin, ih - sh - margin),
-        _ => ((iw - sw) / 2, (ih - sh) / 2),
-    };
+    let want = (
+        if position.contains("left") { margin } else if position.contains("right") { iw - sw - margin } else { (iw - sw) / 2 },
+        if position.contains("top") { margin } else if position.contains("bottom") { ih - sh - margin } else { (ih - sh) / 2 },
+    );
     if free(want.0, want.1) {
         return vec![want];
     }
@@ -294,14 +389,42 @@ fn sized(src: &Path, max_edge: Option<u32>) -> Result<RgbImage, String> {
     })
 }
 
-fn finish(src: &Path, mut rgb: RgbImage, quality: u8, wm: Option<&Watermark>, faces: &[Zone]) -> Result<(Vec<u8>, u32, u32), String> {
+fn finish(src: &Path, rgb: RgbImage, quality: u8, wm: Option<&Watermark>, faces: &[Zone]) -> Result<(Vec<u8>, u32, u32), String> {
+    encode(rgb, quality, wm, faces, render::icc(src), None)
+}
+
+/// Une photo rendue par Looks (JPEG), réduite et signée. Rien à faire : les mêmes octets, prises de vue comprises.
+pub fn finish_look(bytes: &[u8], max_edge: Option<u32>, quality: u8, wm: Option<&Watermark>) -> Result<Vec<u8>, String> {
+    use image::ImageDecoder;
+    if let Some(logo) = wm.and_then(|w| w.logo.as_ref()).filter(|l| !l.is_empty()) {
+        image::open(logo).map_err(|e| format!("logo du filigrane illisible ({logo}) : {e}"))?;
+    }
+    let mut d = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let (w, h) = d.dimensions();
+    if wm.is_none() && max_edge.is_none_or(|e| w.max(h) <= e) {
+        return Ok(bytes.to_vec());
+    }
+    let (icc, exif) = (d.icc_profile().ok().flatten(), d.exif_metadata().ok().flatten());
+    let img = DynamicImage::from_decoder(d).map_err(|e| e.to_string())?.into_rgb8();
+    let img = match max_edge {
+        Some(e) if w.max(h) > e => fast_resize(img, e),
+        _ => img,
+    };
+    let faces = if wm.is_some() { faces(&img) } else { Vec::new() };
+    encode(img, quality, wm, &faces, icc, exif).map(|r| r.0)
+}
+
+fn encode(mut rgb: RgbImage, quality: u8, wm: Option<&Watermark>, faces: &[Zone], icc: Option<Vec<u8>>, exif: Option<Vec<u8>>) -> Result<(Vec<u8>, u32, u32), String> {
     if let Some(wm) = wm {
         apply_watermark(&mut rgb, wm, faces);
     }
     let mut buf = Vec::new();
     let mut e = JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100));
-    if let Some(p) = render::icc(src) {
+    if let Some(p) = icc {
         let _ = image::ImageEncoder::set_icc_profile(&mut e, p);
+    }
+    if let Some(x) = exif {
+        let _ = image::ImageEncoder::set_exif_metadata(&mut e, x);
     }
     e.encode_image(&rgb).map_err(|e| e.to_string())?;
     Ok((buf, rgb.width(), rgb.height()))
@@ -386,7 +509,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let src = dir.join("photo.jpg");
         RgbImage::from_pixel(3000, 2000, image::Rgb([40, 90, 140])).save(&src).unwrap();
-        let wm = Watermark { text: "© Studio".into(), logo: None, position: "tile".into(), opacity: 0.5, scale: 0.3 };
+        let wm = Watermark { text: "© Studio".into(), logo: None, font: None, color: None, position: "tile".into(), opacity: 0.5, scale: 0.3 };
         let rep = export(
             None,
             ExportReq {
@@ -415,11 +538,43 @@ mod tests {
         let src = dir.join("photo.jpg");
         RgbImage::from_fn(900, 600, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 90])).save(&src).unwrap();
         for (position, scale) in [("center", 0.45), ("tile", 0.2)] {
-            let wm = Watermark { text: "© Studio".into(), logo: None, position: position.into(), opacity: 0.5, scale };
+            let wm = Watermark { text: "© Studio".into(), logo: None, font: None, color: None, position: position.into(), opacity: 0.5, scale };
             assert_eq!(preview_jpeg(&src, 600, 62, Some(&wm)).unwrap(), render_jpeg(&src, Some(600), 62, Some(&wm)).unwrap().0);
         }
         assert_eq!(preview_jpeg(&src, 400, 62, None).unwrap(), render_jpeg(&src, Some(400), 62, None).unwrap().0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Une photo de Looks : réduite, signée, avec son profil et sa prise de vue ; sans réglage, elle ne bouge pas.
+    #[test]
+    fn a_look_is_signed_and_keeps_its_profile() {
+        let mut src = Vec::new();
+        let mut e = JpegEncoder::new_with_quality(&mut src, 100);
+        image::ImageEncoder::set_icc_profile(&mut e, vec![7; 300]).unwrap();
+        e.encode_image(&RgbImage::from_pixel(1200, 800, image::Rgb([60; 3]))).unwrap();
+        assert_eq!(finish_look(&src, None, 90, None).unwrap(), src);
+        assert_eq!(finish_look(&src, Some(2000), 90, None).unwrap(), src);
+        let wm = Watermark { text: "© Aïda".into(), logo: None, font: Some("absente".into()), color: Some("#ff0000".into()), position: "top-left".into(), opacity: 1.0, scale: 0.4 };
+        let out = finish_look(&src, Some(600), 95, Some(&wm)).unwrap();
+        let mut d = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&out)).unwrap();
+        assert_eq!(image::ImageDecoder::icc_profile(&mut d).unwrap().unwrap(), vec![7; 300]);
+        let img = image::load_from_memory(&out).unwrap().to_rgb8();
+        assert_eq!(img.dimensions(), (600, 400));
+        let red: Vec<_> = img.enumerate_pixels().filter(|(_, _, p)| p.0[0] > 200 && p.0[1] < 90).collect();
+        assert!(red.len() > 100 && red.iter().all(|(x, y, _)| *x < 300 && *y < 200), "rouge, en haut à gauche");
+        assert!(finish_look(&src, None, 90, Some(&Watermark { logo: Some("/absent.png".into()), ..wm })).is_err());
+    }
+
+    /// Toutes les polices proposées écrivent vraiment, chacune à sa façon.
+    #[test]
+    fn every_listed_font_writes() {
+        let l = fonts();
+        let own = text_mask("Studio Éa", &font(None), 60.0);
+        for f in &l {
+            let m = text_mask("Studio Éa", &font(Some(&f.id)), 60.0);
+            assert!(m.2.iter().sum::<f32>() > 50.0, "{f:?}");
+        }
+        assert!(l.is_empty() || l.iter().any(|f| text_mask("Studio Éa", &font(Some(&f.id)), 60.0).2 != own.2));
     }
 
     /// Mosaïque ou filigrane seul : jamais sur un visage, et toujours au moins un filigrane sur la photo.
@@ -430,9 +585,9 @@ mod tests {
         let group = vec![[60, 300, 200, 480], [320, 280, 470, 470], [600, 310, 750, 490]];
         let close = vec![[60, 40, 740, 1100]];
         for faces in [&one, &group, &close] {
-            for position in ["tile", "center", "bottom-right", "bottom-left"] {
+            for position in ["tile", "center", "top", "left", "top-right", "bottom-right", "bottom-left"] {
                 for scale in [0.1, 0.45, 0.9] {
-                    let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, position: position.into(), opacity: 1.0, scale };
+                    let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, font: None, color: None, position: position.into(), opacity: 1.0, scale };
                     let mut img = grey.clone();
                     apply_watermark(&mut img, &wm, faces);
                     let marked = img.enumerate_pixels().filter(|(_, _, p)| p.0 != [100; 3]).map(|(x, y, _)| (x as i64, y as i64)).collect::<Vec<_>>();
@@ -450,7 +605,7 @@ mod tests {
         let (Ok(from), Ok(to)) = (std::env::var("S8_PHOTOS"), std::env::var("S8_SORTIE")) else { return };
         for e in fs::read_dir(from).unwrap().flatten() {
             for position in ["tile", "center"] {
-                let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, position: position.into(), opacity: 0.6, scale: if position == "tile" { 0.25 } else { 0.45 } };
+                let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, font: None, color: None, position: position.into(), opacity: 0.6, scale: if position == "tile" { 0.25 } else { 0.45 } };
                 let img = sized(&e.path(), Some(1600)).unwrap();
                 let t = std::time::Instant::now();
                 let f = faces(&img);
@@ -498,7 +653,7 @@ mod bench {
             let img = RgbImage::from_fn(6000, 4000, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x * y) % 239) as u8]));
             img.save(&src).unwrap();
         }
-        let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, position: "tile".into(), opacity: 0.4, scale: 0.3 };
+        let wm = Watermark { text: "© Sixtine Studio 8".into(), logo: None, font: None, color: None, position: "tile".into(), opacity: 0.4, scale: 0.3 };
         let t = Instant::now();
         let img = render::load(&src, 0).unwrap();
         eprintln!("décodage {:?}", t.elapsed());

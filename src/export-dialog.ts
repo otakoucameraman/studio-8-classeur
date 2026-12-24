@@ -1,9 +1,10 @@
 // Fenêtre « Exporter des JPEG pour le client » : choix des photos, réglages tout prêts, filigrane, aperçu.
 import { runJob } from "./jobs";
 import { livePreview } from "./live-preview";
-import { api, COLORS, fileUrl, pickFile, pickFolder, reveal } from "./api";
+import { api, COLORS, fileUrl, pickFolder, reveal } from "./api";
 import { activeChips, Filters, Host, openAdvanced, Photo, rateBar, Shots, sortControl, sorter } from "./filters";
 import { exportDest, finishedHint, h, isExportFolder, isExportsPlace, modal, noteExport, plural, saveSettings, settings, toast } from "./ui";
+import { watermarkBox } from "./watermark-box";
 
 /** Première étape : cocher les photos, avec les mêmes étoiles, couleurs et tris que dans Trier. */
 function picker(pool: Photo[], chosen: Set<string>, changed: () => void) {
@@ -77,19 +78,8 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
     ...[["800", "800 px (très léger)"], ["1000", "1000 px"], ["1600", "1600 px (sélection)"], ["2048", "2048 px"], ["3000", "3000 px"], ["", "Taille d'origine"]].map(([v, t]) => h("option", { value: v, selected: String(st.maxEdge ?? "") === v }, t)));
   const qLabel = h("span.val", String(st.quality));
   const q = h("input", { type: "range", min: 20, max: 100, value: st.quality, oninput: (e: Event) => { st.quality = +(e.target as HTMLInputElement).value; qLabel.textContent = String(st.quality); drawOverlay(); } }) as HTMLInputElement;
-  const wmOn = h("input", { type: "checkbox", checked: st.useWm, onchange: (e: Event) => { st.useWm = (e.target as HTMLInputElement).checked; wmBox.classList.toggle("off", !st.useWm); drawOverlay(); } }) as HTMLInputElement;
-  const text = h("input", { type: "text", value: wm.text, oninput: (e: Event) => { wm.text = (e.target as HTMLInputElement).value; drawOverlay(); } });
-  const logoName = h("span.muted.small", wm.logo ? wm.logo.split(/[\\/]/).pop() : "aucun");
-  const pos = h("select", { onchange: (e: Event) => { wm.position = (e.target as HTMLSelectElement).value; drawOverlay(); } },
-    ...[["center", "Au centre"], ["tile", "Mosaïque (toute l'image)"], ["bottom-right", "En bas à droite"], ["bottom-left", "En bas à gauche"]].map(([v, t]) => h("option", { value: v, selected: wm.position === v }, t)));
-  const op = h("input", { type: "range", min: 5, max: 100, value: Math.round(wm.opacity * 100), oninput: (e: Event) => { wm.opacity = +(e.target as HTMLInputElement).value / 100; drawOverlay(); } });
-  const sc = h("input", { type: "range", min: 5, max: 90, value: Math.round(wm.scale * 100), oninput: (e: Event) => { wm.scale = +(e.target as HTMLInputElement).value / 100; drawOverlay(); } });
-  const wmBox = h("div.wm-box" + (st.useWm ? "" : ".off"),
-    h("label.field", h("span", "Texte"), text),
-    h("div.field", h("span", "Logo PNG (remplace le texte)"), h("div.row", h("button.small", { onclick: async () => { const f = await pickFile("Logo (PNG transparent)", ["png"]); if (f) { wm.logo = f; logoName.textContent = f.split(/[\\/]/).pop()!; drawOverlay(); } } }, "Choisir…"), h("button.small", { onclick: () => { wm.logo = null; logoName.textContent = "aucun"; drawOverlay(); } }, "Retirer"), logoName)),
-    h("label.field", h("span", "Position"), pos),
-    h("label.field", h("span", "Transparence"), op),
-    h("label.field", h("span", "Taille"), sc));
+  const wmOn = h("input", { type: "checkbox", checked: st.useWm, onchange: (e: Event) => { st.useWm = (e.target as HTMLInputElement).checked; wmBox.show(st.useWm); drawOverlay(); } }) as HTMLInputElement;
+  const wmBox = watermarkBox(wm, wm, drawOverlay); wmBox.show(st.useWm);
 
   const destLabel = h("div.path", "…");
   const destHint = h("span.hint");
@@ -109,8 +99,7 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
     st.preset = p; st.maxEdge = p.maxEdge; st.quality = p.quality; st.useWm = p.watermark;
     wm.position = p.position; wm.opacity = p.opacity; wm.scale = p.scale;
     sizeSel.querySelectorAll("option").forEach((o) => ((o as HTMLOptionElement).selected = o.getAttribute("value") === String(p.maxEdge ?? "")));
-    q.value = String(p.quality); qLabel.textContent = String(p.quality); wmOn.checked = p.watermark; wmBox.classList.toggle("off", !p.watermark);
-    (pos as HTMLSelectElement).value = p.position; (op as HTMLInputElement).value = String(Math.round(p.opacity * 100)); (sc as HTMLInputElement).value = String(Math.round(p.scale * 100));
+    q.value = String(p.quality); qLabel.textContent = String(p.quality); wmOn.checked = p.watermark; wmBox.show(p.watermark); wmBox.sync();
     void setDest(p);
     presetBtns.forEach((b) => b.classList.remove("on")); (e.currentTarget as HTMLElement).classList.add("on");
     drawOverlay();
@@ -126,7 +115,7 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
       h("div.export-form",
         h("label.field", h("span", "Taille"), sizeSel),
         h("label.field", h("span", "Qualité JPEG ", qLabel), q),
-        h("label.check", wmOn, "Filigrane"), wmBox,
+        h("label.check", wmOn, "Filigrane"), wmBox.el,
         h("div.field", h("span", "Destination"), destLabel, destHint, h("button.small", { onclick: async () => { const p = await pickFolder("Exporter vers…", baseFolder); if (p) setPath(p); } }, "Changer…")),
         h("label.field", h("span", "Renommer"), rename, h("span.hint", "{projet}_{n} → " + (projectName || "Projet") + "_001.jpg")),
       )),
@@ -147,7 +136,7 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
     try {
       const r = await runJob(`Export JPEG · ${plural(files.length, "photo")}`, (job) => api.exportJpeg({
         files, dest: st.dest, maxEdge: st.maxEdge, quality: st.quality, rename: rename.value || null, project: projectName,
-        watermark: st.useWm ? { text: wm.text, logo: wm.logo, position: wm.position, opacity: wm.opacity, scale: wm.scale } : null,
+        watermark: st.useWm ? { ...wm } : null,
       }, job), (x) => plural(x.exported, "photo exportée", "photos exportées") + (x.failed.length ? ` · ${x.failed.length} en échec` : ""));
       if (r.failed.length) toast(`${r.exported} exportées, ${r.failed.length} en échec : ${r.failed[0][1]}`, "err", 9000);
       else toast(plural(r.exported, "photo exportée", "photos exportées"), "ok");

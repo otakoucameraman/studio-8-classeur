@@ -557,6 +557,33 @@ pub fn in_exports(dir: &Path) -> Option<String> {
     dir.ancestors().map(name_of).find(|n| classify(n) == Kind::Generic && crate::drives::is_export_subdir(n))
 }
 
+/// Où vont ce mois-ci les photos retouchées de ce dossier : `PHOTOS RETOUCHEES/2026/Décembre` du même disque.
+/// Le photographe range déjà à sa façon (« photo retouchée/Décembre ») : on suit la sienne. Rien n'est créé.
+pub fn exports_month(dir: &Path, home: &Path, y: i32, m: u32) -> PathBuf {
+    let disk = crate::drives::mounted().into_iter().map(|d| d.1).filter(|p| dir.starts_with(p) && !home.starts_with(p)).max_by_key(|p| p.components().count());
+    let root = disk.unwrap_or_else(|| home.join(if cfg!(target_os = "windows") || home.join("Pictures").is_dir() { "Pictures" } else { "" }));
+    month_in(&root, y, m)
+}
+
+fn month_in(root: &Path, y: i32, m: u32) -> PathBuf {
+    let subs = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect::<Vec<_>>();
+    let layout = crate::drives::read_config(root).map(|c| c.layout);
+    let own = |n: &String| {
+        let f = fold(n);
+        f.contains("retouch") && !f.contains("a retoucher") && !f.contains("video") && crate::drives::is_export_subdir(n)
+    };
+    let l = layout.clone().unwrap_or_default();
+    let name = if layout.is_some() || root.join(l.exports(false)).is_dir() { l.exports(false).to_string() } else { subs(root).into_iter().find(own).unwrap_or_else(|| l.exports(false).into()) };
+    let base = root.join(name);
+    let (month, there) = (fold(crate::drives::MONTHS[(m - 1) as usize]), subs(&base));
+    let same = |d: &Path| subs(d).into_iter().find(|n| classify(n) == Kind::Month && fold(n).contains(&month) && !fold(n).chars().collect::<String>().split(|c: char| !c.is_ascii_digit()).any(|w| w.len() == 4 && w != y.to_string()));
+    let years = there.iter().any(|n| classify(n) == Kind::Year);
+    // Des mois directement sous « photo retouchée », sans année : pareil pour celui-ci.
+    let shelf = if !years && there.iter().any(|n| classify(n) == Kind::Month) { base } else { base.join(y.to_string()) };
+    let month = same(&shelf).unwrap_or_else(|| crate::drives::layout_month_folder(&l, m));
+    shelf.join(month)
+}
+
 /// Fiche de projet mal placée, d'après le nom seul (rapide : sert à chaque note posée).
 /// Un mois n'est compté que s'il est rangé dans une catégorie ou une année.
 pub fn misplaced_quick(dir: &Path) -> bool {
@@ -650,6 +677,26 @@ pub fn label(d: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_month_among_the_retouches() {
+        let t = std::env::temp_dir().join(format!("s8-mois-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let mk = |p: &str| std::fs::create_dir_all(t.join(p)).unwrap();
+        mk("neuf");
+        assert_eq!(month_in(&t.join("neuf"), 2026, 12), t.join("neuf/PHOTOS RETOUCHEES/2026/Décembre"));
+        assert!(!t.join("neuf/PHOTOS RETOUCHEES").exists(), "rien n'est créé d'avance");
+        mk("a/photo retouchée/Novembre");
+        mk("a/photo retouchée/DECEMBRE");
+        mk("a/A retoucher");
+        assert_eq!(month_in(&t.join("a"), 2026, 12), t.join("a/photo retouchée/DECEMBRE"));
+        assert_eq!(month_in(&t.join("a"), 2027, 1), t.join("a/photo retouchée/Janvier"));
+        mk("b/PHOTO RETOUCHE/2025/12 - Décembre");
+        mk("b/PHOTO RETOUCHE/2026/12 - Décembre");
+        assert_eq!(month_in(&t.join("b"), 2026, 12), t.join("b/PHOTO RETOUCHE/2026/12 - Décembre"));
+        assert_eq!(month_in(&t.join("b"), 2027, 12), t.join("b/PHOTO RETOUCHE/2027/Décembre"));
+        let _ = std::fs::remove_dir_all(&t);
+    }
 
     #[test]
     fn names() {

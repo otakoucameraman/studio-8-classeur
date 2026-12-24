@@ -899,6 +899,50 @@ async fn looks_write(request: tauri::ipc::Request<'_>) -> R<()> {
     looks::write(&path, head("append") == "1", b)
 }
 
+/// Photo rendue par Looks (JPEG, octets bruts) : réduite et signée selon `opts` (en-tête). Avec un dossier, elle
+/// y est écrite sans rien remplacer et son chemin est rendu ; sans dossier, l'image elle-même, pour l'aperçu.
+#[tauri::command]
+async fn looks_finish(request: tauri::ipc::Request<'_>) -> R<tauri::ipc::Response> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Opts {
+        dir: Option<String>,
+        #[serde(default)]
+        name: String,
+        max_edge: Option<u32>,
+        quality: u8,
+        watermark: Option<export::Watermark>,
+    }
+    let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("rien à écrire".into()) };
+    let head = request.headers().get("opts").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let o: Opts = serde_json::from_str(&percent_encoding::percent_decode_str(head).decode_utf8_lossy()).map_err(|e| e.to_string())?;
+    let b = b.clone();
+    blocking(move || {
+        let out = export::finish_look(&b, o.max_edge, o.quality, o.watermark.as_ref())?;
+        let Some(dir) = o.dir else { return Ok(tauri::ipc::Response::new(out)) };
+        let _use = diskorg::use_guard(&[&dir])?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Création du dossier impossible : {e}"))?;
+        let name: String = o.name.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c }).collect();
+        let to = export::unique(std::path::Path::new(&dir).join(name));
+        std::fs::write(&to, out).map_err(|e| e.to_string())?;
+        Ok(tauri::ipc::Response::new(to.to_string_lossy().into_owned().into_bytes()))
+    })
+    .await
+}
+
+/// Polices installées sur cet ordinateur, pour le filigrane.
+#[tauri::command]
+async fn fonts() -> R<Vec<export::FontInfo>> {
+    blocking(|| Ok(export::fonts())).await
+}
+
+/// Dossier du mois parmi les photos retouchées du même disque (rien n'est créé).
+#[tauri::command]
+async fn exports_month(app: AppHandle, dir: String, year: i32, month: u32) -> R<String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    blocking(move || Ok(shoots::exports_month(std::path::Path::new(&dir), &home, year, month.clamp(1, 12)).to_string_lossy().into_owned())).await
+}
+
 #[tauri::command]
 async fn looks_fs(op: String, a: String, b: Option<String>) -> R<serde_json::Value> {
     blocking(move || {
@@ -1260,6 +1304,9 @@ pub fn run() {
             contact_sheet,
             looks_read,
             looks_write,
+            looks_finish,
+            fonts,
+            exports_month,
             looks_fs,
             looks_run,
             looks_turned,

@@ -3568,6 +3568,13 @@ async function rtSend(){const it=catI>=0?cat[catI]:null;if(!it||!it.rt||!it.path
     busy(null);toast('Renvoyé'+(nm?' à '+nm:'')+' : « '+it.name+' » est mis à jour'+(it.rt==='photoshop'?' (nouveau calque « Studio 8 »).':'.'),true);
   }catch(e){console.error(e);busy(null);if(DESK.fs.rename)DESK.childProcess.exec('rm -f '+shq(tmp)).catch(()=>{});toast('Renvoi impossible : '+(e.message||e));}
   finally{busy(null);XL=false;lockUI();dirty=true;invalidate();}}
+async function s8Jpeg(q){ /* la photo affichée et son look, pleine taille : l'application la réduit, la signe et la range */
+  if(!cur)throw new Error('aucune photo ouverte');if(REC||XL)throw new Error('un export est déjà en cours');
+  const img=cur;XL=true;lockUI();
+  try{await ensureFull(false);busy('Calcul de la photo',0);await tick();
+    const old=expFmt;let b;try{expFmt='jpeg';b=await renderFull(img,state,img.lockG,'jpeg',q,p=>busy('Calcul de la photo',p));}finally{expFmt=old;}
+    if(cur!==img)throw new Error('la photo a changé pendant le calcul');return b;}
+  finally{busy(null);XL=false;lockUI();dirty=true;invalidate();}}
 const deskErr=e=>{const m=String(e&&e.message||e);toast(/^EPERM/.test(m)?'L\'application n\'a pas l\'autorisation d\'accéder à vos fichiers. Acceptez la demande, ou ouvrez le menu de l\'application puis « Autorisations ».':m);};
 async function deskInit(){
   let d=null;try{if(window.claude&&window.claude.use)d=await window.claude.use('desktop');}catch(e){}

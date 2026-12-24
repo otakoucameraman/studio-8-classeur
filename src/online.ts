@@ -1,9 +1,10 @@
 // Sélection client en ligne : Sixtine Studio 8 met des JPEG légers sur le serveur du studio,
 // le client choisit depuis un lien, et Sixtine Studio 8 récupère les originaux choisis.
-import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFile, pickFolder, Project, ProjectEntry, reveal, Selection, Remark, fileUrl } from "./api";
+import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFolder, Project, ProjectEntry, reveal, Selection, Remark, fileUrl } from "./api";
 import { openAlbum } from "./album";
 import { livePreview } from "./live-preview";
 import { CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, h, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
+import { watermarkBox } from "./watermark-box";
 
 /** « client » ou « modèle » (shooting perso), en minuscules pour les phrases. */
 const qui = (c: Category | null | undefined) => personLabel(c).toLowerCase();
@@ -291,7 +292,7 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
   // ---------- les photos envoyées, et l'une d'elles telle que le client la verra ----------
   const wm = settings.watermark, mark = { ...o.mark };
   const quality = () => (st.maxEdge <= 1200 ? 55 : 62);
-  const watermark = () => (st.wm ? { text: wm.text || "©", logo: wm.logo, ...mark } : null);
+  const watermark = () => (st.wm ? { ...wm, text: wm.text || "©", ...mark } : null);
   const strip = h("div.exp-grid.send-grid"), big = h("img", { draggable: false, alt: "" }) as HTMLImageElement, bigName = h("div.small.muted");
   let shown: Entry[] | null = null;
   const live = livePreview(big, () => shown && { files: shown.map((e) => e.path), maxEdge: st.maxEdge, quality: quality(), watermark: watermark() },
@@ -370,25 +371,10 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
     return el;
   };
 
-  const markText = h("input", { type: "text", value: wm.text, placeholder: "© Votre studio", oninput: () => { wm.text = markText.value; paintMark(); void draw(); } }) as HTMLInputElement;
-  const hint = h("span.warn.small");
-  const example = () => { hint.textContent = !wm.logo && wm.text === "© Mon Studio" ? "« Mon Studio » est un nom d'exemple : écrivez le vôtre." : ""; };
-  const logo = h("div.row");
-  const paintLogo = () => logo.replaceChildren(
-    h("button.small", { onclick: async () => { const f = await pickFile("Logo (PNG transparent)", ["png"]); if (f) { wm.logo = f; paintLogo(); paintMark(); void draw(); } } }, wm.logo ? "Changer de logo…" : "Mettre un logo…"),
-    ...(wm.logo ? [h("span.muted.small", basename(wm.logo)), h("button.small", { onclick: () => { wm.logo = null; paintLogo(); paintMark(); void draw(); } }, "Revenir au texte")] : []));
-  const paintMark = () => { markText.disabled = !!wm.logo; example(); box.classList.toggle("off", !st.wm); };
-  const slider = (min: number, max: number, k: "opacity" | "scale") => h("input", { type: "range", min, max, value: Math.round(mark[k] * 100), oninput: (e: Event) => { mark[k] = +(e.target as HTMLInputElement).value / 100; void draw(); } });
-  const box = h("div.wm-box",
-    h("label.field", h("span", "Texte"), markText, hint), logo,
-    h("label.field", h("span", "Position"), h("select", { onchange: (e: Event) => { mark.position = (e.target as HTMLSelectElement).value; void draw(); } },
-      ...[["center", "Au centre"], ["tile", "Partout (mosaïque)"], ["bottom-right", "En bas à droite"], ["bottom-left", "En bas à gauche"]].map(([v, t]) => h("option", { value: v, selected: mark.position === v }, t)))),
-    h("p.muted.small", "Le filigrane évite toujours les visages."),
-    h("div.grid2", h("label.field", h("span", "Visibilité"), slider(5, 100, "opacity")), h("label.field", h("span", "Taille"), slider(5, 90, "scale"))));
+  const box = watermarkBox(wm, mark, () => void draw()); box.show(st.wm);
   // Le nom du studio changé ici suit dans le filigrane, tant que celui-ci n'est que « © » et ce nom.
   let was = studio.value;
-  studio.addEventListener("input", () => { if (wm.text === "© " + was) { markText.value = wm.text = "© " + studio.value; paintMark(); void draw(); } was = studio.value; });
-  paintLogo(); paintMark();
+  studio.addEventListener("input", () => { if (wm.text === "© " + was) { wm.text = "© " + studio.value; box.sync(); void draw(); } was = studio.value; });
 
   const prog = progressBar(); prog.el.style.display = "none";
   m.body.append(
@@ -396,8 +382,8 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
     h("div.send-see",
       h("div", h("div.wm-preview", { title: "Agrandir", onclick: enlarge }, big), bigName),
       h("div",
-        h("label.check", h("input", { type: "checkbox", checked: st.wm, onchange: (e: Event) => { st.wm = (e.target as HTMLInputElement).checked; paintMark(); void draw(); } }), "Filigrane sur les photos"),
-        box)),
+        h("label.check", h("input", { type: "checkbox", checked: st.wm, onchange: (e: Event) => { st.wm = (e.target as HTMLInputElement).checked; box.show(st.wm); void draw(); } }), "Filigrane sur les photos"),
+        box.el)),
     strip,
     h("div.grid2",
       h("div",

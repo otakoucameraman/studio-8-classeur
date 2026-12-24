@@ -436,6 +436,8 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return { picked: Array.from({ length: 8 }, (_, i) => `DSC_${1201 + i * 3}.jpg`), validated: true, notes: { "DSC_1204.jpg": { love: true, text: "Ma préférée, je la veux en grand format" }, "DSC_1210.jpg": { love: false, text: "Pouvez-vous enlever le bouton sur la joue ?" } }, updated: now - 3600_000, comment: "Merci beaucoup ! Pouvez-vous enlever le bouton sur la photo 12 ?", opened: now - DAY, validatedAt: now - 3600_000 };
     case "gallery_apply": return { copied: 8, already: 0, missing: [], dest: "/Volumes/Baladeur 1/…/02_SELECTION" };
     // Même calcul de place et de taille que le vrai filigrane (export.rs), en plus simple.
+    case "fonts": return ["Arial", "Courier New", "Georgia", "Times New Roman"].flatMap((f) => ["", "Bold"].map((s) => ({ id: f.replace(/ /g, "") + (s && "-" + s), family: f, style: s })));
+    case "exports_month": { const r = args as { dir: string; year: number; month: number }, v = volumes.find((x) => r.dir.startsWith(x.path)); return [v?.path ?? "/Users/studio/Pictures", ...exportFolderPath(`${r.year}-${r.month}-01`, "x").slice(0, 3)].join("/"); }
     case "gallery_preview": {
       const r = args as { files: string[]; maxEdge: number; watermark: { text: string; position: string; opacity: number; scale: number } | null };
       const im = new Image(); im.src = fileUrl("preview", r.files[0]); await im.decode();

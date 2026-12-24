@@ -37,6 +37,11 @@ export const slash = (p: string) => p.replace(/\\/g, "/");
 export const looksCopy = (source: string, replace: [string, number] | null) => call("looks_copy", { source, replace }) as Promise<[string, string]>;
 /** Rotation faite dans l'application et notée à côté du fichier (0 : aucune). La page de Studio 8 ne la lit pas. */
 export const looksTurned = (path: string) => call("looks_turned", { path }) as Promise<number>;
+/** Réduit et signe le JPEG rendu par Looks. Avec `dir` et `name`, il y est rangé sans rien remplacer (voir `looksPut`). */
+export const looksFinish = (jpeg: Uint8Array, opts: { dir?: string; name?: string; maxEdge: number | null; quality: number; watermark: unknown }) =>
+  call("looks_finish", jpeg, { headers: { opts: encodeURIComponent(JSON.stringify(opts)) } }) as Promise<ArrayBuffer>;
+/** Le même, enregistré ; rend le chemin du fichier. */
+export const looksPut = async (...a: Parameters<typeof looksFinish>) => new TextDecoder().decode(await looksFinish(...a));
 export const looksExists = (path: string) => call("looks_fs", { op: "exists", a: path, b: null }) as Promise<boolean>;
 export const looksMkdir = (path: string) => call("looks_fs", { op: "mkdir", a: path, b: null });
 
@@ -54,7 +59,7 @@ const goTo = (p: string, moves: [string, string][]) => new Map(moves).get(p) ?? 
 export const hasLook = (path: string) => (done ??= new Set(Object.entries(lookMap()).filter(([, r]) => r.out).map(([p]) => p))).has(path);
 
 /** Une photo à montrer (voir `s8Show` dans la page). */
-export interface LookPhoto { path: string; alt: string; home: string; fresh: boolean; quiet?: boolean; lm?: number }
+export interface LookPhoto { path: string; alt: string; home: string; fresh: boolean; quiet?: boolean; lm?: number; project?: boolean }
 export interface LookState { undo: boolean; redo: boolean; paste: boolean; before: boolean; split: boolean; fit: boolean; info: string }
 /** « photo » : la photo ou la vidéo ouverte, entre nos barres. « montage » : la page entière de Studio 8. */
 export type LookKind = "photo" | "montage";
@@ -152,6 +157,8 @@ export class Looks {
   check(paths: string[]) { this.ask(`(l=>{cat.forEach(c=>{c.sel=l.includes(c.path)});renderCat()})(${JSON.stringify(paths)})`); }
   paste() { this.ask("pasteSet()"); }
   exportBox(several: boolean, video = false) { this.ask(`XS.dest==='dl'&&!localStorage.getItem('s8v.home')&&(XS.dest='orig',localStorage.setItem('s8v.home','1'));$('#xDest').querySelector('[data-v=orig]').textContent='${video ? "Dossier des vidéos exportées" : "Dossier des photos retouchées"}';XS.what='${several ? "sel" : "cur"}';$('#bExport').click()`); }
+  /** La photo affichée avec son look, pleine taille, en JPEG. */
+  async jpeg(quality: number): Promise<Uint8Array> { const b = (await (this.page as unknown as { eval(c: string): Promise<Blob> }).eval(`s8Jpeg(${quality / 100})`)); return new Uint8Array(await b.arrayBuffer()).slice(); }
   /** Enregistre la photo affichée, avec son look, dans ce fichier. */
   async save(out: string): Promise<boolean> { return !!(await (this.page as unknown as { eval(c: string): Promise<unknown> }).eval(`(catI>=0&&cat[catI]?(cat[catI].out=${JSON.stringify(out)},rtSend()):false)`)); }
   state(): LookState | null {

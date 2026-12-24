@@ -1234,7 +1234,7 @@ mod live {
     }
 
     fn req(t: &Path, files: Vec<String>, pin: Option<&str>) -> PublishReq {
-        let wm = Watermark { text: "© Studio 8".into(), logo: None, position: "center".into(), opacity: 0.4, scale: 0.45 };
+        let wm = Watermark { text: "© Studio 8".into(), logo: None, font: None, color: None, position: "center".into(), opacity: 0.4, scale: 0.45 };
         PublishReq { project: t.to_string_lossy().into_owned(), files, title: "Mariage Awa & Koffi".into(), studio: "Studio 8".into(), message: "Bonjour Awa, voici vos photos.".into(), target: 3, pin: pin.map(String::from), max_edge: 1200, quality: 55, watermark: Some(wm), expires_days: 30 }
     }
 

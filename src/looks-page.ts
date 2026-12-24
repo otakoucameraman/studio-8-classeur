@@ -2,7 +2,8 @@
 import { openAlbum } from "./album";
 import { api, COLORS, type Color, dirname, type Entry, fileUrl, isTauri, reveal } from "./api";
 import { makeVideoThumb } from "./browser";
-import { forLooks, hasLook, keepLook, lookMap, type LookPhoto, Looks, looksCopy, looksExists, looksMkdir, looksStamp, looksTurned, slash } from "./looks";
+import { forLooks, hasLook, keepLook, lookMap, type LookPhoto, Looks, looksCopy, looksExists, looksMkdir, looksPut, looksStamp, looksTurned, slash } from "./looks";
+import { exportedWords, lookQuality, openLookExport } from "./looks-export";
 import { closeMenu, contextMenu, type MenuItem } from "./menu";
 import { putInSelection } from "./retouches";
 import { h, isTyping, macRightClick, noteExport, settings, toast } from "./ui";
@@ -34,7 +35,7 @@ export class LooksPage {
   private host: LookHost | null = null; private list: LookItem[] = []; private entry: LookItem | null = null; private picked = new Set<string>(); private cells = new Map<string, HTMLElement>();
   private bar = h("div.dv-tools"); private opts = h("div.dv-opts"); private stage = h("div.dv-stage"); private wait = h("div.dv-wait"); private strip = h("div.dv-strip"); private panel = h("div.dv-panel");
   private hist = h("canvas.dv-hist", { width: 256, height: 72 }) as unknown as HTMLCanvasElement;
-  private visible = false; private working = false; private turn = 0; private rec: { path: string; file: string; home: string } | null = null; private histTimer = 0;
+  private visible = false; private working = false; private turn = 0; private rec: { path: string; file: string; home: string; project?: boolean } | null = null; private histTimer = 0;
 
   constructor(private root: HTMLElement) {
     root.classList.add("lk", "lk-wait"); root.append(this.bar, h("div.dv-mid", this.opts, this.stage, this.strip), this.panel);
@@ -86,11 +87,11 @@ export class LooksPage {
     // Look posé avec une version d'avant (0.1.48 et moins) : il est repris.
     const alt = had?.file || slash((JSON.parse(localStorage.getItem("s8.versLooks") ?? "{}") as Record<string, { file: string }>)[e.path]?.file ?? "");
     const turned = e.kind === "video" ? 0 : await looksTurned(e.path);
-    if (forLooks(e.path) && !turned) return { path: slash(e.path), alt, home, fresh: false, lm: e.mtime };
+    if (forLooks(e.path) && !turned) return { path: slash(e.path), alt, home, project: !!pr, fresh: false, lm: e.mtime };
     const key = keyOf(e, turned), now = had?.file ? await looksStamp(had.file) : null;
-    if (had && now !== null && had.key === key) return { path: had.file, alt: slash(e.path), home, fresh: false };
+    if (had && now !== null && had.key === key) return { path: had.file, alt: slash(e.path), home, project: !!pr, fresh: false };
     const [file, note] = await looksCopy(e.path, had && now !== null ? [had.file, now] : null); if (note) toast(note, "info", 7000);
-    keepLook(e.path, { ...had, file, key }); return { path: file, alt: alt && alt !== file ? alt : slash(e.path), home, fresh: true };
+    keepLook(e.path, { ...had, file, key }); return { path: file, alt: alt && alt !== file ? alt : slash(e.path), home, project: !!pr, fresh: true };
   }
   /** Amène la photo ouverte dans Looks. En attendant, son aperçu reste à l'écran. */
   private async toLook(): Promise<void> {
@@ -101,7 +102,7 @@ export class LooksPage {
     this.working = true;
     try {
       const o = await this.forLook(e);
-      if (now()) { const said = this.looks.ask("toast.n||0"), ok = await this.looks.photo(o); if (now()) { if (!ok) throw new Error((this.looks.ask("toast.n||0") !== said && String(this.looks.ask("$('#toast').textContent") ?? "").trim()) || "fichier illisible ou disque débranché."); this.rec = { path: e.path, file: o.path, home: o.home }; this.root.classList.remove("lk-wait"); if (this.looks.kind === "photo" && !document.querySelector(".backdrop, .ctx")) this.looks.focus(); } }
+      if (now()) { const said = this.looks.ask("toast.n||0"), ok = await this.looks.photo(o); if (now()) { if (!ok) throw new Error((this.looks.ask("toast.n||0") !== said && String(this.looks.ask("$('#toast').textContent") ?? "").trim()) || "fichier illisible ou disque débranché."); this.rec = { path: e.path, file: o.path, home: o.home, project: o.project }; this.root.classList.remove("lk-wait"); if (this.looks.kind === "photo" && !document.querySelector(".backdrop, .ctx")) this.looks.focus(); } }
     } catch (err) { if (now()) toast("Looks n'a pas pu ouvrir ce fichier : " + why(err), "err", 9000); }
     finally { this.working = false; }
     if (turn !== this.turn) return this.toLook(); this.setWait(""); this.drawTools(); this.drawPanel();
@@ -187,7 +188,7 @@ export class LooksPage {
     this.panel.replaceChildren(this.hist, h("div.dv-actions", h("button.small", { title: "Copier le look (Cmd/Ctrl + C)", disabled: !s, onclick: () => l.ask("copySet()") }, "Copier"),
       h("button.small", { title: "Coller le look sur les photos choisies en bas (Cmd/Ctrl + V)", disabled: !s?.paste, onclick: () => void this.paste() }, n > 1 ? `Coller sur ${n}` : "Coller"),
       h("button.small", { title: "Enlever le look", disabled: !s, onclick: () => l.ask("$('#bReset').click()") }, "↺"), h("div.grow"),
-      h("button.small", { title: "Exporter ailleurs, en choisissant le format et la taille (Cmd/Ctrl + E)", disabled: !s, onclick: () => void this.exportBox() }, "Exporter…")),
+      h("button.small", { title: "JPEG prêts à partir : taille, filigrane, dossier du mois (Cmd/Ctrl + E)", disabled: !s, onclick: () => void this.exportBox() }, "Exporter…")),
       h("div.dv-actions.dv-save", video ? h("button.primary", { title: "Enregistre la vidéo avec son look", disabled: !s, onclick: () => void this.exportBox() }, "Enregistrer la vidéo…")
         : h("button.primary", { title: "Enregistre avec le look, à côté de vos photos retouchées (Cmd/Ctrl + S)", disabled: !s, onclick: () => void this.save() }, photos > 1 ? `Enregistrer les ${photos} photos` : "Enregistrer la photo")));
     this.place();
@@ -231,7 +232,13 @@ export class LooksPage {
   private paste() { return this.withAll(() => this.looks.paste()); }
   private exportBox() {
     if (this.entry?.kind === "video") { if (this.rec && !this.working) this.looks.exportBox(false, true); return; }
-    return this.withAll((n) => this.looks.exportBox(n > 1));
+    if (!this.rec || this.working) return; const { rec, looks } = this, list = this.photosOf(), jpg = { q: 0, b: Promise.resolve(new Uint8Array()) };
+    // Un seul calcul à la fois, et le même pour l'aperçu et pour le fichier.
+    const render = (q: number) => { if (jpg.q !== q) Object.assign(jpg, { q, b: jpg.b.catch(() => {}).then(() => looks.jpeg(q)) }); return jpg.b.catch((e) => { jpg.q = 0; throw e; }); };
+    openLookExport({ n: list.length, photo: rec.path, home: rec.home, project: !!rec.project, render, other: () => void this.withAll((n) => looks.exportBox(n > 1)), go: async ({ dir, ...o }) => {
+      let last = ""; const n = await this.each(list, "Export", async (r) => { const b = await (r === rec ? render : (q: number) => looks.jpeg(q))(lookQuality(o)); last = await looksPut(b, { ...o, dir, name: r.path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "") + ".jpg" }); return true; });
+      if (n) { noteExport(dir, dir.split(/[\\/]/).pop()!, n); window.dispatchEvent(new Event("planche:fs-changed")); toast(exportedWords(n, dir), "ok", 7000, { label: "Afficher", run: () => void reveal(last) }); }
+    } });
   }
   /** Plusieurs photos choisies en bas : les autres sont préparées aussi, puis « Coller » ou « Exporter » porte sur toutes. */
   private async withAll(then: (n: number) => void) {
@@ -245,19 +252,26 @@ export class LooksPage {
     this.looks.check(files); then(files.length);
   }
   private tell(t: string) { if (t && !this.wait.isConnected) this.stage.append(this.wait); this.setWait(t); this.root.classList.toggle("lk-tell", !!t); }
+  /** La photo ouverte, puis les autres photos choisies en bas. */
+  private photosOf() { const cur = this.entry!; return [cur, ...this.targets().filter((e) => e.kind !== "video" && e !== cur)]; }
+  /** Ouvre tour à tour ces photos dans Looks pour `job` ; rend le nombre de réussies. */
+  private async each(list: LookItem[], word: string, job: (r: NonNullable<LooksPage["rec"]>) => Promise<unknown>): Promise<number> {
+    const turn = this.turn, first = this.rec!, fails: string[] = []; let n = 0; this.working = true;
+    try {
+      for (const [i, e] of list.entries()) {
+        if (turn !== this.turn) break; if (list.length > 1) this.tell(`${word} ${i + 1} sur ${list.length}…`);
+        try { let r = first; if (e.path !== first.path) { const o = await this.forLook(e); if (!(await this.looks.photo(o))) throw new Error("fichier illisible"); r = { path: e.path, file: o.path, home: o.home }; } if (await job(r)) n++; } catch (err) { fails.push(`${e.name} : ${why(err)}`); }
+      }
+    } finally { this.working = false; this.tell(""); }
+    if (fails.length) toast("Laissées de côté : " + fails.slice(0, 3).join(" · "), "err", 9000);
+    if (list.length > 1 || turn !== this.turn) void this.toLook();
+    return n;
+  }
   /** « Enregistrer » : chaque photo choisie et son look, avec les photos retouchées. */
   private async save() {
     if (!this.rec || this.working) return; if (this.entry?.kind === "video") { void this.exportBox(); return; }
-    const cur = this.entry!, all = this.targets().filter((e) => e.kind !== "video"), list = [cur, ...all.filter((e) => e !== cur)], turn = this.turn, fails: string[] = []; let last = "", home = "", n = 0; this.working = true;
-    try {
-      for (const [i, e] of list.entries()) {
-        if (turn !== this.turn) break; if (list.length > 1) this.tell(`Enregistrement ${i + 1} sur ${list.length}…`);
-        try { let r = this.rec; if (e !== cur) { const o = await this.forLook(e); if (!(await this.looks.photo(o))) throw new Error("fichier illisible"); r = { path: e.path, file: o.path, home: o.home }; } const out = await this.saveOne(r); if (out) { n++; last = out; home = r.home; } } catch (err) { fails.push(`${e.name} : ${why(err)}`); }
-      }
-    } finally { this.working = false; this.tell(""); }
+    let last = "", home = ""; const n = await this.each(this.photosOf(), "Enregistrement", async (r) => { const out = await this.saveOne(r); if (out) { last = out; home = r.home; } return out; });
     if (n) { noteExport(home, home.split("/").pop()!, n); this.paint(); window.dispatchEvent(new Event("planche:fs-changed")); toast(n > 1 ? `${n} photos enregistrées avec leur look, dans « ${home.split("/").pop()} ».` : `Enregistrée avec son look : ${last.split("/").pop()}, dans « ${home.split("/").pop()} ».`, "ok", 7000, { label: "Afficher", run: () => void reveal(last) }); }
-    if (fails.length) toast("Pas enregistrées : " + fails.slice(0, 3).join(" · "), "err", 9000);
-    if (list.length > 1 || turn !== this.turn) void this.toLook();
   }
   /** On ne réécrit que notre propre fichier, resté tel quel. */
   private async saveOne(r: { path: string; file: string; home: string }): Promise<string> {

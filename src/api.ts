@@ -134,7 +134,9 @@ export interface TetherStatus { state: "connecte" | "reconnexion" | "arrete"; ca
 export interface TetherPreview { data: string; w: number; h: number }
 /** Avancement de la récupération des photos de la carte de l'appareil. */
 export interface TetherDownload { done: number; total: number; name: string }
-export interface Watermark { text: string; logo: string | null; position: string; opacity: number; scale: number }
+/** `font` : nom d'une police installée (`fonts`) ; `color` : « #rrggbb ». Absents : la police de l'application, en blanc. */
+export interface Watermark { text: string; logo: string | null; font?: string | null; color?: string | null; position: string; opacity: number; scale: number }
+export interface FontInfo { id: string; family: string; style: string }
 export interface ExportReport { exported: number; failed: [string, string][]; dest: string }
 export interface ImportSuggestion { category: Category; projectName: string; reason: string }
 /** Réglages de la planche contact PDF. */
@@ -276,6 +278,10 @@ export const api = {
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),
   archiveProject: (path: string, archive: string, job?: string) => call<Report>("archive_project", { path, archive, job }),
   exportJpeg: (req: Record<string, unknown>, job?: string) => call<ExportReport>("export_jpeg", { req, job }),
+  /** Polices de cet ordinateur qui savent écrire un nom. */
+  fonts: () => call<FontInfo[]>("fonts"),
+  /** Dossier du mois parmi les photos retouchées du disque où est ce fichier (rien n'est créé). */
+  exportsMonth: (dir: string, year: number, month: number) => call<string>("exports_month", { dir, year, month }),
   onlinePing: (cfg: OnlineCfg) => call<void>("online_ping", { cfg }),
   /** JPEG tel que le client le verra. `files` : la photo, ou le RAW et son JPEG. */
   galleryPreview: (files: string[], maxEdge: number, quality: number, watermark: Watermark | null) => call<ArrayBuffer>("gallery_preview", { files, maxEdge, quality, watermark }),
