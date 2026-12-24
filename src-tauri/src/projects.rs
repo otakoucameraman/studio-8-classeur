@@ -993,6 +993,9 @@ pub struct ImportReq {
     /// L'arborescence de Studio 8, même si le photographe range autrement sur ce disque.
     #[serde(default)]
     pub studio_layout: bool,
+    /// (fichier de la carte, son exemplaire déjà copié) : le RAW déjà là d'un JPEG à copier.
+    #[serde(default)]
+    pub known: Vec<(String, String)>,
 }
 
 /// Où va le dossier d'une séance, et pourquoi là.
@@ -1167,11 +1170,27 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
     let l = &cfg.layout;
     let own_name = |video: bool| req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
     let custom_dest = |video: bool| if video { &req.video_dest } else { &req.photo_dest }.as_deref().map(str::trim).filter(|c| !c.is_empty());
-    // Un autre client du même nom, côté photo ou vidéo : on le dit avant de copier quoi que ce soit.
+    // Un autre client du même nom, côté photo ou vidéo, ou pas assez de place : on le dit avant de copier
+    // quoi que ce soit.
+    let mut needs: Vec<(PathBuf, u64)> = Vec::new();
     for (video, list) in [(false, &photos), (true, &videos)] {
-        if !list.is_empty() && custom_dest(video).is_none() {
-            other_client(l, &cat.key, &target(&root, &cfg, &cat, &req, video)?.dir, &req.date)?;
+        if list.is_empty() {
+            continue;
         }
+        let dir = target(&root, &cfg, &cat, &req, video)?.dir;
+        if custom_dest(video).is_none() {
+            other_client(l, &cat.key, &dir, &req.date)?;
+        }
+        let bytes = list.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum();
+        let there = dir.ancestors().find(|a| a.exists()).unwrap_or(&dir).to_path_buf();
+        // Photos et vidéos sur le même disque : c'est la somme qui doit tenir.
+        match needs.iter_mut().find(|(d, _)| crate::clients::same_disk(d, &there)) {
+            Some((_, n)) => *n += bytes,
+            None => needs.push((there, bytes)),
+        }
+    }
+    for (dir, bytes) in &needs {
+        crate::fsops::room(dir, *bytes)?;
     }
     for (video, list) in [(false, &photos), (true, &videos)] {
         if list.is_empty() {
@@ -1182,9 +1201,10 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         let pid = if separate.is_some() { format!("{id}v") } else { id.clone() };
         let t = target(&root, &cfg, &cat, &req, video)?;
         let (pdir, dest) = make_target(l, &cat, &t, video)?;
-        files::copy_into(
+        files::copy_into_with(
             app,
             CopyJob { files: list, dest: &dest, pattern: req.rename.as_deref(), start: 1, project: &name },
+            &req.known,
             done,
             total,
             &mut res.report,
@@ -1383,7 +1403,7 @@ mod tests {
                 video_name: None,
                 photo_dest: None,
                 video_dest: None,
-                studio_layout: false,
+                studio_layout: false, known: Vec::new(),
             },
         )
         .unwrap();
@@ -1459,7 +1479,7 @@ mod auto_tests {
             video_name: None,
             photo_dest: None,
             video_dest: None,
-            studio_layout: false,
+            studio_layout: false, known: Vec::new(),
         };
         let req_clone = req.clone();
         let res = import(None, req).unwrap();
@@ -1490,6 +1510,33 @@ mod auto_tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    /// Pas assez de place pour les photos et les vidéos réunies : refusé avant de créer quoi que ce soit.
+    #[test]
+    fn import_says_there_is_no_room_before_copying() {
+        let base = std::env::temp_dir().join(format!("s8-place-{}", now()));
+        let (card, drive) = (base.join("card"), base.join("baladeur"));
+        for d in [&card, &drive] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let files = ["DSC_0001.NEF", "C0001.MP4"].map(|n| card.join(n));
+        for f in &files {
+            fs::write(f, vec![1u8; 600]).unwrap();
+        }
+        drives::register(&drive, "Baladeur", "baladeur").unwrap();
+        let req = ImportReq {
+            files: files.iter().map(|f| f.to_string_lossy().into_owned()).collect(), drive: drive.to_string_lossy().into_owned(), category: "client".into(), name: "Awa".into(), client: String::new(),
+            date: "2026-12-12".into(), deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None, studio_layout: false, known: Vec::new(),
+        };
+        crate::fsops::FREE.set(Some(1000));
+        let r = import(None, req.clone());
+        crate::fsops::FREE.set(None);
+        let e = r.err().expect("refusé");
+        assert!(e.contains("pas assez de place") && e.contains("il faut") && e.contains("il reste"), "{e}");
+        assert!(!drive.join("PHOTOS").exists() && !drive.join("VIDEOS").exists());
+        assert_eq!(import(None, req).unwrap().report.copied, 2);
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn import_by_client_and_date() {
         let base = std::env::temp_dir().join(format!("s8-jour-{}", now()));
@@ -1515,7 +1562,7 @@ mod auto_tests {
             video_name: None,
             photo_dest: None,
             video_dest: None,
-            studio_layout: false,
+            studio_layout: false, known: Vec::new(),
         };
         let res = import(None, req.clone()).unwrap();
         // Sans nom ni client : « Mariage - 12 décembre », pas « Mariage du 12-12-2026 - 12 décembre ».
@@ -1610,7 +1657,7 @@ mod auto_tests {
         let req = |name: &str| ImportReq {
             files: ["DSC_0001.NEF", "C0001.MP4"].iter().map(|f| card.join(f).to_string_lossy().into_owned()).collect(),
             drive: drive.to_string_lossy().into_owned(), category: "mariage".into(), name: name.into(), client: name.into(), date: "2026-12-12".into(),
-            deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None, studio_layout: false,
+            deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None, studio_layout: false, known: Vec::new(),
         };
         let e = import(None, req("Stella")).err().unwrap();
         assert!(e.contains("existe déjà cette année"), "{e}");
@@ -1639,7 +1686,7 @@ mod auto_tests {
         let req = |name: &str, dest: Option<&Path>, studio: bool| ImportReq {
             files: vec![card.join("DSC_0001.NEF").to_string_lossy().into_owned()], drive: drive.to_string_lossy().into_owned(), category: "client".into(), name: name.into(),
             client: String::new(), date: "2026-12-22".into(), deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None,
-            photo_dest: dest.map(|d| d.to_string_lossy().into_owned()), video_dest: None, studio_layout: studio,
+            photo_dest: dest.map(|d| d.to_string_lossy().into_owned()), video_dest: None, studio_layout: studio, known: Vec::new(),
         };
         let goes = |r: ImportReq| { let said = places(&r).unwrap().photo.unwrap(); let done = import(None, r).unwrap(); assert_eq!(done.photo_dir.as_deref(), said.dir.to_str(), "ce qui est annoncé est ce qui est fait"); said };
         // Comme ses autres clients, sans sous-dossier vide, et la même séance reprend le même dossier.
@@ -2013,7 +2060,7 @@ mod auto_tests {
         put(f.clone(), data);
         let req = ImportReq {
             files: vec![f.to_string_lossy().into_owned()], drive: drive.to_string_lossy().into_owned(), category: category.into(), name: name.into(), client: String::new(),
-            date: date.into(), deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None, studio_layout: false,
+            date: date.into(), deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None, studio_layout: false, known: Vec::new(),
         };
         let r = import(None, req.clone());
         if r.is_err() {

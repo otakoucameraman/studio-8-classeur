@@ -967,6 +967,7 @@ export class Browser {
   }
 
   async deleteFolder(path: string) {
+    if (app.volumes.some((v) => v.path === path)) return void toast("Par sécurité, un disque entier ne peut pas être supprimé", "err");
     const st = await api.dirStats(path).catch(() => null);
     const how = await new Promise<"trash" | "forever" | null>((resolve) => {
       let done = false;

@@ -1074,7 +1074,7 @@ fn sealed_files(dir: &Path) -> Vec<(PathBuf, u64, Option<&'static str>)> {
 // ---------- ranger chez un client ----------
 
 /// Même disque : un déplacement suffit.
-fn same_disk(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_disk(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
