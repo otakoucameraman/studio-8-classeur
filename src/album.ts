@@ -45,6 +45,20 @@ export async function openAlbum(dir: string, files: string[] = [], onChange: () 
   return form(path, p, onChange, files);
 }
 
+/** L'occasion change le dessin et les mots de l'album ; les couleurs, elles, viennent toujours des photos. */
+const THEMES: [id: string, name: string, message: string, thanks: string][] = [
+  ["", "Simple", "Voici vos photos. Prenez le temps de les regarder.", ""],
+  ["noel", "Noël", "Joyeux Noël. Voici vos photos, à partager avec ceux que vous aimez.", "Pour votre confiance, et pour ces moments partagés.\nTrès belles fêtes à vous et à vos proches."],
+  ["mariage", "Mariage", "Voici les images de votre mariage. Prenez le temps de revivre cette journée.", "Pour votre confiance, et pour la place que vous nous avez faite ce jour-là.\nTous nos vœux de bonheur à vous deux."],
+  ["anniversaire", "Anniversaire", "Joyeux anniversaire. Voici vos photos, pour garder ce jour longtemps.", "Pour votre confiance, et pour ces moments partagés.\nTrès belle année à vous."],
+  ["naissance", "Naissance", "Bienvenue au tout-petit. Voici vos photos, à garder pour plus tard.", "Pour votre confiance, et pour ces instants si doux.\nTout le bonheur du monde à votre famille."],
+];
+/** L'occasion devinée d'après le type de projet et les noms de dossiers ; le photographe la voit et peut la changer. */
+function guessTheme(p: Project, where: string): string {
+  const t = `${p.name} ${where}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return /\b(noel|christmas|xmas)\b/.test(t) ? "noel" : /\b(anniversaire|anniv|birthday)\b/.test(t) ? "anniversaire" : /\b(naissance|nouveau[- ]ne|newborn|bebe|bapteme|baby)\b/.test(t) ? "naissance" : p.category === "mariage" || /\b(mariage|wedding)\b/.test(t) ? "mariage" : "";
+}
+
 async function form(path: string, p: Project, onChange: () => void, files: string[]) {
   const o = settings.online, who = personLabel(p.category).toLowerCase(), free = p.media === "album";
   const m = modal(`Album pour le ${who} · ${p.name}`, { wide: true });
@@ -53,7 +67,18 @@ async function form(path: string, p: Project, onChange: () => void, files: strin
   const input = (value: string, placeholder = "") => h("input", { type: "text", value, placeholder, spellcheck: false }) as HTMLInputElement;
   const area = (value: string, rows: number) => h("textarea", { rows }, value) as HTMLTextAreaElement;
   const name = input(p.client || (free && isExportFolder(p.name) ? "" : p.name.charAt(0).toUpperCase() + p.name.slice(1)), "Ex. Awa Koné"), date = input(p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : ""), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
-  const message = area("Voici vos photos. Prenez le temps de les regarder.", 2), thanks = area(o.thanks, 4);
+  const g = p.album?.url ? p.album : null, words = (id: string) => { const t = THEMES.find((x) => x[0] === id)!; return [t[2], t[3] || o.thanks]; };
+  let theme = g?.theme ?? guessTheme(p, free ? p.exports! : path);
+  const message = area(g?.message || words(theme)[0], 2), thanks = area(g?.thanks || words(theme)[1], 4);
+  const themeSeg = h("div.seg");
+  const paintTheme = () => themeSeg.replaceChildren(...THEMES.map(([id, t]) => h("button" + (theme === id ? ".on" : ""), { onclick: () => {
+    // Les mots suivent l'occasion, sauf ceux que le photographe a écrits lui-même.
+    const [a, b] = words(theme), [c, d] = words(id);
+    if (message.value === a) message.value = c;
+    if (thanks.value === b) thanks.value = d;
+    theme = id; paintTheme();
+  } }, t)));
+  paintTheme();
   const pin = h("input", { type: "text", value: p.album?.pin ?? "", placeholder: "Aucun", maxlength: 12, style: "max-width:140px" }) as HTMLInputElement;
   let days = p.album?.url && !p.album.expires ? 0 : [30, 365, 0].includes(o.albumDays) ? o.albumDays : 365;
 
@@ -81,11 +106,11 @@ async function form(path: string, p: Project, onChange: () => void, files: strin
     if (!name.value.trim()) { toast(`Écrivez le nom du ${who} : il est sur la couverture de l'album`); return name.focus(); }
     const order = [cover, ...list.map((e) => e.path).filter((x) => x !== cover)];
     go.disabled = true; prog.el.style.display = "";
-    o.studio = studio.value.trim(); o.thanks = thanks.value.trim(); o.albumDays = days; saveSettings();
+    o.studio = studio.value.trim(); if (!theme) o.thanks = thanks.value.trim(); o.albumDays = days; saveSettings();
     const job = "alb" + Date.now().toString(36);
     const off = await listen<{ done: number; total: number; name: string; job?: string }>("copy-progress", (x) => { if (x.job === job) prog.set(x.done, x.total, x.name); });
     try {
-      p.album = await api.albumPublish(cfg(), { project: path, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: o.thanks, pin: pin.value.trim(), expiresDays: days, maxGo: o.maxGo }, job);
+      p.album = await api.albumPublish(cfg(), { project: path, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, pin: pin.value.trim(), expiresDays: days, maxGo: o.maxGo }, job);
       if (free) p.client = name.value.trim();
       m.close(); onChange(); void status(path, p, onChange, true);
     } catch (e) { toast("Album non envoyé : " + e, "err", 12000); go.disabled = false; prog.el.style.display = "none"; }
@@ -99,6 +124,7 @@ async function form(path: string, p: Project, onChange: () => void, files: strin
         warn, h("div.small.muted", "Cliquez sur une photo pour la mettre en couverture."), grid, room),
       h("div",
         h("label.field", h("span", "Nom sur la couverture"), name), h("label.field", h("span", "Date"), date),
+        h("div.field", h("span", "Occasion"), themeSeg, h("span.hint", "Elle change le dessin et les mots. Les couleurs de l'album viennent de la photo de couverture.")),
         h("label.field", h("span", "Mot d'ouverture"), message), h("label.field", h("span", "Après « Merci »"), thanks),
         h("label.field", h("span", "Nom du studio"), studio),
         h("div.field", h("span", "Combien de temps en ligne"), daySeg, h("span.hint", `Vous pourrez le garder plus longtemps, ou pour toujours, sans renvoyer les photos.`)),

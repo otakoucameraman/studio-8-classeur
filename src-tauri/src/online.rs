@@ -52,6 +52,10 @@ pub struct Gallery {
     pub picked: Vec<String>,
     /// Coups de cœur et petites notes du client (noms en ligne).
     pub notes: BTreeMap<String, Remark>,
+    /// Album de livraison : occasion et textes choisis.
+    pub theme: String,
+    pub message: String,
+    pub thanks: String,
 }
 
 /// Ce que le client dit d'une photo.
@@ -95,6 +99,9 @@ pub struct AlbumReq {
     /// Espace en ligne que le studio accepte d'utiliser, en Go (au-delà de 10 Go, Cloudflare fait payer).
     #[serde(default)]
     pub max_go: u64,
+    /// Occasion : « noel », « mariage », « anniversaire », « naissance », ou rien.
+    #[serde(default)]
+    pub theme: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -479,10 +486,12 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     let expires = if req.expires_days > 0 { projects::now() + req.expires_days as u64 * 86_400_000 } else { 0 };
     let m = serde_json::json!({
         "kind": "album", "title": if proj.media == FREE { &req.client } else { &proj.name }, "client": req.client, "date": req.date, "studio": req.studio,
-        "message": req.message, "thanks": req.thanks, "photos": photos.into_inner().unwrap(), "expires": expires, "pin": req.pin.trim(),
+        "message": req.message, "thanks": req.thanks, "theme": req.theme, "photos": photos.into_inner().unwrap(), "expires": expires, "pin": req.pin.trim(),
     });
     check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
     g.url = format!("{base}/a/{}", g.id);
+    // Gardés pour la prochaine mise à jour de l'album.
+    (g.theme, g.message, g.thanks) = (req.theme.clone(), req.message.clone(), req.thanks.clone());
     g.published = projects::now();
     g.count = total as u32;
     g.files = plan.iter().map(|(n, p)| (n.clone(), rel(&root, p))).collect();
@@ -1203,7 +1212,7 @@ mod live {
         };
         projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
         let path = t.to_string_lossy().into_owned();
-        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), expires_days: 365, max_go: 0 };
+        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), expires_days: 365, max_go: 0, theme: "noel".into() };
         let g = publish_album(None, &cfg, req(&files, "2468")).unwrap();
         assert_eq!((g.count as usize, g.files.len()), (files.len(), files.len()));
         let c = http().unwrap();
@@ -1228,6 +1237,7 @@ mod live {
         assert!(album_state(&cfg, &path).unwrap().keep.is_some() && album_state(&cfg, &path).unwrap().downloaded.is_some());
         assert_eq!(album_keep(&cfg, &path, 0).unwrap().expires, 0);
         assert_eq!(projects::load(&t).unwrap().album.unwrap().expires, 0);
+        assert_eq!(projects::load(&t).unwrap().album.unwrap().theme, "noel");
         assert!(album_state(&cfg, &path).unwrap().keep.is_none() && album_state(&cfg, &path).unwrap().downloaded.is_some(), "la demande est close, le reste ne bouge pas");
         assert!(album_keep(&cfg, &path, 5).is_err(), "une date passée effacerait l'album");
         let seen: serde_json::Value = c.get(format!("{}/api/g/{}", cfg.url, g.id)).header("x-pin", "2468").send().unwrap().json().unwrap();

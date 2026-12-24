@@ -131,6 +131,7 @@ async function admin(req, env, parts) {
       out.client = String(m.client || "").slice(0, 120);
       out.date = String(m.date || "").slice(0, 60);
       out.thanks = String(m.thanks || "").slice(0, 1200);
+      out.theme = ["noel", "mariage", "anniversaire", "naissance"].includes(m.theme) ? m.theme : "";
     }
     if (m.pin === undefined && old) out.pinHash = old.pinHash; // PIN inchangé
     else if (m.pin) out.pinHash = await sha256(out.salt + ":" + String(m.pin));
@@ -188,7 +189,7 @@ async function client(req, env, parts, url) {
   if (!what && req.method === "GET") {
     // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
     if (!s.opened && !url.searchParams.has("apercu")) { s.opened = Date.now(); await env.BUCKET.put(key, JSON.stringify(s)); }
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, photos: m.photos.map(({ n, w, h, s }) => ({ n, w, h, s })), expires: m.expires, keep: !!s.keep });
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", photos: m.photos.map(({ n, w, h, s }) => ({ n, w, h, s })), expires: m.expires, keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   // Le client demande à garder son album après la date : le studio le voit dans l'application.

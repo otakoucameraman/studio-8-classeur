@@ -447,7 +447,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "album_publish": {
       const r = args.req as { files: string[]; project: string; pin: string }, total = r.files.length;
       for (let i = 1; i <= total; i++) { emit("copy-progress", { done: i, total, name: `Awa_${i}.jpg`, job: args.job }); await new Promise((ok) => setTimeout(ok, 40)); }
-      const album = { id: "A1bumDem0Pq7xYz2", url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xYz2", published: now, count: total, pin: r.pin, expires: now + 365 * DAY, files: {}, appliedAt: null, appliedCount: 0 };
+      const album = { id: "A1bumDem0Pq7xYz2", url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xYz2", published: now, count: total, pin: r.pin, expires: now + 365 * DAY, files: {}, appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
       const p = projects.find((x) => x.path === r.project) as Record<string, unknown> | undefined;
       if (p) p.album = album;
       const f = freeAlbums.get(r.project); if (f) { f.album = album; f.client = (args.req as { client: string }).client; }

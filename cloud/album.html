@@ -9,7 +9,7 @@
 <style>
 @font-face{font-family:Bodoni;src:url(/font/droit.woff2) format("woff2");font-weight:400 900;font-display:swap}
 @font-face{font-family:Bodoni;src:url(/font/italique.woff2) format("woff2");font-weight:400 900;font-style:italic;font-display:swap}
-:root{--paper:#fff;--ink:#121314;--soft:#6a6d70;--line:#dcdedf;--gap:clamp(14px,3vw,44px);--air:clamp(72px,13vw,190px);
+:root{--paper:#fff;--ink:#121314;--soft:#6a6d70;--line:#dcdedf;--hold:#eceded;--mark:#6a6d70;--glow:#fff;--gap:clamp(14px,3vw,44px);--air:clamp(72px,13vw,190px);
 --serif:Bodoni,"Bodoni 72",Didot,"Times New Roman",serif;--sans:"Avenir Next",Avenir,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
@@ -50,12 +50,15 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 }
 
 /* mot d'ouverture */
-.open{padding:var(--air) var(--gap);max-width:1500px;margin:0 auto}
+.open{padding:var(--air) var(--gap);max-width:1500px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:40px}
+.motif{display:block;flex:none;height:clamp(150px,25vw,340px);width:auto;color:var(--mark)}
+.motif *{fill:none;stroke:currentColor;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}
+@media (max-width:760px){.open{flex-direction:column-reverse;align-items:flex-start;gap:34px}}
 .open p{font:400 clamp(25px,3.9vw,52px)/1.28 var(--serif);letter-spacing:-.01em;margin:0;max-width:21em;white-space:pre-line;text-wrap:pretty}
 
 /* planches */
 .plates{max-width:1720px;margin:0 auto;display:flex;flex-direction:column;gap:var(--air);padding-bottom:var(--air)}
-.pl{display:block;width:100%;background:#eceded;overflow:hidden;cursor:zoom-in}
+.pl{display:block;width:100%;background:var(--hold);overflow:hidden;cursor:zoom-in}
 .pl img{opacity:0;transition:opacity .9s ease}
 .pl img.in{opacity:1}
 .wide .pl{margin:0}
@@ -76,7 +79,7 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 /* merci */
 .thanks{background:var(--ink);color:#fff;padding:var(--air) var(--gap)}
 .thanks .in{max-width:1500px;margin:0 auto;display:grid;grid-template-columns:1.1fr 1fr;gap:clamp(28px,6vw,110px);align-items:end}
-.thanks h2{font:italic 400 clamp(84px,19vw,300px)/.8 var(--serif);letter-spacing:-.04em;margin:0 0 0 -.05em}
+.thanks h2{font:italic 400 clamp(84px,19vw,300px)/.8 var(--serif);letter-spacing:-.04em;margin:0 0 0 -.05em;color:var(--glow)}
 .thanks p{font-size:clamp(17px,1.5vw,21px);line-height:1.65;margin:0 0 22px;max-width:32em;white-space:pre-line}
 @media (max-width:760px){.thanks .in{grid-template-columns:1fr}}
 
@@ -86,7 +89,7 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 .dl .sub{color:var(--soft);margin:0 0 30px}
 .acts{display:flex;gap:14px 30px;flex-wrap:wrap;align-items:center}
 .big{position:relative;overflow:hidden;background:var(--ink);color:#fff;padding:18px 30px;font-weight:600;font-size:17px;min-height:60px;display:inline-flex;align-items:center;justify-content:center;text-align:center}
-.big:hover{background:#2c2e30}.big:disabled{cursor:default}
+.big:hover{filter:brightness(1.25)}.big:disabled{cursor:default}
 .big i{position:absolute;left:0;bottom:0;height:4px;background:#fff;width:0;transition:width .2s}
 .txt{border-bottom:1px solid currentColor;padding-bottom:2px}
 .note{color:var(--soft);font-size:14.5px;margin:18px 0 0;max-width:44em}
@@ -161,7 +164,7 @@ async function load() {
   if (r.status === 401) return askPin(j.error);
   if (!r.ok || j.kind !== "album") return tell("Album introuvable", "Il a peut-être expiré. Écrivez au studio pour recevoir un nouveau lien.");
   try { if (pin) sessionStorage.setItem("pin-" + id, pin); } catch {}
-  G = j; show();
+  G = j; await tint(); show();
 }
 function tell(t, m, ...more) { $("gate").hidden = false; $("gate").replaceChildren(el("div", {}, el("h2", {}, t), el("p", {}, m), ...more)); }
 function askPin(e) {
@@ -170,6 +173,58 @@ function askPin(e) {
     el("form", { onsubmit: (x) => { x.preventDefault(); pin = i.value.trim(); if (pin) load(); } }, i, el("button", { className: "big" }, "Ouvrir")),
     el("p", { className: "e", role: "alert" }, e === "Code incorrect" ? "Ce code n'est pas le bon." : "")));
   i.focus();
+}
+
+/** La page prend les couleurs des photos : la teinte dominante de la couverture pour les fonds, une seconde pour les dessins. */
+async function tint() {
+  try {
+    const im = new Image(); im.src = web(G.photos[0]);
+    await Promise.race([im.decode(), new Promise((_, no) => setTimeout(no, 6000))]);
+    const c = document.createElement("canvas"); c.width = c.height = 48;
+    const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(im, 0, 0, 48, 48);
+    const d = x.getImageData(0, 0, 48, 48).data, bins = new Array(36).fill(0), ks = [];
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, g, b] = [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], M = Math.max(r, g, b), k = M - Math.min(r, g, b);
+      if (k < .06) continue;
+      const h = M === r ? ((g - b) / k + 6) % 6 : M === g ? (b - r) / k + 2 : (r - g) / k + 4;
+      bins[Math.floor(h * 6) % 36] += k * (k / M) ** 3; ks.push(k / M); // les vraies couleurs comptent plus que la peau et les gris
+    }
+    if (ks.length < 230) return; // noir et blanc : la page reste neutre
+    const force = ks.sort((a, b) => a - b)[Math.floor(ks.length * .85)];
+    const near = bins.map((v, i) => v + .7 * (bins[(i + 1) % 36] + bins[(i + 35) % 36]));
+    const one = near.indexOf(Math.max(...near)), gap = (i) => Math.min(Math.abs(i - one), 36 - Math.abs(i - one));
+    const far = near.map((v, i) => gap(i) >= 3 ? v : 0), two = Math.max(...far) > near[one] * .05 ? far.indexOf(Math.max(...far)) : one;
+    const hue = (i) => { const [a, b, c] = [bins[(i + 35) % 36], bins[i], bins[(i + 1) % 36]]; return Math.round(i * 10 + 5 + 10 * (c - a) / (a + b + c) + 360) % 360; };
+    const H = hue(one), K = hue(two), s = Math.min(1, force * 1.25), set = (n, h, sat, l) => document.documentElement.style.setProperty(n, `hsl(${h} ${Math.round(sat * s)}% ${l}%)`);
+    set("--ink", H, 62, 13); set("--paper", H, 40, 96.5); set("--soft", H, 14, 38); set("--line", H, 22, 85); set("--hold", H, 22, 91); set("--mark", K, 52, 36); set("--glow", K, 62, 80);
+    document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.documentElement).getPropertyValue("--ink");
+  } catch {}
+}
+
+/** Un dessin au trait pour l'occasion. */
+function motif() {
+  const p = [], n = (v) => v.toFixed(1), line = (d) => p.push(`<path d="${d}"/>`);
+  if (G.theme === "noel") { // branche de sapin
+    const twig = (x, y, a, l, step = 6.5) => { // une tige et ses aiguilles, plus courtes vers la pointe
+      line(`M${n(x)} ${n(y)}l${n(Math.cos(a) * l)} ${n(Math.sin(a) * l)}`);
+      for (let d = step; d <= l; d += step) for (const s of [-1, 1]) { const b = a + s * .72, k = 8 + 9 * (1 - d / l); line(`M${n(x + Math.cos(a) * d)} ${n(y + Math.sin(a) * d)}l${n(Math.cos(b) * k)} ${n(Math.sin(b) * k)}`); }
+    };
+    const up = -1.22, dx = Math.cos(up), dy = Math.sin(up);
+    twig(48, 296, up, 286, 7);
+    [[62, 104], [118, 86], [170, 64], [216, 42]].forEach(([d, l], k) => { twig(48 + dx * d, 296 + dy * d, up - .82, l); twig(48 + dx * (d + 22), 296 + dy * (d + 22), up + .82, l * .82); });
+  } else if (G.theme === "mariage") { // rameau d'olivier
+    line("M40 292Q70 150 170 16");
+    for (let i = 0; i < 9; i++) { const t = .1 + i / 10, x = 40 + 60 * t + 70 * t * t, y = 292 - 284 * t + 8 * t * t, l = 74 - 38 * t, s = i % 2 ? 1 : -1, a = s < 0 ? -2.45 + t * .5 : -.75 - t * .2, ex = x + Math.cos(a) * l, ey = y + Math.sin(a) * l, w = l * .24;
+      line(`M${n(x)} ${n(y)}Q${n((x + ex) / 2 - Math.sin(a) * w)} ${n((y + ey) / 2 + Math.cos(a) * w)} ${n(ex)} ${n(ey)}Q${n((x + ex) / 2 + Math.sin(a) * w)} ${n((y + ey) / 2 - Math.cos(a) * w)} ${n(x)} ${n(y)}`); line(`M${n(x)} ${n(y)}L${n(x + (ex - x) * .8)} ${n(y + (ey - y) * .8)}`); }
+  } else if (G.theme === "anniversaire") { // bougies
+    [[26, 120], [62, 176], [98, 148], [134, 204], [170, 134]].forEach(([x, h]) => { const y = 292 - h; line(`M${x - 5} 292V${y}h10V292`); for (let k = y + 16; k < 286; k += 24) line(`M${x - 5} ${k + 9}l10 -9`); line(`M${x} ${y}v-9`); line(`M${x} ${y - 9}c-12 -9 -5 -20 0 -33c5 13 12 24 0 33z`); });
+    line("M4 292H194");
+  } else if (G.theme === "naissance") { // lune et étoiles
+    line("M124 66A84 84 0 1 0 176 196A72 72 0 0 1 124 66z");
+    for (const [x, y, r] of [[158, 118, 17], [186, 70, 9], [148, 164, 7], [176, 24, 6]]) line(`M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}z`);
+  } else return null;
+  const s = el("span"); s.innerHTML = `<svg class="motif" viewBox="-14 -4 228 308" aria-hidden="true">${p.join("")}</svg>`;
+  return s.firstChild;
 }
 
 /** Mise en page : une photo large respire seule, deux portraits se répondent, une photo seule change de côté. */
@@ -203,7 +258,7 @@ function show() {
       el("div", { className: "tx" }, el("div", { className: "studio" }, G.studio),
         el("div", {}, el("h1", { className: Math.max(...name.split(/\s+/).map((x) => x.length)) > 9 || name.length > 16 ? "long" : name.length < 6 ? "short" : "" }, name),
           el("div", { className: "foot" }, el("span", {}, G.date || day(Date.now())), el("a", { className: "b go", href: "#photos-hd" }, "Télécharger mes photos"))))),
-    G.message ? el("section", { className: "open" }, el("p", {}, G.message)) : el("div", { style: "height:var(--air)" }),
+    G.message ? el("section", { className: "open" }, el("p", {}, G.message), motif()) : el("div", { style: "height:var(--air)" }),
     rest.length ? el("section", { className: "plates", "aria-label": "Vos photos" }, ...plates(rest).map(([c, l]) => el("div", { className: c }, ...l.map((k) => plate(k + 1))))) : null,
     el("section", { className: "thanks" }, el("div", { className: "in" }, el("h2", {}, "Merci"), el("div", {}, el("p", {}, G.thanks), el("div", { className: "studio" }, G.studio)))),
     el("section", { className: "dl", id: "photos-hd" },
