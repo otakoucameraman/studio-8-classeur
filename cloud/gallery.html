@@ -128,6 +128,9 @@ textarea{min-height:80px;resize:vertical}
   const HEART = '<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.2C1 8.6 3 5 6.5 5c2 0 3.6 1.1 4.5 2.6C11.9 6.1 13.5 5 15.5 5 19 5 21 8.6 19.6 11.8 17.5 16.4 12 21 12 21z"/></svg>';
   let pin = localStorage.getItem("pin:" + id) || "";
   let G = null, picked = new Set(), rejected = new Set(), notes = {}, validated = false, filter = "all", adding = false, saveT = 0, viewer = null, dirty = false;
+  // Photos changées sur cet écran et pas encore enregistrées : elles seules partent, pour ne rien effacer de ce
+  // qui est choisi avec le même lien sur un autre téléphone.
+  const touched = new Map();
   // Ouvert depuis Planche (« Voir comme le client ») : ne compte pas comme une ouverture par le client.
   const preview = new URLSearchParams(location.search).has("apercu");
 
@@ -183,6 +186,7 @@ textarea{min-height:80px;resize:vertical}
       G.studio ? el("div", { class: "studio" }, G.studio) : null,
       el("h1", {}, G.title || "Vos photos"),
       G.message ? el("p", { class: "msg" }, G.message) : null,
+      preview ? el("p", { class: "how" }, "Aperçu pour le studio : ici, rien n'est enregistré.") : null,
       validated
         ? el("div", { class: "done" }, el("b", {}, "Merci ! Votre sélection a bien été envoyée au studio."), el("div", { class: "hint" }, plural(picked.size, "photo choisie", "photos choisies") + ". Pour la modifier, contactez le studio."))
         : el("p", { class: "how" }, `Touchez ♥ pour garder une photo${target ? ` (${plural(target, "photo prévue", "photos prévues")}, vous pouvez en prendre plus)` : ""}, ✕ pour l'écarter. Appuyez longtemps sur une photo pour en faire un coup de cœur ★. Tout est enregistré, vous pouvez revenir plus tard.`));
@@ -212,7 +216,7 @@ textarea{min-height:80px;resize:vertical}
   function addPage() {
     const mine = G.photos.filter((p) => picked.has(p.n)), rest = G.photos.filter((p) => !picked.has(p.n));
     const cell = (p) => {
-      const t = el("div", { onclick: () => { love(p.n); paint(); refreshBar(); } }, el("img", { src: imgUrl(p.n), loading: "lazy", alt: "" }), el("span", { class: "num" }, String(indexOf(p.n) + 1)));
+      const t = el("div", { onclick: () => { love(p.n); paint(); refreshBar(); } }, el("img", { loading: "lazy", src: imgUrl(p.n), alt: "" }), el("span", { class: "num" }, String(indexOf(p.n) + 1)));
       const paint = () => { t.className = "tile" + (loved(p.n) ? " star" : ""); t.querySelector(".marks")?.remove(); if (loved(p.n)) t.append(el("div", { class: "marks" }, el("span", { class: "mk on" }, "★"))); };
       paint();
       return t;
@@ -245,7 +249,8 @@ textarea{min-height:80px;resize:vertical}
     const act = (f) => (e) => { e.stopPropagation(); f(); };
     const cls = () => "tile" + (picked.has(p.n) ? " on" : rejected.has(p.n) && filter !== "no" ? " no" : "");
     const t = el("div", { class: cls() },
-      el("img", { src: imgUrl(p.n), loading: "lazy", alt: "", onclick: () => { if (held) { held = false; return; } const l = shown(); openViewer(l, l.indexOf(p)); } }),
+      // « loading » avant « src » : sinon l'iPhone charge toutes les photos d'un coup.
+      el("img", { loading: "lazy", src: imgUrl(p.n), alt: "", onclick: () => { if (held) { held = false; return; } const l = shown(); openViewer(l, l.indexOf(p)); } }),
       el("span", { class: "num" }, String(indexOf(p.n) + 1)));
     const mine = notes[p.n] || {};
     let held = false;
@@ -305,7 +310,7 @@ textarea{min-height:80px;resize:vertical}
   }
   function setNote(n, heart, text) {
     if (heart || text) notes[n] = { love: heart, text }; else delete notes[n];
-    later();
+    later(n);
   }
   /** Petite note sur une photo. Fermer la fenêtre garde ce qui est écrit. */
   function noteSheet(n, done) {
@@ -395,31 +400,48 @@ textarea{min-height:80px;resize:vertical}
     if (validated) return;
     picked.delete(n); rejected.delete(n);
     if (state === "yes") picked.add(n); else if (state === "no") rejected.add(n);
-    later();
+    later(n);
   }
   /** Enregistre un instant après le dernier geste. */
-  function later() {
-    clearTimeout(saveT); dirty = true;
+  function later(n) {
+    clearTimeout(saveT); dirty = true; touched.set(n, {});
     const s = document.getElementById("saved"); if (s) s.textContent = "…";
     saveT = setTimeout(() => save(false), 700);
   }
+  const choices = (more) => JSON.stringify({ only: [...touched.keys()], picked: [...picked], rejected: [...rejected], notes, ...more });
+  /** Enregistrées, sauf celles retouchées pendant l'envoi. */
+  const done = (sent) => sent.forEach((v, n) => { if (touched.get(n) === v) touched.delete(n); });
+  let seenAt = 0;
+  /** Reprend ce qui a été choisi ailleurs avec le même lien. */
+  function sync(s) {
+    if (s.updated < seenAt) return; // réponse d'un envoi plus ancien, arrivée en retard
+    seenAt = s.updated;
+    const all = () => JSON.stringify([[...picked].sort(), [...rejected].sort(), Object.entries(notes).sort()]), before = all();
+    const mix = (mine, theirs) => new Set([...(theirs || []).filter((n) => !touched.has(n)), ...[...mine].filter((n) => touched.has(n))]);
+    picked = mix(picked, s.picked); rejected = mix(rejected, s.rejected);
+    notes = Object.fromEntries([...Object.entries(s.notes || {}).filter(([n]) => !touched.has(n)), ...Object.entries(notes).filter(([n]) => touched.has(n))]);
+    if (all() !== before) render();
+  }
   // Téléphone verrouillé ou onglet fermé juste après un choix : on enregistre tout de suite.
   const flush = () => {
-    if (!dirty || validated) return;
+    if (preview || !dirty || validated) return;
     clearTimeout(saveT); dirty = false;
-    fetch(`/api/g/${id}/selection`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-pin": pin }, body: JSON.stringify({ picked: [...picked], rejected: [...rejected], notes, validate: false }) }).catch(() => {});
+    const sent = new Map(touched);
+    fetch(`/api/g/${id}/selection`, { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-pin": pin }, body: choices({ validate: false }) }).then((r) => { if (r.ok) done(sent); }).catch(() => {});
   };
   addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush());
 
   async function save(validate, comment = "") {
     dirty = false;
+    if (preview) { const s = document.getElementById("saved"); if (s) s.textContent = "Aperçu : rien n'est enregistré"; return false; }
+    const sent = new Map(touched);
     const r = await fetch(`/api/g/${id}/selection`, {
       method: "POST", headers: { "content-type": "application/json", "x-pin": pin },
-      body: JSON.stringify({ picked: [...picked], rejected: [...rejected], notes, validate, comment }),
+      body: choices({ validate, comment }),
     }).catch(() => null);
-    const s = document.getElementById("saved");
     if (!r || !r.ok) {
+      const s = document.getElementById("saved");
       const d = r ? await r.json().catch(() => ({})) : {};
       if (s) s.textContent = "⚠ Non enregistré";
       if (!validate) dirty = true;
@@ -427,11 +449,15 @@ textarea{min-height:80px;resize:vertical}
       alert(d.error || "Connexion impossible. Vérifiez votre connexion internet puis réessayez.");
       return false;
     }
-    if (s) s.textContent = "Enregistré ✓";
+    done(sent);
+    const d = await r.json().catch(() => ({}));
+    if (d.selection) sync(d.selection);
+    const s = document.getElementById("saved"); if (s) s.textContent = "Enregistré ✓";
     return true;
   }
 
   function confirmValidate() {
+    if (preview) return alert("Aperçu : seul le client peut envoyer sa sélection.");
     const n = picked.size, t = G.target || 0, hearts = TABS[2][2]();
     const note = el("textarea", { placeholder: "Un message pour le studio ? (facultatif)" });
     const back = el("div", { class: "sheet-back", onclick: (e) => e.target === back && back.remove() });

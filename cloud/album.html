@@ -148,8 +148,9 @@ const id = location.pathname.split("/")[2] || "", $ = (x) => document.getElement
 const preview = new URLSearchParams(location.search).has("apercu");
 let pin = ""; try { pin = sessionStorage.getItem("pin-" + id) || ""; } catch {}
 const el = (t, a = {}, ...c) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) { if (v == null || v === false) continue; if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k in e && k !== "style") e[k] = v; else e.setAttribute(k, v); } e.append(...c.filter((x) => x != null)); return e; };
-const q = () => { const l = [pin && "p=" + encodeURIComponent(pin), preview && "apercu"].filter(Boolean); return l.length ? "?" + l.join("&") : ""; };
-const web = (p) => `/img/${id}/${encodeURIComponent(p.n)}${q()}`, full = (p) => `/full/${id}/${encodeURIComponent(p.n)}${q()}`;
+const q = (v) => { const l = [v, pin && "p=" + encodeURIComponent(pin), preview && "apercu"].filter(Boolean); return l.length ? "?" + l.join("&") : ""; };
+// `v` : une photo refaite sous le même nom a une autre adresse, le navigateur ne remontre pas l'ancienne.
+const web = (p) => `/img/${id}/${encodeURIComponent(p.n)}${q("v=" + (p.c || 0))}`, full = (p) => `/full/${id}/${encodeURIComponent(p.n)}${q()}`;
 const size = (n) => n >= 1e9 ? (n / 1e9).toFixed(1).replace(".", ",") + " Go" : n >= 1e6 ? Math.round(n / 1e6) + " Mo" : Math.max(1, Math.round(n / 1e3)) + " Ko";
 const day = (t) => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 const many = (n) => n > 1 ? n + " photos" : "1 photo";
@@ -241,7 +242,8 @@ function plates(l) {
   return out;
 }
 function plate(k) {
-  const p = G.photos[k], im = el("img", { src: web(p), width: p.w, height: p.h, loading: "lazy", decoding: "async", alt: "Photo " + (k + 1) });
+  // « loading » avant « src » : sinon l'iPhone charge toutes les photos d'un coup.
+  const p = G.photos[k], im = el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, decoding: "async", alt: "Photo " + (k + 1) });
   const ok = () => im.classList.add("in"); im.complete ? ok() : im.addEventListener("load", ok);
   im.addEventListener("error", ok);
   return el("button", { className: "pl", style: `--r:${p.w / p.h || 1}`, "aria-label": `Voir la photo ${k + 1} en grand`, onclick: () => openAt(k) }, im);
@@ -270,12 +272,12 @@ function show() {
         : [el("button", { className: "big", onclick: ph.length > 1 ? zip : () => save(full(first), first.n) }, ph.length > 1 ? "Tout télécharger" : "Télécharger")])),
       note,
       el("ul", { className: "sheet" }, ...ph.map((p, k) => el("li", {}, el("button", { "aria-label": `Télécharger la photo ${k + 1}`, onclick: () => save(full(p), p.n) },
-        el("div", { className: "th" }, el("img", { src: web(p), width: p.w, height: p.h, loading: "lazy", alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s))))))),
+        el("div", { className: "th" }, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s))))))),
       ] : [el("h2", {}, "Le téléchargement est terminé"), el("p", { className: "sub" }, `Il était possible jusqu'au ${day(G.until)}. Votre album, lui, reste visible ici.`)]).filter(Boolean),
       G.expires || G.until ? keepBox() : null,
       el("footer", { className: "end" }, el("span", {}, G.studio), el("span", {}, G.expires ? `Album en ligne jusqu'au ${day(G.expires)}.` : "Album en ligne sans limite de durée."))));
   $("gate").hidden = true; $("album").hidden = false;
-  $("rail").replaceChildren(...ph.map((p, k) => el("div", {}, el("img", { src: web(p), width: p.w, height: p.h, loading: "lazy", alt: "Photo " + (k + 1) }))));
+  $("rail").replaceChildren(...ph.map((p, k) => el("div", {}, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "Photo " + (k + 1) }))));
 }
 
 /** Plus de temps pour l'album ou son téléchargement : une demande au studio, qui décide. */
@@ -293,41 +295,48 @@ function keepBox() {
 
 // ---------- téléphone : les photos vont directement dans la pellicule ----------
 function canShare() { try { return !!navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], "a.jpg", { type: "image/jpeg" })] }); } catch { return false; } }
-/** Par lots : un téléphone n'aime pas recevoir 300 Mo d'un coup. */
+/** Par lots : un téléphone n'aime pas recevoir 300 Mo d'un coup, et Android en refuse plus de 50 à la fois. */
 function lots() {
   const out = [[]]; let n = 0;
-  for (const p of G.photos) { const l = out[out.length - 1]; if (l.length && (l.length >= 10 || n + p.s > 90e6)) { out.push([p]); n = p.s; } else { l.push(p); n += p.s; } }
+  for (const p of G.photos) { const l = out[out.length - 1]; if (l.length && (l.length >= 10 || n + p.s > 45e6)) { out.push([p]); n = p.s; } else { l.push(p); n += p.s; } }
   return out;
 }
 function shareButton(note) {
   const all = lots(), bar = el("i"), t = el("span"), b = el("button", { className: "big" }, t, bar);
-  let k = 0, ready = null, from = 1;
+  let k = 0, ready = null, from = 1, files = []; // `files` : photos du lot déjà reçues, gardées si la connexion coupe
   const name = () => { t.textContent = all.length > 1 ? `Enregistrer les photos ${from} à ${from + all[k].length - 1}` : G.photos.length > 1 ? "Enregistrer dans mon téléphone" : "Enregistrer la photo"; bar.style.width = "0"; };
-  const give = async () => {
+  const give = async (tapped) => {
+    let alone = false;
     try { await navigator.share({ files: ready }); }
     catch (e) {
-      if (e.name === "NotAllowedError") { t.textContent = "C'est prêt : touchez pour enregistrer"; b.disabled = false; return; }
-      if (e.name !== "AbortError") note.textContent = "Votre téléphone n'a pas accepté l'enregistrement groupé. Touchez les photos une par une ci-dessous.";
-      b.disabled = false; return name();
+      // Après une longue préparation, le téléphone veut un nouvel appui. Refusé juste après l'appui, il refusera toujours.
+      if (e.name === "NotAllowedError" && !tapped) { t.textContent = "C'est prêt : touchez pour enregistrer"; b.disabled = false; return; }
+      alone = e.name !== "AbortError" && all[k].length === 1;
+      if (alone) save(full(all[k][0]), all[k][0].n);
+      else {
+        if (e.name !== "AbortError") { ready = null; files = []; note.textContent = "Votre téléphone n'a pas accepté l'enregistrement groupé. Touchez les photos une par une ci-dessous."; }
+        b.disabled = false; return name();
+      }
     }
-    ready = null; b.disabled = false; from += all[k].length; k++;
+    ready = null; files = []; b.disabled = false; from += all[k].length; k++;
+    if (alone) note.textContent = "Le téléchargement de la photo a commencé.";
     if (k < all.length) return name();
-    k = 0; from = 1; t.textContent = "C'est enregistré"; bar.style.width = "0"; note.textContent = "Vos photos sont dans votre téléphone.";
+    k = 0; from = 1; t.textContent = alone ? "Recommencer" : "C'est enregistré"; bar.style.width = "0"; if (!alone) note.textContent = "Vos photos sont dans votre téléphone.";
   };
   b.addEventListener("click", async () => {
-    b.disabled = true; if (ready) return give();
+    b.disabled = true; if (ready) return give(true);
     note.textContent = "Quand le menu s'ouvre, choisissez « Enregistrer les images ».";
-    const total = all[k].reduce((n, p) => n + p.s, 0), files = []; let done = 0;
+    const total = all[k].reduce((n, p) => n + p.s, 0); let done = files.reduce((n, f) => n + f.size, 0);
     t.textContent = "Préparation…";
     try {
-      for (const p of all[k]) {
+      for (const p of all[k].slice(files.length)) {
         const r = await fetch(full(p)); if (!r.ok) throw 0;
         const parts = [], rd = r.body.getReader();
         for (;;) { const { done: end, value } = await rd.read(); if (end) break; parts.push(value); done += value.length; bar.style.width = Math.min(100, (done / total) * 100) + "%"; }
         files.push(new File(parts, p.n, { type: "image/jpeg" }));
       }
-    } catch { b.disabled = false; name(); note.textContent = "La connexion a été coupée. Réessayez."; return; }
-    ready = files; give();
+    } catch { b.disabled = false; name(); note.textContent = files.length ? "La connexion a été coupée. Réessayez : les photos déjà reçues sont gardées." : "La connexion a été coupée. Réessayez."; return; }
+    ready = files; give(false);
   });
   name(); return b;
 }
