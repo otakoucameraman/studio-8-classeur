@@ -275,14 +275,7 @@ pub fn write_file(path: &Path, mem: &Memory) -> Result<(), String> {
     }
     let tmp = path.with_extension("tmp");
     let bytes = serde_json::to_vec(mem).map_err(|e| e.to_string())?;
-    {
-        use std::io::Write;
-        let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(&bytes).map_err(|e| e.to_string())?;
-        // Sur le disque avant le renommage : une coupure de courant ne laisse pas un fichier vide.
-        let _ = f.sync_all();
-    }
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    crate::write_safe(&tmp, path, &bytes)
 }
 
 pub fn read_file(path: &Path) -> Memory {

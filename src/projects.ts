@@ -171,7 +171,7 @@ export class Projects {
           }) }, "Livraison") : null,
           ...g.parts.map((x) => h("button.small", { title: exportsHint(x), onclick: () => void openExports(x.path, x) }, exportsLabel(x))),
           h("button.small", { title: "Changer le délai (express, délai supplémentaire…), compté depuis le jour du shooting", onclick: () => this.editDeadline(g) }, "Délai"),
-          h("button.small", { title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, (patch) => { this.save(g, patch); delete settings.notified[g.id]; saveSettings(); }) }, "Type…"),
+          h("button.small", { title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, async (patch) => { const ok = await this.save(g, patch); if (ok) { delete settings.notified[g.id]; saveSettings(); } return ok; }) }, "Type…"),
           h("button.small", { title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => { if (await untrackProject(g.parts.map((x) => x.path), p)) this.refresh(); } }, "Ne plus suivre"),
           h("button.small", { title: "Afficher dans le Finder / l'Explorateur", onclick: () => reveal(p.path) }, "⧉"),
           p.status === "livre" && archives.length ? h("button.small", { title: "Copier ce projet sur le disque d'archive", onclick: () => this.archive(g) }, p.archivedAt ? "Archivé ✓" : "Archiver") : null)),
@@ -234,31 +234,35 @@ export class Projects {
 
   editFollow(g: Group) {
     const part = g.parts.find((x) => x.media !== "video");
-    editFollowDialog(g.main, part ? this.c1Cache.get(part.path) : null, (patch) => {
-      this.save(g, patch);
+    editFollowDialog(g.main, part ? this.c1Cache.get(part.path) : null, async (patch) => {
+      if (!(await this.save(g, patch))) return;
       if (part) this.c1Cache.delete(part.path);
       toast("Suivi enregistré", "ok");
       this.publish();
     });
   }
 
-  /** N'envoie que les champs modifiés : le reste est relu sur le disque. */
-  async save(g: Group, patch: Partial<Project>) {
+  /** N'envoie que les champs modifiés : le reste est relu sur le disque. Faux : pas enregistré partout. */
+  async save(g: Group, patch: Partial<Project>): Promise<boolean> {
+    let ok = true;
     for (const part of g.parts) {
-      Object.assign(part, patch);
-      await api.updateProject(part.path, patch).catch((e) => toast("Échec : " + e, "err"));
+      try {
+        await api.updateProject(part.path, patch);
+        Object.assign(part, patch);
+      } catch (e) { toast("Échec : " + e, "err"); ok = false; }
     }
     this.render();
+    return ok;
   }
 
-  setStatus(g: Group, s: Status) {
-    this.save(g, { status: s, deliveredAt: s === "livre" ? Date.now() : null, lastActivity: Date.now() });
-    toast(`${g.main.name} : ${STATUS_LABEL[s]}`, "ok");
+  async setStatus(g: Group, s: Status) {
+    const ok = await this.save(g, { status: s, deliveredAt: s === "livre" ? Date.now() : null, lastActivity: Date.now() });
+    if (ok) toast(`${g.main.name} : ${STATUS_LABEL[s]}`, "ok");
   }
 
   editDeadline(g: Group) {
-    editDeadlineDialog(g.main, (patch) => {
-      this.save(g, patch);
+    editDeadlineDialog(g.main, async (patch) => {
+      if (!(await this.save(g, patch))) return;
       delete settings.notified[g.id]; saveSettings();
       toast(patch.deadlineDays ? "Nouveau délai : " + plural(patch.deadlineDays, "jour") + " après le shooting" : "Délai retiré", "ok");
     });
@@ -348,8 +352,9 @@ export class Projects {
 }
 
 /** « Type… » : corriger le type d'un projet (client, mariage, événement, perso).
- *  En passant en perso, on propose de retirer le délai (pas de rappel pour un projet perso). */
-export function changeTypeDialog(p: Project, onPatch: (patch: Partial<Project>) => void) {
+ *  En passant en perso, on propose de retirer le délai (pas de rappel pour un projet perso).
+ *  `onPatch` rend faux si rien n'a été enregistré. */
+export function changeTypeDialog(p: Project, onPatch: (patch: Partial<Project>) => unknown) {
   const m = modal("Type du projet");
   let cat: Category = p.category;
   let keepDeadline = false;
@@ -366,11 +371,11 @@ export function changeTypeDialog(p: Project, onPatch: (patch: Partial<Project>) 
       h("button.small" + (keepDeadline ? ".on" : ""), { onclick: () => { keepDeadline = true; sync(); } }, "Garder le délai")) : null);
     ok.disabled = cat === p.category;
   };
-  ok.onclick = () => {
+  ok.onclick = async () => {
     const patch: Partial<Project> = { category: cat };
     if (cat === "perso" && p.category !== "perso" && p.deadlineDays && !keepDeadline) patch.deadlineDays = null;
     m.close();
-    onPatch(patch);
+    if ((await onPatch(patch)) === false) return;
     toast(`Type : ${CATEGORY_LABEL[cat]}${patch.deadlineDays === null ? " · sans délai" : ""}`, "ok");
   };
   m.body.append(types, extra, h("p.small.muted", `Le dossier ne bouge pas. ${personLabel(cat)} : le nom de la personne reste le même.`));

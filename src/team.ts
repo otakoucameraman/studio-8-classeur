@@ -69,6 +69,8 @@ export class Team {
   }
 
   local = false;
+  /** Formulaire « Partager avec l'équipe » ouvert : un rafraîchissement ne l'efface pas. */
+  inSetup = false;
 
   async load() {
     if (!settings.team.dir || !settings.team.name) {
@@ -91,6 +93,7 @@ export class Team {
   }
 
   setup() {
+    this.inSetup = true;
     const t = settings.team;
     const dirLabel = h("div.path", t.dir || "Aucun dossier choisi");
     const nameIn = h("input", { type: "text", placeholder: "Ex. Awa, Studio, iMac retouche…", value: t.name }) as HTMLInputElement;
@@ -109,13 +112,15 @@ export class Team {
           if (!t.dir || !t.name) return toast("Choisissez le dossier et indiquez un nom");
           saveSettings(); toast("Équipe activée", "ok");
           window.dispatchEvent(new CustomEvent("planche:team-publish"));
+          this.inSetup = false;
           setTimeout(() => this.load(), 800);
         } }, "Activer l'équipe")),
-      h("button", { onclick: () => this.load() }, "← Retour au calendrier"),
+      h("button", { onclick: () => { this.inSetup = false; this.render(); this.load(); } }, "← Retour au calendrier"),
       h("p.small.muted", "Seuls le nom des projets, les dates et l'avancement sont partagés. Les photos restent sur vos disques.")));
   }
 
   render() {
+    if (this.inSetup) return;
     const q = (this.root.querySelector("input.search") as HTMLInputElement | null)?.value ?? "";
     const rows = this.rows
       .filter((r) => this.filter === "all" || r.status !== "livre")

@@ -42,6 +42,20 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) 
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
+/// Écrit `tmp` jusqu'au disque avant de prendre la place de `dest` : une coupure de courant ne
+/// laisse pas un fichier vide.
+pub(crate) fn write_safe(tmp: &Path, dest: &Path, bytes: &[u8]) -> R<()> {
+    use std::io::Write;
+    let write = || {
+        let mut f = std::fs::File::create(tmp)?;
+        f.write_all(bytes)?;
+        fsops::flush(&f)?;
+        drop(f);
+        std::fs::rename(tmp, dest)
+    };
+    write().map_err(|e| e.to_string())
+}
+
 // ---------- navigation ----------
 
 #[tauri::command]
@@ -70,8 +84,8 @@ fn open_default(app: AppHandle, path: String) -> R<()> {
 }
 
 #[tauri::command]
-fn list_dirs(path: String) -> R<Vec<scan::Dir>> {
-    scan::list_dirs(&path)
+async fn list_dirs(path: String) -> R<Vec<scan::Dir>> {
+    blocking(move || scan::list_dirs(&path)).await
 }
 
 #[tauri::command]
@@ -90,9 +104,12 @@ fn home_dirs(app: AppHandle) -> Vec<scan::Dir> {
 }
 
 #[tauri::command]
-fn make_dir(path: String) -> R<()> {
-    let _use = diskorg::use_guard(&[&path])?;
-    std::fs::create_dir_all(path).map_err(|e| e.to_string())
+async fn make_dir(path: String) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        std::fs::create_dir_all(path).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 // ---------- tri ----------
@@ -297,13 +314,13 @@ fn save_video_thumb(path: String, data: Vec<u8>) -> R<()> {
 }
 
 #[tauri::command]
-fn cache_info() -> u64 {
-    render::cache_size()
+async fn cache_info() -> R<u64> {
+    blocking(|| Ok(render::cache_size())).await
 }
 
 #[tauri::command]
-fn clear_cache() -> R<()> {
-    render::clear_cache()
+async fn clear_cache() -> R<()> {
+    blocking(render::clear_cache).await
 }
 
 // ---------- disques ----------
@@ -314,14 +331,17 @@ async fn volumes() -> R<Vec<drives::Volume>> {
 }
 
 #[tauri::command]
-fn register_drive(path: String, name: String, role: String) -> R<drives::DriveConfig> {
-    drives::register(Path::new(&path), &name, &role)
+async fn register_drive(path: String, name: String, role: String) -> R<drives::DriveConfig> {
+    blocking(move || drives::register(Path::new(&path), &name, &role)).await
 }
 
 #[tauri::command]
-fn save_drive_config(path: String, config: drives::DriveConfig) -> R<()> {
-    let _use = diskorg::use_guard(&[&path])?;
-    drives::write_config(Path::new(&path), &config)
+async fn save_drive_config(path: String, config: drives::DriveConfig) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        drives::write_config(Path::new(&path), &config)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -361,26 +381,35 @@ async fn list_projects() -> R<Vec<projects::ProjectEntry>> {
 }
 
 #[tauri::command]
-fn update_project(path: String, patch: serde_json::Map<String, serde_json::Value>) -> R<()> {
-    let _use = diskorg::use_guard(&[&path])?;
-    // On fusionne seulement les champs modifiés dans la version sur le disque,
-    // pour ne pas écraser un changement fait ailleurs avec des données périmées.
-    projects::update(Path::new(&path), patch)
+async fn update_project(path: String, patch: serde_json::Map<String, serde_json::Value>) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        // On fusionne seulement les champs modifiés dans la version sur le disque,
+        // pour ne pas écraser un changement fait ailleurs avec des données périmées.
+        projects::update(Path::new(&path), patch)
+    })
+    .await
 }
 
 /// « Ne plus suivre » : enlève la fiche du projet, sans toucher aux fichiers.
 #[tauri::command]
-fn untrack_project(path: String) -> R<()> {
-    let _use = diskorg::use_guard(&[&path])?;
-    projects::untrack(Path::new(&path))
+async fn untrack_project(path: String) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        projects::untrack(Path::new(&path))
+    })
+    .await
 }
 
 /// « Corriger » une fiche posée sur un dossier de rangement : données rattachées à la séance
 /// choisie (`target`), ou fiche simplement mise de côté.
 #[tauri::command]
-fn fix_misplaced_project(path: String, target: Option<String>) -> R<()> {
-    let _use = diskorg::use_guard(&[&path])?;
-    projects::fix_misplaced(Path::new(&path), target.as_deref().map(Path::new))
+async fn fix_misplaced_project(path: String, target: Option<String>) -> R<()> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        projects::fix_misplaced(Path::new(&path), target.as_deref().map(Path::new))
+    })
+    .await
 }
 
 /// Ce que la recherche des projets a corrigé depuis la dernière fois (affiché une fois).
@@ -390,16 +419,21 @@ fn project_repairs() -> projects::RepairSummary {
 }
 
 #[tauri::command]
-fn track_project(path: String, category: String, media: String) -> R<projects::Project> {
-    let _use = diskorg::use_guard(&[&path])?;
-    projects::track(Path::new(&path), &category, &media, None)
+async fn track_project(path: String, category: String, media: String) -> R<projects::Project> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&path])?;
+        projects::track(Path::new(&path), &category, &media, None)
+    })
+    .await
 }
 
 #[tauri::command]
-fn project_of(path: String) -> Option<(String, projects::Project)> {
-    let root = projects::find_root(Path::new(&path))?;
-    let p = projects::load(&root)?;
-    Some((root.to_string_lossy().into_owned(), p))
+async fn project_of(path: String) -> R<Option<(String, projects::Project)>> {
+    blocking(move || {
+        let found = projects::find_root(Path::new(&path)).and_then(|root| projects::load(&root).map(|p| (root, p)));
+        Ok(found.map(|(root, p)| (root.to_string_lossy().into_owned(), p)))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -937,21 +971,80 @@ fn settings_path(app: &AppHandle) -> R<PathBuf> {
     Ok(d.join("reglages.json"))
 }
 
+fn valid_settings(p: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok().filter(Value::is_object)
+}
+
+/// Fichier abîmé : on reprend la copie d'avant. Sinon l'interface repartirait des valeurs par
+/// défaut et les écrirait par-dessus les clés et les clients.
+fn read_settings(p: &Path) -> Value {
+    valid_settings(p).or_else(|| valid_settings(&p.with_extension("json.bak"))).unwrap_or(Value::Null)
+}
+
+fn write_settings(p: &Path, value: &Value) -> R<()> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    // La copie de secours ne garde que des réglages qui se relisent.
+    if valid_settings(p).is_some() {
+        let _ = std::fs::copy(p, p.with_extension("json.bak"));
+    }
+    write_safe(&p.with_extension("tmp"), p, &bytes)
+}
+
 #[tauri::command]
 fn load_settings(app: AppHandle) -> Value {
-    settings_path(&app)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(Value::Null)
+    settings_path(&app).map(|p| read_settings(&p)).unwrap_or(Value::Null)
 }
 
 #[tauri::command]
 fn save_settings(app: AppHandle, value: Value) -> R<()> {
-    let p = settings_path(&app)?;
-    let tmp = p.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(tmp, p).map_err(|e| e.to_string())
+    write_settings(&settings_path(&app)?, &value)
+}
+
+// ---------- une seule application ouverte (Windows ; le Mac s'en charge) ----------
+
+/// Tenu tant que l'application tourne : ouverte deux fois, chaque fenêtre effacerait les réglages de l'autre.
+static ALONE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// Créé par la seconde ouverture, enlevé par la première : « montre ta fenêtre ».
+fn show_file(dir: &Path) -> PathBuf {
+    dir.join("studio8-selection.montrer")
+}
+
+/// Faux : l'application est déjà ouverte. `wait` : après une mise à jour, l'ancienne finit de se fermer.
+fn first_instance(dir: &Path, wait: std::time::Duration) -> bool {
+    let show = show_file(dir);
+    let Ok(f) = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(dir.join("studio8-selection.lock")) else { return true };
+    let taken = || matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+    if taken() {
+        let _ = std::fs::write(&show, b"");
+        let t = std::time::Instant::now();
+        while taken() {
+            // Demande vue par l'autre fenêtre, ou plus personne pour répondre.
+            if !show.exists() || t.elapsed() > wait {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    let _ = std::fs::remove_file(&show);
+    *ALONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    true
+}
+
+fn watch_second_opening(app: AppHandle) {
+    std::thread::spawn(move || {
+        let show = show_file(&std::env::temp_dir());
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if std::fs::remove_file(&show).is_ok() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+        }
+    });
 }
 
 /// Surveille les disques branchés/débranchés et prévient l'interface.
@@ -976,6 +1069,9 @@ fn watch_volumes(app: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if cfg!(windows) && !first_instance(&std::env::temp_dir(), std::time::Duration::from_secs(3)) {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -999,6 +1095,9 @@ pub fn run() {
             }
             std::thread::spawn(render::prune_previews);
             watch_volumes(app.handle().clone());
+            if cfg!(windows) {
+                watch_second_opening(app.handle().clone());
+            }
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("thumb", |_ctx, req, res| render::handle(render::Kind::Thumb, req, res))
@@ -1158,7 +1257,58 @@ pub fn run() {
         .run(|_, ev| {
             // On ne laisse pas gphoto2 tourner après la fermeture.
             if let tauri::RunEvent::Exit = ev {
+                // Rouvrir l'application (ou finir une mise à jour) sans attendre les dernières photos.
+                *ALONE.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 tether::stop();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("s8-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn damaged_settings_come_back() {
+        let d = dir("reglages");
+        let p = d.join("reglages.json");
+        assert_eq!(read_settings(&p), Value::Null);
+        let v = |n: u32| serde_json::json!({ "delai": n });
+        write_settings(&p, &v(1)).unwrap();
+        write_settings(&p, &v(2)).unwrap();
+        assert_eq!(read_settings(&p), v(2));
+        // Coupure de courant : fichier vide. On retrouve la version d'avant…
+        std::fs::write(&p, b"").unwrap();
+        assert_eq!(read_settings(&p), v(1));
+        // … et le fichier abîmé ne remplace pas la copie de secours.
+        write_settings(&p, &v(3)).unwrap();
+        assert_eq!(read_settings(&p.with_extension("json.bak")), v(1));
+        assert_eq!(read_settings(&p), v(3));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn opened_once() {
+        let d = dir("ouverture");
+        let ms = std::time::Duration::from_millis;
+        assert!(first_instance(&d, ms(0)));
+        assert!(!first_instance(&d, ms(150)));
+        assert!(show_file(&d).exists());
+        // La première se ferme pendant l'attente (redémarrage d'une mise à jour) : la seconde prend la suite.
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(ms(200));
+            *ALONE.lock().unwrap() = None;
+        });
+        assert!(first_instance(&d, ms(5000)) && !show_file(&d).exists());
+        t.join().unwrap();
+        *ALONE.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
