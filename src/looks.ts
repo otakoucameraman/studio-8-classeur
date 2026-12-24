@@ -52,7 +52,7 @@ const SKIN = `
 #panel{grid-column:auto!important;grid-row:auto!important;border-top:0!important;border-left:1px solid var(--line)!important}
 #bar{padding:5px 10px;min-height:38px}#bar button{padding:3px 8px;font-size:12px}
 button{border-color:var(--line)}button:hover{background:#2f2f34;border-color:var(--line2)}
-.top{grid-template-columns:auto;padding:10px;display:grid}.top select,.top button{font-size:12px;padding:4px 8px}#bPre{background:var(--bg3);border-color:var(--line);color:var(--tx);font-weight:400}
+.top{grid-template-columns:minmax(0,1fr);padding:10px;display:grid}.top>*{min-width:0}.top select{min-width:0;flex:1 1 0;width:0}.top button{flex:none}input[type=checkbox]{accent-color:var(--acc)}#panel{scrollbar-width:thin}.top select,.top button{font-size:12px;padding:4px 8px}#bPre{background:var(--bg3);border-color:var(--line);color:var(--tx);font-weight:400}
 .mod>header h2,.sbar .at{text-transform:none;letter-spacing:0}.mod>header h2{font-size:13px}
 .tile{border-radius:8px;padding:10px 4px 7px}.tile:hover{background:#2f2f34}.tile.on{background:color-mix(in srgb,var(--acc) 12%,var(--bg3))}#tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 10px}
 input[type=range]{-webkit-appearance:none;appearance:none;background:none;height:16px}
