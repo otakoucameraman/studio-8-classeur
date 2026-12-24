@@ -95,7 +95,7 @@ fn size_of(p: &Path) -> u64 {
 /// Mis à vrai par l'assistant quand on clique sur « Arrêter » : la copie en cours s'interrompt.
 pub static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn cancelled() -> bool {
-    CANCEL.load(std::sync::atomic::Ordering::Relaxed)
+    crate::agent::at_work_here() && CANCEL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Lecture qui s'arrête dès qu'on demande l'arrêt (gros fichiers vidéo).

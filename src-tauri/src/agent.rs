@@ -149,6 +149,29 @@ pub fn answer(id: u64, ok: bool) {
     }
 }
 
+thread_local! {
+    static AT_WORK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Ce fil exécute un outil de Claude : « Arrêter » coupe ses copies à lui, jamais celles du photographe.
+pub(crate) fn at_work_here() -> bool {
+    AT_WORK.get()
+}
+
+/// Le fil est réutilisé ensuite pour autre chose : la marque part avec l'outil, même s'il plante.
+struct AtWork;
+impl AtWork {
+    fn start() -> AtWork {
+        AT_WORK.set(true);
+        AtWork
+    }
+}
+impl Drop for AtWork {
+    fn drop(&mut self) {
+        AT_WORK.set(false);
+    }
+}
+
 pub fn stop() {
     STOP.store(true, Ordering::Relaxed);
     fsops::CANCEL.store(true, Ordering::Relaxed);
@@ -687,10 +710,15 @@ async fn run(app: &AppHandle, gen: u64, key: &str, message: String, context: Str
         if !said.trim().is_empty() {
             emit(app, "text", said, None);
         }
-        let calls: Vec<BetaToolUseBlock> = reply.tool_uses().cloned().collect();
         let stop_reason = reply.stop_reason.clone();
-        push_if_current(gen, reply.into())?;
-        persist();
+        let cut = drop_cut_calls(&mut reply.content, &stop_reason);
+        let calls: Vec<BetaToolUseBlock> = reply.tool_uses().cloned().collect();
+        let going_on = matches!(stop_reason, Some(BetaStopReason::ToolUse | BetaStopReason::PauseTurn));
+        // Il ne reste que la réflexion : rien à garder, l'API refuserait ce message.
+        if going_on || reply.content.iter().any(|b| matches!(b, BetaContentBlock::Text(_))) {
+            push_if_current(gen, reply.into())?;
+            persist();
+        }
         match stop_reason {
             Some(BetaStopReason::ToolUse) => {
                 let mut results = Vec::new();
@@ -705,6 +733,7 @@ async fn run(app: &AppHandle, gen: u64, key: &str, message: String, context: Str
                     });
                     let app2 = app.clone();
                     let r = tauri::async_runtime::spawn_blocking(move || {
+                        let _mine = AtWork::start();
                         let r = run_tool(&app2, &call);
                         (r, call)
                     }).await.map_err(|e| e.to_string())?;
@@ -725,12 +754,23 @@ async fn run(app: &AppHandle, gen: u64, key: &str, message: String, context: Str
             }
             Some(BetaStopReason::PauseTurn) => {}
             Some(BetaStopReason::EndTurn) | Some(BetaStopReason::StopSequence) | None => return Ok(()),
+            Some(BetaStopReason::MaxTokens) if cut => return Err("Demande trop longue pour une seule fois : rien n'a été fait pour cette étape. Redemandez-la en plusieurs fois (par exemple dossier par dossier).".into()),
             Some(BetaStopReason::MaxTokens) => return Err("Réponse trop longue, coupée. Demandez la suite.".into()),
             Some(BetaStopReason::Refusal) => return Err("Claude a refusé cette demande.".into()),
             Some(other) => return Err(format!("Arrêt inattendu : {other:?}")),
         }
     }
     Err("Trop d'étapes d'affilée : Claude s'arrête là. Demandez-lui de continuer si besoin.".into())
+}
+
+/// Réponse coupée avant la fin : ses appels d'outils ne seront pas exécutés. Les garder sans leur
+/// résultat ferait refuser tous les messages suivants. Vrai s'il y en avait.
+fn drop_cut_calls(content: &mut Vec<BetaContentBlock>, why: &Option<BetaStopReason>) -> bool {
+    let n = content.len();
+    if !matches!(why, Some(BetaStopReason::ToolUse | BetaStopReason::PauseTurn)) {
+        content.retain(|b| !matches!(b, BetaContentBlock::ToolUse(_)));
+    }
+    content.len() < n
 }
 
 fn tool_summary(r: &BetaToolResultBlockParam) -> String {
@@ -765,6 +805,38 @@ impl PopUser for Vec<BetaMessageParam> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cut_reply_leaves_no_call_without_answer() {
+        let reply = || -> Vec<BetaContentBlock> {
+            serde_json::from_value(serde_json::json!([
+                { "type": "text", "text": "Je copie." , "citations": null },
+                { "type": "tool_use", "id": "t1", "name": "copy_files", "input": {} }
+            ]))
+            .unwrap()
+        };
+        let mut c = reply();
+        assert!(drop_cut_calls(&mut c, &Some(BetaStopReason::MaxTokens)));
+        assert!(c.len() == 1 && matches!(c[0], BetaContentBlock::Text(_)));
+        let mut c = reply();
+        assert!(!drop_cut_calls(&mut c, &Some(BetaStopReason::ToolUse)) && c.len() == 2);
+    }
+
+    #[test]
+    fn stopping_claude_leaves_the_photographers_copies() {
+        let d = std::env::temp_dir().join(format!("s8-arret-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("b")).unwrap();
+        std::fs::write(d.join("a.jpg"), b"x").unwrap();
+        let t = |p: &str| d.join(p).to_string_lossy().into_owned();
+        stop();
+        assert_eq!(fsops::copy_paths(None, &[t("a.jpg")], &t("b")).unwrap().done, 1);
+        let mine = AtWork::start();
+        assert_eq!(fsops::copy_paths(None, &[t("a.jpg")], &t("b")).unwrap().done, 0);
+        drop(mine);
+        assert_eq!(fsops::copy_paths(None, &[t("a.jpg")], &t("b")).unwrap().done, 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn trash_says_when_retouches_would_go() {
