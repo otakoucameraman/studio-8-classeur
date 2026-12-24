@@ -1910,10 +1910,12 @@ async function decodeBitmap(blob,onProg){
   bmp.close&&bmp.close();cv.width=cv.height=1;
   return {W,H,data:out,space:'srgb',icc:null,dpi:300,bits:8,fmt:/png/i.test(blob.type)?'PNG':'JPEG',note:''};
 }
+/* Lit un fichier par morceaux : sur Mac (WebKit), le lire d'un seul bloc échoue au-delà d'une centaine de Mo (« The I/O read operation failed ») */
+async function bytesOf(b){if(b._u)return b._u.buffer;const C=16<<20;if(b.size<=C)return b.arrayBuffer();const u=new Uint8Array(b.size);for(let o=0;o<b.size;o+=C)u.set(new Uint8Array(await b.slice(o,o+C).arrayBuffer()),o);return u.buffer;}
 async function decodeFile(file,onProg){
-  const head=new Uint8Array(await file.slice(0,4).arrayBuffer());
+  const head=file._u?file._u.subarray(0,4):new Uint8Array(await file.slice(0,4).arrayBuffer());
   const isTiff=(head[0]===0x49&&head[1]===0x49&&head[2]===42)||(head[0]===0x4D&&head[1]===0x4D&&head[3]===42)||(head[0]===0x49&&head[1]===0x49&&head[2]===43);
-  const img=isTiff?await decodeTIFF(await file.arrayBuffer(),onProg):await decodeBitmap(file,onProg);
+  const img=isTiff?await decodeTIFF(await bytesOf(file),onProg):await decodeBitmap(file,onProg);
   img.name=file.name||'image';return img;
 }
 /* Aperçu : moyenne de blocs en lumière linéaire */
@@ -2017,7 +2019,7 @@ async function renderFull(img,st,lockG,fmt,quality,onProg){
   if(tiff)return new Blob([out.buf],{type:'image/tiff'});
   const blob=await new Promise(res=>cv.toBlob(res,'image/jpeg',quality));cv.width=cv.height=1;
   if(!blob)throw new Error('L\'encodage JPEG a échoué (image trop grande ?). Utilisez le TIFF.');
-  return new Blob([jpegPatch(await blob.arrayBuffer(),img)],{type:'image/jpeg'});
+  return new Blob([jpegPatch(await bytesOf(blob),img)],{type:'image/jpeg'});
 }
 const claudeDl=async()=>{try{if(window.claude&&window.claude.use)return await window.claude.use('downloads');}catch(e){}return null;};
 function saveLink(blob,name){const a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);}
@@ -2479,7 +2481,7 @@ async function dbDrop(items){ // retire des éléments du stockage ; un fichier 
   await dbTx('meta','readwrite',s=>{for(const c of items)s.delete(c.id);}).catch(dbFail);}
 async function fileOf(it){
   if(!it.file){const r=await dbTx('files','readonly',s=>s.get(it.fid||it.id)).catch(()=>null);if(r&&r.file)it.file=r.file;}
-  if(!it.file&&it.path&&DESK){try{const u=await DESK.fs.readFile(it.path);it.fmem=true;it.file=new File([u],it.name,{type:/\.png$/i.test(it.name)?'image/png':/\.tiff?$/i.test(it.name)?'image/tiff':/\.mov$/i.test(it.name)?'video/quicktime':/\.(mp4|m4v)$/i.test(it.name)?'video/mp4':'image/jpeg'});}
+  if(!it.file&&it.path&&DESK){try{const u=await DESK.fs.readFile(it.path);it.fmem=true;const tif=/\.tiff?$/i.test(it.name);it.file=new File(tif?[]:[u],it.name,{type:/\.png$/i.test(it.name)?'image/png':/\.tiff?$/i.test(it.name)?'image/tiff':/\.mov$/i.test(it.name)?'video/quicktime':/\.(mp4|m4v)$/i.test(it.name)?'video/mp4':'image/jpeg'});if(tif){it.file._u=u;Object.defineProperty(it.file,'size',{value:u.length});}}
     catch(e){const m=String(e&&e.message||e);throw new Error(/^EFBIG/.test(m)?'« '+it.name+' » est trop volumineux pour être lu directement : glissez ce fichier dans l\'application.':/^EPERM/.test(m)?'L\'accès aux fichiers n\'est pas autorisé : acceptez la demande d\'autorisation de l\'application.':'Lecture de « '+it.name+' » impossible : '+m);}}
   if(!it.file&&it.fh){let p=await it.fh.queryPermission({mode:'read'});if(p!=='granted')p=await it.fh.requestPermission({mode:'read'}).catch(()=>'denied');
     if(p!=='granted')throw new Error('Cliquez sur la vignette et autorisez l\'accès au dossier pour rouvrir « '+it.name+' ».');
@@ -2875,7 +2877,7 @@ function hqAudioOf(it){ // son d'une vidéo, décodé en 48 kHz ; null = pas de 
     try{const had=!!it.file; // autre format, ou extraction refusée : le fichier entier, s'il n'est pas trop lourd
       if(!had&&it.path&&DESK){const st=await DESK.fs.stat(it.path);if(st.size>1.4e9)return 'big';}
       const f=await fileOf(it);if(f.size>1.4e9)return 'big';
-      const buf=await f.arrayBuffer();if(!had&&it.path&&DESK)it.file=null;
+      const buf=await bytesOf(f);if(!had&&it.path&&DESK)it.file=null;
       return await dec(buf);
     }catch(e){return ext?'err':null;}})();
   AUC.set(it.id,p);return p;}
@@ -3091,7 +3093,7 @@ async function mtHistGo(d){const n=MT.hi+d;if(n<0||n>=MT.hist.length||MT.busy||R
 async function waveOf(it){if(it.wave!==undefined)return it.wave;it.wave=null;
   try{const had=!!it.file;if(DESK&&it.path&&!had){if(!it.sz){try{it.sz=(await DESK.fs.stat(it.path)).size||0;}catch(e){}}if(!it.sz||it.sz>25e7)return null;} // application Mac : la taille est lue sur le disque, une grosse vidéo n'est jamais chargée en mémoire pour son tracé sonore
     const f=await fileOf(it);if(f.size>(COARSE?6e7:25e7)){if(!had&&it.path&&DESK)it.file=null;return null;}
-    const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext,ac=new OC(1,2,44100),ab=await f.arrayBuffer();if(!had&&it.path&&DESK)it.file=null;
+    const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext,ac=new OC(1,2,44100),ab=await bytesOf(f);if(!had&&it.path&&DESK)it.file=null;
     const buf=await new Promise((res,rej)=>{const pr=ac.decodeAudioData(ab,res,rej);if(pr&&pr.then)pr.then(res,rej);});
     const d=buf.getChannelData(0),n=600,stp=Math.max(1,Math.floor(d.length/n)),pk=new Float32Array(n),jmp=Math.max(1,stp>>7);
     for(let i=0;i<n;i++){let m=0;for(let j=0;j<stp;j+=jmp){const x=Math.abs(d[i*stp+j]||0);if(x>m)m=x;}pk[i]=m;}it.wave={pk,dur:buf.duration};}catch(e){console.warn('forme du son',e);}
@@ -3274,7 +3276,7 @@ async function pvSave(it,img){const p=img._p;img._p=null;if(!p||!it)return;try{c
 async function ensureFull(silent){ // relit le fichier complet de la photo affichée si elle a été ouverte par son aperçu
   const img=cur,it=img&&img.it&&cat.includes(img.it)?img.it:cat[catI];if(!img)return false;if(img.data||img.video)return true;if(!it)return false;if(img.loading)return img.loading;
   img.loading=(async()=>{const file=await fileOf(it),label='Chargement de '+it.name+'…';if(!silent){busy(label,0);await tick();}
-    const full=await decodeFile(file,silent?async()=>{}:prog(label));
+    const full=await decodeFile(file,silent?async()=>{}:prog(label));if(file._u)it.file=null;
     if(full.W!==img.W||full.H!==img.H){pvMem.delete(it.id);dbTx('files','readwrite',s=>s.delete('p'+it.id)).catch(()=>{});throw new Error('Le fichier « '+it.name+' » a changé depuis son ajout : rouvrez-le.');}
     if(img!==cur)return false;
     img.data=full.data;img.icc=full.icc;img.space=full.space;img.bits=full.bits;img.dpi=full.dpi;img.fmt=full.fmt;img.lite=false;
@@ -3291,7 +3293,7 @@ async function openCat(i){
     else{let rec=pvMem.get(it.id),lite=false;if(!rec){try{rec=await dbTx('files','readonly',s=>s.get('p'+it.id));}catch(e){}}
       if(rec&&rec.blob&&rec.meta&&ok()){try{const f=await pvDecode(rec);if(ok()){setImage(Object.assign({data:null,icc:null,name:it.name,note:'',lite:true,pvF:{w:rec.w,h:rec.h,k:rec.k,f}},rec.meta));cur.it=it;lite=true;pvMem.set(it.id,rec);}}catch(e){console.warn(e);}}
       if(!ok())return;
-      if(!lite){try{await fileOf(it);}catch(e){if(ok())toast(e.message);return;}if(!ok())return;const img=await openFile(it.file,ok);if(img){img.it=it;pvSave(it,img);}}
+      if(!lite){try{await fileOf(it);}catch(e){if(ok())toast(e.message);return;}if(!ok())return;const img=await openFile(it.file,ok);if(it.file&&it.file._u)it.file=null;if(img){img.it=it;pvSave(it,img);}}
       else fullT=setTimeout(()=>{if(tk===openTk)ensureFull(true).catch(e=>console.warn(e));},900);}
     if(!cur||cur.it!==it){if(ok())renderCat();return;} // rien n'a pu être affiché pour cet élément, ou une autre ouverture a déjà pris la suite
     const im=cur;let mk=it.mask;if(!mk){try{const r=await dbTx('files','readonly',s=>s.get('m'+it.id));if(r&&r.A)mk={w:r.w,h:r.h,A:r.A,B:r.B};}catch(e){}}
@@ -3748,7 +3750,7 @@ async function fitBlob(blob,img){
 const crcT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
 async function zipBlob(items){ // ZIP sans compression (les images le sont déjà)
   const enc=new TextEncoder(),parts=[],cen=[];let off=0,cs=0;
-  for(const it of items){const nm=enc.encode(it.name),u=new Uint8Array(await it.blob.arrayBuffer()),sz=u.length;let c=-1;for(let i=0;i<sz;i++)c=crcT[(c^u[i])&255]^(c>>>8);const crc=(c^-1)>>>0;
+  for(const it of items){const nm=enc.encode(it.name),u=new Uint8Array(await bytesOf(it.blob)),sz=u.length;let c=-1;for(let i=0;i<sz;i++)c=crcT[(c^u[i])&255]^(c>>>8);const crc=(c^-1)>>>0;
     const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x800,true);h.setUint16(12,0x21,true);h.setUint32(14,crc,true);h.setUint32(18,sz,true);h.setUint32(22,sz,true);h.setUint16(26,nm.length,true);
     parts.push(h.buffer,nm,it.blob);
     const d=new DataView(new ArrayBuffer(46));d.setUint32(0,0x02014b50,true);d.setUint16(4,20,true);d.setUint16(6,20,true);d.setUint16(8,0x800,true);d.setUint16(14,0x21,true);d.setUint32(16,crc,true);d.setUint32(20,sz,true);d.setUint32(24,sz,true);d.setUint16(28,nm.length,true);d.setUint32(42,off,true);
