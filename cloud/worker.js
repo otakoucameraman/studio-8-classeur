@@ -9,7 +9,8 @@
 //   g/<id>/full/<nom>.jpg  album de livraison : photos en haute définition, sans filigrane
 //
 // Un album de livraison (/a/<code>) est une galerie dont le manifeste porte kind: "album" :
-// rien à choisir, le client regarde et télécharge.
+// rien à choisir, le client regarde et télécharge. Après la date `until`, les fichiers en haute définition
+// (full/) sont effacés pour libérer la place ; l'album, lui, reste visible.
 import PAGE from "./gallery.html";
 import ALBUM from "./album.html";
 import BODONI from "./fonts/bodoni.woff2";
@@ -51,6 +52,9 @@ async function manifest(env, id) {
   return m;
 }
 
+/** Les photos en haute définition sont-elles encore à télécharger ? */
+const hd = (m) => !m.cleared && (!m.until || Date.now() < m.until);
+
 async function pinOk(m, pin) {
   return !m.pinHash || (pin && sameText(await sha256(m.salt + ":" + pin), m.pinHash));
 }
@@ -76,11 +80,17 @@ async function listAll(env, prefix, include) {
   return out;
 }
 
+/** Le studio a répondu : la demande de temps du client est close. */
+async function answered(env, base) {
+  const s = await readJson(env, base + "selection.json");
+  if (s?.keep) { delete s.keep; await env.BUCKET.put(base + "selection.json", JSON.stringify(s)); }
+}
+
 async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 2 });
+  if (parts[0] === "ping") return json({ ok: true, album: 3 });
   // Place prise sur le stockage gratuit.
   if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE });
   // /api/admin/g/<id>/...
@@ -128,6 +138,7 @@ async function admin(req, env, parts) {
     };
     if (m.kind === "album") {
       out.kind = "album";
+      out.until = m.until ? +m.until : 0;
       out.client = String(m.client || "").slice(0, 120);
       out.date = String(m.date || "").slice(0, 60);
       out.thanks = String(m.thanks || "").slice(0, 1200);
@@ -135,12 +146,18 @@ async function admin(req, env, parts) {
     }
     if (m.pin === undefined && old) out.pinHash = old.pinHash; // PIN inchangé
     else if (m.pin) out.pinHash = await sha256(out.salt + ":" + String(m.pin));
+    const there = out.kind === "album" ? (await listAll(env, base)).map((o) => o.key) : [];
+    if (out.kind === "album") { // le ménage de la nuit a pu passer pendant l'envoi
+      const has = new Set(there);
+      if (out.photos.some((p) => !has.has(base + "full/" + p.n) || !has.has(base + "img/" + p.n))) return json({ error: "des photos manquent en ligne, réessayez" }, 409);
+    }
     await env.BUCKET.put(base + "manifest.json", JSON.stringify(out), { httpMetadata: { contentType: "application/json" } });
     if (out.kind === "album") {
       // Photos retirées de l'album : effacées, elles prendraient de la place pour rien.
       const keep = new Set(out.photos.map((p) => p.n));
-      const dead = (await listAll(env, base)).map((o) => o.key).filter((k) => /\/(img|full)\/[^/]+$/.test(k) && !keep.has(k.slice(k.lastIndexOf("/") + 1)));
+      const dead = there.filter((k) => /\/(img|full)\/[^/]+$/.test(k) && !keep.has(k.slice(k.lastIndexOf("/") + 1)));
       for (let i = 0; i < dead.length; i += 1000) await env.BUCKET.delete(dead.slice(i, i + 1000));
+      await answered(env, base);
     }
     return json({ ok: true });
   }
@@ -150,14 +167,15 @@ async function admin(req, env, parts) {
     const s = (await readJson(env, base + "selection.json")) || { picked: [], validated: false, updated: 0, comment: "" };
     return json({ ...s, opened: s.opened || 0 });
   }
-  // Durée d'un album déjà en ligne : 0 = pour toujours. Les photos ne sont pas renvoyées.
-  if (what === "expires" && req.method === "PUT") {
+  // Durée d'un album déjà en ligne (expires), ou de son téléchargement (until) : 0 = pour toujours.
+  // Les photos ne sont pas renvoyées.
+  if ((what === "expires" || what === "until") && req.method === "PUT") {
     const m = await readJson(env, base + "manifest.json"), b = await req.json().catch(() => null);
     if (!m) return json({ error: "galerie introuvable" }, 404);
-    if (!b || !(b.expires === 0 || b.expires > Date.now())) return json({ error: "date invalide" }, 400);
-    await env.BUCKET.put(base + "manifest.json", JSON.stringify({ ...m, expires: +b.expires }), { httpMetadata: { contentType: "application/json" } });
-    const s = await readJson(env, base + "selection.json"); // le studio a répondu : la demande du client est close
-    if (s?.keep) { delete s.keep; await env.BUCKET.put(base + "selection.json", JSON.stringify(s)); }
+    if (!b || !(b[what] === 0 || b[what] > Date.now())) return json({ error: "date invalide" }, 400);
+    if (what === "until" && m.cleared) return json({ error: "les photos en haute définition ont été effacées en ligne : renvoyez-les avec « Remettre le téléchargement »" }, 409);
+    await env.BUCKET.put(base + "manifest.json", JSON.stringify({ ...m, [what]: +b[what] }), { httpMetadata: { contentType: "application/json" } });
+    await answered(env, base);
     return json({ ok: true });
   }
   if (what === "reopen" && req.method === "POST") {
@@ -189,12 +207,12 @@ async function client(req, env, parts, url) {
   if (!what && req.method === "GET") {
     // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
     if (!s.opened && !url.searchParams.has("apercu")) { s.opened = Date.now(); await env.BUCKET.put(key, JSON.stringify(s)); }
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", photos: m.photos.map(({ n, w, h, s }) => ({ n, w, h, s })), expires: m.expires, keep: !!s.keep });
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", photos: m.photos.map(({ n, w, h, s }) => ({ n, w, h, s })), expires: m.expires, until: m.until || 0, hd: hd(m), keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
-  // Le client demande à garder son album après la date : le studio le voit dans l'application.
+  // Le client demande plus de temps (album ou téléchargement) : le studio le voit dans l'application.
   if (what === "keep" && req.method === "POST" && m.kind === "album") {
-    if (m.expires && !s.keep && !url.searchParams.has("apercu")) await env.BUCKET.put(key, JSON.stringify({ ...s, keep: Date.now() }));
+    if ((m.expires || m.until) && !s.keep && !url.searchParams.has("apercu")) await env.BUCKET.put(key, JSON.stringify({ ...s, keep: Date.now() }));
     return json({ ok: true });
   }
   if (what === "selection" && req.method === "POST") {
@@ -249,7 +267,7 @@ async function download(env, ctx, what, id, name, url) {
   const seen = () => (url.searchParams.has("apercu") ? null : markDownloaded(env, id));
   const no = () => new Response("Introuvable", { status: 404 });
   const m = ID.test(id) ? await manifest(env, id) : null;
-  if (!m || m.kind !== "album" || !(await pinOk(m, url.searchParams.get("p") || ""))) return no();
+  if (!m || m.kind !== "album" || !hd(m) || !(await pinOk(m, url.searchParams.get("p") || ""))) return no();
   const headers = { "cache-control": "private, no-store", "x-robots-tag": "noindex" };
   const open = (n) => env.BUCKET.get(`g/${id}/full/${n}`);
   if (what === "full") {
@@ -308,15 +326,21 @@ export default {
       return json({ error: "Erreur du serveur : " + (e && e.message) }, 500);
     }
   },
-  // Ménage : supprime les galeries expirées.
-  async scheduled(_ev, env) {
+  // Ménage : supprime les galeries expirées, et la haute définition des albums dont le téléchargement est fini.
+  async scheduled(ev, env) {
+    const now = ev.scheduledTime || Date.now();
     let cursor;
     do {
       const l = await env.BUCKET.list({ prefix: "g/", delimiter: "/", cursor });
       for (const p of l.delimitedPrefixes || []) {
         const id = p.slice(2, -1);
         const m = await readJson(env, `g/${id}/manifest.json`);
-        if (m && m.expires && Date.now() > m.expires + 86_400_000) await removeGallery(env, id);
+        if (m && m.expires && now > m.expires + 86_400_000) await removeGallery(env, id);
+        else if (m && m.until && !m.cleared && now > m.until + 86_400_000) {
+          const old = (await listAll(env, `g/${id}/full/`)).map((o) => o.key);
+          for (let i = 0; i < old.length; i += 1000) await env.BUCKET.delete(old.slice(i, i + 1000));
+          await env.BUCKET.put(`g/${id}/manifest.json`, JSON.stringify({ ...m, cleared: true }), { httpMetadata: { contentType: "application/json" } });
+        }
       }
       cursor = l.truncated ? l.cursor : undefined;
     } while (cursor);

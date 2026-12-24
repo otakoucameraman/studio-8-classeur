@@ -445,9 +445,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return { gallery, uploaded: total, failed: [] };
     }
     case "album_publish": {
-      const r = args.req as { files: string[]; project: string; pin: string }, total = r.files.length;
+      const r = args.req as { files: string[]; project: string; pin: string; days: number }, total = r.files.length;
       for (let i = 1; i <= total; i++) { emit("copy-progress", { done: i, total, name: `Awa_${i}.jpg`, job: args.job }); await new Promise((ok) => setTimeout(ok, 40)); }
-      const album = { id: "A1bumDem0Pq7xY" + freeAlbums.size, url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xY" + freeAlbums.size, published: now, count: total, pin: r.pin, expires: now + 365 * DAY, files: Object.fromEntries(r.files.map((f) => [f.split("/").pop()!, f])), cover: r.files[0].split("/").pop(), appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
+      const album = { id: "A1bumDem0Pq7xY" + freeAlbums.size, url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xY" + freeAlbums.size, published: now, count: total, pin: r.pin, expires: 0, until: r.days ? now + r.days * DAY : 0, files: Object.fromEntries(r.files.map((f) => [f.split("/").pop()!, f])), cover: r.files[0].split("/").pop(), appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
       const p = projects.find((x) => x.path === r.project) as Record<string, unknown> | undefined;
       if (p) p.album = album;
       const f = freeAlbums.get(r.project); if (f) { f.album = album; f.client = (args.req as { client: string }).client; }
@@ -456,7 +456,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "album_state": return { picked: [], validated: false, updated: now, comment: "", opened: now - 7200_000, validatedAt: null, downloaded: now - 3600_000, keep: now - 1800_000 };
     case "album_remove": return null;
     case "finished_place": return /retouch|export|livr/i.test(String(args.dir));
-    case "album_keep": { const f = freeAlbums.get(String(args.project)) ?? projects.find((x) => x.path === args.project) as Record<string, unknown>; return (f.album = { ...(f.album as object), expires: args.expires }); }
+    case "album_keep": { const f = freeAlbums.get(String(args.project)) ?? projects.find((x) => x.path === args.project) as Record<string, unknown>; return (f.album = { ...(f.album as object), [args.until ? "until" : "expires"]: args.date }); }
     case "album_new": { const dir = String(args.dir), at = "/app/albums/" + (freeAlbums.size + 1), f = projects.find((x) => x.path === args.project) as Record<string, unknown> | undefined; freeAlbums.set(at, { id: at, name: f?.name ?? dir.split("/").pop(), client: "", category: f?.category ?? "", media: "album", exports: dir, albumOf: f ? args.project : "", status: "", album: null }); return [at, { ...freeAlbums.get(at) }]; }
     case "albums_free": return [...freeAlbums].filter(([, p]) => p.album).reverse();
     case "online_usage": return { used: 1.3e9, free: 10 * 1024 ** 3 };

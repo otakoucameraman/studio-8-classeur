@@ -87,6 +87,7 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 .dl{max-width:1500px;margin:0 auto;padding:var(--air) var(--gap) calc(60px + env(safe-area-inset-bottom))}
 .dl h2{font:400 clamp(36px,5.6vw,84px)/1.02 var(--serif);letter-spacing:-.02em;margin:0 0 14px;max-width:13em;text-wrap:balance}
 .dl .sub{color:var(--soft);margin:0 0 30px}
+.until{border-left:3px solid var(--mark);padding:2px 0 2px 16px;margin:0 0 30px;max-width:40em;font-weight:600}
 .acts{display:flex;gap:14px 30px;flex-wrap:wrap;align-items:center}
 .big{position:relative;overflow:hidden;background:var(--ink);color:#fff;padding:18px 30px;font-weight:600;font-size:17px;min-height:60px;display:inline-flex;align-items:center;justify-content:center;text-align:center}
 .big:hover{filter:brightness(1.25)}.big:disabled{cursor:default}
@@ -164,7 +165,7 @@ async function load() {
   if (r.status === 401) return askPin(j.error);
   if (!r.ok || j.kind !== "album") return tell("Album introuvable", "Il a peut-être expiré. Écrivez au studio pour recevoir un nouveau lien.");
   try { if (pin) sessionStorage.setItem("pin-" + id, pin); } catch {}
-  G = j; await tint(); show();
+  G = j; if (G.hd === undefined) G.hd = true; $("lbd").hidden = !G.hd; await tint(); show();
 }
 function tell(t, m, ...more) { $("gate").hidden = false; $("gate").replaceChildren(el("div", {}, el("h2", {}, t), el("p", {}, m), ...more)); }
 function askPin(e) {
@@ -257,29 +258,31 @@ function show() {
       el("div", { className: "im" }, el("img", { src: web(first), width: first.w, height: first.h, alt: "", fetchPriority: "high" })),
       el("div", { className: "tx" }, el("div", { className: "studio" }, G.studio),
         el("div", {}, el("h1", { className: Math.max(...name.split(/\s+/).map((x) => x.length)) > 9 || name.length > 16 ? "long" : name.length < 6 ? "short" : "" }, name),
-          el("div", { className: "foot" }, el("span", {}, G.date || day(Date.now())), el("a", { className: "b go", href: "#photos-hd" }, "Télécharger mes photos"))))),
+          el("div", { className: "foot" }, el("span", {}, G.date || day(Date.now())), G.hd ? el("a", { className: "b go", href: "#photos-hd" }, "Télécharger mes photos") : null)))),
     G.message ? el("section", { className: "open" }, el("p", {}, G.message), motif()) : el("div", { style: "height:var(--air)" }),
     rest.length ? el("section", { className: "plates", "aria-label": "Vos photos" }, ...plates(rest).map(([c, l]) => el("div", { className: c }, ...l.map((k) => plate(k + 1))))) : null,
     el("section", { className: "thanks" }, el("div", { className: "in" }, el("h2", {}, "Merci"), el("div", {}, el("p", {}, G.thanks), el("div", { className: "studio" }, G.studio)))),
-    el("section", { className: "dl", id: "photos-hd" },
+    el("section", { className: "dl", id: "photos-hd" }, ...(G.hd ? [
       el("h2", {}, ph.length > 1 ? "Vos photos en haute définition" : "Votre photo en haute définition"),
       el("p", { className: "sub" }, `${many(ph.length)}, ${size(total)}. Qualité d'origine, prêtes à imprimer.`),
+      G.until ? el("p", { className: "until" }, `À télécharger jusqu'au ${day(G.until)}. Après cette date, votre album reste visible ici, mais les photos ne peuvent plus être téléchargées.`) : null,
       el("div", { className: "acts" }, ...(phone ? [shareButton(note), el("button", { className: "txt", onclick: zip }, "Recevoir un seul fichier (.zip)")]
         : [el("button", { className: "big", onclick: ph.length > 1 ? zip : () => save(full(first), first.n) }, ph.length > 1 ? "Tout télécharger" : "Télécharger")])),
       note,
       el("ul", { className: "sheet" }, ...ph.map((p, k) => el("li", {}, el("button", { "aria-label": `Télécharger la photo ${k + 1}`, onclick: () => save(full(p), p.n) },
         el("div", { className: "th" }, el("img", { src: web(p), width: p.w, height: p.h, loading: "lazy", alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s))))))),
-      G.expires ? keepBox() : null,
+      ] : [el("h2", {}, "Le téléchargement est terminé"), el("p", { className: "sub" }, `Il était possible jusqu'au ${day(G.until)}. Votre album, lui, reste visible ici.`)]).filter(Boolean),
+      G.expires || G.until ? keepBox() : null,
       el("footer", { className: "end" }, el("span", {}, G.studio), el("span", {}, G.expires ? `Album en ligne jusqu'au ${day(G.expires)}.` : "Album en ligne sans limite de durée."))));
   $("gate").hidden = true; $("album").hidden = false;
   $("rail").replaceChildren(...ph.map((p, k) => el("div", {}, el("img", { src: web(p), width: p.w, height: p.h, loading: "lazy", alt: "Photo " + (k + 1) }))));
 }
 
-/** Garder l'album en ligne après la date : une demande au studio, qui décide. */
+/** Plus de temps pour l'album ou son téléchargement : une demande au studio, qui décide. */
 function keepBox() {
-  const t = el("p", { role: "status" }), b = el("button", { className: "txt" }, "Demander à le garder en ligne");
+  const t = el("p", { role: "status" }), b = el("button", { className: G.hd ? "txt" : "big" }, !G.hd ? "Demander à nouveau mes photos" : G.until ? "Demander plus de temps" : "Demander à le garder en ligne");
   const done = () => { t.textContent = "Votre demande est envoyée au studio."; b.remove(); };
-  t.textContent = `Votre album reste disponible jusqu'au ${day(G.expires)}. Les photos téléchargées sont à vous pour toujours.`;
+  t.textContent = !G.hd ? "Vous n'avez pas gardé vos photos ? Le studio peut les remettre en téléchargement." : G.until ? "Les photos téléchargées sont à vous pour toujours." : `Votre album reste disponible jusqu'au ${day(G.expires)}. Les photos téléchargées sont à vous pour toujours.`;
   b.addEventListener("click", async () => {
     b.disabled = true;
     try { const r = await fetch(`/api/g/${id}/keep${preview ? "?apercu" : ""}`, { method: "POST", headers: pin ? { "x-pin": pin } : {} }); if (!r.ok) throw 0; done(); }

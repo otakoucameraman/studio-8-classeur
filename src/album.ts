@@ -108,7 +108,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   } }, t)));
   paintTheme();
   const pin = h("input", { type: "text", value: p.album?.pin ?? "", placeholder: "Aucun", maxlength: 12, style: "max-width:140px" }) as HTMLInputElement;
-  let days = p.album?.url && !p.album.expires ? 0 : [30, 365, 0].includes(o.albumDays) ? o.albumDays : 365;
+  let days = edit && !p.album?.until && !p.album?.expires ? 0 : [14, 30, 0].includes(o.dlDays) ? o.dlDays : 14;
 
   const paint = () => {
     if (!list.some((e) => e.path === cover)) cover = list[0]?.path ?? "";
@@ -128,7 +128,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     if (m.body.isConnected) paint();
   };
   const daySeg = h("div.seg");
-  const paintDays = () => daySeg.replaceChildren(...([[30, "1 mois"], [365, "1 an"], [0, "Toujours"]] as const).map(([v, t]) => h("button" + (days === v ? ".on" : ""), { onclick: () => { days = v; paintDays(); } }, t)));
+  const paintDays = () => daySeg.replaceChildren(...([[14, "2 semaines"], [30, "1 mois"], [0, "Toujours"]] as const).map(([v, t]) => h("button" + (days === v ? ".on" : ""), { onclick: () => { days = v; paintDays(); } }, t)));
   paintDays();
   const prog = progressBar(); prog.el.style.display = "none";
   const go = h("button.primary", { disabled: true, onclick: async () => {
@@ -136,13 +136,13 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     const order = [cover, ...list.map((e) => e.path).filter((x) => x !== cover)];
     if (sending) return toast("Un album est déjà en cours d'envoi. Attendez qu'il soit fini.");
     sending = go.disabled = true; prog.el.style.display = "";
-    o.studio = studio.value.trim(); if (!theme) o.thanks = thanks.value.trim(); o.albumDays = days; saveSettings();
+    o.studio = studio.value.trim(); if (!theme) o.thanks = thanks.value.trim(); o.dlDays = days; saveSettings();
     let rec = p;
     const job = "alb" + Date.now().toString(36);
     const off = await listen<{ done: number; total: number; name: string; job?: string }>("copy-progress", (x) => { if (x.job === job) prog.set(x.done, x.total, x.name); });
     try {
       if (!at) [at, rec] = await api.albumNew(dirOf(), own);
-      rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, pin: pin.value.trim(), expiresDays: days, maxGo: o.maxGo }, job);
+      rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, pin: pin.value.trim(), days, maxGo: o.maxGo }, job);
       if (rec.media === "album") rec.client = name.value.trim();
       if (own) delivered.add(own);
       m.close(); onChange(); void status(at, rec, onChange, edit ? "edit" : "new");
@@ -164,7 +164,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
         h("div.field", h("span", "Occasion"), themeSeg, h("span.hint", "Elle change le dessin et les mots. Les couleurs de l'album viennent de la photo de couverture.")),
         h("label.field", h("span", "Mot d'ouverture"), message), h("label.field", h("span", "Après « Merci »"), thanks),
         h("label.field", h("span", "Nom du studio"), studio),
-        h("div.field", h("span", "Combien de temps en ligne"), daySeg, h("span.hint", `Vous pourrez le garder plus longtemps, ou pour toujours, sans renvoyer les photos.`)),
+        h("div.field", h("span", "Téléchargement possible pendant"), daySeg, h("span.hint", "Ensuite, les fichiers en haute définition s'effacent en ligne pour libérer votre espace. Le lien marche toujours et l'album reste visible. Vos photos sur le disque ne bougent pas.")),
         h("div.field", h("span", "Code d'accès (facultatif)"), h("div.row", pin, h("button.small", { onclick: () => { pin.value = String(Math.floor(1000 + Math.random() * 9000)); } }, "Générer"))))),
     prog.el);
   m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), go);
@@ -183,25 +183,32 @@ async function entries(files: string[]): Promise<Entry[]> {
   return out;
 }
 
-/** « Il est disponible pendant 1 an, jusqu'au 24 déc. 2027. » */
+const WEEKS = 14 * 86_400_000;
+/** Ce que le client doit savoir : jusqu'à quand télécharger, ou jusqu'à quand l'album est là. */
 function lasts(g: Gallery): string {
+  if (g.until) return `Téléchargez vos photos jusqu'au ${fmtDate(g.until)}. Après cette date, votre album reste visible avec ce lien, mais les photos ne peuvent plus être téléchargées.`;
   if (!g.expires) return "Il reste en ligne sans limite de durée.";
   const d = Math.round((g.expires - g.published) / 86_400_000);
   return `Il est disponible ${d >= 364 && d <= 367 ? "pendant 1 an, " : d >= 29 && d <= 31 ? "pendant 1 mois, " : ""}jusqu'au ${fmtDate(g.expires)}.`;
 }
 
 let asked = 0;
-/** Une fois par heure : prévient quand un client demande à garder son album en ligne. */
+/** Une fois par heure : prévient quand un client demande plus de temps, ou n'a rien téléchargé à 3 jours de la fin. */
 export async function watchAlbums(list: ProjectEntry[]) {
   if (!onlineReady() || Date.now() - asked < 3600_000) return;
   asked = Date.now();
   for (const [path, p] of await sentAlbums(list)) {
-    const key = `keep:${p.album?.id}:${p.album?.expires}`;
-    if (!p.album?.url || !p.album.expires || p.album.expires < Date.now() || settings.notified[key]) continue;
-    if (!(await api.albumState(cfg(), path).catch(() => null))?.keep) continue;
+    const g = p.album!, end = g.until || g.expires, asks = `keep:${g.id}:${end}`, late = `late:${g.id}:${end}`;
+    const soon = !!g.until && g.until > Date.now() && g.until - Date.now() < 3 * 86_400_000 && !settings.notified[late];
+    // Au-delà d'un mois après la fin, on ne demande plus rien au serveur pour cet album.
+    if (!end || Date.now() > end + (g.until ? 30 * 86_400_000 : 0) || (settings.notified[asks] && !soon)) continue;
+    const s = await api.albumState(cfg(), path).catch(() => null);
+    const key = s?.keep && !settings.notified[asks] ? asks : s && soon && !s.downloaded ? late : "";
+    if (!key) continue;
     settings.notified[key] = new Date().toISOString().slice(0, 10); saveSettings();
-    const t = `${p.client || p.name} demande à garder son album en ligne.`;
-    toast(t, "ok", 15000, { label: "Répondre", run: () => void status(path, p, () => {}) });
+    const t = key === late ? `${p.client || p.name} n'a pas encore téléchargé ses photos : c'est possible jusqu'au ${fmtDate(end)}.`
+      : g.until ? `${p.client || p.name} demande plus de temps pour télécharger ses photos.` : `${p.client || p.name} demande à garder son album en ligne.`;
+    toast(t, "ok", 15000, { label: "Voir l'album", run: () => void status(path, p, () => {}) });
     if (settings.notify) notify("Studio 8 Sélection · album", t);
   }
 }
@@ -213,9 +220,15 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
   const phone = h("input", { type: "tel", placeholder: "Ex. 07 08 09 10 11", value: settings.clientPhones[path] ?? settings.clientPhones[own] ?? "",
     onchange: () => { const v = phone.value.trim(); if (v) settings.clientPhones[path] = v; else delete settings.clientPhones[path]; saveSettings(); } }) as HTMLInputElement;
   const state = h("div.card.soft", h("span.muted", "Lecture…"));
-  const keep = async (until: number) => {
-    try { p.album = await api.albumKeep(cfg(), path, until); toast(until ? "Album en ligne pendant 1 an" : "Album gardé pour toujours", "ok"); m.close(); onChange(); void status(path, p, onChange); }
+  const over = !!g.until && g.until < Date.now();
+  const keep = async (date: number, until: boolean) => {
+    try { p.album = await api.albumKeep(cfg(), path, date, until); toast(until ? `Téléchargement possible jusqu'au ${fmtDate(date)}` : "Album gardé pour toujours", "ok"); m.close(); onChange(); void status(path, p, onChange); }
     catch (e) { toast("Durée non changée : " + e, "err", 9000); }
+  };
+  const change = () => {
+    // Les photos de l'album telles qu'elles sont, la couverture d'abord.
+    const f = Object.entries(g.files).sort(([a], [b]) => Number(b === g.cover) - Number(a === g.cover)).map(([, x]) => (/^([\\/]|[A-Za-z]:)/.test(x) ? x : join(path, x)));
+    m.close(); void form({ dir: p.exports && p.media === "album" ? p.exports : path, own, p, at: path }, onChange, f);
   };
   m.body.append(
     ...(fresh ? [h("div.card.ok-box", h("strong", fresh === "new" ? "Le nouveau lien est prêt. " : "L'album est à jour. "), fresh === "new" ? `Il reste à l'envoyer au ${who}.` : "Le lien n'a pas changé.")] : []),
@@ -225,15 +238,13 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
         h("button.primary", { onclick: async () => toast((await copyText(text)) ? "Message et lien copiés : collez-les dans WhatsApp ou un SMS" : "Copie impossible", "ok") }, "Copier le message"),
         h("button.wa", { onclick: () => sendWhatsApp(phone.value, text, who) }, "Envoyer par WhatsApp"),
         h("button", { onclick: () => openUrl(g.url + "?apercu") }, `Voir comme le ${who}`)),
-      h("div.small.muted", `${plural(g.count, "photo")} en ligne depuis le ${fmtDate(g.published)}`, g.expires ? ` · jusqu'au ${fmtDate(g.expires)}` : " · pour toujours")),
+      h("div.small.muted", `${plural(g.count, "photo")} en ligne depuis le ${fmtDate(g.published)}`, g.expires ? ` · jusqu'au ${fmtDate(g.expires)}` : " · pour toujours", g.until ? (over ? ` · téléchargement terminé le ${fmtDate(g.until)}` : ` · téléchargement jusqu'au ${fmtDate(g.until)}`) : "")),
     state,
     h("div.row.wrap",
-      h("button", { title: "Changer les photos ou les textes de ce lien", onclick: () => {
-        // Les photos de l'album telles qu'elles sont, la couverture d'abord.
-        const f = Object.entries(g.files).sort(([a], [b]) => Number(b === g.cover) - Number(a === g.cover)).map(([, x]) => (/^([\\/]|[A-Za-z]:)/.test(x) ? x : join(path, x)));
-        m.close(); void form({ dir: p.exports && p.media === "album" ? p.exports : path, own, p, at: path }, onChange, f);
-      } }, "Modifier cet album…"),
-      h("button", { onclick: () => void keep(g.expires ? 0 : Date.now() + 365 * 86_400_000) }, g.expires ? "Garder pour toujours" : "Limiter à 1 an"),
+      h("button", { title: "Changer les photos ou les textes de ce lien", onclick: change }, "Modifier cet album…"),
+      g.until ? (over ? h("button", { title: "Renvoie les photos en haute définition, avec le même lien", onclick: change }, "Remettre le téléchargement…")
+        : h("button", { onclick: () => void keep(g.until! + WEEKS, true) }, "2 semaines de plus")) : null,
+      g.expires ? h("button", { onclick: () => void keep(0, false) }, "Garder pour toujours") : null,
       own && p.status !== "livre" ? h("button", { onclick: async () => {
         try { await api.updateProject(own, { status: "livre", deliveredAt: Date.now() }); toast("Projet marqué livré", "ok"); m.close(); onChange(); } catch (e) { toast(String(e), "err"); }
       } }, "Marquer le projet comme livré") : null,
@@ -247,6 +258,7 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
     state.replaceChildren(s.downloaded ? h("div.strong.ok-text", `✓ Photos téléchargées par le ${who} le ${fmtDateTime(s.downloaded)}`)
       : s.opened ? h("div.strong", `Le ${who} a ouvert l'album le ${fmtDateTime(s.opened)}, sans rien télécharger pour l'instant.`)
         : h("div.strong", `Pas encore ouvert par le ${who}.`),
+    ...(s.keep && g.until ? [h("div.warn-text", over ? `Le ${who} demande à nouveau ses photos. Si vous êtes d'accord, cliquez sur « Remettre le téléchargement… ».` : `Le ${who} demande plus de temps pour télécharger. Si vous êtes d'accord, cliquez sur « 2 semaines de plus ».`)] : []),
     ...(s.keep && g.expires ? [h("div.warn-text", `Le ${who} demande à garder son album en ligne après le ${fmtDate(g.expires)}. Si vous êtes d'accord, cliquez sur « Garder pour toujours ».`)] : []));
   } catch (e) { state.replaceChildren(h("div.warn-text", /n'existe plus/.test(String(e)) ? "Cet album n'est plus en ligne. « Modifier cet album… » le remet avec le même lien." : String(e))); }
 }

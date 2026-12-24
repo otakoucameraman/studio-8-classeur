@@ -776,10 +776,10 @@ fn finished_place(dir: String) -> bool {
 }
 
 #[tauri::command]
-async fn album_keep(cfg: online::Cfg, project: String, expires: u64) -> R<online::Gallery> {
+async fn album_keep(cfg: online::Cfg, project: String, date: u64, until: bool) -> R<online::Gallery> {
     blocking(move || {
         let _use = diskorg::use_guard(&[&project])?;
-        online::album_keep(&cfg, &project, expires)
+        online::album_keep(&cfg, &project, date, until)
     })
     .await
 }

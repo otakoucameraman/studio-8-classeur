@@ -94,7 +94,7 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   /** Coups de cœur et petites notes du client (noms en ligne). */
   notes?: Record<string, Remark>;
   /** Album de livraison : occasion et textes choisis. */
-  theme?: string; message?: string; thanks?: string; cover?: string }
+  theme?: string; message?: string; thanks?: string; cover?: string; until?: number }
 /** Ce que le client dit d'une photo dans sa galerie. */
 export interface Remark { love: boolean; text: string }
 export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null; downloaded?: number | null; keep?: number | null }
@@ -266,7 +266,7 @@ export const api = {
   albumsFree: () => call<[string, Project][]>("albums_free"),
   albumState: (cfg: OnlineCfg, project: string) => call<Selection>("album_state", { cfg, project }),
   finishedPlace: (dir: string) => call<boolean>("finished_place", { dir }),
-  albumKeep: (cfg: OnlineCfg, project: string, expires: number) => call<Gallery>("album_keep", { cfg, project, expires }),
+  albumKeep: (cfg: OnlineCfg, project: string, date: number, until: boolean) => call<Gallery>("album_keep", { cfg, project, date, until }),
   albumRemove: (cfg: OnlineCfg, project: string) => call<void>("album_remove", { cfg, project }),
   onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number }>("online_usage", { cfg }),
   aiPlaces: (key: string, covers: string[]) => call<{ places: { index: number; name: string }[] }>("ai_places", { key, covers }),
