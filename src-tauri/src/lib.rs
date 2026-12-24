@@ -770,6 +770,15 @@ async fn album_state(cfg: online::Cfg, project: String) -> R<online::Selection> 
 }
 
 #[tauri::command]
+async fn album_keep(cfg: online::Cfg, project: String, expires: u64) -> R<online::Gallery> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&project])?;
+        online::album_keep(&cfg, &project, expires)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn album_remove(cfg: online::Cfg, project: String) -> R<()> {
     blocking(move || {
         let _use = diskorg::use_guard(&[&project])?;
@@ -1159,6 +1168,7 @@ pub fn run() {
             albums_free,
             album_state,
             album_remove,
+            album_keep,
             online_usage,
             gallery_selection,
             gallery_apply,

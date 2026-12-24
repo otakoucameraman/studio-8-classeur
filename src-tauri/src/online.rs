@@ -74,6 +74,8 @@ pub struct Selection {
     pub validated_at: Option<u64>,
     /// Album de livraison : première fois que le client a téléchargé une photo.
     pub downloaded: Option<u64>,
+    /// Le client demande à garder son album en ligne après la date.
+    pub keep: Option<u64>,
 }
 
 /// Album de livraison : la première photo est la couverture.
@@ -90,6 +92,9 @@ pub struct AlbumReq {
     pub pin: String,
     /// 0 = sans limite.
     pub expires_days: u32,
+    /// Espace en ligne que le studio accepte d'utiliser, en Go (au-delà de 10 Go, Cloudflare fait payer).
+    #[serde(default)]
+    pub max_go: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -411,12 +416,14 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     }
     let here = format!("{base}/api/admin/g/{}", g.id);
     let have: Have = check(client.get(format!("{here}/have")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())?;
-    // Jamais au-delà du stockage gratuit : l'album ne doit rien coûter au studio.
+    // Jamais au-delà de ce que le studio a choisi (10 Go gratuits au départ).
     let weight: u64 = plan.iter().filter_map(|(_, p)| fs::metadata(p).ok()).map(|m| m.len()).sum();
     let u = usage(cfg)?;
     let mine: u64 = have.files.values().map(|k| k.size).sum();
-    if u.used.saturating_sub(mine) + weight > u.free / 100 * 97 {
-        return Err(format!("le stockage gratuit en ligne est plein ({:.1} Go sur {:.0}). Supprimez d'anciens albums ou d'anciennes galeries.", u.used as f64 / 1e9, u.free as f64 / 1e9));
+    // Cloudflare compte en Go de 1000 Mo.
+    let room = (u.free.min(10_000_000_000)).max(req.max_go.min(10_000) * 1_000_000_000);
+    if u.used.saturating_sub(mine) + weight > room / 100 * 97 {
+        return Err(format!("votre espace en ligne est plein ({:.1} Go sur {:.0}). Agrandissez-le dans Réglages → Sélection en ligne, ou supprimez d'anciens albums.", u.used as f64 / 1e9, room as f64 / 1e9));
     }
 
     let total = plan.len();
@@ -501,6 +508,16 @@ fn album_of(project: &str) -> Result<(PathBuf, projects::Project, Gallery), Stri
 pub fn album_state(cfg: &Cfg, project: &str) -> Result<Selection, String> {
     let (base, (_, _, g)) = (cfg.base()?, album_of(project)?);
     check(http()?.get(format!("{base}/api/admin/g/{}/selection", g.id)).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())
+}
+
+/// Garde l'album jusqu'à cette date (0 = pour toujours), sans renvoyer les photos.
+pub fn album_keep(cfg: &Cfg, project: &str, expires: u64) -> Result<Gallery, String> {
+    let (base, (root, mut p, mut g)) = (cfg.base()?, album_of(project)?);
+    check(http()?.put(format!("{base}/api/admin/g/{}/expires", g.id)).bearer_auth(cfg.token.trim()).json(&serde_json::json!({ "expires": expires })).send())?;
+    g.expires = expires;
+    p.album = Some(g.clone());
+    projects::save(&root, &p)?;
+    Ok(g)
 }
 
 pub fn album_remove(cfg: &Cfg, project: &str) -> Result<(), String> {
@@ -1186,7 +1203,7 @@ mod live {
         };
         projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
         let path = t.to_string_lossy().into_owned();
-        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), expires_days: 365 };
+        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), expires_days: 365, max_go: 0 };
         let g = publish_album(None, &cfg, req(&files, "2468")).unwrap();
         assert_eq!((g.count as usize, g.files.len()), (files.len(), files.len()));
         let c = http().unwrap();
@@ -1204,6 +1221,17 @@ mod live {
             fs::write(format!("{out}.zip"), &z).unwrap();
         }
         assert!(album_state(&cfg, &path).unwrap().downloaded.is_some());
+        // Le client demande à garder son album ; le studio l'accepte : plus de date, mêmes photos, même code.
+        let ask = |pin: &str| c.post(format!("{}/api/g/{}/keep", cfg.url, g.id)).header("x-pin", pin).send().unwrap().status().as_u16();
+        assert_eq!((ask(""), album_state(&cfg, &path).unwrap().keep), (401, None));
+        assert_eq!(ask("2468"), 200);
+        assert!(album_state(&cfg, &path).unwrap().keep.is_some() && album_state(&cfg, &path).unwrap().downloaded.is_some());
+        assert_eq!(album_keep(&cfg, &path, 0).unwrap().expires, 0);
+        assert_eq!(projects::load(&t).unwrap().album.unwrap().expires, 0);
+        assert!(album_state(&cfg, &path).unwrap().keep.is_none() && album_state(&cfg, &path).unwrap().downloaded.is_some(), "la demande est close, le reste ne bouge pas");
+        assert!(album_keep(&cfg, &path, 5).is_err(), "une date passée effacerait l'album");
+        let seen: serde_json::Value = c.get(format!("{}/api/g/{}", cfg.url, g.id)).header("x-pin", "2468").send().unwrap().json().unwrap();
+        assert_eq!((seen["expires"].as_u64(), seen["photos"].as_array().unwrap().len()), (Some(0), files.len()));
         assert!(usage(&cfg).unwrap().used > z.len() as u64);
         // Une galerie de sélection n'ouvre pas les téléchargements, un album n'accepte pas de sélection.
         assert_eq!(c.post(format!("{}/api/g/{}/selection", cfg.url, g.id)).header("x-pin", "2468").json(&serde_json::json!({"picked": []})).send().unwrap().status(), 404);

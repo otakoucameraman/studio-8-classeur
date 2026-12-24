@@ -453,8 +453,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       const f = freeAlbums.get(r.project); if (f) { f.album = album; f.client = (args.req as { client: string }).client; }
       return album;
     }
-    case "album_state": return { picked: [], validated: false, updated: now, comment: "", opened: now - 7200_000, validatedAt: null, downloaded: now - 3600_000 };
+    case "album_state": return { picked: [], validated: false, updated: now, comment: "", opened: now - 7200_000, validatedAt: null, downloaded: now - 3600_000, keep: now - 1800_000 };
     case "album_remove": return null;
+    case "album_keep": { const f = freeAlbums.get(String(args.project)) ?? projects.find((x) => x.path === args.project) as Record<string, unknown>; return (f.album = { ...(f.album as object), expires: args.expires }); }
     case "album_free": { const dir = String(args.dir), at = "/app/albums/" + dir; if (!freeAlbums.has(at)) freeAlbums.set(at, { id: at, name: dir.split("/").pop(), client: "", category: "", media: "album", exports: dir, status: "", album: null }); return [at, { ...freeAlbums.get(at) }]; }
     case "albums_free": return [...freeAlbums].filter(([, p]) => p.album);
     case "online_usage": return { used: 1.3e9, free: 10 * 1024 ** 3 };

@@ -7,7 +7,7 @@ import { openNewClient } from "./client-dialog";
 import { exportsHint, exportsLabel, openExports } from "./retouches";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
-import { openAlbum, openAlbums } from "./album";
+import { openAlbum, openAlbums, watchAlbums } from "./album";
 import { applyValidated, fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, defaultDeadline, defaultProjectName, fmtDate, h, modal, personLabel, personPlaceholder, plural, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
@@ -65,6 +65,7 @@ export class Projects {
    *  seules dans le dossier Sélection, et une notification le dit. */
   async pollSelections() {
     if (!onlineReady() || this.polling) return;
+    void watchAlbums(this.list);
     this.polling = true;
     try { if (await this.readSelections()) this.render(); } finally { this.polling = false; }
   }

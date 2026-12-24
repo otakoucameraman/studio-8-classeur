@@ -80,7 +80,7 @@ async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 1 });
+  if (parts[0] === "ping") return json({ ok: true, album: 2 });
   // Place prise sur le stockage gratuit.
   if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE });
   // /api/admin/g/<id>/...
@@ -149,6 +149,16 @@ async function admin(req, env, parts) {
     const s = (await readJson(env, base + "selection.json")) || { picked: [], validated: false, updated: 0, comment: "" };
     return json({ ...s, opened: s.opened || 0 });
   }
+  // Durée d'un album déjà en ligne : 0 = pour toujours. Les photos ne sont pas renvoyées.
+  if (what === "expires" && req.method === "PUT") {
+    const m = await readJson(env, base + "manifest.json"), b = await req.json().catch(() => null);
+    if (!m) return json({ error: "galerie introuvable" }, 404);
+    if (!b || !(b.expires === 0 || b.expires > Date.now())) return json({ error: "date invalide" }, 400);
+    await env.BUCKET.put(base + "manifest.json", JSON.stringify({ ...m, expires: +b.expires }), { httpMetadata: { contentType: "application/json" } });
+    const s = await readJson(env, base + "selection.json"); // le studio a répondu : la demande du client est close
+    if (s?.keep) { delete s.keep; await env.BUCKET.put(base + "selection.json", JSON.stringify(s)); }
+    return json({ ok: true });
+  }
   if (what === "reopen" && req.method === "POST") {
     if (!(await env.BUCKET.head(base + "manifest.json"))) return json({ error: "galerie introuvable" }, 404);
     const s = (await readJson(env, base + "selection.json")) || { picked: [] };
@@ -178,8 +188,13 @@ async function client(req, env, parts, url) {
   if (!what && req.method === "GET") {
     // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
     if (!s.opened && !url.searchParams.has("apercu")) { s.opened = Date.now(); await env.BUCKET.put(key, JSON.stringify(s)); }
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, photos: m.photos.map(({ n, w, h, s }) => ({ n, w, h, s })), expires: m.expires });
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, photos: m.photos.map(({ n, w, h, s }) => ({ n, w, h, s })), expires: m.expires, keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
+  }
+  // Le client demande à garder son album après la date : le studio le voit dans l'application.
+  if (what === "keep" && req.method === "POST" && m.kind === "album") {
+    if (m.expires && !s.keep && !url.searchParams.has("apercu")) await env.BUCKET.put(key, JSON.stringify({ ...s, keep: Date.now() }));
+    return json({ ok: true });
   }
   if (what === "selection" && req.method === "POST") {
     if (m.kind === "album") return json({ error: "action inconnue" }, 404);

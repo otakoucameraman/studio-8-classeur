@@ -96,6 +96,8 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 .sheet img{width:auto;max-width:100%;max-height:150px}
 .sheet .n{display:flex;justify-content:space-between;gap:8px;font-size:13.5px;color:var(--soft);padding-top:8px}
 .sheet button:hover .n{color:var(--ink)}
+.keep{border-top:1px solid var(--line);margin-top:60px;padding-top:24px}
+.keep p{margin:0 0 10px}
 .end{display:flex;justify-content:space-between;gap:10px 30px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:70px;padding-top:20px;color:var(--soft);font-size:14px}
 
 /* en grand */
@@ -212,9 +214,23 @@ function show() {
       note,
       el("ul", { className: "sheet" }, ...ph.map((p, k) => el("li", {}, el("button", { "aria-label": `Télécharger la photo ${k + 1}`, onclick: () => save(full(p), p.n) },
         el("div", { className: "th" }, el("img", { src: web(p), width: p.w, height: p.h, loading: "lazy", alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s))))))),
-      el("footer", { className: "end" }, el("span", {}, G.studio), G.expires ? el("span", {}, `Album en ligne jusqu'au ${day(G.expires)}. Pensez à garder vos photos.`) : null)));
+      G.expires ? keepBox() : null,
+      el("footer", { className: "end" }, el("span", {}, G.studio), el("span", {}, G.expires ? `Album en ligne jusqu'au ${day(G.expires)}.` : "Album en ligne sans limite de durée."))));
   $("gate").hidden = true; $("album").hidden = false;
   $("rail").replaceChildren(...ph.map((p, k) => el("div", {}, el("img", { src: web(p), width: p.w, height: p.h, loading: "lazy", alt: "Photo " + (k + 1) }))));
+}
+
+/** Garder l'album en ligne après la date : une demande au studio, qui décide. */
+function keepBox() {
+  const t = el("p", { role: "status" }), b = el("button", { className: "txt" }, "Demander à le garder en ligne");
+  const done = () => { t.textContent = "Votre demande est envoyée au studio."; b.remove(); };
+  t.textContent = `Votre album reste disponible jusqu'au ${day(G.expires)}. Les photos téléchargées sont à vous pour toujours.`;
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { const r = await fetch(`/api/g/${id}/keep${preview ? "?apercu" : ""}`, { method: "POST", headers: pin ? { "x-pin": pin } : {} }); if (!r.ok) throw 0; done(); }
+    catch { b.disabled = false; t.textContent = "La demande n'est pas partie. Vérifiez votre connexion, puis réessayez."; }
+  });
+  const box = el("div", { className: "keep" }, t, b); if (G.keep) done(); return box;
 }
 
 // ---------- téléphone : les photos vont directement dans la pellicule ----------
