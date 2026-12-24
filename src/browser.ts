@@ -521,7 +521,10 @@ export class Browser {
       thumb,
       h("div.meta", h("span.stars", e.rating < 0 ? "" : "★".repeat(e.rating)), h("span.name", e.name), h("span.ext", e.ext.toUpperCase())));
     this.paintCell(el, e, i);
-    el.addEventListener("mousedown", (ev) => this.onCellClick(ev, i));
+    // Appuyer sur une photo déjà choisie peut commencer un déplacement : la sélection ne change qu'au relâchement.
+    let late = false;
+    el.addEventListener("mousedown", (ev) => { late = ev.button === 0 && !ev.shiftKey && this.sel.size > 1 && this.sel.has(e.path); if (!late) this.onCellClick(ev, i); });
+    el.addEventListener("click", (ev) => { if (late) { late = false; this.onCellClick(ev, i); } });
     el.addEventListener("contextmenu", (ev) => this.cellMenu(ev, i));
     el.draggable = true;
     this.dragSource(el, () => {
@@ -1022,6 +1025,10 @@ export class Browser {
       dragging = paths();
       ev.dataTransfer?.setData("text/plain", dragging.join("\n"));
       if (ev.dataTransfer) ev.dataTransfer.effectAllowed = "copyMove";
+      if (dragging.length > 1 && ev.dataTransfer) {
+        const n = h("div.dragn", plural(dragging.length, "élément"));
+        document.body.append(n); ev.dataTransfer.setDragImage(n, -10, -10); setTimeout(() => n.remove());
+      }
     });
     el.addEventListener("dragend", () => { dragging = []; document.querySelectorAll(".drop").forEach((x) => x.classList.remove("drop")); });
   }

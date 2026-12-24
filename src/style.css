@@ -610,6 +610,7 @@ blockquote.small { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid va
 .ctx-row .st { background: var(--bg3); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; font-size: 12px; }
 .ctx-row .st:hover { background: var(--bg4); }
 /* glisser-déposer */
+.dragn { position: fixed; top: 0; left: 0; z-index: -1; padding: 8px 14px; border-radius: 10px; background: var(--amber); color: #1b1308; font-weight: 700; }
 .ftile.drop, .node.drop, .crumbs .drop { outline: 2px dashed var(--accent); outline-offset: 2px; background: rgba(242,169,59,.12); }
 .cell.cut { opacity: .45; }
 .dlv { position: absolute; top: 12px; left: 12px; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 10px; background: #2f9a5b; color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
