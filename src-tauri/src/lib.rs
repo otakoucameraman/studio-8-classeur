@@ -1072,8 +1072,42 @@ fn watch_volumes(app: AppHandle) {
     });
 }
 
+/// « Studio 8 Sélection.app » (l'ancien nom) → « Sixtine Studio 8.app », à côté. La mise à jour change le
+/// contenu de l'application mais pas son nom dans le dossier Applications.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn new_name(exe: &Path) -> Option<(PathBuf, PathBuf)> {
+    let app = exe.ancestors().nth(3)?;
+    let name = app.file_name()?.to_str()?;
+    // L'accent s'écrit de deux façons selon le disque.
+    (name.starts_with("Studio 8 S") && name.ends_with("lection.app")).then(|| (app.to_path_buf(), app.with_file_name("Sixtine Studio 8.app")))
+}
+
+/// Vrai : renommée, et rouverte sous son nouveau nom.
+#[cfg(target_os = "macos")]
+fn renamed() -> bool {
+    use std::os::unix::process::CommandExt;
+    let Some((exe, (old, new))) = std::env::current_exe().ok().and_then(|e| new_name(&e).map(|n| (e, n))) else { return false };
+    if new.exists() || std::fs::rename(&old, &new).is_err() {
+        return false;
+    }
+    // L'ancien démarrage automatique ouvrait l'ancien nom ; l'interface le remet.
+    if let Some(h) = std::env::var_os("HOME") {
+        let _ = std::fs::remove_file(Path::new(&h).join("Library/LaunchAgents/Studio 8 Sélection.plist"));
+    }
+    if std::process::Command::new("/usr/bin/open").arg("-n").arg(&new).status().is_ok_and(|s| s.success()) {
+        return true;
+    }
+    let Ok(inside) = exe.strip_prefix(&old) else { return false };
+    let _ = std::process::Command::new(new.join(inside)).exec();
+    false
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if renamed() {
+        return;
+    }
     if cfg!(windows) && !first_instance(&std::env::temp_dir(), std::time::Duration::from_secs(3)) {
         return;
     }
@@ -1259,7 +1293,7 @@ pub fn run() {
             save_settings
         ])
         .build(tauri::generate_context!())
-        .expect("impossible de démarrer Studio 8 Sélection")
+        .expect("impossible de démarrer Sixtine Studio 8")
         .run(|_, ev| {
             // On ne laisse pas gphoto2 tourner après la fermeture.
             if let tauri::RunEvent::Exit = ev {
@@ -1298,6 +1332,17 @@ mod tests {
         assert_eq!(read_settings(&p.with_extension("json.bak")), v(1));
         assert_eq!(read_settings(&p), v(3));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Seule l'application à l'ancien nom est renommée, quel que soit le codage de l'accent.
+    #[test]
+    fn the_old_name_becomes_the_new_one() {
+        let exe = |app: &str| PathBuf::from(format!("/Applications/{app}/Contents/MacOS/planche"));
+        for old in ["Studio 8 S\u{e9}lection.app", "Studio 8 Se\u{301}lection.app"] {
+            assert_eq!(new_name(&exe(old)).unwrap().1, PathBuf::from("/Applications/Sixtine Studio 8.app"));
+        }
+        assert!(new_name(&exe("Sixtine Studio 8.app")).is_none());
+        assert!(new_name(Path::new("/home/x/planche")).is_none());
     }
 
     #[test]

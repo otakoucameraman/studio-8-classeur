@@ -1,4 +1,4 @@
-name: Construire Studio 8 Sélection (Mac + Windows)
+name: Construire Sixtine Studio 8 (Mac + Windows)
 
 on:
   push:
@@ -73,12 +73,12 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Clé qui signe les mises à jour (Studio 8 Sélection refuse celles qui ne sont pas signées).
+          # Clé qui signe les mises à jour (Sixtine Studio 8 refuse celles qui ne sont pas signées).
           TAURI_SIGNING_PRIVATE_KEY: ${{ steps.key.outputs.ok == 'yes' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: v0.1.${{ github.run_number }}
-          releaseName: Studio 8 Sélection 0.1.${{ github.run_number }}
+          releaseName: Sixtine Studio 8 0.1.${{ github.run_number }}
           releaseBody: "Mac Apple (M1…M4) : fichier aarch64.dmg · Mac Intel : x64.dmg · Windows : x64-setup.exe. Les versions déjà installées se mettent à jour toutes seules."
           # Brouillon tant que Mac et Windows ne sont pas tous prêts : une version à moitié
           # publiée ferait échouer la mise à jour sur les ordinateurs qui n'ont pas encore leur fichier.

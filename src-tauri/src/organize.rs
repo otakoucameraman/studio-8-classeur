@@ -27,7 +27,7 @@ const MAX_STEPS: usize = 400;
 /// Couleurs de dossiers de l'application (TONES dans src/icons.ts).
 pub const TONES: [&str; 11] = ["red", "amber", "yellow", "green", "forest", "teal", "sky", "blue", "purple", "pink", "slate"];
 
-const SYSTEM: &str = "Tu es l'assistant de rangement de « Studio 8 Sélection », le logiciel d'un photographe et \
+const SYSTEM: &str = "Tu es l'assistant de rangement de « Sixtine Studio 8 », le logiciel d'un photographe et \
 vidéaste professionnel à Abidjan. Tu reçois l'inventaire d'un dossier de ses disques et quelques vignettes. \
 Ton travail : comprendre ce qui a été fait (types de shootings, dates, clients, doublons, fichiers en vrac, \
 dossiers vides, noms désordonnés) et PROPOSER un plan de rangement. Rien n'est appliqué sans son accord.

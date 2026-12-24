@@ -1,5 +1,5 @@
-// Sélection client en ligne : Studio 8 Sélection met des JPEG légers sur le serveur du studio,
-// le client choisit depuis un lien, et Studio 8 Sélection récupère les originaux choisis.
+// Sélection client en ligne : Sixtine Studio 8 met des JPEG légers sur le serveur du studio,
+// le client choisit depuis un lien, et Sixtine Studio 8 récupère les originaux choisis.
 import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFile, pickFolder, Project, ProjectEntry, reveal, Selection, Remark, fileUrl } from "./api";
 import { openAlbum } from "./album";
 import { livePreview } from "./live-preview";
@@ -258,7 +258,7 @@ export async function sendToClient(folder: string, opts: { files?: string[]; onC
 export function setupHelp() {
   const m = modal("Sélection en ligne");
   m.body.append(
-    h("p", "Pour envoyer un lien de sélection à vos clients, Studio 8 Sélection doit connaître le serveur en ligne du studio."),
+    h("p", "Pour envoyer un lien de sélection à vos clients, Sixtine Studio 8 doit connaître le serveur en ligne du studio."),
     h("p.muted", "Allez dans Réglages → Sélection en ligne, puis collez l'adresse et la clé du serveur."),
   );
   m.foot.append(h("button.primary", { onclick: () => { m.close(); window.dispatchEvent(new CustomEvent("planche:settings", { detail: "online" })); } }, "Ouvrir les réglages"));
@@ -392,7 +392,7 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
 
   const prog = progressBar(); prog.el.style.display = "none";
   m.body.append(
-    h("p.muted", `Studio 8 Sélection prépare des copies légères avec filigrane et les met en ligne. Le ${w} reçoit un lien, voit `, h("strong", "seulement ses photos"), " et choisit ses préférées depuis son téléphone. Vos originaux ne quittent pas le disque."),
+    h("p.muted", `Sixtine Studio 8 prépare des copies légères avec filigrane et les met en ligne. Le ${w} reçoit un lien, voit `, h("strong", "seulement ses photos"), " et choisit ses préférées depuis son téléphone. Vos originaux ne quittent pas le disque."),
     h("div.send-see",
       h("div", h("div.wm-preview", { title: "Agrandir", onclick: enlarge }, big), bigName),
       h("div",

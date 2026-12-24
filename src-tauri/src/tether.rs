@@ -1,5 +1,5 @@
 //! Shooting en connecté : chaque photo prise arrive aussitôt dans le dossier du
-//! projet, ouvert en parallèle dans Capture One, Lightroom ou Studio 8 Sélection.
+//! projet, ouvert en parallèle dans Capture One, Lightroom ou Sixtine Studio 8.
 //!
 //! Deux sources :
 //! - « camera » : l'appareil branché par câble, piloté par gphoto2 (Nikon, Canon,
@@ -7,7 +7,7 @@
 //!   dans un dossier caché du disque de destination puis déplacées (instantané,
 //!   aucune recopie).
 //! - « folder » : un dossier surveillé, rempli par le logiciel de la marque
-//!   (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge…). Studio 8 Sélection attend que
+//!   (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge…). Sixtine Studio 8 attend que
 //!   chaque fichier soit complet, puis le copie avec vérification.
 //!
 //! Mode « camera » (Mac) : un seul `gphoto2 --shell` tourne en continu dans un
@@ -324,7 +324,7 @@ fn is_media(p: &Path) -> bool {
 /// Dossier des ressources de l'app (gphoto2 y est livré sur Mac).
 pub static RESOURCES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// gphoto2 livré avec Studio 8 Sélection : (programme, dossier des pilotes d'appareils, dossier des ports).
+/// gphoto2 livré avec Sixtine Studio 8 : (programme, dossier des pilotes d'appareils, dossier des ports).
 fn bundled() -> Option<(PathBuf, PathBuf, PathBuf)> {
     let g = RESOURCES.get()?.join("gphoto");
     let exe = g.join("bin").join(if cfg!(windows) { "gphoto2.exe" } else { "gphoto2" });
@@ -394,7 +394,7 @@ fn capture_one_running() -> bool {
     false
 }
 
-const BUSY: &str = "Capture One est ouvert : il garde l'appareil photo pour lui. Deux solutions : fermez Capture One puis relancez, ou choisissez la source « Dossier surveillé » (Capture One déclenche, Studio 8 Sélection range chaque photo).";
+const BUSY: &str = "Capture One est ouvert : il garde l'appareil photo pour lui. Deux solutions : fermez Capture One puis relancez, ou choisissez la source « Dossier surveillé » (Capture One déclenche, Sixtine Studio 8 range chaque photo).";
 
 const NO_CARD: &str = "Pas de carte mémoire dans l'appareil (ou carte verrouillée). Mettez une carte, ou décochez « Garder aussi les photos sur la carte de l'appareil ».";
 

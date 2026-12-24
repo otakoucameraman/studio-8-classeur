@@ -3,22 +3,22 @@
 <plist version="1.0">
 <dict>
   <key>NSRemovableVolumesUsageDescription</key>
-  <string>Studio 8 Sélection lit et range vos photos et vidéos sur les disques externes et les cartes mémoire.</string>
+  <string>Sixtine Studio 8 lit et range vos photos et vidéos sur les disques externes et les cartes mémoire.</string>
   <key>NSNetworkVolumesUsageDescription</key>
-  <string>Studio 8 Sélection lit et range vos photos et vidéos sur les disques réseau.</string>
+  <string>Sixtine Studio 8 lit et range vos photos et vidéos sur les disques réseau.</string>
   <key>NSDesktopFolderUsageDescription</key>
-  <string>Studio 8 Sélection affiche et trie les photos et vidéos de votre Bureau.</string>
+  <string>Sixtine Studio 8 affiche et trie les photos et vidéos de votre Bureau.</string>
   <key>NSDocumentsFolderUsageDescription</key>
-  <string>Studio 8 Sélection affiche et trie les photos et vidéos de vos Documents.</string>
+  <string>Sixtine Studio 8 affiche et trie les photos et vidéos de vos Documents.</string>
   <key>NSDownloadsFolderUsageDescription</key>
-  <string>Studio 8 Sélection affiche et trie les photos et vidéos de vos Téléchargements.</string>
+  <string>Sixtine Studio 8 affiche et trie les photos et vidéos de vos Téléchargements.</string>
   <key>NSPhotoLibraryUsageDescription</key>
-  <string>Studio 8 Sélection peut lire les photos de votre bibliothèque.</string>
+  <string>Sixtine Studio 8 peut lire les photos de votre bibliothèque.</string>
   <key>NSCameraUsageDescription</key>
-  <string>Studio 8 Sélection pilote votre appareil photo branché par câble pour le shooting en connecté.</string>
+  <string>Sixtine Studio 8 pilote votre appareil photo branché par câble pour le shooting en connecté.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Studio 8 Sélection utilise le micro pour la dictée : vous parlez à l'assistant au lieu d'écrire.</string>
+  <string>Sixtine Studio 8 utilise le micro pour la dictée : vous parlez à l'assistant au lieu d'écrire.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Studio 8 Sélection transcrit ce que vous dites à l'assistant.</string>
+  <string>Sixtine Studio 8 transcrit ce que vous dites à l'assistant.</string>
 </dict>
 </plist>

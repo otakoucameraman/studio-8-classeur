@@ -50,7 +50,7 @@ export function editFollowDialog(p: { name: string; deliverCount: number | null;
     h("label.field", h("span", personLabel(p.category)), person),
     h("label.field.inline", h("span", `Photos à livrer (choisies par le ${who2})`), count),
     h("div.row.wrap", ...[5, 8, 10, 15, 20, 30, 50].map((n) => h("button.small", { onclick: () => { count.value = String(n); } }, String(n)))),
-    h("p.small.muted", c?.selected ? `Le dossier de sélection contient ${plural(c.selected, "photo")}.` : "Studio 8 Sélection compte les photos du dossier « Sélection » du projet dès qu'il existe."),
+    h("p.small.muted", c?.selected ? `Le dossier de sélection contient ${plural(c.selected, "photo")}.` : "Sixtine Studio 8 compte les photos du dossier « Sélection » du projet dès qu'il existe."),
     h("label.field", h("span", "Qui s'occupe de la retouche ?"), who, h("datalist", { id: listId }, ...people().map((n) => h("option", { value: n })))),
     quick.length ? h("div.row.wrap", ...quick) : null,
   );

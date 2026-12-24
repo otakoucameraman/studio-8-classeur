@@ -17,12 +17,12 @@ export function askDrive(v: Volume, onDone?: () => void) {
   const roles = (["baladeur", "archive"] as const).map((r) => h("button.choice" + (r === role ? ".on" : ""), { onclick: (e: Event) => {
     role = r; m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (e.currentTarget as HTMLElement).classList.add("on");
   } }, h("strong", r === "baladeur" ? "⛀ Baladeur" : "⛁ Archive"),
-    h("span.small.muted", r === "baladeur" ? "Disque de travail qui se déplace. Les dossiers sont créés au fur et à mesure des imports." : "Disque fixe d'archivage. Studio 8 Sélection y copie les projets livrés.")));
+    h("span.small.muted", r === "baladeur" ? "Disque de travail qui se déplace. Les dossiers sont créés au fur et à mesure des imports." : "Disque fixe d'archivage. Sixtine Studio 8 y copie les projets livrés.")));
   m.body.append(
-    h("p", "« ", h("strong", v.name), " » vient d'être branché. Voulez-vous l'utiliser avec Studio 8 Sélection ?"),
+    h("p", "« ", h("strong", v.name), " » vient d'être branché. Voulez-vous l'utiliser avec Sixtine Studio 8 ?"),
     h("label.field", h("span", "Nom du disque"), name),
     h("div.choices.two", ...roles),
-    h("p.muted.small", "Studio 8 Sélection écrit une petite fiche cachée sur le disque : il sera reconnu sur tous vos ordinateurs (Mac et Windows)."),
+    h("p.muted.small", "Sixtine Studio 8 écrit une petite fiche cachée sur le disque : il sera reconnu sur tous vos ordinateurs (Mac et Windows)."),
   );
   m.foot.append(
     h("button", { onclick: () => { settings.ignoredDrives.push(v.name + "|" + v.path); saveSettings(); m.close(); } }, "Ignorer ce disque"),
@@ -128,7 +128,7 @@ export async function cleanUnused(v: Volume, offer?: { dirs: string[]; decided?:
     !dirs.length ? h("p", "✓ Aucun dossier vide : tout est propre.")
       : offer ? h("div",
         h("p", h("strong", "Nouvelle organisation : Année › Mois › Client - date"), " (ex. 2026 › Décembre › Awa - 12 décembre) : les photos vont directement dans le dossier du client, avec un dossier 02_SELECTION. Les photos retouchées et les vidéos finales vont à part, dans ", h("strong", v.config.layout.photoExports || "PHOTOS RETOUCHEES"), " et ", h("strong", v.config.layout.videoExports || "VIDEOS EXPORTEES"), " : vous pouvez supprimer les photos brutes sans les perdre."),
-        h("p", "Studio 8 Sélection peut supprimer les ", h("strong", count), " créés par l'ancienne version (Client 1…, 01_RAW, 03_A_RETOUCHER, semaines vides…). Vos photos ne sont pas touchées, ni les dossiers de sélection et de retouches."),
+        h("p", "Sixtine Studio 8 peut supprimer les ", h("strong", count), " créés par l'ancienne version (Client 1…, 01_RAW, 03_A_RETOUCHER, semaines vides…). Vos photos ne sont pas touchées, ni les dossiers de sélection et de retouches."),
         h("details", h("summary.small", "Voir la liste"), list, more))
       : h("div",
         h("p", h("strong", count), " dans ", v.config.layout.photos, " et ", v.config.layout.videos,
@@ -175,7 +175,7 @@ function general(): HTMLElement {
   return h("div",
     check("Avancer automatiquement après une note ou une couleur", () => settings.autoAdvance, (v) => (settings.autoAdvance = v)),
     check("Rappels de livraison (notifications)", () => settings.notify, (v) => (settings.notify = v), "Une notification par projet et par jour au maximum : retard, échéance proche, projet pas encore touché."),
-    check("Lancer Studio 8 Sélection au démarrage de l'ordinateur", () => settings.autostart, (v) => { settings.autostart = v; setAutostart(v).catch((e) => toast(String(e), "err")); }, "Conseillé pour recevoir les rappels et détecter les cartes."),
+    check("Lancer Sixtine Studio 8 au démarrage de l'ordinateur", () => settings.autostart, (v) => { settings.autostart = v; setAutostart(v).catch((e) => toast(String(e), "err")); }, "Conseillé pour recevoir les rappels et détecter les cartes."),
     (() => { const v = h("span.muted", "…"); appVersion().then((x) => (v.textContent = "Version " + x)); return h("div.field", h("span", "Mises à jour"), h("div.row", v, h("button.small", { onclick: () => checkForUpdate(true) }, "Rechercher une mise à jour"))); })(),
     h("div.field", h("span", "Cache des vignettes et aperçus"), h("div.row", cache, h("button.small", { onclick: async () => { await api.clearCache(); cache.textContent = "0 Ko"; toast("Cache vidé", "ok"); } }, "Vider"))),
   );
@@ -205,7 +205,7 @@ function disques(): HTMLElement {
   const vols = app.volumes.filter((v) => v.config);
   const unknown = app.volumes.filter((v) => !v.config && !v.isCard);
   return h("div",
-    !vols.length ? h("p.muted", "Aucun disque Studio 8 Sélection branché.") : null,
+    !vols.length ? h("p.muted", "Aucun disque Sixtine Studio 8 branché.") : null,
     ...vols.map((v) => driveEditor(v)),
     unknown.length ? h("div.card.soft", h("div.small.muted", "Autres disques branchés"), ...unknown.map((v) => h("div.row", h("span.grow", v.name), rolePicker(v)))) : null,
   );
@@ -271,7 +271,7 @@ function online(): HTMLElement {
   const field = (label: string, key: "url" | "token" | "studio", type: string, ph: string, hint?: string) =>
     h("label.field", h("span", label), h("input", { type, value: o[key], placeholder: ph, oninput: (e: Event) => { o[key] = (e.target as HTMLInputElement).value.trim(); saveSettings(); status.textContent = ""; } }), hint ? h("span.hint", hint) : null);
   return h("div",
-    h("p", "Envoyez à un client un lien où il choisit lui-même ses photos (depuis son téléphone). Studio 8 Sélection met en ligne des copies légères avec filigrane, puis copie les originaux choisis dans le dossier Sélection du projet."),
+    h("p", "Envoyez à un client un lien où il choisit lui-même ses photos (depuis son téléphone). Sixtine Studio 8 met en ligne des copies légères avec filigrane, puis copie les originaux choisis dans le dossier Sélection du projet."),
     field("Adresse du serveur", "url", "url", "https://planche-selection.….workers.dev"),
     field("Clé du serveur", "token", "password", "Clé secrète", "Donnée une seule fois à l'installation du serveur. Elle reste sur cet ordinateur : ne la partagez qu'avec vos collaborateurs."),
     field("Nom du studio (affiché au client)", "studio", "text", "Studio 8"),

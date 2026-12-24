@@ -23,7 +23,7 @@ const line = (icon: string, label: string, where: string) => h("div.cl-line", h(
 function noDrive(): boolean {
   if (drives().length) return false;
   const m = modal("Branchez un disque de travail");
-  m.body.append(h("p", "Les dossiers de vos clients sont rangés sur un baladeur ou une archive. Branchez votre disque, puis dites à Studio 8 Sélection lequel des deux c'est."));
+  m.body.append(h("p", "Les dossiers de vos clients sont rangés sur un baladeur ou une archive. Branchez votre disque, puis dites à Sixtine Studio 8 lequel des deux c'est."));
   m.foot.append(h("button", { onclick: () => m.close() }, "Fermer"),
     h("button.primary", { onclick: () => { m.close(); window.dispatchEvent(new CustomEvent("planche:settings", { detail: "disques" })); } }, "Voir mes disques"));
   return true;

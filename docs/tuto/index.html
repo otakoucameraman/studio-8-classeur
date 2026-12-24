@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Studio 8 Sélection : le guide de l'équipe</title>
-<meta name="claude:search" content="Guide illustré du logiciel Studio 8 Sélection pour trier, ranger et livrer les photos et vidéos d'un studio. Chaque étape est montrée avec une capture d'écran : import d'une carte, délais de livraison, tri, export JPEG, shooting en connecté, suivi des retouches et calendrier d'équipe. Sorte de mode d'emploi ou de formation pas à pas, avec la liste des raccourcis clavier.">
+<title>Sixtine Studio 8 : le guide de l'équipe</title>
+<meta name="claude:search" content="Guide illustré du logiciel Sixtine Studio 8 pour trier, ranger et livrer les photos et vidéos d'un studio. Chaque étape est montrée avec une capture d'écran : import d'une carte, délais de livraison, tri, export JPEG, shooting en connecté, suivi des retouches et calendrier d'équipe. Sorte de mode d'emploi ou de formation pas à pas, avec la liste des raccourcis clavier.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -67,11 +67,11 @@ footer{padding:40px 0 60px;color:var(--mut);font-size:15px}
   <div class="wrap">
     <div>
       <div class="logo" aria-hidden="true"></div>
-      <h1><b>Studio 8 Sélection</b>, le guide de l'équipe</h1>
+      <h1><b>Sixtine Studio 8</b>, le guide de l'équipe</h1>
       <p>Importer une carte, trier, suivre la retouche et livrer à l'heure : tout le studio travaille de la même façon. Ce guide montre chaque écran, dans l'ordre où on s'en sert.</p>
       <div class="steps"><span><b>1</b> Importer</span><span><b>2</b> Trier</span><span><b>3</b> Retoucher</span><span><b>4</b> Livrer</span></div>
     </div>
-    <img src="img/07-trier-dossiers.jpg" alt="L'écran Trier de Studio 8 Sélection : dossiers en couleur au-dessus d'une grille de photos notées">
+    <img src="img/07-trier-dossiers.jpg" alt="L'écran Trier de Sixtine Studio 8 : dossiers en couleur au-dessus d'une grille de photos notées">
   </div>
 </header>
 <nav class="scroll" aria-label="Sections">
@@ -84,24 +84,24 @@ footer{padding:40px 0 60px;color:var(--mut);font-size:15px}
 {
 const S = [
  { id: "installer", tag: "Une seule fois", color: "#5c5c66", title: "Installer et mettre à jour",
-   html: `<p>Studio 8 Sélection marche sur Mac et sur Windows. Tout le monde installe la même version.</p>
-   <ol><li>Ouvrez la page <a href="https://github.com/otakoucameraman/studio-8-classeur/releases/latest">des versions de Studio 8 Sélection</a>.</li>
+   html: `<p>Sixtine Studio 8 marche sur Mac et sur Windows. Tout le monde installe la même version.</p>
+   <ol><li>Ouvrez la page <a href="https://github.com/otakoucameraman/studio-8-classeur/releases/latest">des versions de Sixtine Studio 8</a>.</li>
    <li>Sur Mac, prenez le fichier <b>.dmg</b> : <b>aarch64</b> pour un Mac récent (puce M1, M2, M3…), <b>x64</b> pour un Mac Intel. Sur Windows, prenez le <b>.exe</b>.</li>
-   <li>Sur Mac, au premier lancement, faites clic droit sur Studio 8 Sélection puis <b>Ouvrir</b>.</li>
-   <li>Sur Mac, donnez à Studio 8 Sélection l'<b>accès complet au disque</b> quand il le demande (Réglages système → Confidentialité → Accès complet au disque) : sinon il demande la permission à chaque dossier.</li></ol>
-   <div class="tip">Ensuite, Studio 8 Sélection se met à jour tout seul : il propose la nouvelle version, on clique sur Installer, il redémarre. On peut aussi vérifier dans <b>Réglages → Général → Rechercher une mise à jour</b>.</div>`,
+   <li>Sur Mac, au premier lancement, faites clic droit sur Sixtine Studio 8 puis <b>Ouvrir</b>.</li>
+   <li>Sur Mac, donnez à Sixtine Studio 8 l'<b>accès complet au disque</b> quand il le demande (Réglages système → Confidentialité → Accès complet au disque) : sinon il demande la permission à chaque dossier.</li></ol>
+   <div class="tip">Ensuite, Sixtine Studio 8 se met à jour tout seul : il propose la nouvelle version, on clique sur Installer, il redémarre. On peut aussi vérifier dans <b>Réglages → Général → Rechercher une mise à jour</b>.</div>`,
    figs: [["17-reglages", "Réglages : version installée et recherche de mise à jour."]] },
  { id: "disques", tag: "Rangement automatique", color: "#d38b22", title: "Les disques",
-   html: `<p>Studio 8 Sélection connaît trois sortes de supports, chacun avec sa couleur :</p>
+   html: `<p>Sixtine Studio 8 connaît trois sortes de supports, chacun avec sa couleur :</p>
    <ul><li><b style="color:var(--gold)">Baladeur</b> : les disques de travail qu'on emporte. On importe et on trie dessus.</li>
    <li><b style="color:var(--sky)">Archive</b> : Kobayashi, le disque fixe où l'on archive les projets livrés.</li>
    <li><b style="color:var(--teal)">Carte</b> : une carte mémoire d'appareil.</li></ul>
-   <p>La première fois qu'on branche un disque, Studio 8 Sélection demande s'il est Baladeur ou Archive. Il le reconnaît ensuite sur tous les ordinateurs.</p>
-   <p>Sur un Baladeur, Studio 8 Sélection prépare tout seul les dossiers : Photos ou Vidéos, puis Clients, Mariages ou Perso, puis l'année, le mois et la semaine.</p>
-   <div class="tip">Ne créez pas les dossiers à la main : Studio 8 Sélection range chaque import au bon endroit d'après la date du shooting.</div>`,
+   <p>La première fois qu'on branche un disque, Sixtine Studio 8 demande s'il est Baladeur ou Archive. Il le reconnaît ensuite sur tous les ordinateurs.</p>
+   <p>Sur un Baladeur, Sixtine Studio 8 prépare tout seul les dossiers : Photos ou Vidéos, puis Clients, Mariages ou Perso, puis l'année, le mois et la semaine.</p>
+   <div class="tip">Ne créez pas les dossiers à la main : Sixtine Studio 8 range chaque import au bon endroit d'après la date du shooting.</div>`,
    figs: [["06-trier-accueil", "L'accueil de « Trier » : un clic sur un disque pour l'ouvrir."]] },
  { id: "importer", tag: "Après chaque shooting", color: "#22998a", title: "Importer une carte",
-   html: `<ol><li>Branchez la carte : Studio 8 Sélection ouvre l'onglet <b>Importer</b> tout seul.</li>
+   html: `<ol><li>Branchez la carte : Sixtine Studio 8 ouvre l'onglet <b>Importer</b> tout seul.</li>
    <li><b>Quelles photos ?</b> Cochez le ou les jours du shooting. On peut aussi limiter à une plage d'heures.</li>
    <li><b>C'est quoi ?</b> Choisissez <b style="color:var(--pink)">Mariage</b>, <b style="color:var(--sky)">Client</b> ou <b style="color:var(--teal)">Perso</b>. Tout ce qui n'est pas un mariage est un Client.</li>
    <li>Donnez le nom du projet et du client. Le bouton <b>✦ Suggérer</b> propose un nom avec Claude.</li>
@@ -117,7 +117,7 @@ const S = [
    <li>Le menu permet de changer le statut : À trier, En retouche, À livrer, Livré.</li></ul>
    <p><b>Changer le délai</b> : bouton <b>Délai</b>. Le délai compte <b>toujours depuis le jour du shooting</b>. Pour un mariage promis en express, choisissez « 2 semaines · express ». On peut aussi choisir une date précise ou corriger le jour du shooting.</p>
    <p>Par défaut : 7 jours pour un client, 30 jours pour un mariage. Ça se règle dans <b>Réglages → Délais</b>.</p>
-   <div class="tip">Studio 8 Sélection envoie une notification quand une livraison approche ou qu'un projet n'a pas été touché depuis l'import.</div>`,
+   <div class="tip">Sixtine Studio 8 envoie une notification quand une livraison approche ou qu'un projet n'a pas été touché depuis l'import.</div>`,
    figs: [["03-projets", "Mes projets : couleur par type, délai restant, sélection et retouche."], ["04-delai", "Le délai se compte depuis le jour du shooting."]] },
  { id: "trier", tag: "Le cœur du travail", color: "#f2a93b", title: "Trier les photos",
    html: `<p>Ouvrez un disque ou un dossier. Les sous-dossiers s'affichent en grandes icônes de couleur :</p>
@@ -126,7 +126,7 @@ const S = [
    <li>Notez avec les chiffres <kbd>1</kbd> à <kbd>5</kbd> (étoiles), <kbd>0</kbd> pour retirer, <kbd>X</kbd> pour rejeter.</li>
    <li>Classez par couleur avec <kbd>6</kbd> rouge (à retoucher), <kbd>7</kbd> jaune (sélection client), <kbd>8</kbd> vert (à livrer), <kbd>9</kbd> bleu (réseaux sociaux), <kbd>V</kbd> violet (en cours).</li>
    <li><kbd>Espace</kbd> ouvre la photo en grand, <kbd>Z</kbd> zoome à 100 %.</li></ol>
-   <p>Après une note, Studio 8 Sélection passe tout seul à la photo suivante. Les notes s'enregistrent dans des fichiers XMP : Capture One et Lightroom les voient aussi.</p>
+   <p>Après une note, Sixtine Studio 8 passe tout seul à la photo suivante. Les notes s'enregistrent dans des fichiers XMP : Capture One et Lightroom les voient aussi.</p>
    <p>Les <b>paniers</b> à gauche copient d'un clic toutes les photos d'une couleur dans le bon dossier.</p>
    <p>Les badges <b style="color:var(--violet)">✎ Retouchée</b> et <b style="color:#2f9a5b">✓ Exportée</b> viennent de Capture One. Le filtre « Pas encore retouchées » montre ce qu'il reste à faire.</p>`,
    figs: [["08-trier-notes", "Étoiles et couleurs : la bande de couleur sous chaque vignette."], ["10-visionneuse", "La visionneuse plein écran (Espace)."]] },
@@ -139,24 +139,24 @@ const S = [
    figs: [["11-export", "L'export : choix du réglage, aperçu du filigrane, dossier de destination."]] },
  { id: "supprimer", tag: "Avec prudence", color: "#e5484d", title: "Supprimer",
    html: `<ul><li><kbd>Suppr</kbd> : la photo part à la <b>corbeille</b>. On peut la récupérer.</li>
-   <li><kbd>Maj</kbd> + <kbd>Suppr</kbd> : <b>suppression définitive</b>, sans corbeille. Studio 8 Sélection demande confirmation et montre les vignettes des fichiers concernés. « Voir dans le dossier » ouvre le dossier pour vérifier.</li></ul>
+   <li><kbd>Maj</kbd> + <kbd>Suppr</kbd> : <b>suppression définitive</b>, sans corbeille. Sixtine Studio 8 demande confirmation et montre les vignettes des fichiers concernés. « Voir dans le dossier » ouvre le dossier pour vérifier.</li></ul>
    <div class="tip">Dans la fenêtre de confirmation, la touche Entrée annule. Il faut cliquer exprès sur « Supprimer définitivement ».</div>`,
    figs: [["12-suppression", "La confirmation avant une suppression définitive."]] },
  { id: "connecte", tag: "En studio", color: "#ec5f9c", title: "Shooter en connecté",
    html: `<ol><li>Branchez l'appareil en USB et allumez-le.</li>
-   <li>Onglet <b>En connecté</b> : Studio 8 Sélection reconnaît l'appareil (Nikon, Canon, Sony, Fuji…).</li>
+   <li>Onglet <b>En connecté</b> : Sixtine Studio 8 reconnaît l'appareil (Nikon, Canon, Sony, Fuji…).</li>
    <li>Choisissez <b>Nouveau projet</b> (type, nom, client, photos à livrer) ou un <b>dossier existant</b>.</li>
    <li>Cliquez sur <b>Démarrer</b> : chaque photo est rangée dès qu'elle est prise, et une copie reste sur la carte si la case est cochée.</li></ol>
    <div class="tip">Avec Capture One : ouvrez le dossier du projet dans Capture One (ou ajoutez-le aux Favoris de la session). Les photos y apparaissent en direct pendant le shooting.</div>
-   <p>Si l'appareil n'est pas reconnu sur Windows, utilisez « Dossier surveillé » : le logiciel de la marque enregistre dans un dossier, Studio 8 Sélection range au fur et à mesure.</p>`,
+   <p>Si l'appareil n'est pas reconnu sur Windows, utilisez « Dossier surveillé » : le logiciel de la marque enregistre dans un dossier, Sixtine Studio 8 range au fur et à mesure.</p>`,
    figs: [["13-connecte", "En connecté : source, rangement et options."]] },
  { id: "workflow", tag: "De A à Z", color: "#1a1a1d", title: "Le workflow d'un client", full: true,
-   html: `<p>Un projet client passe toujours par les mêmes étapes. Studio 8 Sélection suit chacune et relance l'équipe quand il le faut.</p>
+   html: `<p>Un projet client passe toujours par les mêmes étapes. Sixtine Studio 8 suit chacune et relance l'équipe quand il le faut.</p>
    <div class="flow">
    <div><i>1</i><b>Importer</b><small>Carte ou en connecté. Le délai démarre au jour du shooting.</small></div>
    <div><i>2</i><b>Envoyer au client</b><small>Export « Sélection client » avec filigrane.</small></div>
-   <div><i>3</i><b>Sélection</b><small>Le client choisit, par exemple 8 photos. On les met dans le dossier Sélection : Studio 8 Sélection affiche « Sélection 8/8 ».</small></div>
-   <div><i>4</i><b>Retoucher</b><small>Dans Capture One. Studio 8 Sélection compte « Retouchées 5/8 ».</small></div>
+   <div><i>3</i><b>Sélection</b><small>Le client choisit, par exemple 8 photos. On les met dans le dossier Sélection : Sixtine Studio 8 affiche « Sélection 8/8 ».</small></div>
+   <div><i>4</i><b>Retoucher</b><small>Dans Capture One. Sixtine Studio 8 compte « Retouchées 5/8 ».</small></div>
    <div><i>5</i><b>Exporter</b><small>En haute qualité, dans PHOTOS RETOUCHEES (à part des photos brutes) : « ✓ Retouche finie ».</small></div>
    <div><i>6</i><b>Livrer</b><small>Statut « Livré », puis Archiver sur Kobayashi.</small></div>
    </div>
@@ -187,10 +187,10 @@ document.getElementById("main").innerHTML = S.map((s) => `<section id="${s.id}"$
 <p style="margin-top:14px;color:var(--mut)">Sur un clavier AZERTY, pas besoin d'appuyer sur Maj pour les chiffres.</p></div></section>
 <section id="aide" class="full faq"><div class="wrap"><span class="tag" style="background:#5c5c66">En cas de souci</span><h2>Problèmes fréquents</h2>
 ${[
- ["Sur Mac, Studio 8 Sélection demande la permission à chaque dossier, ou affiche « Impossible de lire ce dossier ».", "Donnez-lui l'accès complet au disque : Réglages système → Confidentialité et sécurité → Accès complet au disque → activez Studio 8 Sélection, puis relancez-le. Studio 8 Sélection propose un bouton qui ouvre directement ce réglage."],
+ ["Sur Mac, Sixtine Studio 8 demande la permission à chaque dossier, ou affiche « Impossible de lire ce dossier ».", "Donnez-lui l'accès complet au disque : Réglages système → Confidentialité et sécurité → Accès complet au disque → activez Sixtine Studio 8, puis relancez-le. Sixtine Studio 8 propose un bouton qui ouvre directement ce réglage."],
  ["L'appareil n'est pas reconnu en connecté.", "Vérifiez le câble et que l'appareil est en mode PC ou PTP. Fermez les autres logiciels qui pourraient prendre l'appareil (logiciel de la marque, Capture One en mode connecté). Sur Windows, utilisez « Dossier surveillé »."],
  ["Une vidéo n'a pas de vignette.", "Certaines vidéos (MXF, AVI…) n'ont pas de vignette sur tous les ordinateurs. Elles se lisent quand même depuis le dossier, avec le lecteur du système."],
- ["Le compte « Retouchées » ne bouge pas.", "Studio 8 Sélection voit les réglages enregistrés par Capture One dans le dossier des photos, et les fichiers exportés dans Livraison ou Output. Un simple changement de balance des blancs ne compte pas : l'export, lui, compte toujours."],
+ ["Le compte « Retouchées » ne bouge pas.", "Sixtine Studio 8 voit les réglages enregistrés par Capture One dans le dossier des photos, et les fichiers exportés dans Livraison ou Output. Un simple changement de balance des blancs ne compte pas : l'export, lui, compte toujours."],
  ["Un collègue n'apparaît pas dans l'onglet Équipe.", "Son ordinateur doit avoir choisi le même dossier partagé, et Google Drive ou Dropbox doit avoir fini de synchroniser. Le nom de son poste s'affiche en haut de l'onglet avec l'heure de sa dernière mise à jour."]
 ].map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}
 </div></section>`;

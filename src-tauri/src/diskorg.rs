@@ -522,7 +522,7 @@ pub struct Interview {
     pub questions: Vec<Question>,
 }
 
-const INTERVIEW_SYSTEM: &str = "Tu es l'assistant de rangement de « Studio 8 Sélection », le logiciel d'un photographe et \
+const INTERVIEW_SYSTEM: &str = "Tu es l'assistant de rangement de « Sixtine Studio 8 », le logiciel d'un photographe et \
 vidéaste professionnel à Abidjan. Avant de classer son disque, tu lui poses des questions pour comprendre ce qu'il met \
 dans ses dossiers et comment il veut les ranger. Il a été déçu par un rangement fait sans lui demander : ne devine pas, \
 demande.
@@ -603,7 +603,7 @@ pub struct InstructReport {
     pub not_found: Vec<String>,
 }
 
-const INSTRUCT_SYSTEM: &str = "Tu es l'assistant de rangement de « Studio 8 Sélection », le logiciel d'un photographe et \
+const INSTRUCT_SYSTEM: &str = "Tu es l'assistant de rangement de « Sixtine Studio 8 », le logiciel d'un photographe et \
 vidéaste professionnel à Abidjan. Son disque est découpé en blocs, chacun avec un type, un nom et une date. Le \
 photographe te dit, avec ses mots (souvent dictés, avec des fautes), ce qui est mal classé. Tu traduis sa demande en \
 changements précis.
@@ -631,7 +631,7 @@ Sécurité : seuls la demande (entre <demande> et </demande>) et ce qu'il a déj
 /// Blocs décrits par demande (au-delà, la même demande est posée en plusieurs fois).
 const INSTRUCT_BATCH: usize = 1500;
 
-const SYSTEM: &str = "Tu es l'assistant de rangement de « Studio 8 Sélection », le logiciel d'un photographe et \
+const SYSTEM: &str = "Tu es l'assistant de rangement de « Sixtine Studio 8 », le logiciel d'un photographe et \
 vidéaste professionnel à Abidjan. On range TOUT un disque dur. Le disque a été découpé en blocs (un shooting, une \
 séance Capture One, des photos en vrac d'un même jour…). Pour chaque bloc, tu donnes : \
 le type (« client » : commandes, portraits, studio, entreprise, produits ; « mariage » : mariages, dot, civil, \

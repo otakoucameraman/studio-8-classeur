@@ -1,4 +1,4 @@
-// Écran « Shooting » : on déclenche depuis Studio 8 Sélection (appareil branché par câble USB)
+// Écran « Shooting » : on déclenche depuis Sixtine Studio 8 (appareil branché par câble USB)
 // ou depuis le logiciel de la marque (dossier surveillé). Chaque photo est rangée aussitôt dans
 // le dossier du projet et affichée en grand. Ici on ne fait que capturer, regarder et noter :
 // pas de retouche.
@@ -143,7 +143,7 @@ export class Studio {
             h("strong", "Il manque le pilote des appareils (gphoto2)."),
             h("p", navigator.userAgent.includes("Windows")
               ? "Sur Windows, utilisez plutôt « Dossier surveillé » avec le logiciel de votre marque (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge)."
-              : "Il est normalement livré avec Studio 8 Sélection : réinstallez Studio 8 Sélection avec l'installeur correspondant à votre Mac (Apple ou Intel)."))
+              : "Il est normalement livré avec Sixtine Studio 8 : réinstallez Sixtine Studio 8 avec l'installeur correspondant à votre Mac (Apple ou Intel)."))
         : i.cameras.length ? h("div", h("span.dot.green"), " ", h("strong", i.cameras.join(", ")), " prêt")
         : this.noCameraHelp(i),
         h("div.row", h("button.small", { disabled: dis || this.checking, onclick: () => this.detect() }, "Détecter l'appareil")),
@@ -152,7 +152,7 @@ export class Studio {
       sourceBox = h("div",
         h("div.row", h("div.path.grow", t.watch || "Aucun dossier choisi"),
           h("button.small", { disabled: dis, onclick: async () => { const p = await pickFolder("Dossier où le logiciel de la marque enregistre les photos"); if (p) { t.watch = p; saveSettings(); this.renderSetup(); } } }, "Choisir…")),
-        h("p.small.muted", "Déclenchez avec Capture One ou le logiciel de votre appareil (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote…) réglé pour enregistrer dans ce dossier. Studio 8 Sélection range chaque photo dès qu'elle est complète."));
+        h("p.small.muted", "Déclenchez avec Capture One ou le logiciel de votre appareil (Nikon NX Tether, Canon EOS Utility, Sony Imaging Edge Remote…) réglé pour enregistrer dans ce dossier. Sixtine Studio 8 range chaque photo dès qu'elle est complète."));
     }
 
     // 2. La destination
@@ -570,7 +570,7 @@ export class Studio {
         h("h2", "Shooting"),
         h("p.muted", "Branchez l'appareil, démarrez, puis déclenchez avec le gros bouton, la barre d'espace ou l'appareil lui-même : chaque photo est rangée dans le projet et s'affiche aussitôt en grand."),
         h("p.muted", "Visée en direct et réglages (ISO, vitesse, ouverture…) depuis l'ordinateur. Notez au fil de l'eau avec les touches 1 à 5."),
-        h("p.muted.small", "Vous préférez Capture One ? Choisissez « Dossier surveillé » : il déclenche, Studio 8 Sélection range.")));
+        h("p.muted.small", "Vous préférez Capture One ? Choisissez « Dossier surveillé » : il déclenche, Sixtine Studio 8 range.")));
       return;
     }
     if (!this.built) {

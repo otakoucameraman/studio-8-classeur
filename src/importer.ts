@@ -549,7 +549,7 @@ export class Importer {
     const cards = app.volumes.filter((v) => v.isCard);
     this.root.replaceChildren(h("div.imp.start",
       h("h2", "Importer un shooting"),
-      h("p.muted", "Branchez une carte : Studio 8 Sélection l'ouvre ici automatiquement. Pour une séance en connecté, choisissez le dossier de capture."),
+      h("p.muted", "Branchez une carte : Sixtine Studio 8 l'ouvre ici automatiquement. Pour une séance en connecté, choisissez le dossier de capture."),
       h("div.sources",
         ...cards.map((c: Volume) => h("button.source", { onclick: () => this.start(c.path) }, h("span.big", "▣"), h("strong", c.name), h("span.muted.small", "Carte mémoire"))),
         h("button.source", { onclick: async () => { const p = await pickFolder("Dossier à importer (capture en connecté, carte, dossier)"); if (p) this.start(p); } }, h("span.big", "📁"), h("strong", "Choisir un dossier…"), h("span.muted.small", "Capture en connecté, autre source"))),
@@ -611,7 +611,7 @@ export class Importer {
       else toast(`Import « ${c.name} » terminé et vérifié`, "ok", 5000);
       const bad = rep.failed.length;
       const warning = `${plural(bad, "fichier n'a pas été copié", "fichiers n'ont pas été copiés")} : ne formatez pas la carte`;
-      notify("Studio 8 Sélection", `Import « ${c.name} » terminé : ${plural(rep.copied, "fichier copié", "fichiers copiés")}${bad ? `. ${warning}` : ""}`);
+      notify("Sixtine Studio 8", `Import « ${c.name} » terminé : ${plural(rep.copied, "fichier copié", "fichiers copiés")}${bad ? `. ${warning}` : ""}`);
       if (!box.isConnected) { // l'utilisateur prépare déjà un autre import
         if (bad) {
           const m = modal(`Import « ${c.name} »`);

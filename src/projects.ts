@@ -87,7 +87,7 @@ export class Projects {
       const key = "sel:" + p.id;
       if (s?.validated && settings.notify && !settings.notified[key]) {
         settings.notified[key] = today; saveSettings();
-        notify("Studio 8 Sélection · sélection reçue", `${p.client || p.name} a choisi ${plural(s.picked.length, "photo")}. ${p.gallery?.appliedAt ? "Elles sont déjà dans le dossier Sélection." : "Ouvrez Projets → En ligne."}`);
+        notify("Sixtine Studio 8 · sélection reçue", `${p.client || p.name} a choisi ${plural(s.picked.length, "photo")}. ${p.gallery?.appliedAt ? "Elles sont déjà dans le dossier Sélection." : "Ouvrez Projets → En ligne."}`);
       }
     }
     return changed;
@@ -421,8 +421,8 @@ export function checkReminders(list: ProjectEntry[]) {
   }
   if (!msgs.length) return;
   saveSettings();
-  if (msgs.length <= 3) msgs.forEach((m) => notify("Studio 8 Sélection · rappel", m));
-  else notify(`Studio 8 Sélection · ${msgs.length} projets à surveiller`, msgs.slice(0, 4).join("\n") + (msgs.length > 4 ? "\n…" : ""));
+  if (msgs.length <= 3) msgs.forEach((m) => notify("Sixtine Studio 8 · rappel", m));
+  else notify(`Sixtine Studio 8 · ${msgs.length} projets à surveiller`, msgs.slice(0, 4).join("\n") + (msgs.length > 4 ? "\n…" : ""));
 }
 
 /** Relances du suivi : sélection attendue, retouche finie à livrer. Une fois par jour et par projet. */
@@ -446,6 +446,6 @@ export function followReminders(list: ProjectEntry[], c1: Map<string, C1Summary 
   }
   if (!msgs.length) return;
   saveSettings();
-  if (msgs.length <= 3) msgs.forEach((m) => notify("Studio 8 Sélection · suivi", m));
-  else notify(`Studio 8 Sélection · ${msgs.length} projets à suivre`, msgs.slice(0, 4).join("\n") + "\n…");
+  if (msgs.length <= 3) msgs.forEach((m) => notify("Sixtine Studio 8 · suivi", m));
+  else notify(`Sixtine Studio 8 · ${msgs.length} projets à suivre`, msgs.slice(0, 4).join("\n") + "\n…");
 }

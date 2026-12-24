@@ -24,7 +24,7 @@ const MAX_TURNS: usize = 40;
 /// Outils qui changent les disques : notés dans le journal des tâches.
 const MUTATING: [&str; 6] = ["copy_files", "move_files", "rename", "set_rating", "trash", "create_folder"];
 
-const SYSTEM: &str = "Tu es l'assistant intégré à « Studio 8 Sélection », le logiciel de tri et de rangement \
+const SYSTEM: &str = "Tu es l'assistant intégré à « Sixtine Studio 8 », le logiciel de tri et de rangement \
 d'Elvis, photographe et vidéaste à Abidjan (Sixtine Studio 8). Tu agis directement sur ses disques avec les outils fournis.
 
 Son rangement, à la racine du disque :

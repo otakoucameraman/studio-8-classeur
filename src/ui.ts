@@ -392,6 +392,8 @@ export interface Settings {
   deadlines: Record<Category, number | null>;
   notify: boolean;
   autostart: boolean;
+  /** Nom sous lequel le démarrage automatique est inscrit : à refaire quand l'application change de nom. */
+  autostartName: string;
   notified: Record<string, string>;
   ignoredDrives: string[];
   defaultDrive: string;
@@ -468,6 +470,7 @@ export const DEFAULTS: Settings = {
   deadlines: { perso: 14, client: 7, mariage: 30, evenement: 14 },
   notify: true,
   autostart: false,
+  autostartName: "",
   notified: {},
   ignoredDrives: [],
   defaultDrive: "",
@@ -600,7 +603,7 @@ export function progressBar(): { el: HTMLElement; set: (done: number, total: num
   };
 }
 
-/** Accès refusé par macOS : on explique comment autoriser Studio 8 Sélection une fois pour toutes. */
+/** Accès refusé par macOS : on explique comment autoriser Sixtine Studio 8 une fois pour toutes. */
 export function isAccessDenied(err: unknown): boolean {
   return /Operation not permitted|os error 1\b|Permission denied|os error 13\b/i.test(String(err));
 }
@@ -611,15 +614,15 @@ export function accessHelp(err: unknown): boolean {
   if (accessShown) return true;
   accessShown = true;
   const mac = navigator.userAgent.includes("Mac");
-  const m = modal("Autoriser Studio 8 Sélection à lire vos disques", { onClose: () => { accessShown = false; } });
+  const m = modal("Autoriser Sixtine Studio 8 à lire vos disques", { onClose: () => { accessShown = false; } });
   m.body.append(
     h("p", mac
-      ? "macOS empêche Studio 8 Sélection de lire ce dossier. Pour ne plus jamais avoir à autoriser dossier par dossier, donnez-lui l'accès une fois pour toutes :"
+      ? "macOS empêche Sixtine Studio 8 de lire ce dossier. Pour ne plus jamais avoir à autoriser dossier par dossier, donnez-lui l'accès une fois pour toutes :"
       : "Windows refuse l'accès à ce dossier. Vérifiez qu'il n'est pas protégé ou ouvert par un autre logiciel."),
     mac ? h("ol",
       h("li", "Cliquez sur « Ouvrir les Réglages » ci-dessous."),
-      h("li", "Dans « Accès complet au disque », activez ", h("strong", "Studio 8 Sélection"), ". S'il n'est pas dans la liste, cliquez sur « + » et choisissez Studio 8 Sélection dans Applications."),
-      h("li", "Quittez Studio 8 Sélection (Cmd + Q) et rouvrez-le.")) : null,
+      h("li", "Dans « Accès complet au disque », activez ", h("strong", "Sixtine Studio 8"), ". S'il n'est pas dans la liste, cliquez sur « + » et choisissez Sixtine Studio 8 dans Applications."),
+      h("li", "Quittez Sixtine Studio 8 (Cmd + Q) et rouvrez-le.")) : null,
     h("p.small.muted", "Détail : " + String(err)),
   );
   m.foot.append(

@@ -1264,7 +1264,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
 /// shooting en connecté. Renvoie (dossier du projet, dossier où arrivent les RAW).
 pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
     let root = PathBuf::from(&req.drive);
-    let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Studio 8 Sélection")?;
+    let cfg: DriveConfig = drives::read_config(&root).ok_or("ce disque n'est pas encore enregistré dans Sixtine Studio 8")?;
     let cat: Category = cfg.layout.category(&req.category).ok_or("type de projet inconnu")?;
     let l = &cfg.layout;
     parse_date(&req.date).ok_or("date invalide")?;
@@ -1331,7 +1331,7 @@ fn beside_exports(apart: &Path) -> Vec<PathBuf> {
 /// Copie (vérifiée) un projet vers le disque d'archive, au même emplacement relatif, avec ses
 /// retouches ou vidéos finales (dossier à part), elles aussi au même emplacement relatif.
 pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Result<Report, String> {
-    let src_root = drives::drive_root_of(dir).ok_or("le projet n'est pas sur un disque Studio 8 Sélection")?;
+    let src_root = drives::drive_root_of(dir).ok_or("le projet n'est pas sur un disque Sixtine Studio 8")?;
     let rel = dir.strip_prefix(&src_root).map_err(|e| e.to_string())?;
     let sheet = load(dir);
     let dst = archive_place(sheet.as_ref(), archive_root.join(rel));

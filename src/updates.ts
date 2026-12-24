@@ -1,8 +1,8 @@
 // Mises à jour toutes seules : au démarrage, puis toutes les 20 minutes et au retour dans l'application,
-// Studio 8 Sélection cherche une version plus récente (signée), la télécharge en arrière-plan, puis
+// Sixtine Studio 8 cherche une version plus récente (signée), la télécharge en arrière-plan, puis
 // s'installe et redémarre dès que personne ne s'en sert. Le bouton du haut fait la même chose tout de suite.
 import type { Update } from "@tauri-apps/plugin-updater";
-import { api, isTauri, pendingCalls } from "./api";
+import { api, isTauri, pendingCalls, setAutostart } from "./api";
 import { idleFor, occupied } from "./fresh";
 import { h, modal, progressBar, settings, toast } from "./ui";
 
@@ -88,12 +88,12 @@ export async function checkForUpdate(manual = false): Promise<void> {
   if (shown || installing) return;
   try {
     const up = ready ?? await find();
-    if (!up) { if (manual) toast("Studio 8 Sélection est à jour (" + (await appVersion()) + ")", "ok"); return; }
+    if (!up) { if (manual) toast("Sixtine Studio 8 est à jour (" + (await appVersion()) + ")", "ok"); return; }
     shown = true;
-    const m = modal(`Nouvelle version de Studio 8 Sélection : ${up.version}`, { onClose: () => { shown = false; } });
+    const m = modal(`Nouvelle version de Sixtine Studio 8 : ${up.version}`, { onClose: () => { shown = false; } });
     const prog = progressBar();
     m.body.append(
-      h("p", `Vous avez la version ${up.currentVersion}. La mise à jour se télécharge et s'installe toute seule, puis Studio 8 Sélection redémarre.`),
+      h("p", `Vous avez la version ${up.currentVersion}. La mise à jour se télécharge et s'installe toute seule, puis Sixtine Studio 8 redémarre.`),
       up.body ? h("p.small.muted", up.body) : null,
     );
     const later = h("button", { onclick: () => m.close() }, "Plus tard");
@@ -115,7 +115,7 @@ export async function checkForUpdate(manual = false): Promise<void> {
       } catch (e) {
         // Lancée depuis le DMG ou Téléchargements, macOS fait tourner l'application depuis une copie verrouillée : elle ne peut pas se remplacer.
         const locked = /AppTranslocation|Read-only file system|os error 30/i.test(String(e));
-        toast(locked ? "Mise à jour impossible ici : quittez Studio 8 Sélection, glissez-la dans le dossier Applications, puis rouvrez-la depuis ce dossier." : "Échec de la mise à jour : " + e, "err", locked ? 20000 : 9000);
+        toast(locked ? "Mise à jour impossible ici : quittez Sixtine Studio 8, glissez-la dans le dossier Applications, puis rouvrez-la depuis ce dossier." : "Échec de la mise à jour : " + e, "err", locked ? 20000 : 9000);
         (go as HTMLButtonElement).disabled = false; (later as HTMLButtonElement).disabled = false;
       }
     } }, "Mettre à jour maintenant");
@@ -130,11 +130,14 @@ export async function checkForUpdate(manual = false): Promise<void> {
 
 /** Juste après une mise à jour : l'annonce, et rend l'onglet où l'on était. */
 export async function afterUpdate(): Promise<string | null> {
+  const name = "Sixtine Studio 8";
+  if (isTauri && settings.autostart && settings.autostartName !== name)
+    await setAutostart(true).then(() => { settings.autostartName = name; return api.saveSettings(settings); }).catch(() => {});
   const r = settings.resume;
   if (!r || !isTauri || (await appVersion()) !== r.version) return null;
   settings.resume = null;
   await api.saveSettings(settings).catch(() => {});
-  toast(`Studio 8 Sélection s'est mis à jour : version ${r.version}`, "ok", 8000);
+  toast(`Sixtine Studio 8 s'est mis à jour : version ${r.version}`, "ok", 8000);
   return r.tab;
 }
 

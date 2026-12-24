@@ -1,6 +1,6 @@
 # Bibliothèque : synthèse des fonctions de Bridge, Lightroom, FastStone et Capture One
 
-Légende : **✅ déjà dans Studio 8 Sélection** · **🆕 ajouté dans cette version** · **⏭ à faire ensuite**
+Légende : **✅ déjà dans Sixtine Studio 8** · **🆕 ajouté dans cette version** · **⏭ à faire ensuite**
 
 Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · FS = FastStone Image Viewer · C1 = Capture One
 

@@ -42,7 +42,7 @@ async function main() {
   };
   const drivesBox = h("div.drives");
   const top = h("header.top",
-    h("div.brand", h("span.logo"), "Studio 8 Sélection"),
+    h("div.brand", h("span.logo"), "Sixtine Studio 8"),
     h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["looks", "Looks", "Pellicules, tirages, objectifs et grain sur les photos et vidéos choisies dans Trier ou dans la Bibliothèque"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
@@ -189,7 +189,7 @@ async function main() {
           // On n'écrase pas un import en cours ou un formulaire déjà rempli.
           if (importer.idle()) { show("importer"); importer.start(v.path); }
           else toast(`Carte ${v.name} détectée : elle apparaîtra dans « Changer de source » une fois l'import en cours terminé.`, "info", 8000);
-          notify("Studio 8 Sélection", `Carte ${v.name} détectée : prête à importer`);
+          notify("Sixtine Studio 8", `Carte ${v.name} détectée : prête à importer`);
         }
       }
       // Disque inconnu : l'examen d'abord (avec l'enregistrement dans sa fenêtre), sinon la question du rôle.

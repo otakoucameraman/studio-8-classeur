@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Studio 8 Sélection",
+  "productName": "Sixtine Studio 8",
   "version": "0.1.0",
   "identifier": "com.planche.tri",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Studio 8 Sélection",
+        "title": "Sixtine Studio 8",
         "width": 1440,
         "height": 900,
         "minWidth": 960,
@@ -41,7 +41,15 @@
     "macOS": {
       "minimumSystemVersion": "10.15"
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "wix": {
+        "upgradeCode": "43408e92-95ff-5ae5-ba41-c871ec1873cd"
+      },
+      "nsis": {
+        "installerHooks": "ancien-nom.nsh"
+      }
+    }
   },
   "plugins": {
     "updater": {

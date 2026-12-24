@@ -212,7 +212,7 @@ export async function watchAlbums(list: ProjectEntry[]) {
     const t = key === late ? `${p.client || p.name} n'a pas encore téléchargé ${s!.got?.length ? "toutes " : ""}ses photos : c'est possible jusqu'au ${fmtDate(end)}.`
       : g.until ? `${p.client || p.name} demande plus de temps pour télécharger ses photos.` : `${p.client || p.name} demande à garder son album en ligne.`;
     toast(t, "ok", 15000, { label: "Voir l'album", run: () => void status(path, p, () => {}) });
-    if (settings.notify) notify("Studio 8 Sélection · album", t);
+    if (settings.notify) notify("Sixtine Studio 8 · album", t);
   }
 }
 

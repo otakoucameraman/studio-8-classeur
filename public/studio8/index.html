@@ -2076,7 +2076,7 @@ const $=s=>document.querySelector(s),el=(t,c,h)=>{const e=document.createElement
 let state=clone(DEF),cur=null,dirty=true,raf=0;
 const view={mode:'fit',z:1,cx:.5,cy:.5,before:false,split:false,splitX:.5};
 const viewer=$('#viewer'),canvas=$('#gl');
-/* Dans Studio 8 Sélection, sur une photo : même cadrage, même fond et même départ neutre que l'onglet Retouche */
+/* Dans Sixtine Studio 8, sur une photo : même cadrage, même fond et même départ neutre que l'onglet Retouche */
 const EMB=()=>!!window.s8emb&&!MT.on&&!REC,FITM=()=>EMB()?16*Math.min(window.devicePixelRatio||1,2):24;
 const pct=v=>Math.round(v*100)+'',sgn=v=>(v>0?'+':'')+Math.round(v*100),ev=v=>(v>0?'+':'')+v.toFixed(2)+' IL',mul=v=>'×'+v.toFixed(2);
 const R=(k,l,min,max,step,f)=>({k,l,min,max,step:step||.01,f:f||pct});
@@ -3354,7 +3354,7 @@ function s8Open(list){list=(list||[]).map(o=>o&&o.path?Object.assign({},o,{path:
   const nm=RTN[list[0].from];
   toast((nm?'Photo reçue de '+nm:'Photo reçue')+' : réglez-la, puis touchez « ↩ Renvoyer »'+(nm?' pour la retrouver dans '+nm:'')+'.',true);setTimeout(rtUI,300);}
 window.s8Open=s8Open;
-/* Photo de l'onglet Looks de Studio 8 Sélection. path : ce qu'on ouvre ; alt : l'autre forme de la même photo (d'origine ou développée),
+/* Photo de l'onglet Looks de Sixtine Studio 8. path : ce qu'on ouvre ; alt : l'autre forme de la même photo (d'origine ou développée),
    dont le look est repris ; home : où vont ses exports ; fresh : la copie a été refaite ; quiet : ajoutée sans être affichée */
 async function s8Show(o){
   if(MT.on){MT.back=null;mtSet(false);}

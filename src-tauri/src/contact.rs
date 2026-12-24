@@ -461,7 +461,7 @@ pub fn contact_sheet(paths: &[String], dest: &str, opts: &ContactOpts, progress:
 
         o.obj(1, b"<< /Type /Catalog /Pages 2 0 R >>")?;
         o.obj(2, format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>").as_bytes())?;
-        o.obj(3, format!("<< /Title {} /Producer {} /Creator {} >>", utf16_hex(&opts.title), utf16_hex("Studio 8 Sélection"), utf16_hex("Studio 8 Sélection")).as_bytes())?;
+        o.obj(3, format!("<< /Title {} /Producer {} /Creator {} >>", utf16_hex(&opts.title), utf16_hex("Sixtine Studio 8"), utf16_hex("Sixtine Studio 8")).as_bytes())?;
         o.obj(4, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")?;
         o.obj(5, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")?;
 
