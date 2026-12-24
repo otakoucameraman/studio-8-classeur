@@ -34,7 +34,7 @@
 1. **[2026-12-23] Aucune clé, aucun jeton, aucune donnée personnelle dans le dépôt (il est public)**
    Do instead: clés uniquement dans les réglages de l'application ; relire chaque fichier ajouté avant commit.
 2. **[2026-12-23] Tout réglage à zéro doit laisser l'image inchangée**
-   Do instead: contrôler le neutre par le calcul ou par capture à chaque nouvel outil (DCTL, Looks, Développer).
+   Do instead: contrôler le neutre par le calcul ou par capture à chaque nouvel outil (DCTL, Looks).
 3. **[2026-12-23] Le DCTL exporté par Looks doit suivre le rendu de l'application**
    Do instead: quand un outil de Looks change (halation, grain…), accorder les paramètres exportés (`p_Hal…`) dans la même passe.
 
@@ -54,5 +54,7 @@
    Do instead: garder le calcul de Looks portable (pas de dépendance à l'interface) ; ne pas commencer le plugin avant la fin du logiciel.
 5. **[2026-12-23] Prévenir dès qu'une version est en ligne**
    Do instead: surveiller le build en arrière-plan et l'annoncer en une phrase.
-6. **[2026-12-24] Pas d'interface dans l'interface**
-   Do instead: tout nouvel outil photo est un panneau de la page Développer (même photo, même bande, mêmes barres), jamais un écran à part.
+6. **[2026-12-24] Pas d'application dans l'application : Looks parle à tous les onglets**
+   Do instead: Looks s'ouvre sur la photo courante de Trier ou de la Bibliothèque (`LookHost` dans main.ts), notes et sélection passent par eux ; tout nouvel outil photo suit ce chemin, jamais un écran à part.
+7. **[2026-12-24] Développer et Retouche (IA comprise) retirés à la demande de l'utilisateur, pas au niveau**
+   Do instead: ne pas les remettre sans demande ; le code est dans git au commit aa7a78a (`src/develop/`, `src-tauri/src/develop.rs`, `ia.rs`).

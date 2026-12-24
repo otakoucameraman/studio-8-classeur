@@ -73,12 +73,13 @@ Les mariages et les événements ne sont jamais rangés tout seuls : créez le c
 
 Studio 8 Sélection ne traite pas les images pendant le shooting : il se contente de les ranger, pour que l'ordinateur reste fluide.
 
-## Développer et Looks
+## Looks
 
-- **Développer** (touche `D` dans Trier) : lumière, couleurs, contraste, détails, recadrage, réparation et clonage. Niveaux (RVB, rouge, vert, bleu : point noir, milieu, point blanc, sorties, Auto, pipettes) et courbes (RVB, Luma, rouge, vert, bleu, courbes prêtes, pipette dans la photo), avec l'histogramme derrière. Correction du voile calculée sur la photo (couleur et épaisseur du voile). Calques avec masques : Sujet, Fond, Personnes (peau, yeux, sourcils, lèvres, cheveux, vêtements), pinceau, pinceau magique, pinceau IA, dégradés, gommes. Tout se calcule sur l'ordinateur ; l'outil de reconnaissance est téléchargé une seule fois, à la première utilisation.
-- **Retouche** (onglet à part, sur la même photo) : préréglages Naturel, Studio et Beauté, un curseur Force, puis une rubrique par partie. Visage et Cou et corps : boutons et taches, dodge & burn, lissage qui garde le grain, brillance, cernes et poches, rides une par une (front, lion, pattes d'oie, plis du sourire, marionnette, cou). Teint : même nuance, même saturation et même lumière sur toute la peau (visage, cou, bras, mains), teint choisi à la pipette. Yeux, Dents, Maquillage (rouge à lèvres, blush, contour, sourcils), Cheveux et barbe (lissage, mèches rebelles, éclat, couleur). La barbe et les tatouages sont reconnus et protégés du lissage ; un curseur estompe les tatouages. La photo est analysée une fois, sur l'ordinateur, puis tout bouge en direct. Copier puis Coller applique la retouche à une série : chaque photo est analysée pour elle-même et garde ses taches gardées à la main. Dans « Retouche », on copie la retouche ; dans « Développer », les réglages de développement.
-- Les réglages sont gardés à côté de la photo dans un petit fichier `.s8dev` qui la suit partout. L'original n'est jamais modifié.
-- **Looks** : pellicules, tirages, objectifs, grain, dans la même page que Développer et Retouche : même photo, même bande, seul le panneau de droite change. La photo y arrive avec son développement et sa retouche (copie de travail TIFF 16 bits hors des dossiers de photos). « Enregistrer la photo » l'écrit avec son look dans le dossier des photos retouchées. « Vidéos » et « Montage » sont dans la colonne de gauche. Depuis Trier : clic droit, « Ouvrir dans Looks ».
+- Pellicules, tirages, objectifs et grain, sur les photos **et les vidéos** affichées dans Trier ou dans la Bibliothèque. Touche `D`, clic droit « Ouvrir dans Looks », bouton « Looks » de la visionneuse, ou simplement l'onglet : il s'ouvre toujours sur la photo courante, avec la même liste et les mêmes photos choisies.
+- Dans Looks, étoiles, couleurs, rejet et « Mettre dans Sélection » marchent comme dans Trier. Clic droit sur la bande : voir la photo dans Trier ou dans la Bibliothèque, ou la livrer au client. Échap revient à la photo, là d'où elle venait.
+- L'original n'est jamais modifié. « Enregistrer » écrit la photo avec son look dans le dossier des photos retouchées ; elle porte ensuite le repère « Look » dans Trier et dans la Bibliothèque. Un RAW est ouvert avec la luminosité de l'appareil, en 16 bits (copie de travail hors des dossiers de photos).
+- « Montage » (colonne de gauche) assemble plusieurs vidéos.
+- Les onglets Développer et Retouche des versions 0.1.44 à 0.1.54 ont été retirés. Leurs fichiers `.s8dev` et `.s8ia` ne sont plus lus, mais suivent toujours leur photo.
 
 ## Raccourcis (onglet Trier)
 
@@ -101,9 +102,8 @@ Studio 8 Sélection ne traite pas les images pendant le shooting : il se content
 
 ## Limites connues
 
-- L'export JPEG d'un RAW utilise l'aperçu intégré par l'appareil (rendu boîtier). Il convient pour une sélection client. Pour une livraison retouchée, passer par l'onglet Développer.
-- Développer : les RAW Nikon « Haute efficacité » (HE, HE*) ne sont pas encore décodés, l'application part alors de l'image de l'appareil. Ajouter une autre image en calque n'est pas encore possible.
-- Retouche : les barbes très blanches, les tout petits tatouages et les mèches rebelles peu contrastées ne sont pas toujours trouvés (à finir avec l'outil Réparer). Pas encore de remodelage du visage ou du corps.
+- L'export JPEG d'un RAW utilise l'aperçu intégré par l'appareil (rendu boîtier). Il convient pour une sélection client. Pour une livraison retouchée, passer par l'onglet Looks ou par Capture One.
+- Looks : les RAW Nikon « Haute efficacité » (HE, HE*) ne sont pas encore décodés, l'application part alors de l'image de l'appareil.
 - Pour les fichiers Canon CR3, le zoom est limité à l'aperçu intégré (environ 1620 px).
 - Sous Windows, la lecture des vidéos HEVC/H.265 et ProRes dépend des codecs installés (extension « Vidéo HEVC » du Microsoft Store).
 - Les rappels de délai ne s'affichent que si Studio 8 Sélection est ouvert. L'option « Lancer au démarrage » se trouve dans Réglages → Général.

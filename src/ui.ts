@@ -1,6 +1,5 @@
 // Petits outils d'interface, réglages et état partagé.
 import { api, basename, Category, Color, dirname, join, Volume, Watermark } from "./api";
-import { IA_DEFAULTS, iaClean, type IaSettings } from "./ia-models";
 
 type Attrs = Record<string, unknown> & { class?: string; style?: string };
 type Child = Node | string | number | null | undefined | false | Child[];
@@ -397,8 +396,6 @@ export interface Settings {
   ignoredDrives: string[];
   defaultDrive: string;
   claudeKey: string;
-  /** Retouche IA : clé Google, modèle et taille choisis. */
-  ia: IaSettings;
   /** Modèle pour ranger les dossiers et les disques : Fable 5.2 (défaut) ou Opus 5.5. */
   organizeModel: "fable" | "opus";
   watermark: Watermark;
@@ -476,7 +473,6 @@ export const DEFAULTS: Settings = {
   defaultDrive: "",
   claudeKey: "",
   recognize: false,
-  ia: { ...IA_DEFAULTS },
   organizeModel: "fable",
   watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
   tether: { mode: "camera", watch: "", backup: "", keepOnCard: true },
@@ -531,7 +527,6 @@ export async function loadSettings() {
     settings.tether = { ...DEFAULTS.tether, ...(s.tether ?? {}) };
     settings.team = { ...DEFAULTS.team, ...(s.team ?? {}) };
     settings.online = { ...DEFAULTS.online, ...(s.online ?? {}) };
-    settings.ia = iaClean(s.ia);
     if (!s.folderColors || typeof s.folderColors !== "object") settings.folderColors = {};
     if (!s.clientPhones || typeof s.clientPhones !== "object") settings.clientPhones = {};
     if (!s.folderIcons || typeof s.folderIcons !== "object") settings.folderIcons = {};

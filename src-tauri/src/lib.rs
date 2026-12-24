@@ -9,13 +9,12 @@ mod export;
 mod files;
 mod fsops;
 mod habits;
-mod ia;
 mod agent;
 mod agent_memory;
 mod dictation;
 mod diskcheck;
 mod dedupe;
-mod develop;
+mod raw;
 mod diskorg;
 mod online;
 mod looks;
@@ -698,32 +697,6 @@ async fn delivered_in(dir: String) -> R<Vec<String>> {
     blocking(move || Ok(fsops::delivered_in(&dir))).await
 }
 
-// ---------- retouche IA ----------
-
-/// Vérifie la clé Google sans envoyer de photo ; renvoie le nom du modèle vu par Google.
-#[tauri::command]
-async fn ia_key_test(key: String, model: String) -> R<String> {
-    blocking(move || ia::key_test(&key, &model)).await
-}
-
-/// Envoie une zone de la photo à l'IA et range le résultat à côté de la photo. Un envoi = un paiement à Google.
-#[tauri::command]
-async fn ia_run(req: ia::RunReq) -> R<ia::RunOut> {
-    blocking(move || ia::run(&req)).await
-}
-
-/// Les retouches IA rangées à côté de cette photo (sans leurs images).
-#[tauri::command]
-async fn ia_list(path: String) -> R<Vec<Value>> {
-    blocking(move || ia::list(&path)).await
-}
-
-/// Retire des retouches IA du fichier rangé à côté de la photo.
-#[tauri::command]
-async fn ia_remove(path: String, ids: Vec<String>) -> R<()> {
-    blocking(move || ia::remove(&path, &ids)).await
-}
-
 // ---------- sélection client en ligne ----------
 
 #[tauri::command]
@@ -870,61 +843,6 @@ async fn contact_sheet(app: AppHandle, paths: Vec<String>, dest: String, opts: c
     .await
 }
 
-// ---------- développer ----------
-
-#[tauri::command]
-async fn develop_open(path: String, edge: usize, ia: Option<Value>) -> R<tauri::ipc::Response> {
-    blocking(move || develop::open(&path, edge, &ia.unwrap_or(Value::Null))).await.map(tauri::ipc::Response::new)
-}
-
-#[tauri::command]
-async fn develop_region(path: String, x: usize, y: usize, w: usize, h: usize, heals: Value, ia: Option<Value>) -> R<tauri::ipc::Response> {
-    blocking(move || develop::region(&path, x, y, w, h, &heals, &ia.unwrap_or(Value::Null))).await.map(tauri::ipc::Response::new)
-}
-
-#[tauri::command]
-async fn develop_load(path: String) -> R<Option<Value>> {
-    blocking(move || Ok(develop::load(&path))).await
-}
-
-#[tauri::command]
-async fn develop_save(path: String, value: Option<Value>) -> R<()> {
-    blocking(move || {
-        let _use = diskorg::use_guard(&[&path])?;
-        develop::save(&path, value.as_ref())
-    })
-    .await
-}
-
-#[tauri::command]
-async fn develop_sheet(w: usize, h: usize, deep: bool) -> R<u32> {
-    develop::sheet(w, h, deep)
-}
-
-/// Morceau rendu : octets bruts, position dans l'en-tête « pos » (feuille,x,y,l,h).
-#[tauri::command]
-async fn develop_put(request: tauri::ipc::Request<'_>) -> R<()> {
-    let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err("morceau vide".into()) };
-    let pos: Vec<usize> = request.headers().get("pos").and_then(|v| v.to_str().ok()).unwrap_or("").split(',').filter_map(|n| n.parse().ok()).collect();
-    let [id, x, y, w, h] = pos[..] else { return Err("position manquante".into()) };
-    develop::put(id as u32, x, y, w, h, b)
-}
-
-#[tauri::command]
-async fn develop_finish(id: u32, opts: develop::Finish) -> R<String> {
-    blocking(move || {
-        let _use = diskorg::use_guard(&[&opts.dest])?;
-        develop::finish(id, &opts)
-    })
-    .await
-}
-
-#[tauri::command]
-async fn develop_model(app: AppHandle, name: String) -> R<tauri::ipc::Response> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("reconnaissance");
-    blocking(move || develop::model(&dir, &name)).await.map(tauri::ipc::Response::new)
-}
-
 // ---------- Looks (Studio 8) ----------
 
 #[tauri::command]
@@ -954,10 +872,15 @@ async fn looks_fs(op: String, a: String, b: Option<String>) -> R<serde_json::Val
     .await
 }
 
-/// Dossier de travail de Looks pour cette photo.
+/// Copie de travail d'une photo que Looks ne sait pas lire (RAW), à l'écart des dossiers de photos.
 #[tauri::command]
-async fn looks_work(source: String) -> R<String> {
-    blocking(move || looks::work_dir(&render::CACHE_DIR.get().ok_or("cache indisponible")?.join("looks"), &source)).await
+async fn looks_copy(source: String, replace: Option<(String, u64)>) -> R<(String, String)> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&source])?;
+        let dir = looks::work_dir(&render::CACHE_DIR.get().ok_or("cache indisponible")?.join("looks"), &source)?;
+        raw::copy(Path::new(&source), Path::new(&dir), replace)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1139,10 +1062,6 @@ pub fn run() {
             source_doubles,
             archive_project,
             export_jpeg,
-            ia_key_test,
-            ia_run,
-            ia_list,
-            ia_remove,
             online_ping,
             move_paths,
             copy_paths,
@@ -1190,19 +1109,11 @@ pub fn run() {
             models::set_ai_prefs,
             rotate_files,
             contact_sheet,
-            develop_open,
-            develop_region,
-            develop_load,
-            develop_save,
-            develop_sheet,
-            develop_put,
-            develop_finish,
-            develop_model,
             looks_read,
             looks_write,
             looks_fs,
             looks_run,
-            looks_work,
+            looks_copy,
             organize::organize_propose,
             organize::organize_apply,
             diskorg::diskorg_scan,

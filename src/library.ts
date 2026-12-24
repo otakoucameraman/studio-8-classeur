@@ -3,6 +3,8 @@
 import { api, basename, bumpVersion, Color, COLORS, ContactOpts, dirname, Entry, fileUrl, Iptc, IptcPatch, isTauri, Kind, pickFolder, reveal, Shot } from "./api";
 import type { Browser } from "./browser";
 import { makeVideoThumb } from "./browser";
+import { hasLook } from "./looks";
+import { canLook } from "./looks-page";
 import { folderIcon } from "./icons";
 import { runJob } from "./jobs";
 import { openOrganizer } from "./organize";
@@ -626,7 +628,7 @@ export class Library {
       ? h("span.stackb" + (open ? ".open" : ""), { title: open ? "Réduire la pile (G)" : `Pile de ${stk.members.length} vues prises en rafale · cliquer pour l'ouvrir (G)`,
         onmousedown: (e: Event) => e.stopPropagation(), onclick: (e: Event) => { e.stopPropagation(); this.toggleStack(stk); } }, (open ? "▾ " : "▤ ") + stk.members.length)
       : null;
-    return h("span.badges", sb, pk ? h("span.pickb", { title: "Choisie par le client dans sa galerie en ligne" }, "♥ Client") : null, ...remarkBadges(it.remark), it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
+    return h("span.badges", sb, pk ? h("span.pickb", { title: "Choisie par le client dans sa galerie en ligne" }, "♥ Client") : null, hasLook(it.path) ? h("span.lookb", { title: "Enregistrée avec un look" }, "Look") : null, ...remarkBadges(it.remark), it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
   }
 
   wire(el: HTMLElement, it: Item, i: number) {
@@ -797,6 +799,7 @@ export class Library {
       table,
       h("div.pi-actions",
         it.isDir ? h("button.primary", { onclick: () => this.go(it.path) }, "Ouvrir") : isPlayable(it) ? h("button.primary", { onclick: () => this.quickLook() }, "Regarder (Espace)") : null,
+        canLook(it) ? h("button", { onclick: () => this.toLooks() }, "Ouvrir dans Looks (D)") : null,
         it.isDir ? null : h("button", { onclick: () => this.openDefault(it) }, "Ouvrir avec l'application"),
         isPhoto(it) ? h("div.grp.pi-rot", h("button", { title: "Pivoter à gauche ([)", onclick: () => this.rotate(-1) }, "↺"), h("button", { title: "Pivoter à droite (])", onclick: () => this.rotate(1) }, "↻")) : null,
         h("button", { onclick: () => reveal(it.path) }, navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder")),
@@ -1072,6 +1075,25 @@ export class Library {
     this.quick = new QuickLook(this, target, compare && sel.length >= 2 ? sel.slice(0, 4) : null);
   }
 
+  /** Looks s'ouvre sur la photo courante et les photos choisies, avec toute la liste affichée ici. */
+  toLooks() {
+    this.quick?.close();
+    if (!this.targets().some(canLook)) return toast("Looks ouvre les photos et les vidéos : choisissez-en une.");
+    window.dispatchEvent(new Event("planche:looks"));
+  }
+  /** Se place sur ce fichier s'il est affiché. */
+  point(path: string): boolean {
+    const i = this.shown.findIndex((x) => x.path === path);
+    if (i >= 0 && i !== this.cur) this.select(i, false);
+    return i >= 0;
+  }
+  /** Montre ce fichier dans son dossier. */
+  async reveal(path: string) {
+    if (this.point(path)) return;
+    await this.go(dirname(path));
+    if (!this.point(path)) toast("Cette photo est cachée par la recherche ou les filtres du moment.");
+  }
+
   slideshow() {
     const first = this.shown.find((x) => this.sel.has(x.path) && isPlayable(x)) ?? this.shown.find((x) => isPlayable(x));
     if (!first) return toast("Aucune photo ni vidéo ici.");
@@ -1094,13 +1116,15 @@ export class Library {
 
   async labelSel(c: Color, only?: Item[]) {
     const list = this.withPairs((only ?? this.targets()).filter((x) => x.kind));
-    if (!list.length) return;
-    const off = list.every((x) => x.label === c);
+    if (list.length) await this.setLabel(list, list.every((x) => x.label === c) ? null : c);
+  }
+  async setLabel(only: Item[], c: Color | null) {
+    const list = this.withPairs(only);
     try {
-      await api.setMeta(list.map((x) => x.path), null, off ? "" : c);
-      list.forEach((x) => (x.label = off ? null : c));
+      await api.setMeta(list.map((x) => x.path), null, c ?? "");
+      list.forEach((x) => (x.label = c));
       this.render();
-      toast(off ? "Couleur retirée" : `${settings.labels[c].name} · ${plural(list.length, "fichier")}`, "ok", 1400);
+      toast(c ? `${settings.labels[c].name} · ${plural(list.length, "fichier")}` : "Couleur retirée", "ok", 1400);
     } catch (e) { toast("Impossible de changer la couleur : " + e, "err"); }
   }
 
@@ -1307,6 +1331,7 @@ export class Library {
     const items: MenuItem[] = [
       one?.isDir ? { label: "Ouvrir", key: "Entrée", action: () => this.go(one.path) } : null,
       one && !one.isDir && isPlayable(one) ? { label: "Regarder", key: "Espace", action: () => this.quickLook(one) } : null,
+      list.some(canLook) ? { label: "Ouvrir dans Looks", key: "D", action: () => this.toLooks() } : null,
       one && !one.isDir ? { label: "Ouvrir avec l'application", key: "Cmd/Ctrl+O", action: () => this.openDefault(one) } : null,
       one ? { label: navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder", action: () => reveal(one.path) } : null,
       one?.isDir ? { label: "Trier ce dossier", action: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: one.path })) } : null,
@@ -1472,6 +1497,7 @@ export class Library {
       case "c": case "C": e.preventDefault(); return this.quickLook(undefined, true);
       case "p": case "P": e.preventDefault(); return this.slideshow();
       case "s": case "S": e.preventDefault(); return this.toSelection();
+      case "d": case "D": e.preventDefault(); return this.toLooks();
       case "[": e.preventDefault(); return void this.rotate(-1);
       case "]": e.preventDefault(); return void this.rotate(1);
       case "g": case "G": { e.preventDefault(); const it = this.shown[this.cur]; const st = it && this.stackOf.get(it.path); if (st) this.toggleStack(st); else if (this.stacks.length) toast("Cette photo n'est pas dans une pile."); return; }
@@ -1645,6 +1671,7 @@ class QuickLook {
       this.compare ? null : h("button" + (this.playing ? ".on" : ""), { title: "Diaporama (P)", onclick: () => (this.playing ? this.stop() : this.play(), this.render()) }, this.playing ? "❚❚ Pause" : "▶ Diaporama"),
       this.playing ? h("select.small", { title: "Durée par photo", onchange: (e: Event) => { this.delay = +(e.target as HTMLSelectElement).value; } }, ...[2, 3, 4, 6, 10].map((n) => h("option", { value: n, selected: n === this.delay }, n + " s"))) : null,
       h("button" + (this.infoOn ? ".on" : ""), { title: "Infos et histogramme (I)", onclick: () => this.toggleInfo() }, "ⓘ Infos"),
+      canLook(it) ? h("button", { title: "Ouvrir dans Looks (D)", onclick: () => this.lib.toLooks() }, "Looks") : null,
       h("button", { onclick: () => this.lib.openDefault(it) }, "Ouvrir avec l'application"),
       h("button.icon", { title: "Fermer (Échap)", onclick: () => this.close() }, "✕"));
     this.renderSide();
@@ -1686,6 +1713,7 @@ class QuickLook {
       if (k === "[" || k === "]") { e.preventDefault(); return this.rotate(k === "]" ? 1 : -1); }
     }
     if ((k === "s" || k === "S") && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); return this.lib.toSelection([this.it]); }
+    if ((k === "d" || k === "D") && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); return this.lib.toLooks(); }
     if ((k === "p" || k === "P") && !this.compare) { e.preventDefault(); this.playing ? this.stop() : this.play(); this.render(); return; }
     // En comparaison, on note seulement la photo choisie (pas toutes les photos comparées).
     const only = this.compare ? [this.it] : undefined;

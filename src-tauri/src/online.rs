@@ -341,10 +341,22 @@ pub fn usage(cfg: &Cfg) -> Result<Usage, String> {
     check(http()?.get(format!("{base}/api/admin/usage")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())
 }
 
-/// Le JPEG livré : le fichier d'origine tel quel, sinon (TIFF, PSD, RAW) un JPEG en pleine définition.
+fn is_jpg(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+}
+
+/// Plus gros fichier accepté par la page en ligne (MAX_FULL dans cloud/worker.js).
+const MAX_SENT: u64 = 95 * 1024 * 1024;
+
+/// Place que prendra une photo en ligne : un TIFF ou un RAW part en JPEG, bien plus léger que son fichier.
+fn sent_size(p: &Path) -> u64 {
+    let n = fs::metadata(p).map_or(0, |m| m.len());
+    if is_jpg(p) { n.min(MAX_SENT) } else { n.min(30_000_000) }
+}
+
+/// Le JPEG livré : le fichier d'origine tel quel, sinon (TIFF, PSD, RAW, JPEG trop lourd pour la page) un JPEG en pleine définition.
 fn original(p: &Path) -> Result<Vec<u8>, String> {
-    let jpg = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
-    if jpg {
+    if is_jpg(p) && fs::metadata(p).is_ok_and(|m| m.len() <= MAX_SENT) {
         let b = fs::read(p).map_err(|e| e.to_string())?;
         if b.starts_with(&[0xff, 0xd8, 0xff]) {
             return Ok(b);
@@ -436,7 +448,7 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     let here = format!("{base}/api/admin/g/{}", g.id);
     let have: Have = check(client.get(format!("{here}/have")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())?;
     // Jamais au-delà de ce que le studio a choisi (10 Go gratuits au départ).
-    let weight: u64 = plan.iter().filter_map(|(_, p)| fs::metadata(p).ok()).map(|m| m.len()).sum();
+    let weight: u64 = plan.iter().map(|(_, p)| sent_size(p)).sum();
     let u = usage(cfg)?;
     let mine: u64 = have.files.values().map(|k| k.size).sum();
     // Cloudflare compte en Go de 1000 Mo.
@@ -750,7 +762,7 @@ fn copy_to_selection(src: &Path, dest: &Path) -> Result<bool, String> {
     let sc = crate::xmp::sidecar(src);
     let st = crate::xmp::sidecar(&target);
     // Le développement fait dans Studio 8 aussi.
-    for (sc, st) in [(sc, st), (crate::develop::sidecar(src), crate::develop::sidecar(&target))] {
+    for (sc, st) in [(sc, st), (crate::raw::sidecar(src), crate::raw::sidecar(&target))] {
         if sc.exists() && !st.exists() {
             let _ = fs::copy(&sc, &st);
         }

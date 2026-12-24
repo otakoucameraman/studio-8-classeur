@@ -1,7 +1,7 @@
-// Onglet « Looks » : les outils de Studio 8 (pellicules, tirages, objectifs, montage vidéo), dans la page de Retouche. Elle ne parle aux fichiers que par `claude.use("desktop")` : on lui fournit ici cette porte.
+// Le cadre de Studio 8 (pellicules, tirages, objectifs, montage vidéo), montré par looks-page.ts. Il ne parle aux fichiers que par `claude.use("desktop")` : on lui fournit ici cette porte.
 // La page vient de scripts/sync-studio8.mjs (public/studio8/index.html).
 import { fileUrl, isTauri, pickFolder, reveal } from "./api";
-import { h } from "./ui";
+import { followPath, h } from "./ui";
 
 type Raw = (cmd: string, args?: unknown, opts?: { headers: Record<string, string> }) => Promise<unknown>;
 type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void };
@@ -31,16 +31,30 @@ export function words(cmd: string): string[] {
   if (on) out.push(w); return out;
 }
 
-/** Dossier de travail de cette photo : la copie développée que Looks ouvre, à l'écart des dossiers de photos. */
-export const looksWork = (source: string) => call("looks_work", { source }) as Promise<string>;
+export const slash = (p: string) => p.replace(/\\/g, "/");
+/** Copie de travail d'une photo que Looks ne lit pas (RAW…) : TIFF 16 bits à l'écart des dossiers de photos, et une remarque éventuelle.
+ *  `replace` : la copie d'avant et sa date, réécrite sur place si personne ne l'a touchée. */
+export const looksCopy = (source: string, replace: [string, number] | null) => call("looks_copy", { source, replace }) as Promise<[string, string]>;
 export const looksExists = (path: string) => call("looks_fs", { op: "exists", a: path, b: null }) as Promise<boolean>;
 export const looksMkdir = (path: string) => call("looks_fs", { op: "mkdir", a: path, b: null });
+
+/** Copie de travail (`file`, faite pour `key`) et photo enregistrée avec son look (`out`, date `ot`). */
+export interface LookCopy { file: string; key: string; out?: string; ot?: number }
+const STORE = "s8.looks";
+export const lookMap = () => JSON.parse(localStorage.getItem(STORE) ?? "{}") as Record<string, LookCopy>;
+const putMap = (all: Record<string, LookCopy>) => { localStorage.setItem(STORE, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-600)))); done = null; };
+export function keepLook(path: string, r: LookCopy) { const all = lookMap(); delete all[path]; all[path] = r; putMap(all); }
+let done: Set<string> | null = null;
+/** Nouvelle place d'un fichier ; en renommage par lot, le nom d'arrivée de l'un peut être celui de départ d'un autre. */
+const goTo = (p: string, moves: [string, string][]) => new Map(moves).get(p) ?? followPath(p, moves);
+/** Photo déjà enregistrée avec un look (repère dans Trier et dans la Bibliothèque). */
+export const hasLook = (path: string) => (done ??= new Set(Object.entries(lookMap()).filter(([, r]) => r.out).map(([p]) => p))).has(path);
 
 /** Une photo à montrer (voir `s8Show` dans la page). */
 export interface LookPhoto { path: string; alt: string; home: string; fresh: boolean; quiet?: boolean }
 export interface LookState { undo: boolean; redo: boolean; paste: boolean; before: boolean; split: boolean; fit: boolean; info: string }
-/** « photo » : dans la page de Retouche, sur la même photo. « videos » et « montage » : la page entière. */
-export type LookKind = "photo" | "videos" | "montage";
+/** « photo » : la photo ou la vidéo ouverte, entre nos barres. « montage » : la page entière de Studio 8. */
+export type LookKind = "photo" | "montage";
 
 /** La page garde ses outils ; son habillage devient celui de l'application, et en « photo » ses barres laissent la place aux nôtres. */
 const SKIN = `
@@ -58,7 +72,7 @@ button{border-color:var(--line)}button:hover{background:#2f2f34;border-color:var
 input[type=range]{-webkit-appearance:none;appearance:none;background:none;height:16px}
 input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:var(--line2)}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;margin-top:-5px;border-radius:50%;background:#dcdce0;border:0;box-shadow:0 0 0 1px #0007}
-html.emb #bar,html.emb #strip,html.emb #hud,html.emb #drop,html.emb #vbar{display:none!important}
+html.emb #bar,html.emb #strip,html.emb #hud,html.emb #drop{display:none!important}
 html.emb #left{padding:var(--s8top,38px) 0 var(--s8foot,0px)}html.emb #panel{padding-top:var(--s8head,130px)}
 html.emb #xWhat [data-v=all]{display:none}html.emb #nodes{top:0}html.emb dialog{top:var(--s8top,38px);bottom:var(--s8foot,0px);height:fit-content;max-height:calc(100dvh - var(--s8top,38px) - var(--s8foot,0px) - 12px)!important}
 `;
@@ -74,8 +88,10 @@ export class Looks {
   onImage: (c: HTMLCanvasElement, r: { x: number; y: number; dw: number; dh: number }) => void = () => {};
   /** Touche frappée dans Looks ; vrai : l'application s'en occupe. */
   onKey: (e: KeyboardEvent) => boolean = () => false;
-  /** `root` : la page Développer / Retouche, où Looks prend la place de la photo et du panneau. */
-  constructor(private root: HTMLElement) { window.__s8pont = (w) => this.bridge(w); }
+  constructor(private root: HTMLElement) {
+    window.__s8pont = (w) => this.bridge(w);
+    window.addEventListener("planche:moved", (e) => this.moved((e as CustomEvent<[string, string][]>).detail));
+  }
 
   /** Un export ou un enregistrement est en cours : ne pas mettre l'application à jour. */
   get busy(): boolean { return !!this.ask("REC||XL"); }
@@ -88,16 +104,30 @@ export class Looks {
   hide() { this.visible = false; this.ask("typeof cur==='object'&&cur&&cur.video&&!REC&&cur.video.pause()"); }
   focus() { this.page?.focus(); }
 
+  /** Photos déplacées ou renommées dans l'application : leur look les suit. Page pas encore chargée : gardé pour son démarrage. */
+  private moved(moves: [string, string][]) {
+    const sl = moves.map(([a, b]) => [slash(a), slash(b)] as [string, string]);
+    putMap(Object.fromEntries(Object.entries(lookMap()).map(([p, r]) => [goTo(p, moves), r.out ? { ...r, out: goTo(r.out, sl) } : r])));
+    const wait = [...(JSON.parse(localStorage.getItem("s8.moved") ?? "[]") as [string, string][][]), sl];
+    try { localStorage.setItem("s8.moved", JSON.stringify(wait)); } catch { /* place pleine : tant pis pour ces looks */ }
+    if (this.frame) void this.ready();
+  }
+  private follow() {
+    const wait = localStorage.getItem("s8.moved"); if (!wait) return; localStorage.removeItem("s8.moved");
+    const all = JSON.parse(this.ask("JSON.stringify(cat.map(c=>c.path||''))") as string) as string[], now = all.map((p) => (JSON.parse(wait) as [string, string][][]).reduce(goTo, p));
+    if (now.some((p, i) => p !== all[i])) this.ask(`(l=>{l.forEach((p,i)=>{if(p&&cat[i].path!==p){cat[i].path=p;cat[i].name=p.split('/').pop()}});renderCat();keepSoon()})(${JSON.stringify(now)})`);
+  }
+
   /** La page a fini de démarrer (bibliothèque et réglages relus). */
   private async ready(): Promise<boolean> {
     this.warm();
-    for (let i = 0; i < 300; i++) { if (this.ask("!!DESK&&window.__s8pend===null")) return true; await new Promise((ok) => setTimeout(ok, 60)); }
+    for (let i = 0; i < 300; i++) { if (this.ask("!!DESK&&window.__s8pend===null")) { this.follow(); return true; } await new Promise((ok) => setTimeout(ok, 60)); }
     return false;
   }
   async setKind(k: LookKind) {
     this.kind = k; this.root.classList.toggle("lk-free", k !== "photo"); this.dress(); if (!(await this.ready()) || this.kind !== k) return;
-    this.dress(); if (k === "photo") { this.ask("if(MT.on){MT.back=null;mtSet(false)}"); }
-    else { this.ask(`mtSet(${k === "montage"})`); if (this.pending.length) { const l = this.pending; this.pending = []; this.ask(`(l=>{const i=cat.findIndex(c=>c.path===l[0]),n=l.filter(p=>!cat.some(c=>c.path===p));if(n.length)deskAddPaths(n);if(i>=0){cat[i].file=null;openCat(i);}})(${JSON.stringify(l)})`); } }
+    this.dress(); if (k === "photo") this.ask("if(MT.on){MT.back=null;mtSet(false)}");
+    else { this.ask("mtSet(true)"); const l = this.pending; this.pending = []; if (l.length) this.ask(`(l=>{const n=l.filter(p=>!cat.some(c=>c.path===p));if(n.length)deskAddPaths(n)})(${JSON.stringify(l)})`); }
     this.ask("resize();renderCat()"); this.onState();
   }
   private dress() { const w = this.page as (Page & { s8emb?: boolean }) | null; if (!w) return; w.s8emb = this.kind === "photo"; w.document?.documentElement?.classList.toggle("emb", this.kind === "photo"); }
@@ -107,8 +137,8 @@ export class Looks {
     st.setProperty("--s8top", top + "px"); st.setProperty("--s8foot", foot + "px"); st.setProperty("--s8head", head + "px");
   }
 
-  /** Vidéos : ouvertes dans la page entière, avec leur bibliothèque. */
-  videos(paths: string[]) { this.pending.push(...paths.filter(forLooks).map((p) => p.replace(/\\/g, "/"))); this.kind = "videos"; if (this.visible) void this.setKind("videos"); }
+  /** Montage : la page entière, avec ces vidéos dans sa bibliothèque. */
+  montage(paths: string[]) { this.pending = paths.map(slash); return this.setKind("montage"); }
 
   /** Montre (ou ajoute) une photo. Vrai quand elle est à l'écran. */
   async photo(o: LookPhoto): Promise<boolean> {
@@ -118,7 +148,7 @@ export class Looks {
   /** Coche exactement ces photos : « Coller » et « Exporter » portent sur elles. */
   check(paths: string[]) { this.ask(`(l=>{cat.forEach(c=>{c.sel=l.includes(c.path)});renderCat()})(${JSON.stringify(paths)})`); }
   paste() { this.ask("pasteSet()"); }
-  exportBox(several: boolean) { this.ask(`XS.dest==='dl'&&!localStorage.getItem('s8v.home')&&(XS.dest='orig',localStorage.setItem('s8v.home','1'));$('#xDest').querySelector('[data-v=orig]').textContent='Dossier des photos retouchées';XS.what='${several ? "sel" : "cur"}';$('#bExport').click()`); }
+  exportBox(several: boolean, video = false) { this.ask(`XS.dest==='dl'&&!localStorage.getItem('s8v.home')&&(XS.dest='orig',localStorage.setItem('s8v.home','1'));$('#xDest').querySelector('[data-v=orig]').textContent='${video ? "Dossier des vidéos exportées" : "Dossier des photos retouchées"}';XS.what='${several ? "sel" : "cur"}';$('#bExport').click()`); }
   /** Enregistre la photo affichée, avec son look, dans ce fichier. */
   async save(out: string): Promise<boolean> { return !!(await (this.page as unknown as { eval(c: string): Promise<unknown> }).eval(`(catI>=0&&cat[catI]?(cat[catI].out=${JSON.stringify(out)},rtSend()):false)`)); }
   state(): LookState | null {
@@ -157,7 +187,7 @@ export class Looks {
       os: { platform: async () => (navigator.userAgent.includes("Windows") ? "win32" : "darwin"), homedir: () => op("home") },
       app: { dock: { setIcon: async () => ({ written: false }) } }, permissions: { state: async () => "granted" }, install: { state: async () => "installed" },
       pathFor: () => "", // la fenêtre ne donne pas le chemin d'un fichier glissé ; Studio 8 en garde alors une copie
-      chooseFiles: () => pickMany(), chooseFolder: async (t?: string) => (await pickFolder(t || "Choisissez un dossier"))?.replace(/\\/g, "/") ?? null,
+      chooseFiles: () => pickMany(), chooseFolder: async (t?: string) => slash((await pickFolder(t || "Choisissez un dossier")) ?? "") || null,
       reveal: async (p: string) => { await reveal(p.startsWith("~/") ? `${await op("home")}/${p.slice(2)}` : p); return true; },
     };
     const inApp = isTauri || !!window.__s8call;
@@ -198,5 +228,5 @@ async function pickMany(): Promise<string[]> {
   if (!isTauri) return [];
   const { open } = await import("@tauri-apps/plugin-dialog");
   const r = await open({ multiple: true, title: "Choisissez les photos ou les vidéos", filters: [{ name: "Photos et vidéos", extensions: [...PHOTO, ...VIDEO] }] });
-  return (Array.isArray(r) ? r : r ? [r] : []).map((p) => p.replace(/\\/g, "/"));
+  return (Array.isArray(r) ? r : r ? [r] : []).map(slash);
 }

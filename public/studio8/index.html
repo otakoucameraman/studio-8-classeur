@@ -3301,7 +3301,7 @@ async function openCat(i){
     if(catI!==k){saveCur();const o=cat[catI];if(o&&o.fmem&&o!==it){o.file=null;o.fmem=false;}} // application Mac : l'original de la photo qu'on quitte n'est pas gardé en mémoire (il sera relu sur le disque au besoin)
     catI=k;strokes=[]; // l'élément ouvert et ses réglages changent ensemble : aucun enregistrement ne peut tomber entre les deux
     if(mk){it.mask=mk;mk.tA=mk.tB=null;cur.mask=mk;maskOf(cur);}
-    state=it.state?sanitize(it.state):clone(window.s8emb&&!cur.video?NEUTRAL:DEF);hist=[];hi=-1;histMute=true;syncUI();changed();histMute=false;histPush();
+    state=it.state?sanitize(it.state):clone(window.s8emb?NEUTRAL:DEF);hist=[];hi=-1;histMute=true;syncUI();changed();histMute=false;histPush();
     if(!it.thumb){try{it.thumb=cur.video?(cur.video.readyState>=2?vidThumbNow(cur.video):null):thumbFromPv(cur);}catch(e){}}
     renderCat();
   }finally{if(ok())openIt=null;}

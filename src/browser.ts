@@ -1,5 +1,6 @@
 // Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
-import { forLooks } from "./looks";
+import { hasLook } from "./looks";
+import { canLook } from "./looks-page";
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, contextMenu, MenuItem } from "./menu";
 import { runJob } from "./jobs";
@@ -554,6 +555,8 @@ export class Browser {
     let d = el.querySelector(".dlv") as HTMLElement | null;
     if (e.delivered && !d) el.querySelector(".thumb")?.append(h("span.dlv", { title: "Déjà dans le dossier de livraison" }, "Livrée"));
     else if (!e.delivered) d?.remove();
+    const lk = el.querySelector(".lookb"), has = hasLook(e.path);
+    if (has && !lk) el.querySelector(".thumb")?.append(h("span.lookb", { title: "Enregistrée avec un look" }, "Look")); else if (!has) lk?.remove();
     el.classList.toggle("cut", !!clip && clip.mode === "cut" && clip.paths.has(e.path));
     const st = el.querySelector(".stars");
     if (st) st.textContent = e.rating < 0 ? "Rejetée" : "★".repeat(e.rating);
@@ -831,8 +834,7 @@ export class Browser {
     const paths = list.map((x) => x.path);
     const n = list.length;
     const items = [
-      list.some((x) => x.kind === "raw" || x.kind === "image") ? { label: "Développer", key: "D", action: () => this.develop(list) } : null,
-      list.some((x) => x.kind !== "video" || forLooks(x.path)) ? { label: "Ouvrir dans Looks", action: () => { this.viewer?.close(); window.dispatchEvent(new CustomEvent("planche:looks", { detail: list })); } } : null,
+      list.some(canLook) ? { label: "Ouvrir dans Looks", key: "D", action: () => this.toLooks() } : null,
       { label: n > 1 ? `Ouvrir (${n})` : "Ouvrir en grand", key: "Espace", action: () => this.openViewer(i) },
       "-",
       { row: this.starsRow(list) },
@@ -1099,7 +1101,7 @@ export class Browser {
     if (digit !== null && colorKey[digit]) { e.preventDefault(); this.label(list, colorKey[digit]); return; }
     if (k === "v" || k === "V") { e.preventDefault(); this.label(list, "purple"); return; }
     if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
-    if (k === "d" || k === "D") { e.preventDefault(); this.develop(list); return; }
+    if (k === "d" || k === "D") { e.preventDefault(); this.toLooks(); return; }
     if (k === "s" || k === "S") { e.preventDefault(); this.toSelection(this.viewer ? list : undefined); return; }
     if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); return; }
     if (this.viewer) { this.viewer.onKey(e); return; }
@@ -1149,7 +1151,7 @@ export class Browser {
       h("div.label-edit", ...COLORS.map((c) => h("button.lab" + (e.label === c ? ".on" : ""), { title: `${settings.labels[c].name} (${{ red: 6, yellow: 7, green: 8, blue: 9, purple: "V" }[c]})`, onclick: () => this.label(this.targets(), c) }, h("span.dot." + c), settings.labels[c].name))),
       remarkCard(e.remark) ?? "",
       exif,
-      h("div.row", h("button.small", { onclick: () => reveal(e.path) }, "Afficher le fichier"), h("button.small", { onclick: () => this.openViewer(this.cur) }, "Agrandir")),
+      h("div.row", h("button.small", { onclick: () => reveal(e.path) }, "Afficher le fichier"), h("button.small", { onclick: () => this.openViewer(this.cur) }, "Agrandir"), canLook(e) ? h("button.small", { title: "Ouvrir dans Looks (D)", onclick: () => this.toLooks() }, "Looks") : null),
       h("div.row",
         h("button.small", { title: "Corbeille (Suppr)", onclick: () => this.trash(this.targets()) }, "Corbeille"),
         h("button.small.danger", { title: "Sans corbeille, après confirmation (Maj + Suppr)", onclick: () => this.deleteForever(this.targets()) }, "Supprimer…")),
@@ -1243,11 +1245,23 @@ export class Browser {
 
   // ---------- visionneuse ----------
 
-  /** Ouvre l'onglet Développer sur ces photos (ou sur tout le dossier si une seule est choisie). */
-  develop(list: Entry[]) {
-    const ok = (e: Entry) => e.kind === "raw" || e.kind === "image", p = list.filter(ok); if (!p.length) return;
+  /** Looks s'ouvre sur la photo courante et les photos choisies, avec toute la liste affichée ici. */
+  toLooks() {
     this.viewer?.close();
-    window.dispatchEvent(new CustomEvent("planche:develop", { detail: { list: p.length > 1 ? p : this.view.filter(ok), path: p[0].path } }));
+    if (!this.targets().some(canLook)) return toast("Looks ouvre les photos et les vidéos : choisissez-en une.");
+    window.dispatchEvent(new Event("planche:looks"));
+  }
+  /** Se place sur ce fichier s'il est affiché. */
+  point(path: string): boolean {
+    const i = this.view.findIndex((e) => e.path === path);
+    if (i >= 0 && i !== this.cur) this.setCursor(i, false);
+    return i >= 0;
+  }
+  /** Montre ce fichier dans son dossier. */
+  async reveal(path: string) {
+    if (this.point(path)) return;
+    this.openTree(dirname(path)); await this.open(dirname(path));
+    if (!this.point(path) && this.all.some((e) => e.path === path)) toast("Cette photo est cachée par les filtres du moment.");
   }
 
   openViewer(i: number) {
@@ -1490,6 +1504,7 @@ class Viewer {
       e.label ? h("span.pill", h("span.dot." + e.label), settings.labels[e.label].name) : null,
       h("div.grow"),
       h("span.muted.small", this.compare ? "←→ changer de photo · 0–5 · 6–9 · X · Échap" : "←→ naviguer · Z zoom 100 % · 0–5 étoiles · 6–9 couleurs · X rejeter · Échap"),
+      canLook(e) ? h("button", { title: "Ouvrir dans Looks (D)", onclick: () => this.b.toLooks() }, "Looks") : null,
     );
   }
 

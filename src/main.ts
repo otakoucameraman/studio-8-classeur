@@ -1,13 +1,12 @@
 import "./dom-patch";
 import "./style.css";
-import { api, dirname, type Entry, focusWindow, isTauri, listen, notify } from "./api";
+import { api, dirname, type Entry, focusWindow, type Kind, isTauri, listen, notify } from "./api";
 import { Browser } from "./browser";
-import { Library } from "./library";
+import { type Item, Library } from "./library";
 import { Importer } from "./importer";
 import { Projects } from "./projects";
 import { Studio } from "./studio";
-import { Develop } from "./develop/view";
-import { Looks } from "./looks";
+import { type LookHost, LooksPage } from "./looks-page";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
 import { afterUpdate, setBusyCheck, setTabCheck, startUpdateChecks, updateButton } from "./updates";
@@ -20,43 +19,57 @@ import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, 
 import { contextMenu } from "./menu";
 import { app, h, loadSettings, saveSettings, settings, toast } from "./ui";
 
-type Tab = "projets" | "bibliotheque" | "trier" | "developper" | "retouche" | "looks" | "importer" | "studio" | "equipe" | "assistant";
+type Tab = "projets" | "bibliotheque" | "trier" | "looks" | "importer" | "studio" | "equipe" | "assistant";
 
 async function main() {
   await loadSettings();
-  const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), developper: h("main.view.dev"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
+  const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), looks: h("main.view"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
-    // « Retouche » et « Looks » sont le même écran que « Développer », sur la même photo : seul le panneau change.
-    const page = t === "retouche" || t === "looks" ? "developper" : t;
-    (Object.keys(views) as (keyof typeof views)[]).forEach((k) => views[k].classList.toggle("active", k === page));
+    // En quittant Looks, l'onglet d'où viennent les photos se place sur celle qu'on y regardait.
+    if (t !== "looks") looks.hide();
+    (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
     if (t !== "assistant") lastTab = t;
     if (t === "projets") projects.refresh();
     if (t === "bibliotheque") library.show();
-    if (page === "developper") { develop.setMode(t === "retouche" ? "retouch" : t === "looks" ? "looks" : "dev"); void develop.show(browser.view, browser.view[browser.cur]?.path ?? null); } else develop.hide();
+    if (t === "trier" || t === "bibliotheque") source = t;
+    if (t === "looks") void looks.show(hosts[source]);
     if (t === "studio") studio.show(); else studio.hide();
     if (t === "equipe") team.show();
     if (t === "assistant") assistant.show();
-    if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.grid.focus(); }, 0);
+    if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.repaint(); browser.scrollIntoView(browser.cur); browser.grid.focus(); }, 0);
   };
   const drivesBox = h("div.drives");
   const top = h("header.top",
     h("div.brand", h("span.logo"), "Studio 8 Sélection"),
-    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["developper", "Développer", "Lumière, couleurs, contraste, calques et masques"], ["retouche", "Retouche", "Peau, yeux, dents, maquillage, cheveux, barbe et tatouages"], ["looks", "Looks", "Studio 8 : pellicules, tirages, objectifs, grain et montage vidéo"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["looks", "Looks", "Pellicules, tirages, objectifs et grain sur les photos et vidéos choisies dans Trier ou dans la Bibliothèque"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), drivesBox,
     updateButton(),
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
-  document.body.append(top, views.projets, views.bibliotheque, views.trier, views.developper, views.importer, views.studio, views.equipe, views.assistant);
+  document.body.append(top, views.projets, views.bibliotheque, views.trier, views.looks, views.importer, views.studio, views.equipe, views.assistant);
 
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const library = new Library(views.bibliotheque, browser);
   let lastTab: Tab = "projets";
-  const develop = new Develop(views.developper);
-  const looks = new Looks(views.developper); develop.join(looks);
+  const looks = new LooksPage(views.looks);
+  // Looks travaille sur les photos de Trier ou de la Bibliothèque : le dernier des deux qu'on a regardé.
+  type Source = "trier" | "bibliotheque"; let source = "trier" as Source;
+  const hosts: Record<Source, LookHost> = {
+    trier: {
+      name: "Trier", now: () => ({ list: browser.view, cur: browser.view[browser.cur]?.path ?? null, sel: [...browser.sel] }),
+      rate: (l, rating) => browser.applyMeta(l as Entry[], { rating }, false), label: (l, label) => browser.applyMeta(l as Entry[], { label }, false),
+      point: (path) => browser.point(path), back: () => show("trier"),
+    },
+    bibliotheque: {
+      name: "Bibliothèque", now: () => ({ list: library.shown.filter((x): x is typeof x & { kind: Kind } => !!x.kind), cur: library.shown[library.cur]?.path ?? null, sel: [...library.sel] }),
+      rate: (l, n) => library.rate(n, l as Item[]), label: (l, c) => library.setLabel(l as Item[], c),
+      point: (path) => library.point(path), back: () => show("bibliotheque"),
+    },
+  };
   const importer = new Importer(views.importer);
   const studio = new Studio(views.studio);
   const team = new Team(views.equipe);
@@ -93,12 +106,9 @@ async function main() {
 
   window.addEventListener("focus", () => { void browser.refreshMarks(); void library.refreshMarks(); });
   window.addEventListener("planche:show-picked", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); void browser.showPicked(p); });
-  window.addEventListener("planche:looks", (e) => {
-    const l = (e as CustomEvent<Entry[]>).detail, photos = l.filter((x) => x.kind !== "video");
-    if (photos.length) { looks.kind = "photo"; develop.choose(photos, photos[0].path); } else looks.videos(l.map((x) => x.path));
-    show("looks");
-  });
-  window.addEventListener("planche:develop", (e) => { const d = (e as CustomEvent<{ list: Entry[]; path: string }>).detail; develop.choose(d.list, d.path); show("developper"); });
+  window.addEventListener("planche:looks", () => show("looks"));
+  // Depuis Looks : la photo dans son dossier, dans l'un ou l'autre onglet.
+  window.addEventListener("planche:reveal", (e) => { const { to, path } = (e as CustomEvent<{ to: "trier" | "bibliotheque"; path: string }>).detail; show(to); void (to === "trier" ? browser : library).reveal(path); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 
   // Après la mise à jour (rangement Année › Mois › Jour › Client) : on propose UNE fois par disque
@@ -201,7 +211,7 @@ async function main() {
   // La sélection d'un client arrive dans les 5 minutes qui suivent sa validation.
   setInterval(() => void projects.pollSelections(), 5 * 60_000);
   // Un import préparé mais pas lancé compte aussi : ses réponses seraient perdues.
-  setBusyCheck(() => importer.busy || !importer.idle() || develop.busy || looks.busy || studio.running || runningJobs > 0 || claudeWorking());
+  setBusyCheck(() => importer.busy || !importer.idle() || looks.busy || studio.running || runningJobs > 0 || claudeWorking());
   setTabCheck(() => (Object.keys(views) as (keyof typeof views)[]).find((k) => views[k].classList.contains("active")) ?? "projets");
   startUpdateChecks();
 

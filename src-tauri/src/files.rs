@@ -258,7 +258,7 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
             Ok(b) => {
                 rep.copied += 1;
                 rep.bytes += b;
-                for (sc, tsc) in [(xmp::sidecar(src), xmp::sidecar(&target)), (crate::develop::sidecar(src), crate::develop::sidecar(&target)), (crate::ia::store_path(src), crate::ia::store_path(&target))] {
+                for (sc, tsc) in [(xmp::sidecar(src), xmp::sidecar(&target)), (crate::raw::sidecar(src), crate::raw::sidecar(&target)), (crate::raw::store_path(src), crate::raw::store_path(&target))] {
                     if sc.exists() && !tsc.exists() {
                         let _ = fs::copy(&sc, &tsc);
                     }
@@ -368,7 +368,7 @@ fn with_sidecars(files: &[String]) -> (HashSet<PathBuf>, Vec<PathBuf>) {
     let mut targets: Vec<PathBuf> = set.iter().cloned().collect();
     for f in &set {
         // Le développement est propre à ce fichier : il part toujours avec lui.
-        for dev in [crate::develop::sidecar(f), crate::ia::store_path(f)] {
+        for dev in [crate::raw::sidecar(f), crate::raw::store_path(f)] {
             if dev.exists() && !targets.contains(&dev) {
                 targets.push(dev);
             }

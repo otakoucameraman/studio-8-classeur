@@ -365,7 +365,7 @@ export async function diskScanned(root: string): Promise<DkInventory | null> {
 const PRICES = { fable: [8 / 1e6, 40 / 1e6], opus: [4 / 1e6, 20 / 1e6] } as const;
 const modelLabel = () => (settings.organizeModel === "opus" ? "Opus 5.5" : "Fable 5.2");
 /** Environ, pour parler en francs CFA. */
-const FCFA_PER_USD = 600;
+export const FCFA_PER_USD = 600;
 const ROW_H = 64;
 const LOW = 0.6;
 

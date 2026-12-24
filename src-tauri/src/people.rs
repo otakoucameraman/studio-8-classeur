@@ -13,6 +13,7 @@ use image::{DynamicImage, RgbImage};
 use rayon::prelude::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use std::fs;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -71,6 +72,25 @@ fn plan(bytes: &[u8], size: usize, output: Option<&str>) -> R<Model> {
     Ok(Arc::new(m.into_optimized().map_err(|e| format!("{e:?}"))?.into_runnable().map_err(|e| format!("{e:?}"))?))
 }
 
+/// Un modèle : lu sur l'ordinateur s'il est là et intact, sinon téléchargé et vérifié (adresses essayées dans l'ordre).
+fn fetch(dir: &Path, name: &str, urls: &[String], sum: &str, offline: &str) -> R<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let good = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>() == *sum;
+    let p = dir.join(format!("{name}.bin"));
+    if let Ok(b) = fs::read(&p) {
+        if good(&b) {
+            return Ok(b);
+        }
+    }
+    let c = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(600)).build().map_err(|e| e.to_string())?;
+    let get = |u: &String| c.get(u).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).ok().filter(|b| good(b));
+    let b = urls.iter().find_map(get).ok_or(offline)?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let tmp = p.with_extension("part");
+    fs::write(&tmp, &b).and_then(|_| fs::rename(&tmp, &p)).map_err(|e| e.to_string())?;
+    Ok(b.to_vec())
+}
+
 fn brain(dir: &Path) -> R<Arc<Brain>> {
     static B: Mutex<Option<Arc<Brain>>> = Mutex::new(None);
     let mut b = B.lock().unwrap_or_else(|e| e.into_inner());
@@ -80,7 +100,7 @@ fn brain(dir: &Path) -> R<Arc<Brain>> {
     const NET: &str = "La première fois, la reconnaissance des personnes se télécharge (53 Mo) : vérifiez la connexion internet, puis réessayez.";
     let get = |i: usize| {
         let (name, urls, sum) = &sources()[i];
-        crate::develop::fetch(dir, name, urls, sum, NET)
+        fetch(dir, name, urls, sum, NET)
     };
     let x = Arc::new(Brain { find: plan(&get(0)?, FIND, None)?, who: plan(&get(1)?, 112, None)?, place: plan(&get(2)?, PLACE, Some("463"))? });
     *b = Some(x.clone());
