@@ -4,6 +4,8 @@
 // pas de retouche.
 import { api, basename, CameraInfo, CamSetting, Category, Color, fileUrl, isTauri, isFullscreen, listen, pickFolder, reveal, setFullscreen, TetherDownload, TetherPreview, TetherShot, TetherStatus } from "./api";
 import { whoKnown } from "./people";
+import { count, Counts, drawGuides, drawScope, faceLight, FALSE, falseColor, ScopeKind, stops } from "./scopes";
+import { attachLoupe, clipMask, drawnRect, focusMask, pixels, positionOverlay, toCanvas } from "./viewtools";
 import { rolePicker, roleLabel } from "./settings-view";
 import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtSize, personLabel, personPlaceholder, h, isSelectAll, lasso, macRightClick, plural, progressBar, saveSettings, settings, shootFolderPath, shotNames, shotPattern, rawSubdir, stars, toast, ymd } from "./ui";
 
@@ -70,19 +72,35 @@ export class Studio {
   setup = h("aside.st-setup");
   // Écran de séance : éléments gardés d'un affichage à l'autre (rafale à 10 photos/s sans tout refaire).
   bar = h("div.st-bar");
-  photo = h("img.st-photo", { alt: "" }) as HTMLImageElement;
-  feed = h("img.st-feed", { alt: "Visée en direct" }) as HTMLImageElement;
+  // crossOrigin : les aides lisent les pixels de la photo.
+  photo = h("img.st-photo", { alt: "", crossOrigin: "anonymous", onload: () => this.measure() }) as HTMLImageElement;
+  feed = h("img.st-feed", { alt: "Visée en direct", onload: () => this.measure() }) as HTMLImageElement;
+  /** Zones cramées, fausses couleurs, zones nettes et repères, posés sur l'image ; courbe d'exposition dans un coin. */
+  over = h("canvas.q-overlay.st-over", { hidden: true }) as HTMLCanvasElement;
+  curve = h("canvas", { width: 512, height: 170 }) as HTMLCanvasElement;
+  figures = h("div.st-fig");
+  scope = h("div.st-scope", { hidden: true, title: "Cliquez pour changer de coin", onclick: () => { const v = settings.shootView, c = ["hd", "bd", "hg"] as const; v.corner = c[(c.indexOf(v.corner) + 1) % 3]; saveSettings(); this.measure(); } }, this.curve, this.figures);
+  /** Dernière image mesurée : [pixels, comptes, photo de la bande ou null pour la visée]. */
+  seen: { px: ImageData; n: Counts; path: string | null } | null = null;
+  measuring = false; again = false; measuredAt = 0;
+  under = "";
+  faces = new Map<string, number | null>();
+  faceTimer = 0;
+  loupe: { destroy(): void } | null = null; loupeFor = "";
+  exif = new Map<string, string>();
+  room: number | null = null; lowBattery = false;
   badge = h("div.st-badge");
   waiting = h("div.st-wait.muted");
   /** Vue « Comparer » : la photo gardée comme référence, à côté de la plus récente ou de la visée. */
-  refPhoto = h("img.st-refimg", { alt: "" }) as HTMLImageElement;
+  refPhoto = h("img.st-refimg", { alt: "", crossOrigin: "anonymous" }) as HTMLImageElement;
   refBox = h("div.st-cell.st-ref", this.refPhoto, h("div.st-tag", "Référence"));
-  stage = h("div.st-stage", this.refBox, h("div.st-cell", this.photo, this.feed, this.badge, this.waiting));
+  stage = h("div.st-stage", this.refBox, h("div.st-cell", this.photo, this.feed, this.over, this.scope, this.badge, this.waiting));
   info2 = h("div.st-meta");
   ctrl = h("div.st-ctrl");
   strip = h("div.st-strip");
   body = h("div.st-body", this.stage, this.strip);
   tools = h("div.st-tools");
+  aids = h("div.st-tools.st-aids");
   /** Réglages du shooting (colonne de gauche) : repliés pendant la séance pour laisser la place aux photos. */
   panel = true;
   full = false;
@@ -92,6 +110,12 @@ export class Studio {
   shootBtn = h("button.primary.st-shoot", { title: "Déclencher (barre d'espace)", onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.trigger(); } }, "◉ Déclencher") as HTMLButtonElement;
   liveBtn = h("button.st-livebtn", { onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.toggleLive(); } }) as HTMLButtonElement;
   sets = h("div.st-sets");
+  focusBox = h("div.st-focus");
+  timerSel = h("select.st-timer", { title: "Retardateur, ou une photo toutes les… secondes", onchange: (e: Event) => { const el = e.target as HTMLSelectElement; settings.shootView.timer = el.value; saveSettings(); this.stopTicking(); el.blur(); } },
+    ...[["", "Tout de suite"], ["d3", "Dans 3 secondes"], ["d10", "Dans 10 secondes"], ["i5", "Une photo toutes les 5 s"], ["i10", "Une photo toutes les 10 s"], ["i30", "Une photo toutes les 30 s"], ["i60", "Une photo par minute"]].map(([v, l]) => h("option", { value: v, selected: settings.shootView.timer === v }, l))) as HTMLSelectElement;
+  /** Compte à rebours du retardateur ou de la série (secondes restantes) ; null : rien en cours. */
+  left: number | null = null; tick = 0;
+  taking = false;
   ctrlBuilt = false;
   thumbs = new Map<string, HTMLElement>();
   built = false;
@@ -106,11 +130,13 @@ export class Studio {
     const box = h("div.studio", this.setup, this.live);
     root.append(box);
     // Écran horizontal ou vertical : la page se range toute seule, même quand on tourne l'écran ou réduit la fenêtre.
-    new ResizeObserver(() => { if (root.clientHeight) { box.classList.toggle("tall", root.clientWidth < root.clientHeight * 1.05); this.layout(); } }).observe(root);
+    new ResizeObserver(() => { if (root.clientHeight) { box.classList.toggle("tall", root.clientWidth < root.clientHeight * 1.05); this.layout(); requestAnimationFrame(() => this.measure()); } }).observe(root);
     // Sortie du plein écran par le système (bouton vert, menu) : on remet la page normale.
     const sync = () => { if (this.full && Date.now() - this.fullAt > 2000) void isFullscreen().then((on) => { if (!on) this.setFull(false); }).catch(() => {}); };
     window.addEventListener("resize", sync); document.addEventListener("fullscreenchange", sync);
     this.live.addEventListener("mousemove", () => this.wake());
+    this.photo.parentElement!.addEventListener("pointermove", (e) => this.readUnder(e));
+    this.photo.parentElement!.addEventListener("pointerleave", () => { this.under = ""; this.paintFigures(); });
     this.strip.addEventListener("dblclick", () => this.setView("photo"));
     listen<TetherShot>("tether-shot", (s) => this.onShot(s));
     listen<string>("tether-error", (e) => { if (e.startsWith("Visée en direct arrêtée")) { this.liveOn = false; this.feed.removeAttribute("src"); this.renderLive(); } toast(e, "err", 8000); });
@@ -168,11 +194,25 @@ export class Studio {
 
   paintTools() {
     // Refait seulement s'il change : en rafale, le curseur de taille ne doit pas s'échapper de la souris.
-    const key = [settings.shootView.view, settings.shootView.strip, this.full, this.panel].join();
+    const s = settings.shootView, key = [s.view, s.strip, this.full, this.panel, s.scope, s.clip, s.fake, s.peak, s.loupe, s.lines, s.ratio].join();
     if (this.tools.dataset.key === key) return;
     this.tools.dataset.key = key;
     const v = settings.shootView, th = v.view === "grille" ? "grid" : "th";
     const btn = (id: typeof v.view, label: string, tip: string) => h("button" + (v.view === id ? ".on" : ""), { title: tip, onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.setView(id); } }, label);
+    const flag = (k: "clip" | "fake" | "peak" | "loupe", label: string, tip: string) => h("button.small" + (v[k] ? ".on" : ""), { title: tip, onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.toggleAid(k); } }, label);
+    const pick = (cur: string, tip: string, opts: [string, string][], set: (x: string) => void) => h("select", { title: tip, onchange: (e: Event) => { const el = e.target as HTMLSelectElement; set(el.value); el.blur(); saveSettings(); this.paintTools(); this.measure(); } }, ...opts.map(([k, l]) => h("option", { value: k, selected: cur === k }, l)));
+    this.aids.hidden = v.view === "grille";
+    this.aids.replaceChildren(
+      h("span.muted.small", "Exposition"),
+      pick(v.scope, "Courbe d'exposition (touche H)", [["histo", "Histogramme"], ["wave", "Forme d'onde (waveform)"], ["parade", "Parade rouge, vert, bleu"], ["", "Pas de courbe"]], (x) => { v.scope = x as ScopeKind; }),
+      flag("clip", "Zones cramées", "En rouge : cramé. En bleu : bouché. (touche J)"),
+      flag("fake", "Fausses couleurs", "Une couleur par niveau de lumière (touche K)"),
+      h("span.muted.small", "Netteté"),
+      flag("peak", "Zones nettes", "Ce qui est net s'allume en vert (touche P)"),
+      flag("loupe", "Loupe", "La photo à 100 % sous la souris, molette pour agrandir (touche Z)"),
+      h("span.muted.small", "Cadre"),
+      pick(v.lines, "Repères de composition", [["", "Sans repères"], ["tiers", "Tiers"], ["croix", "Centre"]], (x) => { v.lines = x; }),
+      pick(String(v.ratio), "Montre ce qui restera après recadrage", [["0", "Photo entière"], ["1", "Carré"], ["1.25", "4:5 (Instagram)"], ["1.7777", "9:16 (story)"], ["1.4142", "A4, A3"]], (x) => { v.ratio = +x; }));
     this.tools.replaceChildren(
       h("div.seg", btn("photo", "Photo", "Une photo en grand (touche E)"), btn("grille", "Grille", "Toutes les photos de la séance (touche G)"), btn("comparer", "Comparer", "Une photo de référence à côté de la dernière photo ou de la visée (touche C)")),
       v.view === "comparer" ? h("button.small", { title: "La photo affichée devient la référence (touche R)", onclick: () => this.keepRef() }, "Garder comme référence") : null,
@@ -183,7 +223,99 @@ export class Studio {
       h("button.small.st-fullbtn", { title: "Plein écran (touche F)", onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.setFull(!this.full); } }, this.full ? "✕ Quitter le plein écran" : "⛶ Plein écran"));
   }
 
-  keepRef() { if (this.current) { this.ref = this.current; this.paintStage(); } }
+  keepRef() { if (this.current) { this.ref = this.current; this.paintStage(); this.measure(); } }
+
+  // ---------- exposition et netteté ----------
+
+  toggleAid(k: "clip" | "fake" | "peak" | "loupe") {
+    const v = settings.shootView;
+    v[k] = !v[k];
+    // Deux calques pleins l'un sur l'autre ne se liraient plus.
+    if (v[k] && k === "fake") v.clip = v.peak = false; else if (v[k] && k !== "loupe") v.fake = false;
+    saveSettings(); this.paintTools(); this.setLoupe(); this.measure();
+  }
+
+  /** Mesure l'image montrée (photo, ou visée au plus 8 fois par seconde) et refait la courbe et les calques. */
+  measure() {
+    if (this.measuring) { this.again = true; return; }
+    const wait = this.liveOn ? 120 - (performance.now() - this.measuredAt) : 0;
+    this.measuring = true;
+    setTimeout(() => void this.paintAids().catch(() => {}).finally(() => { this.measuring = false; this.measuredAt = performance.now(); if (this.again) { this.again = false; this.measure(); } }), Math.max(0, wait));
+  }
+
+  private async paintAids() {
+    const v = settings.shootView, live = this.liveOn, img = live ? this.feed : this.photo, path = live ? null : this.current?.path ?? null;
+    // Photo pas encore arrivée : son `onload` relancera la mesure.
+    if (!live && this.photo.src && !this.photo.complete) return;
+    const mask = v.clip || v.fake || v.peak, on = this.built && v.view !== "grille" && !img.hidden && img.naturalWidth > 0;
+    const px = on && (v.scope || mask) ? await pixels(img, mask ? (live ? 800 : 1400) : 480) : null;
+    if ((live ? this.feed : this.photo) !== img || (!live && this.current?.path !== path)) return;
+    this.over.hidden = !on || !(mask && px || v.lines || v.ratio);
+    this.scope.hidden = !on || !v.scope || !px;
+    this.seen = px ? { px, n: count(px), path } : null;
+    if (!this.over.hidden) {
+      const r = drawnRect(img), dpr = Math.min(2, devicePixelRatio || 1), c = this.over, w = c.width = Math.max(1, Math.round(r.width * dpr)), hh = c.height = Math.max(1, Math.round(r.height * dpr)), x = c.getContext("2d")!;
+      const put = (o: ImageData) => { const t = toCanvas(o, ""); if (t) x.drawImage(t, 0, 0, w, hh); };
+      if (px && v.fake) put(falseColor(px));
+      if (px && v.clip) { const o = new ImageData(px.width, px.height); clipMask(px.data, o.data); put(o); }
+      if (px && v.peak) { const o = new ImageData(px.width, px.height); focusMask(px.data, px.width, px.height, o.data, 0.04); put(o); }
+      drawGuides(x, w, hh, v.lines, v.ratio);
+      positionOverlay(c, img);
+    }
+    if (this.seen && !this.scope.hidden) {
+      this.scope.dataset.corner = v.corner;
+      drawScope(this.curve, this.seen.px, this.seen.n, v.scope);
+      this.paintFigures();
+      if (path) this.askFace(path);
+    }
+  }
+
+  /** Clarté du visage, une fois la photo posée (pas à chaque photo d'une rafale). */
+  private askFace(path: string) {
+    clearTimeout(this.faceTimer);
+    this.faceTimer = window.setTimeout(async () => {
+      const ref = settings.shootView.view === "comparer" ? this.ref : null;
+      for (const [p, img] of [[path, this.photo], [ref?.path, this.refPhoto]] as const) {
+        if (!p || !img.complete || this.faces.has(p) || (img === this.photo && this.current?.path !== p)) continue;
+        const zones = await api.faceZones(p).catch(() => []), px = await pixels(img, 900);
+        // Le plus grand visage : celui du sujet.
+        const big = zones.sort((a, b) => b[2] * b[3] - a[2] * a[3])[0];
+        if (px && (img !== this.photo || this.current?.path === p)) this.faces.set(p, big ? faceLight(px, big) : null);
+      }
+      this.paintFigures();
+    }, 500);
+  }
+
+  private readUnder(e: PointerEvent) {
+    const s = this.seen;
+    if (!s || this.scope.hidden) return;
+    const r = drawnRect(this.liveOn ? this.feed : this.photo), x = Math.floor((e.clientX - r.left) / r.width * s.px.width), y = Math.floor((e.clientY - r.top) / r.height * s.px.height);
+    const j = (y * s.px.width + x) * 4, d = s.px.data;
+    this.under = x < 0 || y < 0 || x >= s.px.width || y >= s.px.height ? "" : `Sous la souris ${Math.round((d[j] * 0.2126 + d[j + 1] * 0.7152 + d[j + 2] * 0.0722) / 2.55)} %`;
+    this.paintFigures();
+  }
+
+  private paintFigures() {
+    const s = this.seen;
+    if (!s) return;
+    const pc = (x: number) => (x * 100).toLocaleString("fr-FR", { maximumFractionDigits: x < 0.1 ? 1 : 0 }) + " %";
+    const face = s.path ? this.faces.get(s.path) : null, ref = settings.shootView.view === "comparer" && this.ref && this.ref.path !== s.path ? this.faces.get(this.ref.path) : null;
+    const gap = face && ref ? stops(face, ref) : 0;
+    this.figures.replaceChildren(
+      h("span" + (s.n.hi > 0.01 ? ".hot" : ""), { title: "Part de l'image toute blanche (un fond blanc compte aussi)" }, "Cramé " + pc(s.n.hi)),
+      h("span" + (s.n.lo > 0.02 ? ".cold" : ""), { title: "Part de l'image toute noire" }, "Bouché " + pc(s.n.lo)),
+      ...(face ? [h("span.face", { title: "Clarté de la peau du visage : gardez la même d'une photo à l'autre" }, `Visage ${Math.round(face)} %` + (ref ? Math.abs(gap) < 0.15 ? " · comme la référence" : ` · ${gap > 0 ? "+" : "−"}${Math.abs(gap).toFixed(1).replace(".", ",")} diaph / référence` : ""))] : []),
+      ...(this.under ? [h("span", this.under)] : []),
+      ...(s.path ? [] : [h("span.muted", { title: "Au flash, seule la photo dit la vraie exposition" }, "visée, sans l'éclair du flash")]),
+      ...(settings.shootView.fake ? [h("div.st-key", ...FALSE.filter((f) => f[1]).map((f) => h("span", h("i", { style: `background:rgb(${f[1]})` }), f[2])))] : []));
+  }
+
+  private setLoupe() {
+    const c = this.current, key = settings.shootView.loupe && settings.shootView.view !== "grille" && this.built && c && c.kind !== "video" && !this.liveOn ? c.path + c.mtime : "";
+    if (key === this.loupeFor) return;
+    this.loupeFor = key; this.loupe?.destroy(); this.loupe = null;
+    if (key) this.loupe = attachLoupe(this.photo.parentElement!, this.photo, fileUrl("full", c!.path, c!.mtime));
+  }
 
   get visible(): boolean { return this.root.classList.contains("active"); }
   /** Appareil prêt à recevoir une commande (pas pendant une récupération de carte ni un arrêt). */
@@ -388,7 +520,7 @@ export class Studio {
         pattern: shotPattern(this.client), project: this.target === "new" ? this.projName() : basename(this.existing), keepOnCard: t.keepOnCard,
       });
       this.running = true; this.runMode = this.mode; this.startedAt = Date.now(); this.panel = false;
-      this.resetShots();
+      this.resetShots(); this.lowBattery = false; this.askRoom();
       if (this.runMode === "camera" && !WIN) {
         clearInterval(this.settingsTimer);
         this.settingsTimer = window.setInterval(() => { if (this.connected && !this.liveOn) this.loadSettings(); }, 10_000);
@@ -423,6 +555,7 @@ export class Studio {
     if (this.prepared) this.prepared.at = Date.now();
     this.running = false; this.liveOn = false; this.status = null; this.camSettings = []; this.panel = true;
     if (this.full) this.setFull(false);
+    this.stopTicking();
     clearInterval(this.settingsTimer);
     this.render();
   }
@@ -497,7 +630,10 @@ export class Studio {
       return;
     }
     if (s.state === "connecte" && was !== "connecte" && !WIN) this.loadSettings();
-    if (s.state === "reconnexion") { this.liveOn = false; }
+    if (s.state === "reconnexion") { this.liveOn = false; this.stopTicking(); }
+    const b = parseInt(s.battery ?? "", 10);
+    if (b > 20) this.lowBattery = false;
+    else if (b >= 0 && !this.lowBattery) { this.lowBattery = true; toast(`Batterie de l'appareil : ${s.battery}. Pensez à la changer.`, "info", 8000); }
     this.renderLive();
   }
 
@@ -518,7 +654,7 @@ export class Studio {
     // L'image d'avant n'est pas encore affichée : la remplacer maintenant laisserait un écran noir.
     if (this.feed.getAttribute("src") && !this.feed.complete && now - this.frameAt < 1000) return;
     this.frameAt = now;
-    this.feed.src = p.data;
+    this.showFrame(p.data);
     const was = this.boost, msg = this.liveMsg;
     this.boost = p.light > 4 && p.light < (was > 1 ? 70 : 48) ? Math.min(8, 170 / p.light) : 1;
     this.feed.style.filter = this.boost > 1 ? `brightness(${this.boost.toFixed(2)})` : "";
@@ -526,8 +662,25 @@ export class Studio {
     if (this.liveMsg !== msg || (was > 1) !== (this.boost > 1)) this.schedule();
   }
 
+  /** Appareil tenu à la verticale : la visée arrive couchée, on la redresse. */
+  private showFrame(src: string) {
+    const t = settings.shootView.turn;
+    if (!t) { this.feed.src = src; return; }
+    const i = new Image();
+    i.onload = () => {
+      const c = document.createElement("canvas"), side = t % 180 !== 0;
+      c.width = side ? i.naturalHeight : i.naturalWidth; c.height = side ? i.naturalWidth : i.naturalHeight;
+      const x = c.getContext("2d")!; x.translate(c.width / 2, c.height / 2); x.rotate(t * Math.PI / 180); x.drawImage(i, -i.naturalWidth / 2, -i.naturalHeight / 2);
+      if (this.liveOn) this.feed.src = c.toDataURL("image/jpeg", 0.85);
+    };
+    i.src = src;
+  }
+
+  private askRoom() { void api.diskRoom(this.dest).then((n) => { this.room = n; this.schedule(); }).catch(() => {}); }
+
   onShot(s: TetherShot) {
     if (!this.running) return;
+    if (this.shots.length % 10 === 0) this.askRoom(); else if (this.room) this.room = Math.max(0, this.room - s.size);
     if (s.error) toast(s.error, "err", 8000);
     // Le JPEG d'un couple RAW+JPEG ne remplace pas l'affichage du RAW.
     const pair = this.current && s.kind === "image" && this.current.kind === "raw" && stem(this.current.name) === stem(s.name);
@@ -559,10 +712,48 @@ export class Studio {
     if (WIN) { toast("Sur Windows, déclenchez avec l'appareil : la photo arrivera ici.", "info", 5000); return; }
     if (this.downloading) { toast("Récupération des photos de l'appareil en cours : attendez la fin pour déclencher.", "info", 5000); return; }
     if (!this.connected) return;
+    if (this.left !== null) { this.stopTicking(); return; }
+    const [kind, sec] = [settings.shootView.timer[0], +settings.shootView.timer.slice(1)];
+    if (!kind) { await this.fire(); return; }
+    this.left = kind === "d" ? sec : 1;
+    const step = async () => {
+      if (this.left === null) return;
+      if (--this.left <= 0) {
+        if (kind === "d") { this.stopTicking(); await this.fire(); return; }
+        this.left = sec; this.paintCtrl();
+        const t = performance.now();
+        // Une série s'arrête au premier refus de l'appareil.
+        if (!(await this.fire())) { this.stopTicking(); return; }
+        if (this.left === null) return;
+        this.left = Math.max(1, sec - Math.round((performance.now() - t) / 1000));
+      }
+      this.paintCtrl();
+      this.tick = window.setTimeout(step, 1000);
+    };
+    if (kind === "d") { this.paintCtrl(); this.tick = window.setTimeout(step, 1000); } else await step();
+  }
+
+  stopTicking() { clearTimeout(this.tick); if (this.left !== null) { this.left = null; this.paintCtrl(); } }
+
+  private async fire(): Promise<boolean> {
     const b = this.ctrl.querySelector(".st-shoot");
     b?.classList.add("firing");
     setTimeout(() => b?.classList.remove("firing"), 180);
-    try { await api.tetherTrigger(); } catch (e) { toast("Déclenchement impossible : " + e, "err", 6000); }
+    try { await api.tetherTrigger(); return true; } catch (e) { toast("Déclenchement impossible : " + e, "err", 6000); return false; }
+  }
+
+  async focus(step: number) {
+    if (!this.connected) return;
+    try { await api.tetherFocus(step); } catch (e) { toast("Mise au point : " + e, "err", 6000); }
+  }
+
+  /** Capture One, Lightroom… garde l'appareil : on le ferme proprement, on prend l'appareil, il se rouvre. */
+  private takeBtn(name: string) {
+    return h("button.primary.st-take", { disabled: this.taking, title: `${name} se ferme normalement, puis se rouvre tout seul dès que l'appareil est ici`, onclick: async () => {
+      this.taking = true; this.renderLive();
+      try { await api.tetherTake(); toast(`${name} est fermé : l'appareil arrive ici, puis ${name} se rouvrira.`, "ok", 7000); } catch (e) { toast(String(e), "err", 10000); }
+      this.taking = false; this.renderLive();
+    } }, this.taking ? `Fermeture de ${name}…` : "Prendre l'appareil");
   }
 
   async toggleLive(on = !this.liveOn) {
@@ -653,6 +844,9 @@ export class Studio {
       const k = e.key.toLowerCase();
       if (k === "f") { e.preventDefault(); if (!e.repeat) this.setFull(!this.full); return; }
       if (e.key === "Escape" && this.full) { e.preventDefault(); this.setFull(false); return; }
+      if (k === "h") { e.preventDefault(); const s = settings.shootView, l: ScopeKind[] = ["histo", "wave", "parade", ""]; s.scope = l[(l.indexOf(s.scope) + 1) % 4]; saveSettings(); this.paintTools(); this.measure(); return; }
+      const aid = ({ j: "clip", k: "fake", p: "peak", z: "loupe" } as const)[k as "j" | "k" | "p" | "z"];
+      if (aid) { e.preventDefault(); this.toggleAid(aid); return; }
       const v = ({ e: "photo", g: "grille", c: "comparer" } as const)[k as "e" | "g" | "c"];
       if (v) { e.preventDefault(); this.setView(v); return; }
       if (k === "r" && settings.shootView.view === "comparer") { e.preventDefault(); this.keepRef(); return; }
@@ -663,6 +857,7 @@ export class Studio {
     const digit = /^(Digit|Numpad)([0-9])$/.exec(e.code)?.[2] ?? (/^[0-9]$/.test(e.key) ? e.key : null);
     if (digit !== null && +digit <= 5) { e.preventDefault(); this.rate(+digit, null); return; }
     if (digit !== null && KEY_COLOR[digit]) { e.preventDefault(); this.toggleLabel(KEY_COLOR[digit]); return; }
+    if (e.key === "x" || e.key === "X") { e.preventDefault(); this.rate(this.chosen().every((s) => this.metaOf(s.path).rating < 0) ? 0 : -1, null); return; }
     if (e.key === "v" || e.key === "V") { e.preventDefault(); this.toggleLabel("purple"); return; }
     if (e.key === "ArrowLeft") { e.preventDefault(); this.move(-1, e.shiftKey); return; }
     if (e.key === "ArrowRight") { e.preventDefault(); this.move(1, e.shiftKey); return; }
@@ -694,11 +889,13 @@ export class Studio {
     }
     if (!this.built) {
       this.built = true;
-      this.live.replaceChildren(this.bar, this.body, h("div.st-row", this.info2, this.tools), this.ctrl);
+      this.live.replaceChildren(this.bar, this.body, h("div.st-row", this.info2, this.tools, this.aids), this.ctrl);
     }
     this.layout(); this.paintTools();
     this.flushThumbs();
     this.paintBar(); this.paintStage(); this.paintInfo(); this.paintCtrl();
+    this.setLoupe();
+    if (this.over.hidden && this.scope.hidden || this.seen && !this.seen.path !== this.liveOn) this.measure();
   }
 
   paintBar() {
@@ -713,16 +910,18 @@ export class Studio {
       : h("span.st-state", "◌ Connexion à l'appareil…");
     this.bar.replaceChildren(
       state,
-      this.running && this.runMode === "camera" && s?.battery ? h("span.st-batt", { title: "Batterie de l'appareil" }, "▮ " + s.battery) : null,
+      this.running && this.runMode === "camera" && s?.battery ? h("span.st-batt" + (this.lowBattery ? ".low" : ""), { title: "Batterie de l'appareil" }, "▮ " + s.battery) : null,
       h("strong.st-count", plural(n, "photo")),
       bytes ? h("span.muted", fmtSize(bytes)) : null,
       rate ? h("span.muted", `${rate} / min`) : null,
+      this.running && this.room !== null && n ? h("span" + (this.room < 5e9 ? ".err-text" : ".muted"), { title: "Place libre sur le disque : " + fmtSize(this.room) }, `encore ≈ ${Math.floor(this.room / (bytes / n || 1)).toLocaleString("fr-FR")} photos sur le disque`) : null,
       h("div.grow"),
       this.dest ? h("span.path.small", { title: this.dest }, this.dest) : null,
       this.dest ? h("button.small", { onclick: () => reveal(this.dest) }, "Afficher le dossier") : null,
       this.dest ? h("button.small", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: this.dest })) }, "Trier") : null,
       this.running && !this.panel ? h("button.small.st-stop", { disabled: this.stopping, onclick: () => this.stop() }, this.stopping ? "Arrêt…" : "■ Arrêter le shooting") : null);
     if (s?.message) this.bar.append(h("span.small.muted", s.message));
+    if (s?.holder && this.current) this.bar.append(this.takeBtn(s.holder));
   }
 
   paintStage() {
@@ -739,7 +938,9 @@ export class Studio {
     this.photo.hidden = this.liveOn || !c;
     this.waiting.hidden = this.liveOn ? !this.liveMsg : !!c;
     // Tant que l'appareil n'est pas trouvé, on dit pourquoi, au lieu d'inviter à déclencher.
-    this.waiting.textContent = this.liveOn ? this.liveMsg : !this.running ? "" : this.runMode !== "camera" ? "En attente de la première photo…" : this.connected ? "Déclenchez : la photo s'affichera ici." : this.status?.message || "Recherche de l'appareil…";
+    const say = this.liveOn ? this.liveMsg : !this.running ? "" : this.runMode !== "camera" ? "En attente de la première photo…" : this.connected ? "Déclenchez : la photo s'affichera ici." : this.status?.message || "Recherche de l'appareil…";
+    const who = this.liveOn ? null : this.status?.holder, wkey = say + (who ?? "") + this.taking;
+    if (this.waiting.dataset.key !== wkey) { this.waiting.dataset.key = wkey; this.waiting.replaceChildren(say, ...(who ? [h("p", `Un seul logiciel peut tenir l'appareil. ${who} se ferme, puis se rouvre tout seul : vous pourrez garder les deux ouverts.`), this.takeBtn(who)] : [])); }
     if (c && this.photoFor !== c.path + c.mtime) {
       // D'abord la vignette (instantanée), puis l'aperçu net dès qu'il est prêt.
       const key = this.photoFor = c.path + c.mtime;
@@ -753,7 +954,7 @@ export class Studio {
       if (c.kind !== "video") {
         this.bigTimer = window.setTimeout(() => {
           if (this.photoFor !== key) return;
-          const big = this.bigLoader = new Image();
+          const big = this.bigLoader = new Image(); big.crossOrigin = "anonymous";
           big.decoding = "async";
           big.onload = () => { if (this.photoFor === key) this.photo.src = big.src; if (this.bigLoader === big) this.bigLoader = null; };
           big.src = fileUrl("preview", c.path, c.mtime);
@@ -782,11 +983,24 @@ export class Studio {
     const i = c ? this.shots.indexOf(c) : -1;
     this.info2.replaceChildren(...(c ? [
       this.picked.size > 1 ? h("span.st-many", `${this.picked.size} photos choisies : étoiles et couleurs vont à toutes`) : null,
-      h("strong", c.name), h("span.muted", fmtSize(c.size)),
+      h("strong", c.name), this.exifOf(c), h("span.muted", fmtSize(c.size)),
       c.backup === true ? h("span.ok-text", "✓ seconde copie") : c.backup === false ? h("span.err-text", "✕ seconde copie") : null,
       i > 0 ? h("span.muted", `${i + 1}ᵉ plus récente`) : null,
       h("span.muted.small.st-keys", "1-5 étoiles · 0 effacer · 6-9 et V couleurs · ← → parcourir"),
     ] : []));
+  }
+
+  /** « ISO 400 · 1/250 · f/6.7 · 50 mm » : lu une fois la photo posée. */
+  private exifOf(c: TetherShot) {
+    const have = this.exif.get(c.path);
+    if (have === undefined && c.kind !== "video") {
+      this.exif.set(c.path, "");
+      setTimeout(() => {
+        if (this.current?.path !== c.path) { this.exif.delete(c.path); return; }
+        void api.shotInfos([c.path]).then((r) => { const s = r[c.path]; if (!s) return; this.exif.set(c.path, [s.iso ? "ISO " + s.iso : "", s.shutter ?? "", s.aperture ? "f/" + s.aperture : "", s.focal ? s.focal + " mm" : ""].filter(Boolean).join(" · ")); if (this.current?.path === c.path) this.paintInfo(); }).catch(() => {});
+      }, 300);
+    }
+    return have ? h("span", have) : null;
   }
 
   paintCtrl() {
@@ -798,10 +1012,20 @@ export class Studio {
       this.ctrl.replaceChildren(h("span.muted.small", "Sur Windows, déclenchez avec l'appareil : chaque photo arrive ici aussitôt. La visée en direct et les réglages depuis l'ordinateur ne sont disponibles que sur Mac."));
       return;
     }
-    if (!this.ctrlBuilt) { this.ctrlBuilt = true; this.ctrl.replaceChildren(this.shootBtn, this.liveBtn, this.sets); }
+    if (!this.ctrlBuilt) { this.ctrlBuilt = true; this.ctrl.replaceChildren(this.shootBtn, this.timerSel, this.liveBtn, this.focusBox, this.sets); }
     const ok = this.connected;
     // Boutons toujours à jour (même quand une liste de réglages garde le focus).
     this.shootBtn.disabled = !ok;
+    this.shootBtn.textContent = this.left === null ? "◉ Déclencher" : `■ Arrêter (${this.left} s)`;
+    const fk = [ok, this.status?.af, this.status?.mf, this.liveOn].join();
+    if (this.focusBox.dataset.key !== fk) {
+      this.focusBox.dataset.key = fk;
+      const b = (label: string, tip: string, go: () => void) => h("button.small", { title: tip, disabled: !ok, onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); go(); } }, label);
+      this.focusBox.replaceChildren(
+        ...(this.status?.af ? [b("Faire le point", "Autofocus de l'appareil", () => this.focus(0))] : []),
+        ...(this.status?.mf && this.liveOn ? [b("«", "Point beaucoup plus près", () => this.focus(-2)), b("‹", "Point un peu plus près", () => this.focus(-1)), b("›", "Point un peu plus loin", () => this.focus(1)), b("»", "Point beaucoup plus loin", () => this.focus(2))] : []),
+        ...(this.liveOn ? [b("↻ Tourner", "Redresse la visée quand l'appareil est à la verticale", () => { const v = settings.shootView; v.turn = (v.turn + 90) % 360; saveSettings(); })] : []));
+    }
     this.liveBtn.disabled = !ok && !this.liveOn;
     this.liveBtn.classList.toggle("on", this.liveOn);
     this.liveBtn.textContent = this.liveOn ? "▣ Revoir la dernière photo" : "◎ Visée en direct";

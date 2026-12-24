@@ -362,39 +362,162 @@ fn command(path: &Path) -> Command {
     c
 }
 
-/// Sur Mac, le service système d'import d'images s'empare de l'appareil dès qu'il
-/// est branché : il faut le libérer pour que gphoto2 puisse lui parler.
-fn free_camera() {
+/// Sur Mac, le service système d'import d'images s'empare de l'appareil dès qu'il est branché, et
+/// revient aussitôt quand Capture One ou Lightroom est ouvert. On l'écarte tant que cette garde existe,
+/// le temps que gphoto2 prenne l'appareil ; ensuite, il ne peut plus le reprendre.
+struct Clear(#[cfg_attr(not(target_os = "macos"), allow(dead_code))] Arc<AtomicBool>);
+
+impl Drop for Clear {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+fn free_camera() -> Clear {
+    let off = Arc::new(AtomicBool::new(false));
     #[cfg(target_os = "macos")]
     {
         // Un gphoto2 à nous, orphelin d'une application fermée brutalement, garderait l'appareil pour toujours.
         let _ = Command::new("pkill").args(["-P", "1", "-f", "Contents/Resources/gphoto/bin/gphoto2"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        for p in ["ptpcamerad", "PTPCamera", "mscamerad-xpc"] {
-            let _ = Command::new("killall").arg(p).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        }
-        // Le système relance son service aussitôt : on laisse gphoto2 passer avant lui.
+        let o = off.clone();
+        std::thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !o.load(Ordering::SeqCst) && Instant::now() < end {
+                let _ = Command::new("killall").args(["-9", "ptpcamerad", "PTPCamera", "mscamerad-xpc"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                std::thread::sleep(Duration::from_millis(120));
+            }
+        });
         std::thread::sleep(Duration::from_millis(250));
     }
+    Clear(off)
 }
 
-/// Capture One ouvert garde l'appareil branché pour son propre mode connecté.
-fn capture_one_running() -> bool {
+/// Logiciels de prise de vue ou d'import qui peuvent garder l'appareil.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const RIVALS: [&str; 11] = ["Capture One", "Adobe Lightroom", "EOS Utility", "NX Tether", "Camera Control Pro", "Imaging Edge", "Image Capture", "Photos", "Smart Shooter", "darktable", "digiKam"];
+
+/// Qui tient l'appareil photo, d'après `ioreg -l -r -c IOUSBHostDevice` : le Mac note le numéro et le nom
+/// du programme sous chaque interface USB ouverte.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn usb_holder(ioreg: &str) -> Option<i32> {
+    let (mut camera, mut interface) = (false, false);
+    for l in ioreg.lines() {
+        if l.contains("+-o ") {
+            // Un programme qui regarde seulement la liste des appareils (Chrome) ouvre l'appareil, pas l'interface.
+            interface = l.contains("Interface") && l.contains("Client");
+            if l.contains("<class IOUSBHostDevice,") {
+                camera = false;
+            }
+        } else if l.contains("\"idVendor\" = ") {
+            camera = usb_brand(l).is_some();
+        } else if let Some((_, v)) = l.split_once("\"IOUserClientCreator\" = \"pid ").filter(|_| camera && interface) {
+            let (pid, name) = v.split_once(", ")?;
+            if !["gphoto2", "ptpcamerad", "PTPCamera", "mscamerad"].iter().any(|n| name.starts_with(n)) {
+                return pid.parse().ok();
+            }
+        }
+    }
+    None
+}
+
+/// Application (numéro, « /Applications/X.app ») du programme `pid`, d'après `ps -axo pid=,comm=` ;
+/// sans `pid`, le premier logiciel photo ouvert.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn app_of(ps: &str, pid: Option<i32>) -> Option<(i32, String)> {
+    let rows: Vec<(i32, &str)> = ps.lines().filter_map(|l| l.trim().split_once(' ').and_then(|(p, c)| Some((p.parse().ok()?, c.trim())))).collect();
+    let bundle = |c: &str| c.find(".app/Contents/").map(|i| c[..i + 4].to_string());
+    // Le programme principal est directement dans « X.app/Contents/MacOS/ » (les aides sont dans des sous-dossiers).
+    let main = |b: &str| rows.iter().find(|(_, c)| c.strip_prefix(b).and_then(|r| r.strip_prefix("/Contents/MacOS/")).is_some_and(|r| !r.contains('/'))).map(|(p, _)| *p);
+    let found = match pid {
+        Some(p) => bundle(rows.iter().find(|(q, _)| *q == p)?.1),
+        None => RIVALS.iter().find_map(|r| rows.iter().filter_map(|(_, c)| bundle(c)).find(|b| app_name(b).starts_with(r) && main(b).is_some())),
+    }?;
+    Some((main(&found)?, found))
+}
+
+fn app_name(bundle: &str) -> &str {
+    bundle.rsplit('/').next().unwrap_or(bundle).trim_end_matches(".app")
+}
+
+/// Le logiciel qui garde l'appareil : (numéro, application).
+fn holder() -> Option<(i32, String)> {
     #[cfg(target_os = "macos")]
     {
-        return Command::new("pgrep").arg("-x").arg("Capture One").stdout(Stdio::null()).stderr(Stdio::null())
-            .status().map(|s| s.success()).unwrap_or(false);
+        let read = |p: &str, a: &[&str]| Command::new(p).args(a).stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let ps = read("ps", &["-axo", "pid=,comm="]);
+        let pid = usb_holder(&read("ioreg", &["-l", "-w", "0", "-r", "-c", "IOUSBHostDevice"]));
+        return pid.and_then(|p| app_of(&ps, Some(p))).or_else(|| app_of(&ps, None));
     }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         return Command::new("tasklist").args(["/FI", "IMAGENAME eq CaptureOne.exe", "/NH"]).creation_flags(0x0800_0000)
-            .output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("captureone.exe")).unwrap_or(false);
+            .output().ok().filter(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("captureone.exe")).map(|_| (0, "Capture One".into()));
     }
     #[allow(unreachable_code)]
-    false
+    None
 }
 
-const BUSY: &str = "Capture One est ouvert : il garde l'appareil photo pour lui. Deux solutions : fermez Capture One puis relancez, ou choisissez la source « Dossier surveillé » (Capture One déclenche, Sixtine Studio 8 range chaque photo).";
+const HELD: &str = " garde l'appareil photo pour lui.";
+
+/// Logiciel fermé pour prendre l'appareil : rouvert dès que l'appareil est à nous.
+static REOPEN: Mutex<Option<String>> = Mutex::new(None);
+
+fn reopen(after: Duration) {
+    if let Some(a) = lock(&REOPEN).take() {
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            // -g : derrière, sans passer devant le shooting.
+            let _ = Command::new("open").args(["-g", "-a", &a]).status();
+        });
+    }
+}
+
+/// Bouton « Prendre l'appareil » : ferme normalement le logiciel qui le tient (comme Cmd + Q, il enregistre
+/// et peut poser une question). La séance se connecte alors toute seule, puis le logiciel est rouvert.
+#[cfg(target_os = "macos")]
+pub fn take(app: &AppHandle) -> Result<(), String> {
+    let (pid, bundle) = holder().ok_or("Aucun autre logiciel ne tient l'appareil. Éteignez-le et rallumez-le.")?;
+    let (tx, rx) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject, Bool};
+        let ok = (|| unsafe {
+            let cls = AnyClass::get(c"NSRunningApplication")?;
+            let a: *mut AnyObject = msg_send![cls, runningApplicationWithProcessIdentifier: pid];
+            if a.is_null() {
+                return None;
+            }
+            let sent: Bool = msg_send![a, terminate];
+            Some(sent.as_bool())
+        })()
+        .unwrap_or(false);
+        let _ = tx.send(ok);
+    })
+    .map_err(|e| e.to_string())?;
+    let name = app_name(&bundle).to_string();
+    if !rx.recv_timeout(Duration::from_secs(5)).unwrap_or(false) {
+        return Err(format!("{name} ne se ferme pas : fermez-le vous-même (Cmd + Q)."));
+    }
+    let end = Instant::now() + Duration::from_secs(45);
+    while unsafe { libc::kill(pid, 0) } == 0 {
+        if Instant::now() > end {
+            return Err(format!("{name} n'a pas fini de se fermer : regardez s'il vous pose une question."));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    *lock(&REOPEN) = Some(bundle);
+    // Arrêté entre-temps : personne ne prendra l'appareil, on rouvre tout de suite.
+    if !running() {
+        reopen(Duration::ZERO);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn take(_app: &AppHandle) -> Result<(), String> {
+    Err("Fermez vous-même l'autre logiciel.".into())
+}
 
 const NO_CARD: &str = "Pas de carte mémoire dans l'appareil (ou carte verrouillée). Mettez une carte, ou décochez « Garder aussi les photos sur la carte de l'appareil ».";
 
@@ -441,10 +564,10 @@ pub fn explain(msg: &str) -> String {
     let m = msg.to_lowercase();
     let code = gp_code(msg);
     if code == Some(-53) || m.contains("could not claim") {
-        if capture_one_running() {
-            return BUSY.into();
-        }
-        return "L'appareil est pris par un autre programme (Capture One, Transfert d'images, Photos, Lightroom…). Fermez-le, débranchez et rebranchez le câble.".into();
+        return match holder() {
+            Some((_, a)) => format!("{}{HELD}", app_name(&a)),
+            None => "L'appareil est pris par un autre programme (Transfert d'images, Photos…). Fermez-le, débranchez et rebranchez le câble.".into(),
+        };
     }
     if code == Some(-52) || code == Some(-105) || m.contains("could not find the requested device") || m.contains("no camera found") || m.contains("could not detect any camera") {
         return HELP_NOT_FOUND.into();
@@ -537,7 +660,7 @@ static INFO_SLOT: std::sync::LazyLock<Slot> = std::sync::LazyLock::new(Slot::def
 pub fn camera_info() -> CameraInfo {
     let Some(g) = gphoto_path() else { return CameraInfo::default() };
     let mut info = CameraInfo { gphoto: Some(g.to_string_lossy().into_owned()), ..Default::default() };
-    free_camera();
+    let _clear = free_camera();
     let mut c = command(&g);
     c.arg("--auto-detect");
     // Port USB bloqué (câble douteux, hub) : gphoto2 ne rend pas la main ; on l'arrête au bout de 20 s.
@@ -774,6 +897,23 @@ fn base64(data: &[u8]) -> String {
         s.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
     }
     s
+}
+
+/// Réglages gphoto de l'autofocus et du déplacement du point (Nikon et Canon, puis Sony).
+const AF: [&str; 2] = ["autofocusdrive", "autofocus"];
+const MF: [&str; 2] = ["manualfocusdrive", "manualfocus"];
+
+/// Suite de la commande `set-config` pour un pas de mise au point : « -index=3 » (Canon : « Near 1 », « Far 2 »)
+/// ou « -value=-60 » (Nikon : grande plage ; Sony : -7 à 7).
+fn focus_step(c: &GpConfig, step: i32) -> Option<String> {
+    let far = step > 0;
+    if c.kind != "RANGE" {
+        let want = format!("{} {}", if far { "Far" } else { "Near" }, step.abs());
+        return c.choices.iter().find(|(_, v)| *v == want).map(|(n, _)| format!("-index={n}"));
+    }
+    // Plage courte (Sony) : dépliée en valeurs ; grande plage (Nikon) : pas de choix.
+    let n = match (c.choices.is_empty(), step.abs()) { (false, 1) => 1, (false, _) => 4, (true, 1) => 60, _ => 400 };
+    Some(format!("-value={}", if far { n } else { -n }))
 }
 
 /// L'autre valeur d'un réglage oui/non.
@@ -1027,12 +1167,9 @@ fn run_download(
     progress: &mut dyn FnMut(u32, u32, &str),
 ) -> Result<u32, String> {
     fs::create_dir_all(dest).map_err(|e| format!("dossier de destination : {e}"))?;
-    let detected;
+    let (detected, _clear);
     let extra = if extra.is_empty() {
-        if capture_one_running() {
-            return Err(BUSY.into());
-        }
-        free_camera();
+        _clear = free_camera();
         detected = detect_camera(g, slot)?;
         if stop() {
             return Err("Récupération interrompue.".into());
@@ -1254,6 +1391,11 @@ pub struct TetherStatus {
     pub camera: Option<String>,
     pub battery: Option<String>,
     pub message: Option<String>,
+    /// Logiciel qui garde l'appareil (« Capture One »).
+    pub holder: Option<String>,
+    /// L'ordinateur peut lancer l'autofocus ; il peut avancer ou reculer le point.
+    pub af: bool,
+    pub mf: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -1270,6 +1412,8 @@ enum Job {
     Live(bool),
     Settings,
     Set(String, String),
+    /// Mise au point : 0 = autofocus, sinon un petit (1) ou un grand (2) pas, vers l'avant si négatif.
+    Focus(i32),
     Download(String, bool, Option<String>),
 }
 
@@ -1359,7 +1503,9 @@ impl Engine {
     }
 
     fn status(&mut self, state: &'static str, message: Option<String>) {
-        let s = TetherStatus { state, camera: self.camera.clone(), battery: self.battery.clone(), message };
+        let holder = message.as_deref().and_then(|m| m.strip_suffix(HELD)).map(String::from);
+        let can = |names: &[&str]| state == "connecte" && names.iter().any(|n| self.has(n).is_some());
+        let s = TetherStatus { state, camera: self.camera.clone(), battery: self.battery.clone(), message, holder, af: can(&AF), mf: can(&MF) };
         if self.last_status.as_ref() != Some(&s) {
             let _ = self.app.emit("tether-status", s.clone());
             self.last_status = Some(s);
@@ -1395,6 +1541,7 @@ impl Engine {
     fn connected(&mut self) {
         let note = self.no_card.then(|| "Pas de carte utilisable dans l'appareil : les photos vont directement sur le disque.".to_string());
         self.status("connecte", note);
+        reopen(Duration::from_secs(4));
     }
 
     fn download(&mut self, dest: &str, only_new: bool, pattern: Option<&str>) -> Result<Reply, String> {
@@ -1455,6 +1602,7 @@ impl Engine {
         kill_slot(&self.slot);
         self.live = false;
         self.status("arrete", None);
+        reopen(Duration::ZERO);
     }
 }
 
@@ -1654,10 +1802,7 @@ impl Engine {
     }
 
     fn connect(&mut self) -> Result<Shell, Fail> {
-        if capture_one_running() {
-            return Err(Fail::Lost(BUSY.into()));
-        }
-        free_camera();
+        let clear = free_camera();
         let _ = fs::create_dir_all(&self.staging);
         // Toujours l'appareil réellement branché, jamais celui mémorisé par gphoto2.
         let which = detect_camera(&self.g, &self.slot).map_err(Fail::Lost)?;
@@ -1672,8 +1817,6 @@ impl Engine {
             cmd.arg("--keep");
         }
         cmd.arg("--shell").current_dir(&self.staging);
-        // La détection a pris du temps (surtout au premier lancement) : le système a pu reprendre l'appareil entre-temps.
-        free_camera();
         let mut sh = Shell::spawn(cmd, &self.slot, Duration::from_secs(25)).map_err(Fail::Lost)?;
         if self.stopped() {
             return Err(Fail::Lost(String::new()));
@@ -1692,6 +1835,7 @@ impl Engine {
         if let Some(e) = gp_error(&out).filter(|e| is_lost(e)) {
             return Err(Fail::Lost(explain(&e)));
         }
+        drop(clear);
         let summary = out;
         let out = sh.run("list-config", T_NORMAL).map_err(Fail::Lost)?;
         if not_camera(&out) {
@@ -1823,6 +1967,23 @@ impl Engine {
         self.gp(sh, &line, T_NORMAL).map(|_| ())
     }
 
+    fn focus(&self, sh: &mut Shell, step: i32) -> Result<(), Fail> {
+        const NO: &str = "Cet appareil ne laisse pas l'ordinateur faire le point.";
+        let name = (if step == 0 { &AF } else { &MF }).iter().find_map(|n| self.has(n)).ok_or_else(|| Fail::Msg(NO.into()))?;
+        if step == 0 {
+            let r = self.gp(sh, &format!("set-config {name}=1"), T_LONG);
+            // Canon et Sony gardent le déclencheur à mi-course tant qu'on ne le relâche pas.
+            if !self.brand.to_lowercase().contains("nikon") {
+                std::thread::sleep(Duration::from_millis(900));
+                self.gp(sh, &format!("set-config {name}=0"), T_NORMAL)?;
+            }
+            return r.map(|_| ());
+        }
+        let c = parse_get_config(&self.gp(sh, &format!("get-config {name}"), T_NORMAL)?).ok_or_else(|| Fail::Msg(NO.into()))?;
+        let line = focus_step(&c, step).ok_or_else(|| Fail::Msg(NO.into()))?;
+        self.gp(sh, &format!("set-config{}", line.replacen('=', &format!(" {name}="), 1)), T_NORMAL).map(|_| ())
+    }
+
     /// Fin de la visée : l'appareil retrouve son réglage et son écran.
     fn end_live(&mut self, sh: &mut Shell, limit: Duration) {
         if !self.live {
@@ -1922,6 +2083,7 @@ impl Engine {
                         }
                         Job::Settings => self.settings(sh).map(Reply::Settings),
                         Job::Set(k, v) => self.set(sh, &k, &v).map(|_| Reply::Done),
+                        Job::Focus(n) => self.focus(sh, n).map(|_| Reply::Done),
                     };
                     match r {
                         Ok(x) => {
@@ -1994,10 +2156,7 @@ impl Engine {
 #[cfg(not(unix))]
 impl Engine {
     fn connect_and_run(&mut self, rx: &mpsc::Receiver<Cmd>) -> Flow {
-        if capture_one_running() {
-            return Flow::Lost(BUSY.into());
-        }
-        free_camera();
+        let _clear = free_camera();
         let _ = fs::create_dir_all(&self.staging);
         let which = match detect_camera(&self.g, &self.slot) {
             Ok(w) => w,
@@ -2383,6 +2542,10 @@ pub fn set(key: String, value: String) -> Result<(), String> {
     call(Job::Set(key, value), Duration::from_secs(20)).map(|_| ())
 }
 
+pub fn focus(step: i32) -> Result<(), String> {
+    call(Job::Focus(step), Duration::from_secs(30)).map(|_| ())
+}
+
 /// Récupère les photos/vidéos de la carte de l'appareil branché vers `dest`.
 /// Pendant un shooting, c'est le moteur qui s'en charge (pause puis reprise).
 pub fn download(app: AppHandle, dest: String, only_new: bool, pattern: Option<String>) -> Result<u32, String> {
@@ -2471,9 +2634,6 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
         }
         "camera" => {
             let g = gphoto_path().ok_or("gphoto2 n'est pas installé sur cet ordinateur")?;
-            if capture_one_running() {
-                return Err(BUSY.into());
-            }
             let staging = dest.join(STAGING);
             fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
             #[cfg(target_os = "windows")]
@@ -2743,6 +2903,31 @@ mod tests {
         let batt = "Label: Battery Level\nReadonly: 1\nType: TEXT\nCurrent: 85%\nEND\n";
         assert_eq!(parse_get_config(batt).unwrap().current, "85%");
         assert_eq!(parse_get_config("*** Error (-2: 'Bad parameters') ***"), None);
+    }
+
+    #[test]
+    fn who_holds_the_camera() {
+        // Vraie forme de la réponse du Mac : Chrome liste tous les appareils, Capture One ouvre l'interface.
+        let io = |vendor: u32, who: &str| format!("+-o Canon Digital Camera@20140000  <class IOUSBHostDevice, id 0x1, registered>\n  |   \"idVendor\" = {vendor}\n  +-o IOUSBHostInterface@0  <class IOUSBHostInterface, id 0x2, registered>\n  | |   \"idVendor\" = {vendor}\n  | +-o {who}@20140000  <class AppleUSBHostFrameworkInterfaceClient, id 0x3>\n  |       \"IOUserClientCreator\" = \"pid 69446, {who}\"\n  +-o Google Chrome  <class AppleUSBHostDeviceUserClient, id 0x4>\n        \"IOUserClientCreator\" = \"pid 460, Google Chrome\"\n");
+        assert_eq!(usb_holder(&io(1193, "Capture One")), Some(69446));
+        assert_eq!(usb_holder(&io(1193, "ptpcamerad")), None);
+        assert_eq!(usb_holder(&io(1086, "usbaudiod")), None, "un écran n'est pas un appareil photo");
+        let ps = "  460 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n69446 /Applications/Capture One.app/Contents/MacOS/Capture One\n69447 /Applications/Capture One.app/Contents/Frameworks/A.framework/Versions/A/CODiagnosticsService\n  1246 /Applications/Utilities/Adobe Sync/CoreSync/Core Sync.app/Contents/MacOS/Core Sync\n";
+        let c1 = Some((69446, "/Applications/Capture One.app".to_string()));
+        assert_eq!(app_of(ps, Some(69447)), c1, "une aide de Capture One mène à Capture One");
+        assert_eq!(app_of(ps, None), c1);
+        assert_eq!(app_of("  460 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome", None), None);
+        assert_eq!(app_name("/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app"), "Adobe Lightroom Classic");
+    }
+
+    #[test]
+    fn focus_steps_by_brand() {
+        let canon = parse_get_config("Label: Drive Canon DSLR Manual focus\nReadonly: 0\nType: RADIO\nCurrent: None\nChoice: 0 Near 1\nChoice: 1 Near 2\nChoice: 2 Near 3\nChoice: 3 None\nChoice: 4 Far 1\nChoice: 5 Far 2\nChoice: 6 Far 3").unwrap();
+        assert_eq!((focus_step(&canon, -1), focus_step(&canon, 2)), (Some("-index=0".into()), Some("-index=5".into())));
+        let nikon = parse_get_config("Label: Drive Nikon DSLR Manual focus\nReadonly: 0\nType: RANGE\nCurrent: 0\nBottom: -32767\nTop: 32767\nStep: 1").unwrap();
+        assert_eq!((focus_step(&nikon, -1), focus_step(&nikon, 2)), (Some("-value=-60".into()), Some("-value=400".into())));
+        let sony = parse_get_config("Label: Manual Focus\nReadonly: 0\nType: RANGE\nCurrent: 0\nBottom: -7\nTop: 7\nStep: 1").unwrap();
+        assert_eq!(focus_step(&sony, 1), Some("-value=1".into()));
     }
 
     #[test]

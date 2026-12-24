@@ -131,7 +131,8 @@ export interface TetherReq { mode: "camera" | "folder"; watch: string | null; de
 /** Réglage de l'appareil branché (ISO, vitesse…), libellé en français. */
 export interface CamSetting { key: string; label: string; value: string; choices: string[]; readonly: boolean }
 /** État de la connexion avec l'appareil pendant la séance. */
-export interface TetherStatus { state: "connecte" | "reconnexion" | "arrete"; camera: string | null; battery: string | null; message: string | null }
+export interface TetherStatus { state: "connecte" | "reconnexion" | "arrete"; camera: string | null; battery: string | null; message: string | null;
+  /** Logiciel qui garde l'appareil. */ holder?: string | null; /** Autofocus, et déplacement du point, possibles depuis l'ordinateur. */ af?: boolean; mf?: boolean }
 /** Image de la visée en direct. */
 export interface TetherPreview { data: string; w: number; h: number; /** Luminosité des parties claires, 0-255. */ light: number }
 /** Avancement de la récupération des photos de la carte de l'appareil. */
@@ -254,6 +255,13 @@ export const api = {
   tetherLive: (on: boolean) => call<void>("tether_live", { on }),
   tetherSettings: () => call<CamSetting[]>("tether_settings"),
   tetherSet: (key: string, value: string) => call<void>("tether_set", { key, value }),
+  /** Mise au point : 0 = autofocus, sinon un pas (négatif : plus près). */
+  tetherFocus: (step: number) => call<void>("tether_focus", { step }),
+  /** Ferme le logiciel qui garde l'appareil ; il est rouvert dès que l'appareil est à nous. */
+  tetherTake: () => call<void>("tether_take"),
+  diskRoom: (path: string) => call<number | null>("disk_room", { path }),
+  /** Visages (x, y, largeur, hauteur, en parts de l'image). */
+  faceZones: (path: string) => call<number[][]>("face_zones", { path }),
   /** Récupère les photos de la carte de l'appareil branché ; renvoie le nombre de fichiers copiés. */
   /** `pattern` : noms donnés aux photos récupérées (« Awa_{nnnn} »). */
   tetherDownload: (dest: string, onlyNew: boolean, pattern: string | null) => call<number>("tether_download", { dest, onlyNew, pattern }),

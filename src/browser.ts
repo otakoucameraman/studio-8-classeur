@@ -9,6 +9,7 @@ import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
 import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
+import { learnAct, unlearnMove, usual } from "./learn";
 import { openExport } from "./export-dialog";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
@@ -705,7 +706,7 @@ export class Browser {
     const u = this.undo.pop();
     if (!u) return toast("Rien à annuler");
     if (u.t === "moves") {
-      try { const n = await api.undoMoves(u.moves); this.rekeyColors(u.moves.map(([a, b]) => [b, a])); toast(`Annulé : ${plural(n, "élément")} remis à sa place`, "ok"); }
+      try { const n = await api.undoMoves(u.moves); unlearnMove(u.moves.map((x) => x[1])); this.rekeyColors(u.moves.map(([a, b]) => [b, a])); toast(`Annulé : ${plural(n, "élément")} remis à sa place`, "ok"); }
       catch (e) {
         // Une partie est peut-être revenue : Ctrl+Z reprend le reste (trois essais, pour ne pas bloquer les autres).
         u.tries = (u.tries ?? 0) + 1;
@@ -855,6 +856,7 @@ export class Browser {
       { label: "Couper", key: "Ctrl+X", action: () => this.toClipboard(paths, "cut") },
       { label: clip ? `Coller ici (${clip.paths.size})` : "Coller ici", key: "Ctrl+V", disabled: !clip, action: () => this.folder && this.pasteInto(this.folder) },
       { label: "Copier vers…", key: "Ctrl+Maj+C", action: () => this.copyDialog(list) },
+      ...this.usualItems(list, paths),
       list.some((x) => x.kind !== "video") ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(list) } : null,
       { label: "C'est pour un client…", action: () => openAssignClient(paths) },
       { label: "Livrer les photos finies au client…", disabled: !list.some((e) => e.kind !== "video"), action: () => void openAlbum(list[0].dir, paths, () => this.afterSend()) },
@@ -926,6 +928,21 @@ export class Browser {
     if (ok && mode === "cut") { clip = null; this.repaint(); }
   }
 
+  /** Séance d'où partent ces fichiers. */
+  private actBase(paths: string[]) { const b = this.baseFolder(); return b && paths.every((p) => p !== b && isInside(p, b)) ? b : dirname(paths[0]); }
+
+  /** « Copier dans X », « Déplacer dans Y » : ses places habituelles, si leur disque est branché. */
+  private usualItems(list: Entry[], paths: string[]): MenuItem[] {
+    const there = (d: string) => !d.startsWith("/Volumes/") || app.volumes.some((v) => isInside(d, v.path));
+    return (["copie", "deplace"] as const).flatMap((w) => usual(w, this.actBase(paths))
+      .filter((d) => there(d) && !paths.some((p) => dirname(p) === d) && !(isExportsPlace(d) && list.some(isUnfinished))).slice(0, 1)
+      .map((d) => ({ label: `★ ${w === "copie" ? "Copier" : "Déplacer"} dans « ${basename(d)} »`, action: async () => {
+        // Le dossier habituel d'une nouvelle séance n'existe pas encore.
+        try { if (w === "deplace") await api.makeDir(d); } catch (e) { return void toast("Dossier impossible à créer : " + e, "err", 7000); }
+        await this.transfer(paths, d, w === "copie" ? "copy" : "move");
+      } })));
+  }
+
   /** Déplace ou copie des fichiers / dossiers. Jamais d'écrasement : un nom déjà pris devient « nom (2) ». */
   async transfer(paths: string[], dest: string, how: "move" | "copy"): Promise<boolean> {
     paths = paths.filter((p) => !(how === "move" && dirname(p) === dest));
@@ -942,6 +959,7 @@ export class Browser {
       this.undo.push({ t: "moves", moves: r.moves, what: plural(r.moves.length, "élément") });
       this.rekeyColors(r.moves);
     }
+    learnAct(how === "move" ? "deplace" : "copie", this.actBase(paths), dest, r.done);
     const msg = `${plural(r.done, "élément")} ${how === "move" ? "déplacé(s)" : "copié(s)"} vers « ${basename(dest)} »` + (r.renamed.length ? ` · ${r.renamed.length} renommé(s) pour ne rien écraser` : "") + (how === "move" ? " · Ctrl+Z pour annuler" : "");
     if (r.failed.length) toast(`${msg} — ${r.failed.length} échec(s) : ${r.failed[0][1]}`, "err", 9000); else toast(msg, "ok", 3500);
     await this.reload([dest, ...paths.map(dirname)]);
@@ -1335,10 +1353,14 @@ export class Browser {
       m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
     } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", colorApart(c) ? (hasExportsPlace(base) ? "Dossier à part" : "Hors de la séance") : settings.labels[c].folder)));
     const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { asked = null; dest = p; destLabel.textContent = p; show(); m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
+    const mine = usual("copie", base).map((d) => h("button.choice", { title: d, onclick: (ev: Event) => {
+      asked = null; dest = d; destLabel.textContent = d; show();
+      m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
+    } }, h("span", "★ " + basename(d)), h("span.muted.small", "Comme d'habitude")));
     const rename = h("input", { type: "text", placeholder: "Laisser vide pour garder les noms d'origine", value: settings.renamePattern }) as HTMLInputElement;
     m.body.append(
       h("p.muted.small", this.project ? `Pour le projet « ${this.project[1].name} »` : "Dans le dossier courant"),
-      h("div.choices", ...opts, other), destLabel, destHint, leftOut,
+      h("div.choices", ...mine, ...opts, other), destLabel, destHint, leftOut,
       h("label.field", h("span", "Renommer (facultatif)"), rename,
         h("span.hint", "{projet} nom du projet · {n} numéro 001 · {date} date · {nom} nom d'origine. Exemple : {projet}_{n}")),
       h("p.muted.small", "Chaque copie est relue et vérifiée. Les XMP (étoiles, couleurs) suivent les fichiers. Les fichiers déjà présents à l'identique sont ignorés. La progression s'affiche en bas à droite : vous pouvez continuer à travailler et lancer d'autres copies."),
@@ -1356,6 +1378,7 @@ export class Browser {
           (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
         if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
         else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");
+        if (!asked) learnAct("copie", base, dest, r.copied);
         if (color === "green" && project && project[1].status !== "livre") {
           project[1].status = "a_livrer"; await api.updateProject(project[0], { status: "a_livrer" }).catch(() => {}); this.renderInfo();
         }

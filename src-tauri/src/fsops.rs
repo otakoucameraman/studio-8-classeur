@@ -111,7 +111,7 @@ impl<R: io::Read> io::Read for Stoppable<R> {
 }
 
 /// Place libre sur le disque de `path` (ou du premier dossier existant au-dessus). None : inconnue.
-fn free_space(path: &Path) -> Option<u64> {
+pub(crate) fn free_space(path: &Path) -> Option<u64> {
     #[cfg(test)]
     if let Some(n) = FREE.get() {
         return Some(n);

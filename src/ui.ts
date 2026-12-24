@@ -1,4 +1,6 @@
 // Petits outils d'interface, réglages et état partagé.
+import type { ScopeKind } from "./scopes";
+import { learnAct } from "./learn";
 import { api, basename, Category, Color, dirname, join, Volume, Watermark } from "./api";
 
 type Attrs = Record<string, unknown> & { class?: string; style?: string };
@@ -107,6 +109,7 @@ export function ago(ms: number): string {
 export interface RecentExport { dir: string; name: string; count: number; at: number }
 export const recentExports = (): RecentExport[] => JSON.parse(localStorage.getItem("s8.exports") ?? "[]") as RecentExport[];
 export function noteExport(dir: string, name: string, count: number) {
+  learnAct("export", "", dir, count);
   localStorage.setItem("s8.exports", JSON.stringify([{ dir, name, count, at: Date.now() }, ...recentExports().filter((x) => x.dir !== dir)].slice(0, 12)));
 }
 export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -409,7 +412,9 @@ export interface Settings {
   lookExport: { place: "mois" | "seance" | "origine" | "autre"; maxEdge: number | null; quality: number; wm: boolean; mark: { position: string; opacity: number; scale: number } };
   tether: { mode: "camera" | "folder"; watch: string; backup: string; keepOnCard: boolean };
   /** Plan de travail du mode connecté : vue, place de la bande, taille des vignettes (bande et grille). */
-  shootView: { view: "photo" | "grille" | "comparer"; strip: "auto" | "bas" | "droite" | "gauche" | "cachee"; th: number; grid: number };
+  shootView: { view: "photo" | "grille" | "comparer"; strip: "auto" | "bas" | "droite" | "gauche" | "cachee"; th: number; grid: number;
+    /** Aides : courbe et sa place, zones cramées, fausses couleurs, zones nettes, loupe, repères, cadre, sens de la visée, retardateur. */
+    scope: ScopeKind; corner: "hd" | "bd" | "hg"; clip: boolean; fake: boolean; peak: boolean; loupe: boolean; lines: string; ratio: number; turn: number; timer: string };
   /** Tableau d'équipe : dossier partagé (Drive, Dropbox…) et nom de ce poste. */
   team: { dir: string; name: string; people: string[] };
   /** Sélection client en ligne (serveur Cloudflare du studio). */
@@ -484,7 +489,7 @@ export const DEFAULTS: Settings = {
   watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
   lookExport: { place: "mois", maxEdge: null, quality: 95, wm: false, mark: { position: "bottom-right", opacity: 0.7, scale: 0.2 } },
   tether: { mode: "camera", watch: "", backup: "", keepOnCard: true },
-  shootView: { view: "photo", strip: "auto", th: 80, grid: 150 },
+  shootView: { view: "photo", strip: "auto", th: 80, grid: 150, scope: "histo", corner: "hd", clip: false, fake: false, peak: false, loupe: false, lines: "", ratio: 0, turn: 0, timer: "" },
   team: { dir: "", name: "", people: [] },
   online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true, mark: { position: "center", opacity: 0.35, scale: 0.45 }, dlDays: 14, maxGo: 10, claude: true, looks: [],
     thanks: "Pour votre confiance, et pour ces moments partagés.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les." },

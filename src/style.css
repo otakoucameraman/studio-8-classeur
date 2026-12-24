@@ -331,8 +331,8 @@ dl.keys dd { margin: 0; color: var(--fg2); }
 .st-setup .path.grow { flex: 1; margin: 0; }
 button.big { display: block; width: 100%; padding: 12px; font-size: 15px; margin-top: 18px; }
 .st-live { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.st-bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg2); }
-.st-bar .path { margin: 0; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
+.st-bar { flex-wrap: wrap; row-gap: 6px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.st-bar .path { margin: 0; max-width: 22vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
 .rec { color: #ff6b6e; font-weight: 700; animation: blink 1.6s infinite; }
 @keyframes blink { 50% { opacity: .45; } }
 /* Plan de travail : vues Photo, Grille, Comparer ; bande en bas, à droite, à gauche ou cachée ; plein écran. */
@@ -352,7 +352,17 @@ button.big { display: block; width: 100%; padding: 12px; font-size: 15px; margin
 .st-stage [hidden] { display: none; }
 .st-stage.is-live { background: #000; }
 .st-stage.is-live .st-feed { outline: 2px solid color-mix(in srgb, #ff6b6e 60%, transparent); }
-.st-badge { position: absolute; left: 22px; bottom: 22px; display: flex; gap: 8px; align-items: center; padding: 5px 11px; border-radius: 20px; background: rgba(0,0,0,.62); backdrop-filter: blur(6px); }
+.st-over { z-index: 1; }
+.st-scope { position: absolute; z-index: 2; width: min(340px, 46%); padding: 6px; border-radius: 10px; background: rgba(12,12,14,.8); cursor: pointer; font-size: 11.5px; line-height: 1.5; }
+.st-scope[data-corner="hd"] { right: 10px; top: 10px; } .st-scope[data-corner="bd"] { right: 10px; bottom: 10px; } .st-scope[data-corner="hg"] { left: 10px; top: 10px; }
+.st-scope canvas { display: block; width: 100%; height: auto; border-radius: 6px; }
+.st-fig { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 4px 2px 0; font-variant-numeric: tabular-nums; } .st-fig .hot { color: #ff8a8c; } .st-fig .cold { color: #8fb4ff; } .st-fig .face { color: var(--accent); }
+.st-key { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 0 9px; color: var(--fg2); } .st-key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+.st-aids { flex: 1 1 100%; } .st-aids[hidden] { display: none; } 
+body.st-full .st-scope:not([data-corner="bd"]) { top: 96px; } body.st-full .st-scope[data-corner="bd"] { bottom: 110px; }
+.habits { margin: 12px 0; } .habits ul { margin: 8px 0 0; padding-left: 18px; } .habits li { margin: 5px 0; overflow-wrap: anywhere; } .st-focus { display: flex; gap: 5px; } .st-focus:empty { display: none; } .st-timer { padding: 7px 8px; max-width: 170px; }
+.st-wait p { font-size: 13px; margin: 8px 0 14px; } .st-batt.low { background: #7a2326; color: #fff; }
+.st-badge { z-index: 2; position: absolute; left: 22px; bottom: 22px; display: flex; gap: 8px; align-items: center; padding: 5px 11px; border-radius: 20px; background: rgba(0,0,0,.62); backdrop-filter: blur(6px); }
 .st-stars { color: var(--accent); font-size: 16px; letter-spacing: 1px; }
 .st-wait { position: relative; font-size: 15px; line-height: 1.5; max-width: 560px; padding: 0 24px; text-align: center; }
 .st-meta { display: flex; gap: 12px; align-items: center; padding: 6px 14px; font-size: 13px; min-height: 31px; }
@@ -370,7 +380,7 @@ button.big { display: block; width: 100%; padding: 12px; font-size: 15px; margin
 .st-shoot.firing { transform: scale(.94); filter: brightness(1.25); }
 .st-livebtn { padding: 9px 14px; border-radius: 22px; }
 .st-livebtn.on { border-color: #ff6b6e; color: #ff9a9c; }
-.st-sets { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; flex: 1; min-width: 0; }
+.st-sets { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; flex: 1 1 420px; min-width: 0; }
 .st-set { display: flex; flex-direction: column; gap: 1px; font-size: 10.5px; color: var(--fg3); text-transform: uppercase; letter-spacing: .04em; }
 .st-set select { padding: 3px 6px; font-size: 13px; text-transform: none; letter-spacing: 0; max-width: 150px; }
 .st-set b { font-size: 13px; color: var(--fg); text-transform: none; letter-spacing: 0; font-weight: 600; padding: 4px 0; }

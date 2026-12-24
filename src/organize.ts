@@ -3,6 +3,7 @@
 // vous relisez, décochez ce qui ne vous plaît pas, puis appliquez.
 import { rekeyFolders as rekeyColors } from "./retouches";
 import { api, isTauri, Color } from "./api";
+import { habitsNote } from "./learn";
 import { h, modal, toast, confirmBox, plural, settings, saveSettings } from "./ui";
 import { TONES, folderIcon, setFolderColor } from "./icons";
 import { background } from "./background";
@@ -181,7 +182,7 @@ export async function openOrganizer(root: string, deps0: { refresh(): void }) {
     }, 1000);
     out.replaceChildren(h("div.loading", h("div.spinner"), msg));
     try {
-      const plan = await organizePropose(settings.claudeKey, root, brief.value);
+      const plan = await organizePropose(settings.claudeKey, root, [brief.value, habitsNote()].filter(Boolean).join("\n\n"));
       showPlan(plan);
       bg.end(plan.steps.length ? "Le plan est prêt : relisez-le avant d'appliquer." : "Claude ne propose aucun déplacement.");
     } catch (e) {

@@ -293,7 +293,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       };
       // Démo : une photo de temps en temps, comme si l'on déclenchait sur l'appareil.
       tetherTimer = window.setInterval(() => tetherShot?.(++tetherN), req.mode === "camera" ? 6000 : 1800);
-      if (req.mode === "camera") setTimeout(() => emit("tether-status", { state: "connecte", camera: "Sony ILCE-1M2", battery: "82 %", message: null }), 400);
+      if (req.mode === "camera") setTimeout(() => emit("tether-status", location.search.includes("c1") ? { state: "reconnexion", camera: null, battery: null, message: "Capture One garde l'appareil photo pour lui.", holder: "Capture One" } : { state: "connecte", camera: "Sony ILCE-1M2", battery: "82 %", message: null, holder: null, af: true, mf: true }), 400);
       return null;
     }
     case "tether_trigger":
@@ -313,6 +313,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       c.value = String(args.value);
       return null;
     }
+    case "tether_focus": case "tether_take": if (cmd === "tether_take") setTimeout(() => emit("tether-status", { state: "connecte", camera: "Canon EOS R5 C", battery: "18 %", message: null, holder: null, af: true, mf: true }), 1200); return null;
+    case "disk_room": return 412e9;
+    case "face_zones": return [[0.46, 0.2, 0.28, 0.42]];
     case "tether_download": {
       const files = entries(String(args.dest)).slice(0, 24);
       for (let i = 0; i < files.length; i++) {

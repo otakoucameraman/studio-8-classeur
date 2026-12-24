@@ -93,7 +93,7 @@ export function showOverlay(img: HTMLImageElement, canvas: HTMLCanvasElement): (
 // ------------------------------------------------------------------ lecture des pixels
 
 /** Copie réduite de l'image (bord long ≤ maxEdge) en ImageData. null si impossible (image protégée, erreur). */
-async function pixels(img: HTMLImageElement, maxEdge: number): Promise<ImageData | null> {
+export async function pixels(img: HTMLImageElement, maxEdge: number): Promise<ImageData | null> {
   try {
     if (!(await whenLoaded(img))) return null;
     const read = (src: HTMLImageElement): ImageData | null => {
@@ -135,7 +135,7 @@ function word(r: number, g: number, b: number, a: number) {
   return (LE ? ((a << 24) | (b << 16) | (g << 8) | r) : ((r << 24) | (g << 16) | (b << 8) | a)) >>> 0;
 }
 
-function toCanvas(out: ImageData, cls: string): HTMLCanvasElement | null {
+export function toCanvas(out: ImageData, cls: string): HTMLCanvasElement | null {
   const c = document.createElement("canvas");
   c.width = out.width; c.height = out.height; c.className = "q-overlay " + cls;
   const x = c.getContext("2d");

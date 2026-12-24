@@ -525,6 +525,30 @@ async fn tether_set(key: String, value: String) -> R<()> {
     blocking(move || tether::set(key, value)).await
 }
 
+/// Mise au point depuis l'ordinateur : 0 = autofocus, sinon un pas (négatif : plus près).
+#[tauri::command]
+async fn tether_focus(step: i32) -> R<()> {
+    blocking(move || tether::focus(step)).await
+}
+
+/// Ferme le logiciel qui garde l'appareil, le temps de le prendre.
+#[tauri::command]
+async fn tether_take(app: AppHandle) -> R<()> {
+    blocking(move || tether::take(&app)).await
+}
+
+/// Place libre sur le disque d'un dossier (octets).
+#[tauri::command]
+async fn disk_room(path: String) -> R<Option<u64>> {
+    blocking(move || Ok(fsops::free_space(Path::new(&path)))).await
+}
+
+/// Visages d'une photo (x, y, largeur, hauteur, en parts de l'image), pour mesurer leur exposition.
+#[tauri::command]
+async fn face_zones(path: String) -> R<Vec<[f32; 4]>> {
+    blocking(move || people::face_boxes(&render::load(Path::new(&path), 960)?.to_rgb8())).await
+}
+
 #[tauri::command]
 async fn tether_download(app: AppHandle, dest: String, only_new: bool, pattern: Option<String>) -> R<u32> {
     blocking(move || {
@@ -1255,6 +1279,10 @@ pub fn run() {
             tether_live,
             tether_settings,
             tether_set,
+            tether_focus,
+            tether_take,
+            disk_room,
+            face_zones,
             tether_download,
             open_disk_access_settings,
             warm_cache,

@@ -1,5 +1,6 @@
 // Onglet « Assistant » : Claude range, copie, vérifie et fait le point avec ses outils.
 import { api, isTauri, listen, type AgentItem, type AgentTask } from "./api";
+import { habitsNote } from "./learn";
 import { h, settings, toast } from "./ui";
 
 interface AgentEvent { kind: "text" | "tool" | "result" | "done" | "error"; text: string; ok?: boolean }
@@ -156,7 +157,7 @@ export class Assistant {
     this.stopped = false;
     this.setRunning(true);
     try {
-      await api.agentSend(settings.claudeKey, text, this.withCtx ? c.text : "");
+      await api.agentSend(settings.claudeKey, text, [this.withCtx ? c.text : "", habitsNote()].filter(Boolean).join("\n\n"));
     } catch (e) {
       // L'erreur est déjà affichée par l'évènement « error » ; sinon on la montre ici.
       if (this.running && !this.stopped) this.onEvent({ kind: "error", text: String(e) });

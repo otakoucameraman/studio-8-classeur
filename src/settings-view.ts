@@ -1,5 +1,6 @@
 // Réglages et enregistrement des disques.
 import { FCFA_PER_USD } from "./diskorg";
+import { forgetAll, learned, learning, setLearning } from "./learn";
 import { appVersion, checkForUpdate } from "./updates";
 import { api, Category, COLORS, DriveConfig, setAutostart, Volume } from "./api";
 import { app, CATEGORY_LABEL, exportFolderPath, fmtSize, h, layoutTree, modal, MONTHS, saveSettings, sendAiPrefs, settings, shootFolderPath, toast, accessHelp } from "./ui";
@@ -152,7 +153,7 @@ export function openSettings(tab = "general") {
   const m = modal("Réglages", { wide: true });
   const tabs: [string, string, () => HTMLElement][] = [
     ["general", "Général", general], ["paniers", "Couleurs et paniers", paniers], ["delais", "Délais", delais],
-    ["disques", "Disques et dossiers", disques], ["online", "Sélection en ligne", online], ["claude", "Claude", claude], ["raccourcis", "Raccourcis", raccourcis],
+    ["disques", "Disques et dossiers", disques], ["online", "Sélection en ligne", online], ["habitudes", "Mes habitudes", habitudes], ["claude", "Claude", claude], ["raccourcis", "Raccourcis", raccourcis],
   ];
   const nav = h("nav.tabs-v");
   const pane = h("div.tab-pane");
@@ -290,6 +291,23 @@ export function roomField(change: () => void = () => {}): HTMLElement {
   return h("label.field", h("span", "Espace en ligne pour les photos"), h("select", { onchange: (e: Event) => { o.maxGo = +(e.target as HTMLSelectElement).value; saveSettings(); change(); } },
     ...[10, 50, 100, 200, 500].map((n) => h("option", { value: n, selected: n === o.maxGo }, n === 10 ? "10 Go : gratuit" : `${n} Go : jusqu'à ${(Math.round((n - 10) * 0.0185 * FCFA_PER_USD / 10) * 10).toLocaleString("fr-FR")} FCFA par mois`))),
     h("span.hint", "Les 10 premiers Go sont gratuits. Au-delà, Cloudflare vous fait payer seulement la place vraiment utilisée. L'application ne dépasse jamais votre choix."));
+}
+
+/** Ce que l'application a compris de sa façon de travailler. */
+function habitudes(): HTMLElement {
+  const box = h("div"), paint = () => {
+    const l = learned();
+    box.replaceChildren(...[
+      h("p", "L'application regarde comment vous copiez, déplacez, importez et exportez vos photos, et retient vos habitudes. Elle propose ensuite vos dossiers habituels (★) dans Trier, et Claude en tient compte."),
+      h("label.check", h("input", { type: "checkbox", checked: learning(), onchange: (e: Event) => { setLearning((e.target as HTMLInputElement).checked); paint(); } }), "Apprendre ma façon de travailler"),
+      learning() ? h("div.card.soft.habits", h("strong", "Ce qu'elle a compris"), l.length ? h("ul", ...l.map((x) => h("li", x)))
+        : h("p.muted", "Rien pour l'instant : il faut faire la même chose au moins deux fois. Continuez à travailler normalement.")) : null,
+      l.length ? h("button", { onclick: () => { forgetAll(); paint(); } }, "Tout oublier") : null,
+      h("p.muted.small", "Ces habitudes restent sur cet ordinateur. Elles sont jointes à votre message seulement quand vous parlez à Claude ou lui demandez de ranger. L'application apprend de ce que vous faites ici ; pour vos copies faites dans le Finder, elle regarde les dossiers déjà rangés du disque au moment d'importer."),
+    ].filter((x) => x !== null));
+  };
+  paint();
+  return box;
 }
 
 function claude(): HTMLElement {

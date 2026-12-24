@@ -5,6 +5,7 @@ import { api, basename, Category, fileUrl, ImportPlaces, isTauri, join, notify, 
 import { faceImg, sameName, whoKnown } from "./people";
 import { runJob } from "./jobs";
 import { failedList } from "./retouches";
+import { learnAct } from "./learn";
 import { openExport } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, modal, plural, recentExports, saveSettings, settings, toast, shootFolderPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
@@ -601,6 +602,7 @@ export class Importer {
       const rep = r.report;
       const photoDir = r.photoDir;
       noteImport(photoDir, r.videoDir);
+      learnAct("import", c.source ?? "", photoDir ?? r.videoDir ?? "", rep.copied, c.category ?? undefined);
       const photos = sel.filter((i) => i.kind !== "video");
       // Photos directement dans le dossier du client (rawInRoot), sinon dans le 1er sous-dossier (ancien réglage).
       const sub = rawSubdir(usedCfg?.layout);

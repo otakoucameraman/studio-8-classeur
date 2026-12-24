@@ -45,7 +45,7 @@
    Do instead: quand un outil de Looks change (halation, grain…), accorder les paramètres exportés (`p_Hal…`) dans la même passe.
 
 4. **[2026-12-23] Mode connecté : ne jamais supposer qu'il y a une carte dans l'appareil**
-   Do instead: Nikon a deux réglages de destination (`capturetarget` pour le déclenchement à distance, `recordingmedia` pour le bouton du boîtier) : régler les deux ; pas de `--filename` avec `%C`, il fait refuser la visée ; tester sur l'appareil réel. Visée noire en studio = l'appareil simule l'exposition sans le flash (`unblind` dans tether.rs).
+   Do instead: Nikon a deux réglages de destination (`capturetarget` pour le déclenchement à distance, `recordingmedia` pour le bouton du boîtier) : régler les deux ; pas de `--filename` avec `%C`, il fait refuser la visée ; tester sur l'appareil réel. Visée noire en studio = l'appareil simule l'exposition sans le flash (`unblind` dans tether.rs). Ne jamais refuser de démarrer parce que Capture One ou Lightroom est ouvert : essayer, puis proposer « Prendre l'appareil ». Les habitudes du photographe passent par `src/learn.ts` (copies, exports) et `habits.rs` (place des imports).
 5. **[2026-12-23] Un outil de couleur par teinte emporte la peau et les lèvres**
    Do instead: tenir compte aussi de l'intensité (saturation / lumière) et vérifier le visage en gros plan sur une peau foncée.
 
