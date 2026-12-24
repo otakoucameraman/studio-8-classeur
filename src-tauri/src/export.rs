@@ -228,9 +228,11 @@ pub fn render_jpeg(src: &Path, max_edge: Option<u32>, quality: u8, wm: Option<&W
         apply_watermark(&mut rgb, wm);
     }
     let mut buf = Vec::new();
-    JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100))
-        .encode_image(&rgb)
-        .map_err(|e| e.to_string())?;
+    let mut e = JpegEncoder::new_with_quality(&mut buf, quality.clamp(1, 100));
+    if let Some(p) = render::icc(src) {
+        let _ = image::ImageEncoder::set_icc_profile(&mut e, p);
+    }
+    e.encode_image(&rgb).map_err(|e| e.to_string())?;
     Ok((buf, rgb.width(), rgb.height()))
 }
 
@@ -332,6 +334,27 @@ mod tests {
         assert_eq!(out.width(), 1600);
         // Le filigrane a éclairci une partie de l'image.
         assert!(out.pixels().any(|p| p.0[0] > 120));
+    }
+
+    /// TIFF en Adobe RGB (Capture One) : le JPEG garde son profil, sinon les couleurs sont ternes.
+    #[test]
+    fn the_color_profile_follows_the_photo() {
+        use image::{ImageDecoder, ImageEncoder};
+        let dir = std::env::temp_dir().join(format!("s8-icc-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let profile = |space: &[u8; 4]| { let mut p = include_bytes!("../assets/sRGB.icc").to_vec(); p[16..20].copy_from_slice(space); p };
+        let out = |name: &str, icc: Option<Vec<u8>>| {
+            let src = dir.join(name);
+            let mut e = image::codecs::tiff::TiffEncoder::new(fs::File::create(&src).unwrap());
+            if let Some(p) = icc { e.set_icc_profile(p).unwrap(); }
+            e.write_image(RgbImage::from_pixel(400, 300, image::Rgb([200, 90, 60])).as_raw(), 400, 300, image::ExtendedColorType::Rgb8).unwrap();
+            let (jpg, _, _) = render_jpeg(&src, Some(200), 90, None).unwrap();
+            image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpg)).unwrap().icc_profile().unwrap()
+        };
+        assert_eq!(out("adobe.tif", Some(profile(b"RGB "))), Some(profile(b"RGB ")));
+        assert_eq!(out("sans.tif", None), None);
+        assert_eq!(out("cmjn.tif", Some(profile(b"CMYK"))), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

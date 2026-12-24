@@ -97,7 +97,9 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   theme?: string; message?: string; thanks?: string; cover?: string; until?: number }
 /** Ce que le client dit d'une photo dans sa galerie. */
 export interface Remark { love: boolean; text: string }
-export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null; downloaded?: number | null; keep?: number | null }
+export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null; downloaded?: number | null; keep?: number | null;
+  /** Album : photos téléchargées en entier (noms en ligne) ; `downloaded` : quand toutes l'ont été. */
+  got?: string[] }
 export interface OnlineCfg { url: string; token: string }
 export interface PublishReport { gallery: Gallery; uploaded: number; failed: [string, string][] }
 export interface ApplyReport { copied: number; already: number; missing: string[]; dest: string }

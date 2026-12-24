@@ -8,7 +8,8 @@ import { app, CATEGORY_ICON, CATEGORY_LABEL, exportFolderPath, fmtSize, h, modal
 
 const TYPES: Category[] = ["mariage", "evenement", "client", "perso"];
 const drives = () => [...app.baladeurs(), ...app.archives()];
-const driveOf = (path: string) => drives().filter((v) => path === v.path || path.startsWith(v.path + (v.path.includes("\\") ? "\\" : "/"))).sort((a, b) => b.path.length - a.path.length)[0];
+/** Sous Windows, le chemin d'un disque finit déjà par une barre (« E:\ »). */
+const driveOf = (path: string) => drives().filter((v) => { const r = v.path.replace(/[\\/]$/, ""); return path === v.path || path.startsWith(r + "\\") || path.startsWith(r + "/"); }).sort((a, b) => b.path.length - a.path.length)[0];
 /** « 2026-12-12 » -> « 12 décembre 2026 ». */
 const longDate = (d: string) => (/^\d{4}-\d\d-\d\d$/.test(d) ? new Date(d + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : "date inconnue");
 /** Chemin lisible depuis la racine du disque : « PHOTOS › MARIAGES › 2026 › Stella ». */

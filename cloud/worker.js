@@ -5,7 +5,7 @@
 // Stockage R2 :
 //   g/<id>/manifest.json   titre, studio, nombre à choisir, liste des photos, expiration, PIN (haché)
 //   g/<id>/img/<nom>.jpg   photos en petite qualité, avec filigrane (préparées par Planche)
-//   g/<id>/selection.json  { picked: [...], validated, updated, comment, opened, downloaded }
+//   g/<id>/selection.json  { picked: [...], validated, updated, comment, opened, got: [...], downloaded }
 //   g/<id>/full/<nom>.jpg  album de livraison : photos en haute définition, sans filigrane
 //
 // Un album de livraison (/a/<code>) est une galerie dont le manifeste porte kind: "album" :
@@ -80,11 +80,23 @@ async function listAll(env, prefix, include) {
   return out;
 }
 
-/** Le studio a répondu : la demande de temps du client est close. */
-async function answered(env, base) {
-  const s = await readJson(env, base + "selection.json");
-  if (s?.keep) { delete s.keep; await env.BUCKET.put(base + "selection.json", JSON.stringify(s)); }
+/** Modifie selection.json : `edit(s)` rend le nouveau contenu, ou rien pour ne pas écrire. Si un autre téléphone
+ *  a écrit entre-temps, on recommence avec ce qu'il a enregistré. */
+async function change(env, id, edit) {
+  const key = `g/${id}/selection.json`;
+  for (let i = 1; ; i++) {
+    const o = await env.BUCKET.get(key);
+    const out = edit(o ? await o.json() : { picked: [], validated: false, updated: 0, comment: "" });
+    if (!out) return null;
+    const ok = await env.BUCKET.put(key, JSON.stringify(out), { onlyIf: o ? { etagMatches: o.etag } : { etagDoesNotMatch: "*" } }).catch((e) => { if (i > 5) throw e; });
+    if (ok) return out;
+    if (i > 5) throw new Error("enregistrement impossible, réessayez");
+    await new Promise((r) => setTimeout(r, 200 * i + Math.random() * 200));
+  }
 }
+
+/** Le studio a répondu : la demande de temps du client est close. */
+const answered = (env, id) => change(env, id, ({ keep, ...s }) => (keep ? s : null));
 
 async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
@@ -157,7 +169,7 @@ async function admin(req, env, parts) {
       const keep = new Set(out.photos.map((p) => p.n));
       const dead = there.filter((k) => /\/(img|full)\/[^/]+$/.test(k) && !keep.has(k.slice(k.lastIndexOf("/") + 1)));
       for (let i = 0; i < dead.length; i += 1000) await env.BUCKET.delete(dead.slice(i, i + 1000));
-      await answered(env, base);
+      await answered(env, id);
     }
     return json({ ok: true });
   }
@@ -175,15 +187,12 @@ async function admin(req, env, parts) {
     if (!b || !(b[what] === 0 || b[what] > Date.now())) return json({ error: "date invalide" }, 400);
     if (what === "until" && m.cleared) return json({ error: "les photos en haute définition ont été effacées en ligne : renvoyez-les avec « Remettre le téléchargement »" }, 409);
     await env.BUCKET.put(base + "manifest.json", JSON.stringify({ ...m, [what]: +b[what] }), { httpMetadata: { contentType: "application/json" } });
-    await answered(env, base);
+    await answered(env, id);
     return json({ ok: true });
   }
   if (what === "reopen" && req.method === "POST") {
     if (!(await env.BUCKET.head(base + "manifest.json"))) return json({ error: "galerie introuvable" }, 404);
-    const s = (await readJson(env, base + "selection.json")) || { picked: [] };
-    s.validated = false;
-    s.updated = Date.now();
-    await env.BUCKET.put(base + "selection.json", JSON.stringify(s));
+    await change(env, id, (s) => ({ ...s, validated: false, updated: Date.now() }));
     return json({ ok: true });
   }
   if (!what && req.method === "DELETE") {
@@ -202,41 +211,46 @@ async function client(req, env, parts, url) {
   if (!m) return json({ error: "Cette galerie n'existe pas ou a expiré." }, 404);
   const pin = req.headers.get("x-pin") || url.searchParams.get("p") || "";
   if (!(await pinOk(m, pin))) return json({ pin: true, error: pin ? "Code incorrect" : "Code demandé" }, 401);
-  const key = `g/${id}/selection.json`;
-  const s = (await readJson(env, key)) || { picked: [], validated: false, updated: 0, comment: "" };
+  const s = (await readJson(env, `g/${id}/selection.json`)) || { picked: [], validated: false, updated: 0, comment: "" };
   if (!what && req.method === "GET") {
     // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
-    if (!s.opened && !url.searchParams.has("apercu")) { s.opened = Date.now(); await env.BUCKET.put(key, JSON.stringify(s)); }
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", photos: m.photos.map(({ n, w, h, s }) => ({ n, w, h, s })), expires: m.expires, until: m.until || 0, hd: hd(m), keep: !!s.keep });
+    if (!s.opened && !url.searchParams.has("apercu")) await change(env, id, (s) => (s.opened ? null : { ...s, opened: Date.now() }));
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", photos: m.photos, expires: m.expires, until: m.until || 0, hd: hd(m), keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   // Le client demande plus de temps (album ou téléchargement) : le studio le voit dans l'application.
   if (what === "keep" && req.method === "POST" && m.kind === "album") {
-    if ((m.expires || m.until) && !s.keep && !url.searchParams.has("apercu")) await env.BUCKET.put(key, JSON.stringify({ ...s, keep: Date.now() }));
+    if ((m.expires || m.until) && !s.keep && !url.searchParams.has("apercu")) await change(env, id, (s) => (s.keep ? null : { ...s, keep: Date.now() }));
     return json({ ok: true });
   }
   if (what === "selection" && req.method === "POST") {
     if (m.kind === "album") return json({ error: "action inconnue" }, 404);
-    if (s.validated) return json({ error: "Sélection déjà validée. Contactez le studio pour la modifier." }, 409);
     const b = await req.json().catch(() => ({}));
-    const names = new Set(m.photos.map((p) => p.n));
-    const picked = [...new Set((Array.isArray(b.picked) ? b.picked : []).filter((n) => names.has(n)))];
-    // Photos vues et écartées par le client : gardées à part, il peut les reprendre. Une page ouverte avant
-    // cette nouveauté ne les envoie pas : on garde alors celles déjà connues.
-    const inPicked = new Set(picked);
-    const rejected = [...new Set((Array.isArray(b.rejected) ? b.rejected : s.rejected || []).filter((n) => names.has(n) && !inPicked.has(n)))];
-    // Coup de cœur et petit mot, photo par photo.
-    let notes = s.notes || {};
-    if (b.notes && typeof b.notes === "object" && !Array.isArray(b.notes)) {
-      notes = {};
-      for (const [n, v] of Object.entries(b.notes)) {
-        const text = String(v?.text || "").trim().slice(0, 300), love = !!v?.love;
-        if (names.has(n) && (text || love)) notes[n] = { love, text };
+    const names = new Set(m.photos.map((p) => p.n)), list = (l) => (Array.isArray(l) ? l : []);
+    // `only` : photos touchées sur ce téléphone. Les autres gardent ce qui a été enregistré depuis un autre écran.
+    // Une page ouverte avant cette nouveauté ne l'envoie pas : sa liste remplace tout.
+    const only = Array.isArray(b.only) ? new Set(b.only) : null;
+    const mix = (mine, known) => (only ? [...list(known).filter((n) => !only.has(n)), ...mine.filter((n) => only.has(n))] : mine);
+    const out = await change(env, id, (s) => {
+      if (s.validated) return null;
+      const picked = [...new Set(mix(list(b.picked), s.picked).filter((n) => names.has(n)))];
+      // Photos vues et écartées par le client : gardées à part, il peut les reprendre. Une page ouverte avant
+      // cette nouveauté ne les envoie pas : on garde alors celles déjà connues.
+      const inPicked = new Set(picked);
+      const rejected = [...new Set((Array.isArray(b.rejected) ? mix(b.rejected, s.rejected) : list(s.rejected)).filter((n) => names.has(n) && !inPicked.has(n)))];
+      // Coup de cœur et petit mot, photo par photo.
+      let notes = s.notes || {};
+      if (b.notes && typeof b.notes === "object" && !Array.isArray(b.notes)) {
+        notes = only ? Object.fromEntries(Object.entries(notes).filter(([n]) => !only.has(n))) : {};
+        for (const [n, v] of Object.entries(b.notes)) {
+          const text = String(v?.text || "").trim().slice(0, 300), love = !!v?.love;
+          if (names.has(n) && (!only || only.has(n)) && (text || love)) notes[n] = { love, text };
+        }
       }
-    }
-    const out = { ...s, picked, rejected, notes, comment: String(b.comment || "").slice(0, 2000), validated: !!b.validate, updated: Date.now() };
-    if (out.validated) out.validatedAt = Date.now();
-    await env.BUCKET.put(key, JSON.stringify(out));
+      const at = Date.now();
+      return { ...s, picked, rejected, notes, comment: String(b.comment || "").slice(0, 2000), validated: !!b.validate, updated: at, ...(b.validate ? { validatedAt: at } : {}) };
+    });
+    if (!out) return json({ error: "Sélection déjà validée. Contactez le studio pour la modifier." }, 409);
     return json({ ok: true, selection: out });
   }
   return json({ error: "action inconnue" }, 404);
@@ -253,32 +267,40 @@ async function image(req, env, id, name, url) {
   });
 }
 
-/** Le photographe voit dans l'application que son client a téléchargé ses photos. */
-async function markDownloaded(env, id) {
-  const key = `g/${id}/selection.json`, s = (await readJson(env, key)) || {};
-  if (!s.downloaded) await env.BUCKET.put(key, JSON.stringify({ ...s, downloaded: Date.now() }));
-}
+/** Le photographe voit dans l'application ce que son client a téléchargé ; `downloaded` : toutes les photos y sont. */
+const markDownloaded = (env, id, m, names) => change(env, id, (s) => {
+  const got = [...new Set([...(s.got || []), ...names])], all = m.photos.every((p) => got.includes(p.n));
+  if (s.downloaded || (!all && got.length === s.got?.length)) return null;
+  return { ...s, got, ...(all ? { downloaded: Date.now() } : {}) };
+});
 
 const attached = (name) => `attachment; filename="${name.normalize("NFD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 
 /** /full/<id>/<nom>.jpg : une photo ; /zip/<id>/<nom>.zip : tout l'album. */
-async function download(env, ctx, what, id, name, url) {
-  // « Voir comme le client » (?apercu) ne compte pas comme un téléchargement.
-  const seen = () => (url.searchParams.has("apercu") ? null : markDownloaded(env, id));
+async function download(req, env, ctx, what, id, name, url) {
+  // « Voir comme le client » (?apercu) ne compte pas comme un téléchargement. Appelé une fois tout envoyé.
+  const seen = (names) => (url.searchParams.has("apercu") ? null : markDownloaded(env, id, m, names));
   const no = () => new Response("Introuvable", { status: 404 });
   const m = ID.test(id) ? await manifest(env, id) : null;
   if (!m || m.kind !== "album" || !hd(m) || !(await pinOk(m, url.searchParams.get("p") || ""))) return no();
   const headers = { "cache-control": "private, no-store", "x-robots-tag": "noindex" };
-  const open = (n) => env.BUCKET.get(`g/${id}/full/${n}`);
   if (what === "full") {
-    const o = m.photos.some((p) => p.n === name) ? await open(name) : null;
+    const key = `g/${id}/full/${name}`, h = m.photos.some((p) => p.n === name) ? await env.BUCKET.head(key) : null;
+    if (!h) return no();
+    // Téléchargement coupé : le navigateur demande la suite, si c'est toujours le même fichier.
+    const part = [null, h.httpEtag].includes(req.headers.get("if-range")) ? /^bytes=(\d+)-(\d*)$/.exec(req.headers.get("range") || "") : null;
+    const from = part ? +part[1] : 0, to = part?.[2] ? Math.min(+part[2], h.size - 1) : h.size - 1;
+    if (from > to) return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${h.size}` } });
+    const o = await env.BUCKET.get(key, { range: { offset: from, length: to - from + 1 } });
     if (!o) return no();
-    ctx.waitUntil(Promise.resolve(seen()));
-    return new Response(o.body, { headers: { ...headers, "content-type": "image/jpeg", "content-length": String(o.size), "content-disposition": attached(name) } });
+    const { readable, writable } = new FixedLengthStream(to - from + 1);
+    ctx.waitUntil(o.body.pipeTo(writable).then(() => (to === h.size - 1 ? seen([name]) : null)).catch(() => {}));
+    return new Response(readable, { status: part ? 206 : 200, headers: { ...headers, "content-type": "image/jpeg", "accept-ranges": "bytes", etag: h.httpEtag, ...(part ? { "content-range": `bytes ${from}-${to}/${h.size}` } : {}), "content-disposition": attached(name) } });
   }
   if (!m.photos.length) return no();
   const { readable, writable } = new FixedLengthStream(zipSize(m.photos));
-  ctx.waitUntil(Promise.all([zipStream(m.photos, m.created, async (p) => (await open(p.n))?.body, writable).catch((e) => writable.abort(e).catch(() => {})), seen()]));
+  ctx.waitUntil(zipStream(m.photos, m.created, async (p) => (await env.BUCKET.get(`g/${id}/full/${p.n}`))?.body, writable)
+    .then(() => seen(m.photos.map((p) => p.n)), (e) => writable.abort(e).catch(() => {})));
   return new Response(readable, { headers: { ...headers, "content-type": "application/zip", "content-disposition": attached(name) } });
 }
 
@@ -317,7 +339,7 @@ export default {
         return new Response(PAGE, { headers: PAGE_HEADERS });
       }
       if (parts[0] === "a" && ID.test(parts[1] || "")) return new Response(await albumPage(env, parts[1], url), { headers: PAGE_HEADERS });
-      if ((parts[0] === "full" || parts[0] === "zip") && parts.length === 3) return await download(env, ctx, parts[0], parts[1], parts[2], url);
+      if ((parts[0] === "full" || parts[0] === "zip") && parts.length === 3) return await download(req, env, ctx, parts[0], parts[1], parts[2], url);
       if (parts[0] === "font" && parts.length === 2) {
         return new Response(parts[1] === "italique.woff2" ? BODONI_I : BODONI, { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable" } });
       }
@@ -326,7 +348,7 @@ export default {
       return json({ error: "Erreur du serveur : " + (e && e.message) }, 500);
     }
   },
-  // Ménage : supprime les galeries expirées, et la haute définition des albums dont le téléchargement est fini.
+  // Ménage : supprime les galeries expirées et les envois abandonnés, et la haute définition des albums dont le téléchargement est fini.
   async scheduled(ev, env) {
     const now = ev.scheduledTime || Date.now();
     let cursor;
@@ -335,8 +357,12 @@ export default {
       for (const p of l.delimitedPrefixes || []) {
         const id = p.slice(2, -1);
         const m = await readJson(env, `g/${id}/manifest.json`);
-        if (m && m.expires && now > m.expires + 86_400_000) await removeGallery(env, id);
-        else if (m && m.until && !m.cleared && now > m.until + 86_400_000) {
+        if (!m) {
+          // Envoi abandonné : rien ne s'y ajoute depuis 7 jours, et aucun client n'a de lien.
+          const l = await listAll(env, p);
+          if (l.length && l.every((o) => now - o.uploaded.getTime() > 7 * 86_400_000)) await removeGallery(env, id);
+        } else if (m.expires && now > m.expires + 86_400_000) await removeGallery(env, id);
+        else if (m.until && !m.cleared && now > m.until + 86_400_000) {
           const old = (await listAll(env, `g/${id}/full/`)).map((o) => o.key);
           for (let i = 0; i < old.length; i += 1000) await env.BUCKET.delete(old.slice(i, i + 1000));
           await env.BUCKET.put(`g/${id}/manifest.json`, JSON.stringify({ ...m, cleared: true }), { httpMetadata: { contentType: "application/json" } });

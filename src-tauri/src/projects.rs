@@ -51,6 +51,9 @@ pub struct Project {
     pub assignee: String,
     /// Galerie de sélection en ligne envoyée au client.
     pub gallery: Option<crate::online::Gallery>,
+    /// Envoi de galerie coupé en route : ce qui est déjà en ligne, pour reprendre au même endroit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gallery_try: Option<crate::online::Gallery>,
     /// Album de livraison en ligne : photos finies, en haute définition.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub album: Option<crate::online::Gallery>,

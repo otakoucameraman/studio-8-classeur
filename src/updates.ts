@@ -51,6 +51,12 @@ async function install(up: Update) {
   } catch (e) { installing = false; ready = null; throw e; }
 }
 
+/** Téléchargée : elle s'installera au premier moment calme. */
+function markReady(up: Update) {
+  ready = up;
+  if (button) { button.textContent = `⟳ v${up.version} prête`; button.classList.add("ready"); button.title = "Elle s'installe toute seule dès que vous n'utilisez plus l'application pendant 2 minutes. Cliquez pour l'installer maintenant."; }
+}
+
 /** Cherche et télécharge sans rien demander. */
 async function fetchQuietly() {
   if (!isTauri || ready || loading || installing || Date.now() - asked < 15 * 60_000) return;
@@ -62,8 +68,7 @@ async function fetchQuietly() {
     loading = true;
     if (button) button.textContent = `⟳ v${up.version} arrive…`;
     await up.download();
-    ready = up;
-    if (button) { button.textContent = `⟳ v${up.version} prête`; button.classList.add("ready"); button.title = "Elle s'installe toute seule dès que vous n'utilisez plus l'application pendant 2 minutes. Cliquez pour l'installer maintenant."; }
+    markReady(up);
   } catch { /* hors connexion, ou version pas encore prête pour cet ordinateur : on réessaiera */
     if (button) appVersion().then((v) => { button!.textContent = `⟳ v${v}`; }, () => {});
   } finally { loading = false; }
@@ -93,7 +98,7 @@ export async function checkForUpdate(manual = false): Promise<void> {
     );
     const later = h("button", { onclick: () => m.close() }, "Plus tard");
     const go = h("button.primary", { onclick: async () => {
-      if (busy()) { toast("Une copie ou un shooting est en cours : installez la mise à jour une fois terminé.", "err", 7000); return; }
+      if (busy() || pendingCalls > 0) { toast("Une copie, un envoi en ligne ou un shooting est en cours : installez la mise à jour une fois terminé.", "err", 7000); return; }
       (go as HTMLButtonElement).disabled = true; (later as HTMLButtonElement).disabled = true;
       m.body.append(prog.el);
       let total = 0, done = 0;
@@ -102,6 +107,9 @@ export async function checkForUpdate(manual = false): Promise<void> {
           if (ev.event === "Started") total = ev.data.contentLength ?? 0;
           else if (ev.event === "Progress") { done += ev.data.chunkLength; prog.set(done, total || done, "Téléchargement…"); }
         });
+        markReady(up);
+        // Une copie ou un envoi a pu commencer pendant le téléchargement.
+        if (busy() || pendingCalls > 0) { toast("Mise à jour prête : elle s'installera dès que le travail en cours sera fini.", "ok", 7000); m.close(); return; }
         prog.set(1, 1, "Installation…");
         await install(up);
       } catch (e) {
