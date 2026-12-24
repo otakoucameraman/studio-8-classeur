@@ -10,6 +10,7 @@
     "core:window:allow-unminimize",
     "core:window:allow-show",
     "core:window:allow-set-focus",
+    "core:window:allow-set-fullscreen",
     "dialog:default",
     "opener:default",
     "opener:allow-reveal-item-in-dir",

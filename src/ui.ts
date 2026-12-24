@@ -406,6 +406,8 @@ export interface Settings {
   /** Reconnaître les personnes et les décors à chaque dossier ouvert et à l'import. */
   recognize: boolean;
   tether: { mode: "camera" | "folder"; watch: string; backup: string; keepOnCard: boolean };
+  /** Plan de travail du mode connecté : vue, place de la bande, taille des vignettes (bande et grille). */
+  shootView: { view: "photo" | "grille" | "comparer"; strip: "auto" | "bas" | "droite" | "gauche" | "cachee"; th: number; grid: number };
   /** Tableau d'équipe : dossier partagé (Drive, Dropbox…) et nom de ce poste. */
   team: { dir: string; name: string; people: string[] };
   /** Sélection client en ligne (serveur Cloudflare du studio). */
@@ -479,6 +481,7 @@ export const DEFAULTS: Settings = {
   organizeModel: "fable",
   watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
   tether: { mode: "camera", watch: "", backup: "", keepOnCard: true },
+  shootView: { view: "photo", strip: "auto", th: 80, grid: 150 },
   team: { dir: "", name: "", people: [] },
   online: { url: "", token: "", studio: "", maxEdge: 1600, days: 60, watermark: true, mark: { position: "center", opacity: 0.35, scale: 0.45 }, dlDays: 14, maxGo: 10,
     thanks: "Pour votre confiance, et pour ces moments partagés.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les." },
@@ -528,6 +531,7 @@ export async function loadSettings() {
     if (settings.deadlines.perso === null) settings.deadlines.perso = DEFAULTS.deadlines.perso;
     settings.watermark = { ...DEFAULTS.watermark, ...(s.watermark ?? {}) };
     settings.tether = { ...DEFAULTS.tether, ...(s.tether ?? {}) };
+    settings.shootView = { ...DEFAULTS.shootView, ...(s.shootView ?? {}) };
     settings.team = { ...DEFAULTS.team, ...(s.team ?? {}) };
     settings.online = { ...DEFAULTS.online, ...(s.online ?? {}) };
     if (!s.folderColors || typeof s.folderColors !== "object") settings.folderColors = {};

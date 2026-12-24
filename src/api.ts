@@ -411,3 +411,12 @@ export function dirname(p: string): string {
 export interface AgentItem { kind: "me" | "text" | "tool" | "error" | "sep" | "note"; text: string; ok?: boolean; detail?: string }
 export interface AgentTask { id: number; tool: string; summary: string; started: number; status: string; result: string }
 export interface AgentMemory { items: AgentItem[]; interrupted: AgentTask[] }
+
+/** Plein écran de la fenêtre entière (Mac et Windows), ou de la page dans la démo. */
+export async function setFullscreen(on: boolean): Promise<void> {
+  if (isTauri) return (await import("@tauri-apps/api/window")).getCurrentWindow().setFullscreen(on);
+  if (on) await document.documentElement.requestFullscreen?.(); else if (document.fullscreenElement) await document.exitFullscreen();
+}
+export async function isFullscreen(): Promise<boolean> {
+  return isTauri ? (await import("@tauri-apps/api/window")).getCurrentWindow().isFullscreen() : !!document.fullscreenElement;
+}

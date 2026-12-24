@@ -2,7 +2,7 @@
 // ou depuis le logiciel de la marque (dossier surveillé). Chaque photo est rangée aussitôt dans
 // le dossier du projet et affichée en grand. Ici on ne fait que capturer, regarder et noter :
 // pas de retouche.
-import { api, basename, CameraInfo, CamSetting, Category, Color, fileUrl, isTauri, listen, pickFolder, reveal, TetherDownload, TetherPreview, TetherShot, TetherStatus } from "./api";
+import { api, basename, CameraInfo, CamSetting, Category, Color, fileUrl, isTauri, isFullscreen, listen, pickFolder, reveal, setFullscreen, TetherDownload, TetherPreview, TetherShot, TetherStatus } from "./api";
 import { whoKnown } from "./people";
 import { rolePicker, roleLabel } from "./settings-view";
 import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtSize, personLabel, personPlaceholder, h, plural, progressBar, saveSettings, settings, shootFolderPath, shotNames, shotPattern, rawSubdir, stars, toast, ymd } from "./ui";
@@ -70,10 +70,21 @@ export class Studio {
   feed = h("img.st-feed", { alt: "Visée en direct" }) as HTMLImageElement;
   badge = h("div.st-badge");
   waiting = h("div.st-wait.muted");
-  stage = h("div.st-stage", this.photo, this.feed, this.badge, this.waiting);
+  /** Vue « Comparer » : la photo gardée comme référence, à côté de la plus récente ou de la visée. */
+  refPhoto = h("img.st-refimg", { alt: "" }) as HTMLImageElement;
+  refBox = h("div.st-cell.st-ref", this.refPhoto, h("div.st-tag", "Référence"));
+  stage = h("div.st-stage", this.refBox, h("div.st-cell", this.photo, this.feed, this.badge, this.waiting));
   info2 = h("div.st-meta");
   ctrl = h("div.st-ctrl");
   strip = h("div.st-strip");
+  body = h("div.st-body", this.stage, this.strip);
+  tools = h("div.st-tools");
+  /** Réglages du shooting (colonne de gauche) : repliés pendant la séance pour laisser la place aux photos. */
+  panel = true;
+  full = false;
+  fullAt = 0;
+  awakeTimer = 0;
+  ref: TetherShot | null = null;
   shootBtn = h("button.primary.st-shoot", { title: "Déclencher (barre d'espace)", onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.trigger(); } }, "◉ Déclencher") as HTMLButtonElement;
   liveBtn = h("button.st-livebtn", { onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.toggleLive(); } }) as HTMLButtonElement;
   sets = h("div.st-sets");
@@ -87,7 +98,15 @@ export class Studio {
   constructor(root: HTMLElement) {
     this.root = root;
     this.mode = settings.tether.mode;
-    root.append(h("div.studio", this.setup, this.live));
+    const box = h("div.studio", this.setup, this.live);
+    root.append(box);
+    // Écran horizontal ou vertical : la page se range toute seule, même quand on tourne l'écran ou réduit la fenêtre.
+    new ResizeObserver(() => { if (root.clientHeight) { box.classList.toggle("tall", root.clientWidth < root.clientHeight * 1.05); this.layout(); } }).observe(root);
+    // Sortie du plein écran par le système (bouton vert, menu) : on remet la page normale.
+    const sync = () => { if (this.full && Date.now() - this.fullAt > 2000) void isFullscreen().then((on) => { if (!on) this.setFull(false); }).catch(() => {}); };
+    window.addEventListener("resize", sync); document.addEventListener("fullscreenchange", sync);
+    this.live.addEventListener("mousemove", () => this.wake());
+    this.strip.addEventListener("dblclick", () => this.setView("photo"));
     listen<TetherShot>("tether-shot", (s) => this.onShot(s));
     listen<string>("tether-error", (e) => { if (e.startsWith("Visée en direct arrêtée")) { this.liveOn = false; this.feed.removeAttribute("src"); this.renderLive(); } toast(e, "err", 8000); });
     listen<TetherStatus>("tether-status", (s) => this.onStatus(s));
@@ -108,7 +127,58 @@ export class Studio {
    *  (l'appareil ne capture plus d'aperçus pour rien, le capteur et la batterie se reposent). */
   hide() {
     if (this.liveOn) this.toggleLive(false);
+    if (this.full && !document.hidden) this.setFull(false);
   }
+
+  // ---------- plan de travail ----------
+
+  setView(v: typeof settings.shootView.view) {
+    if (v === "comparer" && !this.ref) this.ref = this.current;
+    settings.shootView.view = v; saveSettings(); this.renderLive();
+  }
+
+  /** Vue, place de la bande et taille des vignettes. */
+  layout() {
+    const v = settings.shootView, tall = !!this.root.querySelector(".studio.tall");
+    this.live.dataset.view = v.view;
+    this.live.dataset.strip = v.strip === "auto" ? (tall ? "bas" : "droite") : v.strip;
+    this.live.style.setProperty("--th", (v.view === "grille" ? v.grid : v.th) + "px");
+    this.root.firstElementChild!.classList.toggle("no-panel", !this.panel && (this.running || this.shots.length > 0));
+  }
+
+  setFull(on: boolean) {
+    if (on && !this.built) return;
+    this.full = on; this.fullAt = Date.now();
+    document.body.classList.toggle("st-full", on);
+    this.paintTools(); this.wake();
+    setFullscreen(on).catch(() => {});
+  }
+
+  /** En plein écran, les boutons apparaissent quand la souris bouge, puis s'effacent. */
+  wake() {
+    this.live.classList.add("awake");
+    clearTimeout(this.awakeTimer);
+    this.awakeTimer = window.setTimeout(() => this.live.classList.remove("awake"), 2500);
+  }
+
+  paintTools() {
+    // Refait seulement s'il change : en rafale, le curseur de taille ne doit pas s'échapper de la souris.
+    const key = [settings.shootView.view, settings.shootView.strip, this.full, this.panel].join();
+    if (this.tools.dataset.key === key) return;
+    this.tools.dataset.key = key;
+    const v = settings.shootView, th = v.view === "grille" ? "grid" : "th";
+    const btn = (id: typeof v.view, label: string, tip: string) => h("button" + (v.view === id ? ".on" : ""), { title: tip, onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.setView(id); } }, label);
+    this.tools.replaceChildren(
+      h("div.seg", btn("photo", "Photo", "Une photo en grand (touche E)"), btn("grille", "Grille", "Toutes les photos de la séance (touche G)"), btn("comparer", "Comparer", "Une photo de référence à côté de la dernière photo ou de la visée (touche C)")),
+      v.view === "comparer" ? h("button.small", { title: "La photo affichée devient la référence (touche R)", onclick: () => this.keepRef() }, "Garder comme référence") : null,
+      v.view === "grille" || this.full ? null : h("select.st-pos", { title: "Place de la bande de photos", onchange: (e: Event) => { const el = e.target as HTMLSelectElement; v.strip = el.value as typeof v.strip; el.blur(); saveSettings(); this.layout(); this.paintTools(); this.markOn(); } },
+        ...([["auto", "Bande : automatique"], ["bas", "Bande en bas"], ["droite", "Bande à droite"], ["gauche", "Bande à gauche"], ["cachee", "Bande cachée"]] as const).map(([k, l]) => h("option", { value: k, selected: v.strip === k }, l))),
+      this.full && v.view !== "grille" ? null : h("input.st-size", { type: "range", min: 50, max: v.view === "grille" ? 320 : 220, value: v[th], title: "Taille des vignettes", oninput: (e: Event) => { v[th] = +(e.target as HTMLInputElement).value; this.layout(); }, onchange: (e: Event) => { (e.target as HTMLElement).blur(); saveSettings(); } }),
+      this.full ? null : h("button.small" + (this.panel ? ".on" : ""), { title: "Afficher ou cacher la colonne des réglages du shooting", onclick: () => { this.panel = !this.panel; this.paintTools(); this.layout(); } }, this.panel ? "Cacher les réglages" : "Réglages du shooting"),
+      h("button.small.st-fullbtn", { title: "Plein écran (touche F)", onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.setFull(!this.full); } }, this.full ? "✕ Quitter le plein écran" : "⛶ Plein écran"));
+  }
+
+  keepRef() { if (this.current) { this.ref = this.current; this.paintStage(); } }
 
   get visible(): boolean { return this.root.classList.contains("active"); }
   /** Appareil prêt à recevoir une commande (pas pendant une récupération de carte ni un arrêt). */
@@ -312,7 +382,7 @@ export class Studio {
         mode: this.mode, watch: this.mode === "folder" ? t.watch : null, dest: this.dest, backup: t.backup || null,
         pattern: shotPattern(this.client), project: this.target === "new" ? this.projName() : basename(this.existing), keepOnCard: t.keepOnCard,
       });
-      this.running = true; this.runMode = this.mode; this.startedAt = Date.now();
+      this.running = true; this.runMode = this.mode; this.startedAt = Date.now(); this.panel = false;
       this.resetShots();
       if (this.runMode === "camera" && !WIN) {
         clearInterval(this.settingsTimer);
@@ -346,13 +416,14 @@ export class Studio {
   ended() {
     // Le délai de 12 h pour reprendre le même projet compte depuis la fin de la séance.
     if (this.prepared) this.prepared.at = Date.now();
-    this.running = false; this.liveOn = false; this.status = null; this.camSettings = [];
+    this.running = false; this.liveOn = false; this.status = null; this.camSettings = []; this.panel = true;
+    if (this.full) this.setFull(false);
     clearInterval(this.settingsTimer);
     this.render();
   }
 
   resetShots() {
-    this.shots = []; this.current = null; this.meta.clear(); this.thumbs.clear();
+    this.shots = []; this.current = null; this.ref = null; this.meta.clear(); this.thumbs.clear();
     this.strip.replaceChildren(); this.pendingThumbs = []; this.photoFor = "";
   }
 
@@ -545,6 +616,15 @@ export class Studio {
       if (!e.repeat) this.trigger();
       return;
     }
+    if (this.built) {
+      const k = e.key.toLowerCase();
+      if (k === "f") { e.preventDefault(); if (!e.repeat) this.setFull(!this.full); return; }
+      if (e.key === "Escape" && this.full) { e.preventDefault(); this.setFull(false); return; }
+      const v = ({ e: "photo", g: "grille", c: "comparer" } as const)[k as "e" | "g" | "c"];
+      if (v) { e.preventDefault(); this.setView(v); return; }
+      if (k === "r" && settings.shootView.view === "comparer") { e.preventDefault(); this.keepRef(); return; }
+      if (e.key === "Enter" && t?.tagName !== "BUTTON" && settings.shootView.view === "grille") { e.preventDefault(); this.setView("photo"); return; }
+    }
     if (!this.shots.length) return;
     // e.code : les chiffres marchent sans Maj sur un clavier AZERTY.
     const digit = /^(Digit|Numpad)([0-9])$/.exec(e.code)?.[2] ?? (/^[0-9]$/.test(e.key) ? e.key : null);
@@ -553,6 +633,12 @@ export class Studio {
     if (e.key === "v" || e.key === "V") { e.preventDefault(); this.toggleLabel("purple"); return; }
     if (e.key === "ArrowLeft") { e.preventDefault(); this.move(-1); return; }
     if (e.key === "ArrowRight") { e.preventDefault(); this.move(1); return; }
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      // Dans la grille, on change de ligne ; ailleurs, photo précédente ou suivante.
+      const one = this.strip.querySelector<HTMLElement>(".st-th"), row = settings.shootView.view === "grille" && one ? Math.max(1, Math.floor((this.strip.clientWidth - 22) / (one.offsetWidth + 6))) : 1;
+      this.move(e.key === "ArrowUp" ? -row : row);
+    }
   }
 
   toggleLabel(c: Color) {
@@ -564,7 +650,7 @@ export class Studio {
 
   renderLive() {
     if (!this.running && !this.shots.length) {
-      this.built = false;
+      this.built = false; this.layout();
       this.live.replaceChildren(h("div.st-empty",
         h("div.st-big", "◉"),
         h("h2", "Shooting"),
@@ -575,8 +661,9 @@ export class Studio {
     }
     if (!this.built) {
       this.built = true;
-      this.live.replaceChildren(this.bar, this.stage, this.info2, this.ctrl, this.strip);
+      this.live.replaceChildren(this.bar, this.body, h("div.st-row", this.info2, this.tools), this.ctrl);
     }
+    this.layout(); this.paintTools();
     this.flushThumbs();
     this.paintBar(); this.paintStage(); this.paintInfo(); this.paintCtrl();
   }
@@ -600,13 +687,21 @@ export class Studio {
       h("div.grow"),
       this.dest ? h("span.path.small", { title: this.dest }, this.dest) : null,
       this.dest ? h("button.small", { onclick: () => reveal(this.dest) }, "Afficher le dossier") : null,
-      this.dest ? h("button.small", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: this.dest })) }, "Trier") : null);
+      this.dest ? h("button.small", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: this.dest })) }, "Trier") : null,
+      this.running && !this.panel ? h("button.small.st-stop", { disabled: this.stopping, onclick: () => this.stop() }, this.stopping ? "Arrêt…" : "■ Arrêter le shooting") : null);
     if (s?.message) this.bar.append(h("span.small.muted", s.message));
   }
 
   paintStage() {
     const c = this.current;
     this.stage.classList.toggle("is-live", this.liveOn);
+    const cmp = settings.shootView.view === "comparer";
+    if (cmp && !this.ref) this.ref = c;
+    this.refBox.hidden = !cmp || !this.ref;
+    if (cmp && this.ref) {
+      const src = fileUrl("preview", this.ref.path, this.ref.mtime);
+      if (this.refPhoto.getAttribute("src") !== src) { this.refPhoto.alt = this.ref.name; this.refPhoto.src = src; }
+    }
     this.feed.hidden = !this.liveOn;
     this.photo.hidden = this.liveOn || !c;
     this.waiting.hidden = this.liveOn || !!c;
@@ -656,8 +751,7 @@ export class Studio {
       h("strong", c.name), h("span.muted", fmtSize(c.size)),
       c.backup === true ? h("span.ok-text", "✓ seconde copie") : c.backup === false ? h("span.err-text", "✕ seconde copie") : null,
       i > 0 ? h("span.muted", `${i + 1}ᵉ plus récente`) : null,
-      h("div.grow"),
-      h("span.muted.small", "1-5 étoiles · 0 effacer · 6-9 et V couleurs · ← → parcourir"),
+      h("span.muted.small.st-keys", "1-5 étoiles · 0 effacer · 6-9 et V couleurs · ← → parcourir"),
     ] : []));
   }
 
