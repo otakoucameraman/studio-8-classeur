@@ -2071,6 +2071,8 @@ const $=s=>document.querySelector(s),el=(t,c,h)=>{const e=document.createElement
 let state=clone(DEF),cur=null,dirty=true,raf=0;
 const view={mode:'fit',z:1,cx:.5,cy:.5,before:false,split:false,splitX:.5};
 const viewer=$('#viewer'),canvas=$('#gl');
+/* Dans Studio 8 Sélection, sur une photo : même cadrage, même fond et même départ neutre que l'onglet Retouche */
+const EMB=()=>!!window.s8emb&&!MT.on&&!REC,FITM=()=>EMB()?16*Math.min(window.devicePixelRatio||1,2):24;
 const pct=v=>Math.round(v*100)+'',sgn=v=>(v>0?'+':'')+Math.round(v*100),ev=v=>(v>0?'+':'')+v.toFixed(2)+' IL',mul=v=>'×'+v.toFixed(2);
 const R=(k,l,min,max,step,f)=>({k,l,min,max,step:step||.01,f:f||pct});
 const G=()=>R('g','Dosage global du groupe',0,1);
@@ -2467,9 +2469,9 @@ const pjSave=()=>{try{localStorage.setItem('s8v.projs',JSON.stringify(PJ));}catc
 const metaAll=async()=>((await dbTx('meta','readonly',s=>s.getAll()))||[]).filter(r=>typeof r.id==='number'),pjOf=r=>r.proj||'p0';
 function keepNow(){clearTimeout(keepT);keepT=0;const pj=PJ.cur,p=pjCur();if(catI>=0&&cat[catI])try{localStorage.setItem(pjKey('s8v.last'),String(cat[catI].id));}catch(e){}
   if(p){p.n=cat.length;p.u=Date.now();pjSave();}
-  const todo=[];cat.forEach((c,i)=>{const sig=JSON.stringify([pj,i,c.name,!!c.sel,c.thumb?c.thumb.length+c.thumb.slice(-24):0,c.state,c.path||'',c.conv||'',c.fid||0,c.sz||0,c.lm||0]);if(c._ks===sig&&c._kd===c.dir&&c._kf===c.fh)return;todo.push([c,i,sig]);}); // seules les fiches modifiées sont réécrites : régler un curseur ne réenregistre plus toute la bibliothèque
+  const todo=[];cat.forEach((c,i)=>{const sig=JSON.stringify([pj,i,c.name,!!c.sel,c.thumb?c.thumb.length+c.thumb.slice(-24):0,c.state,c.path||'',c.home||'',c.conv||'',c.fid||0,c.sz||0,c.lm||0]);if(c._ks===sig&&c._kd===c.dir&&c._kf===c.fh)return;todo.push([c,i,sig]);}); // seules les fiches modifiées sont réécrites : régler un curseur ne réenregistre plus toute la bibliothèque
   if(!todo.length)return Promise.resolve();
-  return dbTx('meta','readwrite',s=>{for(const [c,i] of todo)s.put(Object.assign({id:c.id,proj:pj,name:c.name,thumb:c.thumb,state:c.state,sel:c.sel,ord:i,sz:c.sz||0,lm:c.lm||0,path:c.path||''},c.fid?{fid:c.fid}:null,c.conv?{conv:c.conv}:null,c.dir?{dir:c.dir}:null,c.fh?{fh:c.fh}:null));}).then(()=>{for(const [c,i,sig] of todo){c._ks=sig;c._kd=c.dir;c._kf=c.fh;}}).catch(dbFail);}
+  return dbTx('meta','readwrite',s=>{for(const [c,i] of todo)s.put(Object.assign({id:c.id,proj:pj,name:c.name,thumb:c.thumb,state:c.state,sel:c.sel,ord:i,sz:c.sz||0,lm:c.lm||0,path:c.path||'',home:c.home||''},c.fid?{fid:c.fid}:null,c.conv?{conv:c.conv}:null,c.dir?{dir:c.dir}:null,c.fh?{fh:c.fh}:null));}).then(()=>{for(const [c,i,sig] of todo){c._ks=sig;c._kd=c.dir;c._kf=c.fh;}}).catch(dbFail);}
 function keepSoon(){clearTimeout(keepT);keepT=setTimeout(keepNow,400);}
 async function dbDrop(items){ // retire des éléments du stockage ; un fichier partagé avec un projet dupliqué n'est effacé que lorsque plus aucun projet ne s'en sert
   const ids=new Set(items.map(c=>c.id)),used=new Set((await metaAll().catch(()=>[])).filter(r=>!ids.has(r.id)).map(r=>r.fid||r.id));
@@ -2526,7 +2528,7 @@ function pjMenu(e){const r=$('#bProj').getBoundingClientRect(),cnt=p=>p.id===PJ.
 async function restoreCat(){
   try{const all=await metaAll();for(const r of all)if(r.id>uid)uid=r.id; // un numéro ne sert jamais deux fois, tous projets confondus
     const m=all.filter(r=>pjOf(r)===PJ.cur);if(!m.length)return;m.sort((a,b)=>a.ord-b.ord);
-    for(const r of m)cat.push({id:r.id,file:null,name:r.name,thumb:r.thumb,state:r.state,sel:!!r.sel,dir:r.dir||null,fh:r.fh||null,sz:r.sz||0,lm:r.lm||0,path:r.path||'',conv:r.conv||'',fid:r.fid||0});renderCat();
+    for(const r of m)cat.push({id:r.id,file:null,name:r.name,thumb:r.thumb,state:r.state,sel:!!r.sel,dir:r.dir||null,fh:r.fh||null,sz:r.sz||0,lm:r.lm||0,path:r.path||'',conv:r.conv||'',home:r.home||'',fid:r.fid||0});renderCat();
     let last='';try{last=localStorage.getItem(pjKey('s8v.last'))||'';}catch(e){}
     const i=cat.findIndex(c=>String(c.id)===last);mtRestore();await openCat(i>=0?i:0);pvQueue(cat);
   }catch(e){console.warn(e);}
@@ -3297,7 +3299,7 @@ async function openCat(i){
     if(catI!==k){saveCur();const o=cat[catI];if(o&&o.fmem&&o!==it){o.file=null;o.fmem=false;}} // application Mac : l'original de la photo qu'on quitte n'est pas gardé en mémoire (il sera relu sur le disque au besoin)
     catI=k;strokes=[]; // l'élément ouvert et ses réglages changent ensemble : aucun enregistrement ne peut tomber entre les deux
     if(mk){it.mask=mk;mk.tA=mk.tB=null;cur.mask=mk;maskOf(cur);}
-    state=it.state?sanitize(it.state):clone(DEF);hist=[];hi=-1;histMute=true;syncUI();changed();histMute=false;histPush();
+    state=it.state?sanitize(it.state):clone(window.s8emb&&!cur.video?NEUTRAL:DEF);hist=[];hi=-1;histMute=true;syncUI();changed();histMute=false;histPush();
     if(!it.thumb){try{it.thumb=cur.video?(cur.video.readyState>=2?vidThumbNow(cur.video):null):thumbFromPv(cur);}catch(e){}}
     renderCat();
   }finally{if(ok())openIt=null;}
@@ -3306,7 +3308,7 @@ let thumbQ=Promise.resolve();
 /* Application installée sur l'ordinateur (fenêtre propre, depuis Claude) : accès direct aux fichiers par leur chemin */
 let DESK=null,DESKMAC=false,deskDir='';try{deskDir=localStorage.getItem('s8v.deskDir')||'';}catch(e){}
 const shq=s=>"'"+String(s).replace(/'/g,"'\\''")+"'";
-const originOf=c=>!c?null:DESK?(c.path?c.path.replace(/\/[^/]*$/,''):null):c.dir;
+const originOf=c=>!c?null:DESK?c.home?c.home:(c.path?c.path.replace(/\/[^/]*$/,''):null):c.dir;
 async function osa(lines){const r=await DESK.childProcess.exec('osascript '+lines.map(l=>'-e '+shq(l)).join(' '),{timeout:900000});
   if(r.code!==0){if(/-128|cancel|annul/i.test(r.stderr))return null;throw new Error(r.stderr.trim()||'Fenêtre de choix indisponible.');}return r.stdout.replace(/\n+$/,'');}
 async function deskAddFolder(d){
@@ -3333,7 +3335,7 @@ function deskAddPaths(paths){const first=cat.length;
 /* Aller-retour avec Capture One (« Modifier avec… → Studio 8 ») et Photoshop (panneau Studio 8) : l'application Mac reçoit le fichier,
    on le règle, puis « ↩ Renvoyer » l'enregistre à sa place, au même format et en pleine définition ; le logiciel d'origine le reprend. */
 const RTN={photoshop:'Photoshop',captureone:'Capture One',resolve:'DaVinci Resolve'};
-function rtUI(){const b=$('#bBack');if(!b)return;const it=catI>=0?cat[catI]:null,on=!!(it&&it.rt&&it.path&&DESK&&!MT.on);b.hidden=!on;
+function rtUI(){const b=$('#bBack');if(!b)return;const it=catI>=0?cat[catI]:null,on=!!(it&&it.rt&&it.rt!=='developper'&&it.path&&DESK&&!MT.on);b.hidden=!on;
   if(on)b.textContent='↩ Renvoyer'+(RTN[it.rt]?' à '+RTN[it.rt]:'');}
 function s8Open(list){list=(list||[]).map(o=>o&&o.path?Object.assign({},o,{path:String(o.path).replace(/\\/g,'/')}):o); // chemins Windows écrits avec « / »
   if(!DESK){window.__s8pend=(window.__s8pend||[]).concat(list);return;}
@@ -3346,6 +3348,15 @@ function s8Open(list){list=(list||[]).map(o=>o&&o.path?Object.assign({},o,{path:
   const nm=RTN[list[0].from];
   toast((nm?'Photo reçue de '+nm:'Photo reçue')+' : réglez-la, puis touchez « ↩ Renvoyer »'+(nm?' pour la retrouver dans '+nm:'')+'.',true);setTimeout(rtUI,300);}
 window.s8Open=s8Open;
+/* Photo de l'onglet Looks de Studio 8 Sélection. path : ce qu'on ouvre ; alt : l'autre forme de la même photo (d'origine ou développée),
+   dont le look est repris ; home : où vont ses exports ; fresh : la copie a été refaite ; quiet : ajoutée sans être affichée */
+async function s8Show(o){
+  if(MT.on){MT.back=null;mtSet(false);}
+  let i=cat.findIndex(c=>c.path===o.path);saveCur();
+  if(i<0){const a=cat.find(c=>c.path===o.alt);cat.push({id:++uid,file:null,name:o.path.split('/').pop(),thumb:null,state:a&&a.state?clone(a.state):null,mask:a&&a.mask?{w:a.mask.w,h:a.mask.h,A:a.mask.A.slice(),B:a.mask.B.slice()}:null,sel:false,dir:null,fh:null,sz:0,lm:0,path:o.path});i=cat.length-1;}
+  else if(o.fresh){const id=cat[i].id;pvMem.delete(id);await dbTx('files','readwrite',s=>s.delete('p'+id)).catch(()=>{});i=cat.findIndex(c=>c.id===id);if(i<0)return false;if(i===catI){saveCur();catI=-1;}cat[i].file=null;cat[i].thumb=null;}
+  const it=cat[i];Object.assign(it,{rt:'developper',home:o.home,out:null});renderCat();if(o.quiet)return true;
+  if(i!==catI)await openCat(i);return !!cur&&cur.it===it;}
 function rtReady(){const l=window.__s8pend;window.__s8pend=null;if(l&&l.length)s8Open(l);rtUI();if(DESK)setInterval(rtInbox,1500);}
 /* Boîte d'envoi du panneau Photoshop : il y dépose la photo (TIFF) et une petite fiche .s8 ; l'application la prend dès qu'elle la voit */
 const RT_BOXES=[['~/Pictures/Studio 8/Photoshop','photoshop'],['~/Pictures/Studio 8/Resolve','resolve']];let rtBusy=false;
@@ -3400,19 +3411,19 @@ function s8ToResolve(){const all=nodeStates(state),st=dosed(all[all.length-1]),P
   {const fk=st.flick;P.p_S8FOn=fk&&fk.on?1:0;if(fk)Object.assign(P,{p_S8FAmt:n(fk.amt),p_S8FSpd:n(fk.speed),p_S8FRnd:n(fk.rnd),p_S8FCol:n(fk.col)});}
   P._info='Réglage de Studio 8 appliqué'+(miss.length?'. Pas encore repris par le plugin : '+miss.join(', ')+'.':' (tout est repris).');
   return P;}
-async function rtSend(){const it=catI>=0?cat[catI]:null;if(!it||!it.rt||!it.path||!cur||!DESK)return;if(REC||XL){toast('Un export est en cours : attendez qu\'il se termine.');return;}
+async function rtSend(){const it=catI>=0?cat[catI]:null;if(!it||!it.rt||!it.path||!cur||!DESK||(it.rt==='developper'&&!it.out))return;const to=it.out||it.path;if(REC||XL){toast('Un export est en cours : attendez qu\'il se termine.');return;}
   if(it.rt==='resolve'){try{const P=s8ToResolve();await DESK.fs.writeFile(it.path.replace(/\.tiff?$/i,'')+'.look.json',JSON.stringify(P));
       toast('Renvoyé à DaVinci Resolve. Dans le nœud Studio 8, touchez « Appliquer le réglage de Studio 8 ».'+(/Pas encore/.test(P._info)?' '+P._info.replace(/^Réglage de Studio 8 appliqué\. /,''):''),true);}
     catch(e){toast('Renvoi impossible : '+(e.message||e));}return;}
-  const img=cur,ext=(it.path.split('.').pop()||'').toLowerCase(),fmt=/^jpe?g$/.test(ext)?'jpeg':'tiff',nm=RTN[it.rt]||'',lab='Renvoi'+(nm?' à '+nm:'')+'…';
+  const img=cur,ext=(to.split('.').pop()||'').toLowerCase(),fmt=/^jpe?g$/.test(ext)?'jpeg':'tiff',nm=RTN[it.rt]||'',lab=it.out?'Enregistrement':'Renvoi'+(nm?' à '+nm:'')+'…';
   if(ext==='png'){toast('Ce fichier est un PNG : Studio 8 ne sait pas le réécrire tel quel. Utilisez « Exporter… », ou demandez un TIFF à '+(nm||'votre logiciel')+'.');return;}
   XL=true;lockUI();
   try{await ensureFull(false);busy(lab,0);await tick();
     const old=expFmt;let blob;try{expFmt=fmt;blob=await renderFull(img,state,img.lockG,fmt,.97,p=>busy(lab,p));}finally{expFmt=old;}
     if(cur!==img)throw new Error('La photo a changé pendant le renvoi : recommencez.');
-    const tmp=it.path+'.s8tmp',C=4<<20,rd=async o=>new Uint8Array(await blob.slice(o,o+C).arrayBuffer()),dst=DESK.fs.rename?tmp:it.path; // fichier écrit à côté puis mis en place d'un coup : le logiciel d'origine ne lit jamais un fichier à moitié écrit
+    const tmp=to+'.s8tmp',C=4<<20,rd=async o=>new Uint8Array(await blob.slice(o,o+C).arrayBuffer()),dst=DESK.fs.rename?tmp:to; // fichier écrit à côté puis mis en place d'un coup : le logiciel d'origine ne lit jamais un fichier à moitié écrit
     await DESK.fs.writeFile(dst,await rd(0));for(let o=C;o<blob.size;o+=C){busy(lab,o/blob.size);await DESK.fs.appendFile(dst,await rd(o));}
-    if(dst!==it.path)await DESK.fs.rename(tmp,it.path);
+    if(dst!==to)await DESK.fs.rename(tmp,to);if(it.out){busy(null);return true;}
     if(it.rt==='photoshop')try{await DESK.fs.writeFile(it.path+'.retour',JSON.stringify({t:Date.now()}));}catch(e){} // signal pour le panneau Studio 8 de Photoshop
     busy(null);toast('Renvoyé'+(nm?' à '+nm:'')+' : « '+it.name+' » est mis à jour'+(it.rt==='photoshop'?' (nouveau calque « Studio 8 »).':'.'),true);
   }catch(e){console.error(e);busy(null);toast('Renvoi impossible : '+(e.message||e));}
@@ -3510,7 +3521,7 @@ function resize(){if(REC)return;const d=Math.min(window.devicePixelRatio||1,2),w
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}invalidate();}
 function viewRect(){ // rectangle de l'image dans le canvas (pixels, origine en haut à gauche)
   const cw=canvas.width,ch=canvas.height,W=cur.W,H=cur.H;let z;if(REC){z=Math.min(cw/W,ch/H);return {x:Math.round((cw-W*z)/2),y:Math.round((ch-H*z)/2),dw:W*z,dh:H*z,z};}
-  if(view.mode==='fit'){z=Math.min((cw-24)/W,(ch-24)/H,1/(cur.vk||1));view.cx=view.cy=.5;}else z=view.z;
+  if(view.mode==='fit'){z=Math.min((cw-FITM())/W,(ch-FITM())/H,(EMB()?4:1)/(cur.vk||1));view.cx=view.cy=.5;}else z=view.z;
   const dw=W*z,dh=H*z;
   if(dw<=cw)view.cx=.5;else view.cx=Math.min(1-cw/2/dw,Math.max(cw/2/dw,view.cx));
   if(dh<=ch)view.cy=.5;else view.cy=Math.min(1-ch/2/dh,Math.max(ch/2/dh,view.cy));
@@ -3539,10 +3550,10 @@ function frame(){
     const r=viewRect(),cw=canvas.width,ch=canvas.height,gy=ch-r.y-r.dh;
     const msel=[[0,0,0,0],[0,0,0,0]];if(brush.mod&&$('#brV').checked){const q=MCH[brush.mod];msel[q[0]][q[1]]=1;}
     const sx=view.split?Math.round(view.splitX*cw):-1;
-    draw(set,S,null,[0,0,cw,ch],Object.assign({uA:[1/r.dw,-1/r.dh],uB:[-r.x/r.dw,1+gy/r.dh],uBypass:view.before?1:0,uMSelA:msel[0],uMSelB:msel[1],uZShow:state.zone.on&&window.modPage&&modPage()==='zone'?1:0,uSplit:sx,uLockG:cur.lockG,uGrainRes:Math.max(r.dw,r.dh),uDither:1},cur.video?{uSeed:11+fclk(cur)%4096}:null,REC?{uZShow:0,uSplit:-1,uBypass:0,uMSelA:[0,0,0,0],uMSelB:[0,0,0,0]}:null));
+    draw(set,S,null,[0,0,cw,ch],Object.assign({uA:[1/r.dw,-1/r.dh],uB:[-r.x/r.dw,1+gy/r.dh],uBypass:view.before?1:0,uMSelA:msel[0],uMSelB:msel[1],uZShow:state.zone.on&&window.modPage&&modPage()==='zone'?1:0,uSplit:sx,uLockG:cur.lockG,uGrainRes:Math.max(r.dw,r.dh),uDither:1},EMB()?{uBg:[.0745,.0745,.0824]}:null,cur.video?{uSeed:11+fclk(cur)%4096}:null,REC?{uZShow:0,uSplit:-1,uBypass:0,uMSelA:[0,0,0,0],uMSelB:[0,0,0,0]}:null));
     if(XR){const z=Math.min(XR.w/cur.W,XR.h/cur.H),dw=cur.W*z,dh=cur.H*z,x=Math.round((XR.w-dw)/2),y=Math.round((XR.h-dh)/2); // export : même image, à la taille du fichier, sans les repères d'écran
       draw(set,S,XR.rt,null,Object.assign({uA:[1/dw,1/dh],uB:[-x/dw,-y/dh],uLockG:cur.lockG,uGrainRes:Math.max(dw,dh),uDither:1,uBg:[0,0,0]},cur.video?{uSeed:11+fclk(cur)%4096}:null));}
-    hud(r);
+    hud(r);if(window.s8seen)window.s8seen(r);
   }catch(e){console.error(e);if(REC&&REC.hq)REC.err=e;else toast(e.message||String(e));}
 }
 function hud(r){
@@ -3588,7 +3599,7 @@ function bindView(){
     if(!cur||view.mode!=='100')return;drag={x:e.clientX,y:e.clientY,cx:view.cx,cy:view.cy};canvas.setPointerCapture(e.pointerId);viewer.style.cursor='grabbing';});
   canvas.addEventListener('pointermove',e=>{if(!drag)return;const k=dpr();view.cx=drag.cx-(e.clientX-drag.x)*k/(cur.W*view.z);view.cy=drag.cy-(e.clientY-drag.y)*k/(cur.H*view.z);invalidate();});
   const end=()=>{if(drag){drag=null;updateViewUI();}};canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',end);
-  const zoomTo=(z,px,py,u,v)=>{const cw=canvas.width,ch=canvas.height,vk=cur.vk||1,fit=Math.min((cw-24)*vk/cur.W,(ch-24)*vk/cur.H,1);z=Math.min(8,z); // z : zoom rapporté à la taille réelle de l'aperçu
+  const zoomTo=(z,px,py,u,v)=>{const cw=canvas.width,ch=canvas.height,vk=cur.vk||1,fit=Math.min((cw-FITM())*vk/cur.W,(ch-FITM())*vk/cur.H,EMB()?4:1);z=Math.min(8,z); // z : zoom rapporté à la taille réelle de l'aperçu
     if(z<=fit*1.001){view.mode='fit';if(cur.video)vqApply(cur);}
     else{view.mode='100';if(vk!==1)vqFull(cur);view.z=z;view.cx=(cw/2-px)/(cur.W*z)+u;view.cy=(ch/2-py)/(cur.H*z)+v;}
     updateViewUI();invalidate();};
@@ -3850,7 +3861,7 @@ function bindIO(){
     if(MT.on)mtFxSel(-1);state=keepOwn(sanitize(clone(clip)),state);if(brush.mod)setBrush(null);syncUI();changed();if(n)keepSoon();
     toast(n?'Réglages collés sur cette photo et sur '+n+' photo(s) cochée(s).':'Réglages collés. Cmd/Ctrl + Z pour annuler.',true);};
   $('#bCopy').onclick=()=>copySet();$('#bPaste').onclick=()=>pasteSet();$('#bPaste').disabled=!clip;
-  $('#bReset').onclick=()=>{if(cur&&cur.mask){cur.mask.A.fill(0);cur.mask.B.fill(0);if(cur.mask.tA){upMask(cur.mask,0);upMask(cur.mask,1);}strokes=[];keepMask();}if(MT.on)mtFxSel(-1);{const v=state.vid;state=clone(DEF);if(cur&&cur.video)state.vid=v;}syncUI();changed();toast('Tous les réglages sont remis à zéro. Cmd/Ctrl + Z pour revenir en arrière.',true);};
+  $('#bReset').onclick=()=>{if(cur&&cur.mask){cur.mask.A.fill(0);cur.mask.B.fill(0);if(cur.mask.tA){upMask(cur.mask,0);upMask(cur.mask,1);}strokes=[];keepMask();}if(MT.on)mtFxSel(-1);{const v=state.vid;state=clone(EMB()?NEUTRAL:DEF);if(cur&&cur.video)state.vid=v;}syncUI();changed();toast('Tous les réglages sont remis à zéro. Cmd/Ctrl + Z pour revenir en arrière.',true);};
   fr.onchange=()=>{const f=fr.files[0];fr.value='';if(f)loadRef(f);};window.loadRef=loadRef; // aussi appelée quand on glisse une image sur la case de référence
   async function loadRef(f){
     try{busy('Lecture de la référence…',0);await tick();const im=await decodeFile(f,prog('Lecture de la référence…')),p=makePreview(im,512),d=p.f;
@@ -3892,7 +3903,7 @@ function bindIO(){
   $('#cDel').onclick=()=>{const l=cat.filter(c=>c.sel);if(!l.length){toast('Cochez d\'abord des photos à retirer (ou clic droit sur une photo).');return;}removeItems(l,true);};
   const ctx=$('#ctx'),ctxHide=()=>{ctx.style.display='none';};
   const ctxShow=window.ctxShow=(e,items)=>{e.preventDefault();ctx.textContent='';items.forEach(it=>{if(!it){ctx.append(el('hr'));return;}const b=el('button',it[3]?'dng':'');b.textContent=it[0];b.disabled=!!it[2];b.onclick=()=>{ctxHide();it[1]();};ctx.append(b);});
-    ctx.style.display='block';ctx.style.left=Math.min(e.clientX,innerWidth-ctx.offsetWidth-6)+'px';ctx.style.top=Math.min(e.clientY,innerHeight-ctx.offsetHeight-6)+'px';};
+    ctx.style.display='block';ctx.style.left=Math.min(e.clientX,innerWidth-ctx.offsetWidth-6)+'px';ctx.style.top=Math.min(e.clientY,innerHeight-ctx.offsetHeight-6-(window.s8foot||0))+'px';};
   for(const n of ['mousedown','pointerdown'])window.addEventListener(n,e=>{if(!ctx.contains(e.target))ctxHide();},true);window.addEventListener('blur',ctxHide);window.addEventListener('keydown',e=>{if(e.key==='Escape')ctxHide();});
   /* Écran tactile (iPad, iPhone) : un appui long ouvre le menu d'actions, comme le clic droit à la souris */
   {let lp=null,eat=0;const stop=()=>{if(lp){clearTimeout(lp.t);lp=null;}};
@@ -3956,7 +3967,7 @@ function bindIO(){
     $('#xEx').textContent='Exemple : '+(cur?baseName(cur.name):'IMG_0001')+safeName(XS.suf)+(expFmt==='tiff'?'.tif':'.jpg');
     $('#xDirRow').style.display=XS.dest==='dir'||XS.dest==='orig'?'grid':'none';$('#xPickRow').style.display=XS.dest==='dir'?'':'none';
     const nk=cat.filter(c=>c.dir).length;
-    $('#xDirHint').textContent=XS.dest==='orig'&&DESK?'Chaque photo exportée retourne dans le dossier d\'où elle vient : l\'application le retrouve seule sur cet ordinateur. Les originaux ne sont jamais écrasés (un numéro est ajouté si le nom existe).':XS.dest==='orig'?'Chaque photo exportée retourne dans le dossier d\'où elle vient. '+(rootH?'Dossier racine : « '+rootH.name+' ». ':'Au premier export, l\'application vous demande une seule fois le dossier qui contient vos photos (Images, disque photo…) ; elle y retrouve ensuite seule le dossier de chaque photo. ')+'Dossier déjà connu pour '+nk+' photo(s) sur '+cat.length+'. Les originaux ne sont jamais écrasés (un numéro est ajouté si le nom existe).':'Choisissez une fois le dossier, il est retenu. Un fichier déjà présent n\'est jamais écrasé (un numéro est ajouté).';$('#xDir').textContent=DESK?(deskDir?'Dossier : '+deskDir:'Aucun dossier choisi'):dirH?'Dossier : '+dirH.name:'Aucun dossier choisi';
+    $('#xDirHint').textContent=XS.dest==='orig'&&DESK?(window.s8emb?'Les photos vont avec vos photos retouchées, dans le dossier du projet. ':'Chaque photo exportée retourne dans le dossier d\'où elle vient : l\'application le retrouve seule sur cet ordinateur. ')+'Les originaux ne sont jamais écrasés (un numéro est ajouté si le nom existe).':XS.dest==='orig'?'Chaque photo exportée retourne dans le dossier d\'où elle vient. '+(rootH?'Dossier racine : « '+rootH.name+' ». ':'Au premier export, l\'application vous demande une seule fois le dossier qui contient vos photos (Images, disque photo…) ; elle y retrouve ensuite seule le dossier de chaque photo. ')+'Dossier déjà connu pour '+nk+' photo(s) sur '+cat.length+'. Les originaux ne sont jamais écrasés (un numéro est ajouté si le nom existe).':'Choisissez une fois le dossier, il est retenu. Un fichier déjà présent n\'est jamais écrasé (un numéro est ajouté).';$('#xDir').textContent=DESK?(deskDir?'Dossier : '+deskDir:'Aucun dossier choisi'):dirH?'Dossier : '+dirH.name:'Aucun dossier choisi';
     for(const b of $('#xDest').children)if(b.dataset.v==='orig'||b.dataset.v==='dir')b.hidden=!canDir&&!DESK;if(!canDir&&!DESK&&(XS.dest==='orig'||XS.dest==='dir')){XS.dest='dl';for(const b of $('#xDest').children)b.classList.toggle('on',b.dataset.v===XS.dest);$('#xDirRow').style.display='none';}
     $('#xDestHint').textContent=XS.dest==='dl'?(!(window.claude&&window.claude.use)&&shareCan([SHP])?'À la fin, un bouton « Enregistrer » envoie les photos d\'un seul geste dans Photos ou dans Fichiers.':'Chaque fichier est proposé à l\'enregistrement, un par un.'):XS.dest==='zip'?'Toutes les photos dans un seul fichier à enregistrer : pratique pour un lot (une seule confirmation).':(canDir||DESK)?'':'Ce navigateur ne permet pas d\'écrire dans un dossier : utilisez Chrome ou Edge sur ordinateur, ou le fichier ZIP.';
     $('#bDo').textContent=XS.what==='cur'?'Exporter la photo':'Exporter les photos';xVid();

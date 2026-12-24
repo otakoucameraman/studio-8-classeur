@@ -54,3 +54,5 @@
    Do instead: garder le calcul de Looks portable (pas de dépendance à l'interface) ; ne pas commencer le plugin avant la fin du logiciel.
 5. **[2026-12-23] Prévenir dès qu'une version est en ligne**
    Do instead: surveiller le build en arrière-plan et l'annoncer en une phrase.
+6. **[2026-12-24] Pas d'interface dans l'interface**
+   Do instead: tout nouvel outil photo est un panneau de la page Développer (même photo, même bande, mêmes barres), jamais un écran à part.

@@ -1192,7 +1192,18 @@ main.view.dev.active { display: grid; grid-template-columns: 78px minmax(0, 1fr)
 
 /* ---------- Looks (Studio 8 dans un cadre) ---------- */
 main.view.lk { padding: 0; overflow: hidden; position: relative; }
-iframe.looks { display: block; width: 100%; height: 100%; border: 0; background: #0c0c0c; }
+/* Looks prend la place de la photo et du panneau ; nos barres restent par-dessus, à la même place que dans Retouche. */
+main.view.dev { position: relative; }
+iframe.looks { display: none; position: absolute; left: 78px; top: 0; width: calc(100% - 78px); height: 100%; border: 0; z-index: 1; }
+.lk > iframe.looks { display: block; }
+.lk .dv-opts, .lk .dv-strip, .lk > .dv-panel { position: relative; z-index: 2; }
+.lk > .dv-panel { align-self: start; overflow: hidden; padding-bottom: 0; }
+.dv-save { padding-top: 0; }
+.dv-save button { flex: 1; }
+/* La photo arrive : on laisse voir celle de Retouche, seul le panneau de Looks est déjà là. */
+.lk-wait > iframe.looks { clip-path: inset(0 0 0 calc(100% - 300px)); pointer-events: none; }
+.lk-free > iframe.looks { clip-path: none; pointer-events: auto; }
+.lk-free .dv-opts, .lk-free .dv-strip, .lk-free > .dv-panel { display: none; }
 nav.tabs button.tab-looks .ico-svg { color: #ffb14a; }
 nav.tabs button.tab-retouche .ico-svg { color: #ff8fa3; }
 @media (max-width: 1760px) { nav.tabs button { padding-left: 9px; padding-right: 9px; gap: 6px; } }

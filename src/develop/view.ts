@@ -8,7 +8,7 @@ import { PARTS, objectMask, partsMask, scanPeople, subjectMask, type Part, type 
 import { halfTable, io, type IaEntry } from "./io";
 import { IA_FREE, IA_TOOLS, IA_ZONES, iaPrompt, type IaTool, type IaZone } from "./ia-catalogue";
 import { iaModel, iaMoney, iaPrice } from "../ia-models";
-import { forLooks, looksStamp } from "../looks";
+import { forLooks, looksExists, looksMkdir, looksStamp, looksWork, type LookKind, type LookPhoto, type Looks } from "../looks";
 import { toneAt, guideOf, NOBODY, prepare, spotHeals } from "./portrait";
 import { combine, feather, magic, rasterShape, refine, Stroke, type Guide } from "./masks";
 import { BANDS, CHANS, cloneDev, flatCurve, flatLev, fromFile, iaOn, iaRefs, LCHANS, newCurves, newLev, newLevels, MAX_LAYERS, maskSize, newDev, newPortrait, noAdj, portraitActive, toFile, untouched, type Adj, type Crop, type Dev, type Grade, type Chan, type Key, type Layer, type LChan, type PKey, type Pt, type Shape } from "./types";
@@ -20,6 +20,9 @@ import { MAX_PLAGES, newSel, RENDUS, type Rendu } from "./types";
 const PICK = new Set<string>(["tone", "lvb", "lvw", "curve", "plage"]);
 type Tool = "warp" | "plage" | "tone" | "lvb" | "lvw" | "curve" | "main" | "crop" | "brush" | "magic" | "ia" | "linear" | "radial" | "heal" | "clone" | "erase" | "emagic" | "eia" | "wb";
 const PREVIEW = 2560;
+/** Copie de travail d'une photo pour Looks (`file`, faite pour les réglages `key`) et photo enregistrée avec son look (`out`, date `ot`). */
+interface LookCopy { file: string; key: string; out?: string; ot?: number }
+const slash = (p: string) => p.replace(/\\/g, "/");
 
 const svg = (d: string) => { const s = h("span.dv-ic"); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`; return s; };
 const BRUSH = `<path d="M20 4 10.5 13.5M8 13c-2.500 0-3 2-3 3.500S4 19 3 19c1 1.500 7 2 7.500-2.500C10.700 14.500 9.500 13 8 13z"/>`, ERASER = `<path d="m8 19-4-4a1.500 1.500 0 0 1 0-2l8.500-8.500a1.500 1.500 0 0 1 2 0l5 5a1.500 1.500 0 0 1 0 2L12 19zM8.500 8.500l7 7M12 19h8"/>`;
@@ -112,6 +115,8 @@ export class Develop {
   /** Retouche IA : ce que porte l'aperçu, ce qui est rangé à côté de la photo, et les choix du panneau. */
   private iaKey = "[]"; private iaInfo: IaEntry[] = []; private iaPx = new Map<string, Uint16Array>(); private iaLoading = false; private iaAgain = false;
   private iaTool = "look_naturel_plus"; private iaLevel = 0; private iaColor = 0; private iaZone: IaZone | "auto" = "auto"; private iaText = "";
+  /** « Développer », « Retouche » et « Looks » : la même page et la même photo, avec un autre panneau. */
+  private mode: "dev" | "retouch" | "looks" = "dev"; looks: Looks | null = null;
   private retouch = false; private showSpots = false; private preparing: Promise<boolean> | null = null;
   private exporting = false;
 
@@ -121,6 +126,8 @@ export class Develop {
     this.stage = h("div.dv-stage");
     root.append(this.bar, h("div.dv-mid", this.opts, this.stage, this.strip), this.panel);
     new ResizeObserver(() => this.visible && this.layout()).observe(this.stage);
+    const bars = new ResizeObserver(() => this.placeLook()); for (const x of [this.opts, this.strip, this.panel]) bars.observe(x);
+    root.addEventListener("looks-page", () => this.placeLook());
     this.stage.addEventListener("pointerdown", (e) => this.down(e));
     this.stage.addEventListener("pointermove", (e) => this.hover(e));
     this.stage.addEventListener("pointerleave", () => this.cursorAt(null));
@@ -136,14 +143,19 @@ export class Develop {
 
   choose(list: Entry[], path: string) { this.list = list.filter((e) => e.kind === "raw" || e.kind === "image"); this.wantPath = path; this.picked = new Set([path]); }
   /** « Retouche » : même photo, mais le panneau ne montre que la retouche du portrait. */
-  setMode(retouch: boolean) { if (this.retouch === retouch) return; this.retouch = retouch; this.showSpots = false; if (PICK.has(this.tool) || (retouch && !RTOOLS.has(this.tool))) this.tool = "main"; if (retouch) this.act = -1; if (this.ready) { this.fix(); this.paint(true); } }
-  hide() { if (!this.visible) return; this.visible = false; void this.flush(); }
+  setMode(mode: "dev" | "retouch" | "looks") {
+    if (this.mode === mode) return; const retouch = mode === "retouch", was = this.mode; this.mode = mode; this.root.classList.toggle("lk", mode === "looks");
+    if (mode === "looks") { this.fix(); this.before = false; this.root.classList.add("lk-wait"); return; }
+    if (was === "looks") { this.lookId++; if (!this.looking) this.setWait(""); this.looks?.hide(); this.root.classList.remove("lk-wait"); if (this.retouch === retouch) return; }
+    if (this.retouch === retouch) return; this.retouch = retouch; this.showSpots = false; if (PICK.has(this.tool) || (retouch && !RTOOLS.has(this.tool))) this.tool = "main"; if (retouch) this.act = -1; if (this.ready) { this.fix(); this.paint(true); } }
+  hide() { if (!this.visible) return; this.visible = false; if (this.mode === "looks") this.looks?.hide(); void this.flush(); }
   async show(list: Entry[], cur: string | null) {
     this.visible = true;
     if (!this.wantPath && !this.entry) { const ok = list.filter((e) => e.kind === "raw" || e.kind === "image"); if (ok.length) { this.list = ok; this.wantPath = ok.some((e) => e.path === cur) ? cur : ok[0].path; this.picked = new Set([this.wantPath!]); } }
+    if (this.mode === "looks") this.looks?.show(); else setTimeout(() => this.looks?.warm(), 1500);
     this.drawStrip(); this.drawTools();
     const want = this.wantPath; this.wantPath = null;
-    if (want && want !== this.entry?.path) await this.open(want); else { this.drawPanel(); this.layout(); }
+    if (want && want !== this.entry?.path) await this.open(want); else { this.drawPanel(); this.layout(); if (this.mode === "looks" && this.looks?.kind === "photo") void this.toLook(); }
     if (!this.entry) this.stage.replaceChildren(h("div.dv-empty", h("p.strong", "Aucune photo ouverte"), h("p.muted", "Dans Trier, choisissez une photo puis appuyez sur D (ou clic droit › Développer).")));
   }
 
@@ -159,6 +171,7 @@ export class Develop {
     const id = ++this.loadId; await this.flush(); if (id !== this.loadId) return;
     this.entry = e; this.guideKeep = null; this.scanKeep = null; this.source = this.offset = null; this.healSel = -1; this.act = -1; this.undo = []; this.redo = []; this.showMask = "off"; this.zoneOn = false; this.psel = 0;
     if (!this.picked.has(path)) this.picked = new Set([path]);
+    if (this.mode === "looks") { this.lookId++; this.lookRec = null; this.root.classList.add("lk-wait"); }
     this.drawStrip(); this.setWait("Ouverture de la photo…");
     try {
       const eng = this.ensureEngine(), saved = await io.load(path), refs = iaOn(iaRefs((saved as Partial<Dev> | null)?.ia)), p = await io.open(path, PREVIEW, refs); if (id !== this.loadId) return;
@@ -173,6 +186,7 @@ export class Develop {
       if (p.head.note) toast(p.head.note, "info", 7000);
       this.drawTools(); this.drawPanel(); this.layout();
       if (portraitActive(dev.portrait)) void this.portraitReady(); if (faceActive(dev.remodel)) void this.faceReady();
+      if (this.mode === "looks") void this.toLook();
       // Voisines préparées : le passage à la suivante est immédiat.
       void api.warmCache(this.list.slice(this.index + 1, this.index + 3).map((x) => x.path));
     } catch (err) {
@@ -677,6 +691,7 @@ export class Develop {
     this.drawTools(); this.cursorAt(null); if (crop || tone || this.retouch) this.drawPanel(); this.layout(); this.paint(crop);
   }
   private drawTools() {
+    if (this.mode === "looks" && this.looks) { this.lookTools(); return; }
     this.bar.replaceChildren(...TOOLS.filter((t) => (this.retouch ? t && RTOOLS.has(t[0]) : t?.[0] !== "tone")).map((t) => t ? h("button.dv-tool" + (this.tool === t[0] ? ".on" : ""), { title: t[1] + (t[2] ? ` (${t[2]})` : ""), "aria-label": t[1], disabled: !this.ready, onclick: () => this.setTool(t[0]) }, svg(t[3]), h("span", NAMES[t[0]] ?? t[1])) : h("div.dv-sep")));
     const t = this.tool, o: (HTMLElement | null)[] = [], rng = (label: string, v: number, min: number, max: number, set: (v: number) => void, fmt = (n: number) => String(Math.round(n))) => { const out = h("output", fmt(v)), i = h("input", { type: "range", min: String(min), max: String(max), step: "any", value: String(v), oninput: () => { const n = +(i as HTMLInputElement).value; set(n); out.textContent = fmt(n); } }); return h("label.dv-opt", label, i, out); };
     const size = () => rng("Taille", Math.sqrt(this.size) * 100, 3, 55, (v) => (this.size = (v / 100) ** 2), (v) => String(Math.round(((v / 100) ** 2) * 1000))), hard = () => rng("Dureté", this.hard * 100, 0, 98, (v) => (this.hard = v / 100)), flow = () => rng("Opacité", this.flow * 100, 2, 100, (v) => (this.flow = v / 100));
@@ -721,7 +736,8 @@ export class Develop {
   private keysOf(a: Adj, list: [Key, string][]) { return list.map(([k, n]) => this.slider(n, a[k], TWO_WAY.has(k) ? (k === "ev" ? -5 : -100) : 0, k === "ev" ? 5 : 100, (v) => (a[k] = v), { step: k === "ev" ? 0.05 : 1, cls: k === "temp" || k === "tint" ? k : undefined })); }
 
   private drawPanel() {
-    if (!this.ready) { this.panel.replaceChildren(); return; }
+    if (!this.ready) { this.panel.replaceChildren(); this.placeLook(); return; }
+    if (this.mode === "looks") { this.lookPanel(); return; }
     const top = this.panel.scrollTop, d = this.dev, l = this.act >= 0 ? d.layers[this.act] : null, a = l ? l.adj : d.adj, zero = (list: [Key, string][]) => () => list.forEach(([k]) => (a[k] = 0));
     this.drawTools();
     if (this.tool === "crop") { this.panel.replaceChildren(this.cropPanel()); return; }
@@ -748,7 +764,7 @@ export class Develop {
     return h("div.dv-actions", h("button.small", { title: "Copier les réglages (Cmd/Ctrl + C)", onclick: () => this.copy() }, "Copier"),
       h("button.small", { title: "Coller sur les photos choisies en bas (Cmd/Ctrl + V)", disabled: !this.clip, onclick: () => void this.paste() }, this.picked.size > 1 ? `Coller sur ${this.picked.size}` : "Coller"),
       h("button.small", { title: "Revenir à la photo d'origine", onclick: () => { this.mark(); this.dev = newDev(); this.act = -1; this.fix(); this.changed(true); this.layout(); } }, "↺"),
-      h("div.grow"), h("button.small", { title: "Continuer dans Looks : pellicules, tirages, objectifs, grain (un TIFF 16 bits est créé)", onclick: () => void this.toLooks() }, "Looks"), h("button.small.primary", { title: "Exporter les photos choisies (Cmd/Ctrl + E)", onclick: () => this.exportBox() }, this.picked.size > 1 ? `Exporter ${this.picked.size}` : "Exporter"));
+      h("div.grow"), h("button.small.primary", { title: "Exporter les photos choisies (Cmd/Ctrl + E)", onclick: () => this.exportBox() }, this.picked.size > 1 ? `Exporter ${this.picked.size}` : "Exporter"));
   }
 
   private masks(): (HTMLElement | null)[] {
@@ -973,11 +989,22 @@ export class Develop {
     return h("div.dv-grade", w, h("div.grow", h("span.small", name), this.slider("Lumière", g.l, -100, 100, (v) => (g.l = v))));
   }
 
-  private drawHist() {
-    if (!this.ready || !this.hist.isConnected) return; const s = this.engine!.snapshot(this.before ? newDev() : this.dev, 320, false, this.before), b = [new Float32Array(256), new Float32Array(256), new Float32Array(256)];
-    for (let i = 0; i < s.data.length; i += 4) if (s.data[i + 3]) for (let c = 0; c < 3; c++) b[c][s.data[i + c]]++;
+  private plot(px: Uint8ClampedArray | Uint8Array) {
+    const b = [new Float32Array(256), new Float32Array(256), new Float32Array(256)]; for (let i = 0; i < px.length; i += 4) if (px[i + 3]) for (let c = 0; c < 3; c++) b[c][px[i + c]]++;
     const x = this.hist.getContext("2d")!, W = 256, H = 72, top = Math.max(1, ...b.map((q) => [...q.subarray(3, 252)].sort((a, c) => c - a)[4])); x.clearRect(0, 0, W, H); x.globalCompositeOperation = "lighter";
     ["#c23b3b", "#3c9a45", "#3f6fd0"].forEach((col, c) => { x.fillStyle = col; x.beginPath(); x.moveTo(0, H); for (let i = 0; i < 256; i++) x.lineTo(i, H - Math.min(1, b[c][i] / top) ** 0.6 * (H - 4)); x.lineTo(W, H); x.fill(); }); x.globalCompositeOperation = "source-over";
+  }
+  /** Histogramme de ce que Looks affiche. */
+  private lookHist(c: HTMLCanvasElement, r: { x: number; y: number; dw: number; dh: number }) {
+    clearTimeout(this.histTimer); this.histTimer = window.setTimeout(() => {
+      if (this.mode !== "looks" || !this.visible || this.root.classList.contains("lk-wait")) return; const X = Math.max(0, r.x), Y = Math.max(0, r.y), w = Math.min(c.width, r.x + r.dw) - X, hh = Math.min(c.height, r.y + r.dh) - Y; if (w < 2 || hh < 2) return;
+      const k = document.createElement("canvas"); k.width = 320; k.height = Math.max(1, Math.round((320 * hh) / w)); const g = k.getContext("2d", { willReadFrequently: true })!; g.drawImage(c, X, Y, w, hh, 0, 0, k.width, k.height); this.plot(g.getImageData(0, 0, k.width, k.height).data);
+    }, 150);
+  }
+  /** Branche l'onglet Looks sur cette page. */
+  join(l: Looks) { this.looks = l; l.onState = () => { if (this.mode === "looks" && this.visible) { this.drawTools(); if (this.ready) this.lookPanel(); } }; l.onImage = (c, r) => this.lookHist(c, r); l.onKey = (e) => this.lookKey(e); }
+  private drawHist() {
+    if (!this.ready || !this.hist.isConnected || (this.mode === "looks" && !this.root.classList.contains("lk-wait"))) return; const s = this.engine!.snapshot(this.before ? newDev() : this.dev, 320, false, this.before); this.plot(s.data);
     if (!this.retouch && !this.before && (this.openSecs.has("niveaux") || this.openSecs.has("courbe"))) {
       const q = this.engine!.snapshot({ ...this.dev, curves: newCurves(), levels: newLevels() }, 256), pre = [new Float32Array(256), new Float32Array(256), new Float32Array(256)];
       for (let i = 0; i < q.data.length; i += 4) if (q.data[i + 3]) for (let c = 0; c < 3; c++) pre[c][q.data[i + c]]++;
@@ -1023,40 +1050,99 @@ export class Develop {
     return eng.export(e.path, d, { deep, progress, finish });
   }
 
-  private looking = false;
-  /**
-   * Onglet « Looks » : la photo ouverte y arrive avec son développement et sa retouche. Rien n'a changé depuis la
-   * dernière fois : la même copie est rouverte. Sinon elle est refaite, à la même place tant que Looks n'y a pas touché.
-   */
-  async handToLooks(say: (t: string) => void): Promise<{ path: string; back: boolean; fresh: boolean } | null> {
-    if (!this.ready || this.exporting || this.looking) return null; this.looking = true; const e = this.entry!, KEEP = "s8.versLooks";
-    let eng: Engine | null = null;
-    try {
-      say("Votre photo arrive dans Looks…"); await this.flush(); if (untouched(this.dev) && forLooks(e.path)) return { path: e.path, back: false, fresh: false };
-      const all = JSON.parse(localStorage.getItem(KEEP) ?? "{}") as Record<string, { file: string; t: number; key: string }>, had = all[e.path], text = JSON.stringify(await io.load(e.path)); let n = 5381; for (let i = 0; i < text.length; i++) n = (Math.imul(n, 33) ^ text.charCodeAt(i)) >>> 0; const key = `${text.length}.${n}`, now = had ? await looksStamp(had.file) : null;
-      if (had && now !== null && had.key === key) return { path: had.file, back: true, fresh: false };
-      this.exporting = true; const pr = await api.projectOf(e.path).catch(() => null), dest = pr ? await api.deliveryFolder(pr[0]) : dirname(e.path); eng = new Engine(document.createElement("canvas"));
-      const file = await this.bake(eng, e, true, (k) => say(`Votre photo arrive dans Looks… ${Math.round(k * 100)} %`), { source: e.path, dest, name: e.name.replace(/\.[^.]+$/, ""), format: "tiff", quality: 100, maxEdge: null, watermark: null, replace: had ? [had.file, had.t] : null });
-      const t = await looksStamp(file); if (t !== null) { delete all[e.path]; all[e.path] = { file, t, key }; localStorage.setItem(KEEP, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-300)))); }
-      return { path: file, back: true, fresh: true };
-    } catch (err) { toast("Photo non transmise à Looks : " + String(err).replace(/^Error: /, ""), "err", 9000); return null; }
-    finally { eng?.gl.getExtension("WEBGL_lose_context")?.loseContext(); this.exporting = this.looking = false; }
-  }
+  // ---------- Looks : même page, même photo ----------
 
-  /** « Looks » : développe les photos choisies en TIFF 16 bits et les ouvre dans l'onglet Looks. */
-  private async toLooks() {
-    if (!this.ready || this.exporting) return; await this.flush(); const list = this.list.filter((e) => this.picked.has(e.path)); this.exporting = true;
-    const eng = new Engine(document.createElement("canvas")), out: string[] = [], fails: string[] = [];
+  private looking = false; private lookId = 0; private lookRec: { path: string; file: string; home: string } | null = null;
+  private lookMap() { return JSON.parse(localStorage.getItem("s8.looks") ?? "{}") as Record<string, LookCopy>; }
+  private keepLook(path: string, r: LookCopy) { const all = this.lookMap(); delete all[path]; all[path] = r; localStorage.setItem("s8.looks", JSON.stringify(Object.fromEntries(Object.entries(all).slice(-600)))); }
+
+  /**
+   * La photo telle que Looks l'ouvre. Rien n'a été fait dessus : le fichier lui-même. Sinon une copie développée
+   * (TIFF 16 bits) dans le dossier de travail, refaite seulement si le développement ou la retouche a changé.
+   */
+  private async forLook(e: Entry, say: (t: string) => void): Promise<LookPhoto> {
+    const saved = await io.load(e.path), pr = await api.projectOf(e.path).catch(() => null), home = slash(pr ? await api.deliveryFolder(pr[0]) : dirname(e.path));
+    const work = await looksWork(e.path), had = this.lookMap()[e.path];
+    // Look posé avec une version d'avant (0.1.48 et moins) : il est repris.
+    const old = had ? "" : slash((JSON.parse(localStorage.getItem("s8.versLooks") ?? "{}") as Record<string, { file: string }>)[e.path]?.file ?? ""), alt = had?.file || old;
+    if (!saved && forLooks(e.path)) return { path: slash(e.path), alt, home, fresh: false };
+    const text = JSON.stringify(saved ?? null); let n = 5381; for (let i = 0; i < text.length; i++) n = (Math.imul(n, 33) ^ text.charCodeAt(i)) >>> 0;
+    const key = `${text.length}.${n}.${e.mtime}`, now = had?.file ? await looksStamp(had.file) : null;
+    if (had && now !== null && had.key === key) return { path: had.file, alt: slash(e.path), home, fresh: false };
+    const eng = new Engine(document.createElement("canvas"));
     try {
-      const pr = await api.projectOf(list[0].path).catch(() => null), dest = pr ? await api.deliveryFolder(pr[0]) : dirname(list[0].path);
-      for (const [i, e] of list.entries()) {
-        const say = (k: number) => this.setWait(`Préparation pour Looks${list.length > 1 ? ` (${i + 1}/${list.length})` : ""}… ${Math.round(k * 100)} %`); say(0);
-        try { out.push(await this.bake(eng, e, true, say, { source: e.path, dest, name: e.name.replace(/\.[^.]+$/, ""), format: "tiff", quality: 100, maxEdge: null, watermark: null })); } catch (err) { fails.push(`${e.name} : ${String(err).replace(/^Error: /, "")}`); }
-      }
-    } catch (err) { fails.push(String(err)); }
-    eng.gl.getExtension("WEBGL_lose_context")?.loseContext(); this.exporting = false; this.setWait("");
-    if (fails.length) toast("Non préparé : " + fails.slice(0, 3).join(" · "), "err", 10000);
-    if (out.length) window.dispatchEvent(new CustomEvent("planche:looks", { detail: { paths: out, back: true } }));
+      const file = slash(await this.bake(eng, e, true, (k) => say(`Préparation de la photo… ${Math.round(k * 100)} %`), { source: e.path, dest: work, name: e.name.replace(/\.[^.]+$/, ""), format: "tiff", quality: 100, maxEdge: null, watermark: null, replace: had && now !== null ? [had.file, now] : null }));
+      this.keepLook(e.path, { ...had, file, key }); return { path: file, alt: old || slash(e.path), home, fresh: true };
+    } finally { eng.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
+  }
+  /** Amène la photo ouverte dans Looks. En attendant, elle reste affichée telle quelle : rien ne saute à l'écran. */
+  private async toLook() {
+    const id = ++this.lookId, e = this.entry; this.root.classList.add("lk-wait"); if (!this.looks || !this.ready || !e || this.looking) return;
+    this.looking = true; let again = false;
+    try {
+      this.setWait("Préparation de la photo…"); await this.flush(); const o = await this.forLook(e, (t) => id === this.lookId && this.setWait(t));
+      if (id === this.lookId && this.mode === "looks") { const ok = await this.looks.photo(o); again = id !== this.lookId; if (!ok && !again) throw new Error("fichier illisible ou disque débranché."); if (ok && !again) { this.lookRec = { path: e.path, file: o.path, home: o.home }; this.root.classList.remove("lk-wait"); if (this.looks.kind === "photo" && this.visible) this.looks.focus(); } } else again = true;
+    } catch (err) { again = id !== this.lookId; if (!again) toast("Looks n'a pas pu ouvrir cette photo : " + String(err).replace(/^Error: /, ""), "err", 9000); }
+    finally { this.looking = false; this.setWait(""); this.drawTools(); this.drawPanel(); }
+    if (again && this.mode === "looks" && this.visible) void this.toLook();
+  }
+  /** Plusieurs photos choisies en bas : les autres sont préparées aussi, puis « Coller » ou « Exporter » porte sur toutes. */
+  private async withLooks(then: (n: number) => void) {
+    const others = [...this.picked].filter((x) => x !== this.entry?.path); if (!this.looks || !this.lookRec || this.looking) return;
+    if (!others.length) { this.looks.check([]); then(1); return; }
+    this.looking = true; const files = [this.lookRec.file], fails: string[] = [];
+    try {
+      for (const [i, x] of others.entries()) { const e = this.list.find((y) => y.path === x); if (!e) continue; const at = `Photo ${i + 1} sur ${others.length}`; this.setWait(at + "…");
+        try { const o = await this.forLook(e, (t) => this.setWait(`${at} : ${t.toLowerCase()}`)); await this.looks.photo({ ...o, quiet: true }); files.push(o.path); } catch (err) { fails.push(`${e.name} : ${String(err).replace(/^Error: /, "")}`); } }
+    } finally { this.looking = false; this.setWait(""); }
+    if (fails.length) toast("Laissées de côté : " + fails.slice(0, 3).join(" · "), "err", 9000);
+    this.looks.check(files); then(files.length);
+  }
+  /** « Enregistrer » : la photo et son look, avec les photos retouchées. On ne réécrit que notre propre fichier, resté tel quel. */
+  private async saveLook() {
+    const r = this.lookRec; if (!this.looks || !r || this.looking) return; this.looking = true;
+    try {
+      const had = this.lookMap()[r.path], ext = /\.jpe?g$/i.test(r.file) ? "jpg" : "tif", stem = r.path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ""); let out = "";
+      if (had?.out && had.out.startsWith(r.home + "/") && had.out.endsWith(ext) && (await looksStamp(had.out)) === had.ot) out = had.out;
+      else { await looksMkdir(r.home); for (let i = 1; !out; i++) { const p = `${r.home}/${stem}${i > 1 ? ` (${i})` : ""}.${ext}`; if (!(await looksExists(p))) out = p; } }
+      if (await this.looks.save(out)) { this.keepLook(r.path, { file: had?.file ?? "", key: had?.key ?? "", out, ot: (await looksStamp(out)) ?? 0 }); toast(`Enregistrée avec son look : ${out.split("/").pop()}, dans « ${r.home.split("/").pop()} ».`, "ok", 6000); }
+    } catch (err) { toast("Enregistrement impossible : " + String(err).replace(/^Error: /, ""), "err", 9000); } finally { this.looking = false; }
+  }
+  private placeLook() { if (this.mode === "looks") this.looks?.place(this.opts.offsetHeight, this.strip.offsetHeight, this.panel.offsetHeight); }
+  /** Rien tant que la photo arrive : les boutons agiraient encore sur la précédente. */
+  private lookState() { return this.root.classList.contains("lk-wait") ? null : this.looks!.state(); }
+  private lookTools() {
+    const l = this.looks!, s = this.lookState(), k = l.kind, tool = (name: string, tip: string, on: boolean, icon: string, go: () => void, off = false) => h("button.dv-tool" + (on ? ".on" : ""), { title: tip, "aria-label": name, disabled: off, onclick: go }, svg(icon), h("span", name));
+    const pic = (go: () => void) => () => { if (l.kind !== "photo") this.lookKind("photo"); else go(); }, mod = (id: string) => pic(() => l.ask(`modOpen('${id}')`)), no = k === "photo" && !s;
+    this.bar.replaceChildren(
+      tool("Photo", "La photo ouverte", k === "photo" && !s?.split, TOOLS[0]![3], pic(() => { if (s?.split) l.ask("$('#bSplit').click()"); }), !this.entry),
+      tool("Comparer", "Rideau avant / après", k === "photo" && !!s?.split, `<rect x="3.500" y="4.500" width="17" height="15" rx="1.500"/><path d="M12 2.500v19M6 12h3m6 0h3"/>`, pic(() => l.ask("$('#bSplit').click()")), no),
+      tool("Référence", "Copier le rendu d'une autre photo", false, `<rect x="3" y="6" width="13" height="13" rx="1.500"/><path d="M8 6V4.500A1.500 1.500 0 0 1 9.500 3h10A1.500 1.500 0 0 1 21 4.500v10a1.500 1.500 0 0 1-1.500 1.500H16"/>`, mod("ref"), no),
+      tool("Protéger", "Garder une zone nette et sans effet", false, `<circle cx="12" cy="12" r="8.500" stroke-dasharray="2.500 2.500"/><circle cx="12" cy="10" r="2.500"/><path d="M7.500 16.500c1-2.500 8-2.500 9 0"/>`, mod("zone"), no),
+      h("div.dv-sep"),
+      tool("Vidéos", "Donner un look à une vidéo", k === "videos", `<rect x="3" y="6" width="12" height="12" rx="1.500"/><path d="m15 10.500 6-3v9l-6-3z"/>`, () => this.lookKind("videos")),
+      tool("Montage", "Assembler plusieurs vidéos", k === "montage", `<path d="M3 8h18M3 16h18M3 4.500h18v15H3zM9 8v8M15 8v8"/>`, () => this.lookKind("montage")));
+    this.opts.replaceChildren(this.entry ? h("span.strong.dv-name", this.entry.name) : "", h("div.grow"), h("span.muted.small", s?.info ?? ""),
+      h("button.small", { title: "Ajuster à la fenêtre (F)", disabled: !s, onclick: () => l.ask("view.mode='100';toggleZoom()") }, "Ajuster"), h("button.small", { title: "Taille réelle (1)", disabled: !s, onclick: () => l.ask("view.mode='fit';toggleZoom()") }, "100 %"),
+      h("button.small" + (s?.before ? ".primary" : ""), { title: "Voir la photo sans le look (Y)", disabled: !s, onclick: () => l.ask("setBefore(!view.before)") }, "Avant"),
+      h("button.small", { title: "Annuler (Cmd/Ctrl + Z)", disabled: !s?.undo, onclick: () => l.ask("histGo(-1)") }, "↶ Annuler"), h("button.small", { title: "Rétablir (Cmd/Ctrl + Maj + Z)", disabled: !s?.redo, onclick: () => l.ask("histGo(1)") }, "↷ Rétablir"));
+  }
+  private lookKind(k: LookKind) { void this.looks!.setKind(k); this.drawTools(); if (k === "photo") void this.toLook(); }
+  private lookPanel() {
+    const l = this.looks!, s = this.lookState(), n = this.picked.size;
+    this.panel.replaceChildren(this.hist, h("div.dv-actions", h("button.small", { title: "Copier le look (Cmd/Ctrl + C)", disabled: !s, onclick: () => l.ask("copySet()") }, "Copier"),
+      h("button.small", { title: "Coller le look sur les photos choisies en bas (Cmd/Ctrl + V)", disabled: !s?.paste, onclick: () => void this.withLooks(() => l.paste()) }, n > 1 ? `Coller sur ${n}` : "Coller"),
+      h("button.small", { title: "Enlever le look", disabled: !s, onclick: () => l.ask("$('#bReset').click()") }, "↺"), h("div.grow"),
+      h("button.small", { title: "Exporter ailleurs, en JPEG ou TIFF, en choisissant la taille (Cmd/Ctrl + E)", disabled: !s, onclick: () => void this.withLooks((k) => l.exportBox(k > 1)) }, "Exporter…")),
+      h("div.dv-actions.dv-save", h("button.primary", { title: "Enregistre la photo avec son look, avec vos photos retouchées", disabled: !s, onclick: () => void this.saveLook() }, "Enregistrer la photo")));
+    this.placeLook();
+  }
+  private lookKey(e: KeyboardEvent): boolean {
+    const l = this.looks!, mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase(), here = !!this.lookState();
+    if (mod) { if (!here) return false; if (k === "e") { void this.withLooks((n) => l.exportBox(n > 1)); return true; } if (k === "v") { void this.withLooks(() => l.paste()); return true; } if (k === "s") { void this.saveLook(); return true; } if (e.target instanceof Element && e.target.ownerDocument === document) { if (k === "z") l.ask(`histGo(${e.shiftKey ? 1 : -1})`); else if (k === "c") l.ask("copySet()"); else return false; return true; } return false; }
+    if ((k === "arrowright" || k === "arrowleft") && (e.target as HTMLInputElement).type !== "range") { const n = this.list[this.index + (k === "arrowright" ? 1 : -1)]; if (n) { this.picked = new Set([n.path]); void this.open(n.path); } return true; }
+    if (!here) return false; if (k === "y") { l.ask("setBefore(!view.before)"); return true; } if (k === "f") { l.ask("view.mode='100';toggleZoom()"); return true; } if (e.code === "Digit1") { l.ask("view.mode='fit';toggleZoom()"); return true; }
+    return false;
   }
 
   private async exportBox() {
@@ -1088,6 +1174,7 @@ export class Develop {
 
   private key(e: KeyboardEvent) {
     if (!this.visible || !this.root.classList.contains("active") || document.querySelector(".backdrop") || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== "range" && (e.target as HTMLInputElement).type !== "checkbox") return;
+    if (this.mode === "looks") { if (this.looks?.kind === "photo" && !(e.target instanceof HTMLIFrameElement) && this.lookKey(e)) { e.preventDefault(); e.stopPropagation(); } return; }
     if (!this.ready) return; const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase(), eat = () => { e.preventDefault(); e.stopPropagation(); };
     if (mod && k === "z") { eat(); this.step(!e.shiftKey); return; } if (mod && k === "y") { eat(); this.step(false); return; }
     if (mod && k === "c") { eat(); this.copy(); return; } if (mod && k === "v") { eat(); void this.paste(); return; } if (mod && k === "e") { eat(); void this.exportBox(); return; }

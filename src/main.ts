@@ -24,22 +24,17 @@ type Tab = "projets" | "bibliotheque" | "trier" | "developper" | "retouche" | "l
 
 async function main() {
   await loadSettings();
-  const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), developper: h("main.view.dev"), looks: h("main.view.lk"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
+  const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), developper: h("main.view.dev"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
-    // « Retouche » est le même écran que « Développer », sur la même photo : seul le panneau change.
-    const page = t === "retouche" ? "developper" : t;
+    // « Retouche » et « Looks » sont le même écran que « Développer », sur la même photo : seul le panneau change.
+    const page = t === "retouche" || t === "looks" ? "developper" : t;
     (Object.keys(views) as (keyof typeof views)[]).forEach((k) => views[k].classList.toggle("active", k === page));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
-    const from = nowTab; nowTab = t; if (t !== "assistant") lastTab = t;
+    if (t !== "assistant") lastTab = t;
     if (t === "projets") projects.refresh();
     if (t === "bibliotheque") library.show();
-    if (page === "developper") { develop.setMode(t === "retouche"); void develop.show(browser.view, browser.view[browser.cur]?.path ?? null); } else develop.hide();
-    if (t === "looks") {
-      looks.show();
-      // Depuis Développer ou Retouche : la photo ouverte suit, avec ce qui a été fait dessus.
-      if (from === "developper" || from === "retouche") void develop.handToLooks((s) => looks.say(s)).then((r) => { if (r) looks.open([r.path], r.back, r.fresh); else looks.say(""); });
-    } else looks.hide();
+    if (page === "developper") { develop.setMode(t === "retouche" ? "retouch" : t === "looks" ? "looks" : "dev"); void develop.show(browser.view, browser.view[browser.cur]?.path ?? null); } else develop.hide();
     if (t === "studio") studio.show(); else studio.hide();
     if (t === "equipe") team.show();
     if (t === "assistant") assistant.show();
@@ -54,14 +49,14 @@ async function main() {
     h("div.grow"), drivesBox,
     updateButton(),
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
-  document.body.append(top, views.projets, views.bibliotheque, views.trier, views.developper, views.looks, views.importer, views.studio, views.equipe, views.assistant);
+  document.body.append(top, views.projets, views.bibliotheque, views.trier, views.developper, views.importer, views.studio, views.equipe, views.assistant);
 
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const library = new Library(views.bibliotheque, browser);
-  let lastTab: Tab = "projets", nowTab: Tab = "projets";
+  let lastTab: Tab = "projets";
   const develop = new Develop(views.developper);
-  const looks = new Looks(views.looks);
+  const looks = new Looks(views.developper); develop.join(looks);
   const importer = new Importer(views.importer);
   const studio = new Studio(views.studio);
   const team = new Team(views.equipe);
@@ -98,7 +93,11 @@ async function main() {
 
   window.addEventListener("focus", () => { void browser.refreshMarks(); void library.refreshMarks(); });
   window.addEventListener("planche:show-picked", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); void browser.showPicked(p); });
-  window.addEventListener("planche:looks", (e) => { const d = (e as CustomEvent<{ paths: string[]; back?: boolean }>).detail; nowTab = "looks"; looks.open(d.paths, d.back); show("looks"); });
+  window.addEventListener("planche:looks", (e) => {
+    const l = (e as CustomEvent<Entry[]>).detail, photos = l.filter((x) => x.kind !== "video");
+    if (photos.length) { looks.kind = "photo"; develop.choose(photos, photos[0].path); } else looks.videos(l.map((x) => x.path));
+    show("looks");
+  });
   window.addEventListener("planche:develop", (e) => { const d = (e as CustomEvent<{ list: Entry[]; path: string }>).detail; develop.choose(d.list, d.path); show("developper"); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 

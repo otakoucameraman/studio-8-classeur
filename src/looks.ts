@@ -1,5 +1,4 @@
-// Onglet « Looks » : l'application Studio 8 (pellicules, tirages, objectifs, montage vidéo) telle quelle,
-// dans un cadre. Elle ne parle aux fichiers que par `claude.use("desktop")` : on lui fournit ici cette porte.
+// Onglet « Looks » : les outils de Studio 8 (pellicules, tirages, objectifs, montage vidéo), dans la page de Retouche. Elle ne parle aux fichiers que par `claude.use("desktop")` : on lui fournit ici cette porte.
 // La page vient de scripts/sync-studio8.mjs (public/studio8/index.html).
 import { fileUrl, isTauri, pickFolder, reveal } from "./api";
 import { h } from "./ui";
@@ -32,44 +31,99 @@ export function words(cmd: string): string[] {
   if (on) out.push(w); return out;
 }
 
+/** Dossier de travail de cette photo : la copie développée que Looks ouvre, à l'écart des dossiers de photos. */
+export const looksWork = (source: string) => call("looks_work", { source }) as Promise<string>;
+export const looksExists = (path: string) => call("looks_fs", { op: "exists", a: path, b: null }) as Promise<boolean>;
+export const looksMkdir = (path: string) => call("looks_fs", { op: "mkdir", a: path, b: null });
+
+/** Une photo à montrer (voir `s8Show` dans la page). */
+export interface LookPhoto { path: string; alt: string; home: string; fresh: boolean; quiet?: boolean }
+export interface LookState { undo: boolean; redo: boolean; paste: boolean; before: boolean; split: boolean; fit: boolean; info: string }
+/** « photo » : dans la page de Retouche, sur la même photo. « videos » et « montage » : la page entière. */
+export type LookKind = "photo" | "videos" | "montage";
+
+/** La page garde ses outils ; son habillage devient celui de l'application, et en « photo » ses barres laissent la place aux nôtres. */
+const SKIN = `
+:root{--bg:#18181a;--bg2:#1f1f22;--bg3:#26262a;--line:#34343a;--line2:#44444b;--tx:#e8e8ea;--tx2:#a9a9b0;--tx3:#8a8a92;--acc:#f2b33d;--acc2:#f7cb78;--view:#131315}
+#brand,#modeSw,#bUpd,#bInstall,#grip{display:none!important}
+#main{grid-template-columns:minmax(0,1fr) 300px!important;grid-template-rows:minmax(0,1fr)!important}
+#left{display:flex!important;flex-direction:row-reverse!important}
+#strip{width:200px!important;border-right:1px solid var(--line);border-top:0!important}
+#panel{grid-column:auto!important;grid-row:auto!important;border-top:0!important;border-left:1px solid var(--line)!important}
+#bar{padding:5px 10px;min-height:38px}#bar button{padding:3px 8px;font-size:12px}
+button{border-color:var(--line)}button:hover{background:#2f2f34;border-color:var(--line2)}
+.top{grid-template-columns:auto;padding:10px;display:grid}.top select,.top button{font-size:12px;padding:4px 8px}#bPre{background:var(--bg3);border-color:var(--line);color:var(--tx);font-weight:400}
+.mod>header h2,.sbar .at{text-transform:none;letter-spacing:0}.mod>header h2{font-size:13px}
+.tile{border-radius:8px;padding:10px 4px 7px}.tile:hover{background:#2f2f34}.tile.on{background:color-mix(in srgb,var(--acc) 12%,var(--bg3))}#tiles{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 10px}
+input[type=range]{-webkit-appearance:none;appearance:none;background:none;height:16px}
+input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:var(--line2)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;margin-top:-5px;border-radius:50%;background:#dcdce0;border:0;box-shadow:0 0 0 1px #0007}
+html.emb #bar,html.emb #strip,html.emb #hud,html.emb #drop,html.emb #vbar{display:none!important}
+html.emb #left{padding:var(--s8top,38px) 0 var(--s8foot,0px)}html.emb #panel{padding-top:var(--s8head,130px)}
+html.emb #xWhat [data-v=all]{display:none}html.emb #nodes{top:0}html.emb dialog{top:var(--s8top,38px);bottom:var(--s8foot,0px);height:fit-content;max-height:calc(100dvh - var(--s8top,38px) - var(--s8foot,0px) - 12px)!important}
+`;
+
 export class Looks {
   private frame: HTMLIFrameElement | null = null;
-  private visible = false;
-  private pending: { path: string; back: boolean; fresh: boolean }[] = [];
   private urls = new Map<string, string>();
+  private visible = false; private pending: string[] = []; private waitDom = 0;
+  kind: LookKind = "photo";
+  /** Un réglage, une annulation ou le zoom a changé dans Looks : la barre du haut suit. */
+  onState: () => void = () => {};
+  /** L'image vient d'être redessinée (l'histogramme suit). */
+  onImage: (c: HTMLCanvasElement, r: { x: number; y: number; dw: number; dh: number }) => void = () => {};
+  /** Touche frappée dans Looks ; vrai : l'application s'en occupe. */
+  onKey: (e: KeyboardEvent) => boolean = () => false;
+  /** `root` : la page Développer / Retouche, où Looks prend la place de la photo et du panneau. */
   constructor(private root: HTMLElement) { window.__s8pont = (w) => this.bridge(w); }
 
   /** Un export ou un enregistrement est en cours : ne pas mettre l'application à jour. */
   get busy(): boolean { return !!this.ask("REC||XL"); }
   private get page(): Page | null { return (this.frame?.contentWindow as Page | null) ?? null; }
-  private ask(code: string): unknown { try { return this.page?.eval(code); } catch { return undefined; } }
+  ask(code: string): unknown { try { return this.page?.eval(code); } catch { return undefined; } }
 
-  show() {
-    this.visible = true;
-    if (!this.frame) { this.frame = h("iframe.looks", { src: "/studio8/index.html", title: "Looks", allow: "autoplay; fullscreen; clipboard-write" }) as HTMLIFrameElement; this.root.append(this.frame); }
-    this.deliver(); this.frame.contentWindow?.focus();
-  }
-  private note: HTMLElement | null = null;
-  /** Bandeau « votre photo arrive », par-dessus Looks ; vide : on l'enlève. */
-  say(t: string) { this.note?.remove(); this.note = t ? h("div.dv-wait.on", h("span.dv-spin"), t) : null; if (this.note) this.root.append(this.note); }
+  /** Prépare la page à l'avance : le premier passage est alors immédiat. */
+  warm() { if (!this.frame) { this.frame = h("iframe.looks", { src: "/studio8/index.html", title: "Looks", allow: "autoplay; fullscreen; clipboard-write" }) as HTMLIFrameElement; this.root.append(this.frame); } }
+  show() { this.visible = true; this.warm(); void this.setKind(this.kind); }
   hide() { this.visible = false; this.ask("typeof cur==='object'&&cur&&cur.video&&!REC&&cur.video.pause()"); }
+  focus() { this.page?.focus(); }
 
-  /** Ouvre des fichiers. `back` : photo venue de Développer, « ↩ Renvoyer » l'enregistre à sa place. */
-  open(paths: string[], back = false, fresh = true) { this.pending.push(...paths.filter(forLooks).map((path) => ({ path: path.replace(/\\/g, "/"), back, fresh }))); if (this.visible) this.deliver(); }
+  /** La page a fini de démarrer (bibliothèque et réglages relus). */
+  private async ready(): Promise<boolean> {
+    this.warm();
+    for (let i = 0; i < 300; i++) { if (this.ask("!!DESK&&window.__s8pend===null")) return true; await new Promise((ok) => setTimeout(ok, 60)); }
+    return false;
+  }
+  async setKind(k: LookKind) {
+    this.kind = k; this.root.classList.toggle("lk-free", k !== "photo"); this.dress(); if (!(await this.ready()) || this.kind !== k) return;
+    this.dress(); if (k === "photo") { this.ask("if(MT.on){MT.back=null;mtSet(false)}"); }
+    else { this.ask(`mtSet(${k === "montage"})`); if (this.pending.length) { const l = this.pending; this.pending = []; this.ask(`(l=>{const i=cat.findIndex(c=>c.path===l[0]),n=l.filter(p=>!cat.some(c=>c.path===p));if(n.length)deskAddPaths(n);if(i>=0){cat[i].file=null;openCat(i);}})(${JSON.stringify(l)})`); } }
+    this.ask("resize();renderCat()"); this.onState();
+  }
+  private dress() { const w = this.page as (Page & { s8emb?: boolean }) | null; if (!w) return; w.s8emb = this.kind === "photo"; w.document?.documentElement?.classList.toggle("emb", this.kind === "photo"); }
+  /** Place prise par nos barres au-dessus de la page (haut, bande de photos, histogramme). */
+  place(top: number, foot: number, head: number) {
+    const w = this.page as (Page & { s8foot?: number }) | null, st = w?.document?.documentElement?.style; if (!w || !st) return; w.s8foot = foot;
+    st.setProperty("--s8top", top + "px"); st.setProperty("--s8foot", foot + "px"); st.setProperty("--s8head", head + "px");
+  }
 
-  private deliver(tries = 0) {
-    if (!this.pending.length) return;
-    // Studio 8 démarre (bibliothèque, réglages) : on attend sa fin (rtReady).
-    if (!this.ask("!!DESK&&window.__s8pend===null")) { if (tries < 200) setTimeout(() => this.deliver(tries + 1), 100); return; }
-    const l = this.pending; this.pending = []; this.say("");
-    // Déjà dans Looks : même photo, elle est seulement rouverte ; photo refaite, son ancien aperçu est oublié (ses réglages de look restent).
-    const known = new Set(this.ask("cat.map(c=>c.path)") as string[]); for (const p of l) if (p.back && known.has(p.path)) {
-      if (!p.fresh) p.back = false;
-      else this.ask(`(p=>{const i=cat.findIndex(c=>c.path===p),id=cat[i].id;pvMem.delete(id);dbTx('files','readwrite',s=>s.delete('p'+id)).catch(()=>{});if(i===catI){saveCur();catI=-1;}})(${JSON.stringify(p.path)})`);
-    }
-    const back = l.filter((p) => p.back), plain = l.filter((p) => !p.back).map((p) => p.path);
-    if (back.length) this.page!.s8Open!(back.map((p) => ({ path: p.path, from: "developper" })));
-    if (plain.length) this.ask(`(l=>{const i=cat.findIndex(c=>c.path===l[0]),n=l.filter(p=>!cat.some(c=>c.path===p));if(n.length)deskAddPaths(n);if(i>=0){cat[i].file=null;openCat(i);}})(${JSON.stringify(plain)})`);
+  /** Vidéos : ouvertes dans la page entière, avec leur bibliothèque. */
+  videos(paths: string[]) { this.pending.push(...paths.filter(forLooks).map((p) => p.replace(/\\/g, "/"))); this.kind = "videos"; if (this.visible) void this.setKind("videos"); }
+
+  /** Montre (ou ajoute) une photo. Vrai quand elle est à l'écran. */
+  async photo(o: LookPhoto): Promise<boolean> {
+    if (!(await this.ready())) throw new Error("Looks ne répond pas : fermez puis rouvrez l'application."); this.dress();
+    return !!(await (this.page as unknown as { eval(c: string): Promise<boolean> }).eval(`s8Show(${JSON.stringify(o)})`));
+  }
+  /** Coche exactement ces photos : « Coller » et « Exporter » portent sur elles. */
+  check(paths: string[]) { this.ask(`(l=>{cat.forEach(c=>{c.sel=l.includes(c.path)});renderCat()})(${JSON.stringify(paths)})`); }
+  paste() { this.ask("pasteSet()"); }
+  exportBox(several: boolean) { this.ask(`XS.dest==='dl'&&!localStorage.getItem('s8v.home')&&(XS.dest='orig',localStorage.setItem('s8v.home','1'));$('#xDest').querySelector('[data-v=orig]').textContent='Dossier des photos retouchées';XS.what='${several ? "sel" : "cur"}';$('#bExport').click()`); }
+  /** Enregistre la photo affichée, avec son look, dans ce fichier. */
+  async save(out: string): Promise<boolean> { return !!(await (this.page as unknown as { eval(c: string): Promise<unknown> }).eval(`(catI>=0&&cat[catI]?(cat[catI].out=${JSON.stringify(out)},rtSend()):false)`)); }
+  state(): LookState | null {
+    const s = this.ask("cur?JSON.stringify({undo:!$('#bUndo').disabled,redo:!$('#bRedo').disabled,paste:!$('#bPaste').disabled,before:view.before,split:view.split,fit:view.mode==='fit',info:Math.round(viewRect().z*100/Math.min(devicePixelRatio||1,2)*Math.min(devicePixelRatio||1,2))+' %  ·  '+cur.W+' × '+cur.H}):''");
+    return typeof s === "string" && s ? (JSON.parse(s) as LookState) : null;
   }
 
   private bridge(w: Page) {
@@ -116,7 +170,15 @@ export class Looks {
     // WebKit remettrait à l'écran l'image d'avant après un calcul sur la même surface (vignettes, mesures).
     const proto = w.HTMLCanvasElement.prototype, ctx = proto.getContext as (this: HTMLCanvasElement, k: string, o?: object) => unknown;
     proto.getContext = function (this: HTMLCanvasElement, k: string, o?: object) { return ctx.call(this, k, k === "webgl2" ? { ...o, preserveDrawingBuffer: true } : o); } as typeof proto.getContext;
-    w.addEventListener("DOMContentLoaded", () => { const s = make("style"); s.textContent = ".top{grid-template-columns:minmax(0,1fr)}"; w.document.head.append(s); });
+    w.addEventListener("DOMContentLoaded", () => { const s = make("style"); s.textContent = SKIN; w.document.head.append(s); this.dress(); this.root.dispatchEvent(new Event("looks-page"));
+      const soon = () => { clearTimeout(this.waitDom); this.waitDom = window.setTimeout(() => this.onState(), 60); };
+      for (const id of ["bar", "curtain", "flag"]) { const n = w.document.getElementById(id); if (n) new MutationObserver(soon).observe(n, { subtree: true, attributes: true, childList: true }); }
+      (w as unknown as { s8seen: (r: never) => void }).s8seen = (r) => { soon(); this.onImage(w.document.getElementById("gl") as HTMLCanvasElement, r); };
+    });
+    w.addEventListener("keydown", (e) => {
+      const t = e.target as HTMLElement; if (/^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === "INPUT" && !/^(range|checkbox)$/.test((t as HTMLInputElement).type)) || w.document.querySelector("dialog[open]")) return;
+      if (this.kind === "photo" && this.onKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
     // Lecture d'une vidéo par morceaux (son, table des matières) : directement par le moteur, sans limite de taille.
     const net = w.fetch.bind(w);
     w.fetch = async (u: RequestInfo | URL, o?: RequestInit) => {

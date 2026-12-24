@@ -924,6 +924,12 @@ async fn looks_fs(op: String, a: String, b: Option<String>) -> R<serde_json::Val
     .await
 }
 
+/// Dossier de travail de Looks pour cette photo.
+#[tauri::command]
+async fn looks_work(source: String) -> R<String> {
+    blocking(move || looks::work_dir(&render::CACHE_DIR.get().ok_or("cache indisponible")?.join("looks"), &source)).await
+}
+
 #[tauri::command]
 async fn looks_run(args: Vec<String>) -> R<serde_json::Value> {
     blocking(move || looks::run(&args)).await
@@ -1162,6 +1168,7 @@ pub fn run() {
             looks_write,
             looks_fs,
             looks_run,
+            looks_work,
             organize::organize_propose,
             organize::organize_apply,
             diskorg::diskorg_scan,
