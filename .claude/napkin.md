@@ -19,6 +19,10 @@
    Do instead: rendre l'image de démonstration avant/après à 100 % et regarder les captures avant de dire qu'un outil est amélioré.
 6. **[2026-12-23] Le job macos-latest peut être annulé faute de machine**
    Do instead: relancer les jobs en échec (`rerun-failed-jobs`) ; la version reste en brouillon tant que tous les builds ne sont pas verts.
+7. **[2026-12-24] La partie Windows ne se voit qu'au moment de publier**
+   Do instead: avant de proposer une version, `apt-get install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64` puis `cargo check --target x86_64-pc-windows-gnu` (3 min), et effacer ce dossier de `target` ensuite.
+8. **[2026-12-24] La page du client se publie avant l'application, et avec ses 4 fichiers**
+   Do instead: déployer `worker.js`, `album.html`, `gallery.html`, `zip.js` ensemble ; d'abord les essais `live::` contre `wrangler dev --test-scheduled`.
 
 ## Shell & Command Reliability
 1. **[2026-12-23] Dans `public/studio8/index.html`, plusieurs instructions tiennent sur une même ligne**
@@ -29,6 +33,8 @@
    Do instead: `gh api` en REST uniquement ; ne pas tenter de modifier une release.
 4. **[2026-12-23] `innerText` d'un `<select>` ne contient pas le texte des options sous WebKit**
    Do instead: lire `selectedOptions[0].textContent`.
+5. **[2026-12-24] Sous WebKit, une boucle par pixel dans une fonction `async` n'est pas accélérée (19 s au lieu de 3 s pour 24 Mpx)**
+   Do instead: mettre la boucle dans une petite fonction ordinaire appelée par la fonction `async`.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-23] Aucune clé, aucun jeton, aucune donnée personnelle dans le dépôt (il est public)**
@@ -47,7 +53,7 @@
 1. **[2026-12-23] Tout en français, court, niveau débutant, une étape et une question à la fois**
    Do instead: réponses brèves en français ; recommander au lieu de lister des options.
 2. **[2026-12-23] Économiser le crédit : modèle le plus coûteux seulement quand c'est nécessaire**
-   Do instead: confier les tâches routinières (relectures, inventaires, corrections cadrées) à des assistants Opus en effort élevé ; garder le modèle principal pour la science des couleurs et les décisions.
+   Do instead: confier les tâches routinières (relectures, inventaires, corrections cadrées) à des assistants moins coûteux ; garder le modèle principal pour la science des couleurs et les décisions.
 3. **[2026-12-23] Tous les outils de Studio 8 doivent être revus et améliorés, sans exception**
    Do instead: suivre la liste des 16 outils + masques, un par un, avec capture avant/après.
 4. **[2026-12-23] Le but final de l'émulation de film : un plugin Resolve et Premiere Pro**
