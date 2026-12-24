@@ -1232,9 +1232,10 @@ export class Browser {
       }) }, "Délai…")),
       h("div.row",
         h("button.small", { title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, async (patch) => {
-          Object.assign(p, patch);
-          await api.updateProject(path, patch).catch((e) => toast("Échec : " + e, "err"));
+          const ok = await api.updateProject(path, patch).then(() => true, (e) => { toast("Échec : " + e, "err"); return false; });
+          if (ok) Object.assign(p, patch);
           this.renderInfo();
+          return ok;
         }) }, "Type…"),
         h("button.small", { title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => {
           if (!(await untrackProject([path], p))) return;
