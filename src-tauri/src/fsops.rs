@@ -3,10 +3,11 @@
 //! Règle commune : on n'écrase jamais rien. Si un nom existe déjà, le nouveau devient
 //! « nom (2) », « nom (3) »…
 
-use crate::files::Progress;
+use crate::files::{self, is_xmp, Progress};
+use crate::online::same_content;
 use crate::{drives, projects, scan, xmp};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -50,7 +51,7 @@ pub fn free_slot(src: &Path, target: PathBuf) -> Option<PathBuf> {
     let mut t = target.clone();
     let mut i = 1;
     while fs::symlink_metadata(&t).is_ok() {
-        if t.is_file() && crate::online::same_content(src, &t) {
+        if t.is_file() && same_content(src, &t) {
             return None;
         }
         i += 1;
@@ -111,6 +112,10 @@ impl<R: io::Read> io::Read for Stoppable<R> {
 
 /// Place libre sur le disque de `path` (ou du premier dossier existant au-dessus). None : inconnue.
 fn free_space(path: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(n) = FREE.get() {
+        return Some(n);
+    }
     let dir = path.ancestors().find(|a| a.exists())?;
     #[cfg(unix)]
     {
@@ -195,6 +200,8 @@ fn pour(from: &mut dyn io::Read, to: &mut dyn FnMut(&[u8]) -> io::Result<()>) ->
 thread_local! {
     /// Essais : abîme la copie, comme un disque ou un câble défaillant.
     static SPOIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Essais : place libre annoncée par le disque.
+    pub(crate) static FREE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Écrit un fichier pour de bon sur le disque. Un disque partagé en réseau ne sait pas toujours le
@@ -286,7 +293,12 @@ pub(crate) fn move_one(src: &Path, dst: &Path) -> io::Result<u64> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(bytes),
         // Autre disque : copie vérifiée, puis suppression de l'original.
-        Err(_) if !dst.exists() => {
+        Err(e) if !dst.exists() => {
+            // Même disque, mais refusé (fichier ouvert sous Windows) : copier puis effacer viderait
+            // le dossier à moitié. Rien ne bouge.
+            if e.kind() != io::ErrorKind::CrossesDevices && crate::clients::same_disk(src, dst.parent().unwrap_or(dst)) {
+                return Err(io::Error::new(e.kind(), format!("rien n'a bougé, un fichier est peut-être ouvert dans un autre logiciel ({e})")));
+            }
             room(dst, bytes).map_err(io::Error::other)?;
             let n = copy_any(src, dst).inspect_err(|_| {
                 let _ = if dst.is_dir() { fs::remove_dir_all(dst) } else { fs::remove_file(dst) };
@@ -295,7 +307,8 @@ pub(crate) fn move_one(src: &Path, dst: &Path) -> io::Result<u64> {
             if size_of(dst) != bytes || size_of(src) != bytes {
                 return Err(io::Error::other("vérification de la copie échouée : l'original est gardé"));
             }
-            if src.is_dir() { fs::remove_dir_all(src)? } else { fs::remove_file(src)? }
+            if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) }
+                .map_err(|e| io::Error::new(e.kind(), format!("tout est copié à destination, mais l'original n'a pas pu être entièrement effacé : un fichier est peut-être ouvert ({e})")))?;
             Ok(n)
         }
         Err(e) => Err(e),
@@ -308,101 +321,217 @@ fn emit(app: Option<&AppHandle>, done: usize, total: usize, name: &str) {
     }
 }
 
-/// Fichiers et dossiers à traiter, avec le fichier .xmp de chaque photo (s'il existe et n'est pas déjà dans la liste).
-fn with_sidecars(items: &[String]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = items.iter().map(PathBuf::from).collect();
-    let set: HashSet<PathBuf> = out.iter().cloned().collect();
+/// Un fichier (ou un dossier entier) à déplacer ou copier.
+struct Piece {
+    src: PathBuf,
+    /// Sous-dossier d'arrivée : « CaptureOne/Settings153 » pour un réglage Capture One, sinon vide.
+    sub: PathBuf,
+    /// Nom coupé là où s'ajoute « (2) » : « DSC_1 » et « .NEF.cos ».
+    stem: String,
+    rest: String,
+    /// Réglage ajouté tout seul : la photo qu'il accompagne.
+    of: Option<PathBuf>,
+}
+
+impl Piece {
+    fn at(&self, dest: &Path, suffix: &str) -> PathBuf {
+        dest.join(&self.sub).join(format!("{}{suffix}{}", self.stem, self.rest))
+    }
+}
+
+/// Réglages Capture One des photos d'un dossier : (dossier de réglages, noms des fichiers).
+fn c1_settings(dir: &Path) -> Vec<(PathBuf, Vec<String>)> {
+    let list = |d: &Path| fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    let c1 = dir.join("CaptureOne");
+    list(&c1).into_iter().filter(|n| n.starts_with("Settings")).map(|n| (Path::new("CaptureOne").join(&n), list(&c1.join(&n)))).collect()
+}
+
+/// Le fichier de réglages `f` est-il à la photo `photo` ? « DSC_1.NEF.cos » pour « DSC_1.NEF ».
+fn belongs(f: &str, photo: &str) -> bool {
+    f.get(..photo.len()).is_some_and(|p| p.eq_ignore_ascii_case(photo)) && f[photo.len()..].starts_with('.')
+}
+
+/// Fichiers et dossiers à traiter, avec les réglages de chaque photo (.xmp, Capture One…). Les fichiers
+/// d'une même photo sont réunis : ils gardent toujours le même nom. Les réglages viennent après elle.
+fn groups(items: &[String]) -> Vec<Vec<Piece>> {
+    let set: HashSet<PathBuf> = items.iter().map(PathBuf::from).collect();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut c1: HashMap<PathBuf, Vec<(PathBuf, Vec<String>)>> = HashMap::new();
+    let mut index: HashMap<(PathBuf, String), usize> = HashMap::new();
+    let mut out: Vec<Vec<Piece>> = Vec::new();
     for p in items.iter().map(PathBuf::from) {
-        if p.is_file() && p.extension().map(|e| !e.eq_ignore_ascii_case("xmp")).unwrap_or(true) {
-            let sc = xmp::sidecar(&p);
-            for sc in [sc, crate::raw::sidecar(&p), crate::raw::store_path(&p)] {
-                if sc.exists() && !set.contains(&sc) && !out.contains(&sc) {
-                    out.push(sc);
-                }
+        if !seen.insert(p.clone()) {
+            continue;
+        }
+        let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
+        if p.is_dir() {
+            out.push(vec![Piece { src: p, sub: PathBuf::new(), stem: name, rest: String::new(), of: None }]);
+            continue;
+        }
+        // « DSC_1.NEF.s8dev » : même photo que « DSC_1.NEF ».
+        let st = stem(name.strip_suffix(".s8dev").or(name.strip_suffix(".s8ia")).unwrap_or(&name));
+        let k = *index.entry((dir.clone(), st.to_lowercase())).or_insert_with(|| {
+            out.push(Vec::new());
+            out.len() - 1
+        });
+        let piece = |src: PathBuf, sub: &Path, name: &str, of: Option<&PathBuf>| {
+            let (a, b) = name.split_at(st.len());
+            Piece { src, sub: sub.to_path_buf(), stem: a.into(), rest: b.into(), of: of.cloned() }
+        };
+        out[k].push(piece(p.clone(), Path::new(""), &name, None));
+        if is_xmp(&p) || !p.is_file() {
+            continue;
+        }
+        for sc in [xmp::sidecar(&p), crate::raw::sidecar(&p), crate::raw::store_path(&p)] {
+            if sc.exists() && !set.contains(&sc) && seen.insert(sc.clone()) {
+                let n = sc.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                out[k].push(piece(sc, Path::new(""), &n, Some(&p)));
             }
         }
+        for (sub, files) in c1.entry(dir.clone()).or_insert_with(|| c1_settings(&dir)) {
+            for f in files.iter().filter(|f| belongs(f, &name)) {
+                out[k].push(piece(dir.join(&*sub).join(f), sub, f, Some(&p)));
+            }
+        }
+    }
+    for g in &mut out {
+        g.sort_by_key(|p| p.of.is_some());
     }
     out
 }
 
+/// « », « (2) », « (3) »… : le premier où tout le groupe a sa place dans `dest` sans rien écraser, et sans
+/// donner son .xmp à une autre photo du même nom. Un .xmp identique déjà là convient : le RAW rejoint son JPEG.
+fn free_suffix(group: &[Piece], dest: &Path, there: &HashMap<String, Vec<PathBuf>>) -> String {
+    let photo = group.iter().any(|p| !is_xmp(&p.src));
+    let fits = |s: &str| group.iter().all(|p| {
+        let t = p.at(dest, s);
+        match (fs::symlink_metadata(&t).is_err(), photo && is_xmp(&p.src)) {
+            (free, false) => free,
+            (true, true) => !there.contains_key(&format!("{}{s}", p.stem).to_lowercase()),
+            (false, true) => same_content(&p.src, &t),
+        }
+    });
+    let mut s = String::new();
+    let mut i = 2;
+    while !fits(&s) {
+        s = format!(" ({i})");
+        i += 1;
+    }
+    s
+}
+
 /// Déplace des fichiers et dossiers dans `dest` (glisser-déposer, couper-coller).
 pub fn move_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Result<OpReport, String> {
-    let dest_p = Path::new(dest);
-    if !dest_p.is_dir() {
+    if !Path::new(dest).is_dir() {
         return Err(format!("dossier de destination introuvable : {dest}"));
     }
-    let list = with_sidecars(items);
-    let mut r = OpReport { dest: dest.into(), ..Default::default() };
-    for (i, src) in list.iter().enumerate() {
-        let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        emit(app, i, list.len(), &name);
-        if cancelled() {
-            r.failed.push((name, "arrêté avant la fin".into()));
-            break;
-        }
-        if src.parent() == Some(dest_p) {
-            continue; // déjà dans ce dossier
-        }
-        if src.is_dir() && inside(dest_p, src) {
-            r.failed.push((name, "impossible de déplacer un dossier dans lui-même".into()));
-            continue;
-        }
-        let target = unique(dest_p.join(&name));
-        let exports = if src.is_dir() { projects::exports_under(src) } else { Vec::new() };
-        match move_one(src, &target) {
-            Ok(n) => {
-                projects::keep_exports(&target, &exports);
-                r.done += 1;
-                r.bytes += n;
-                let new_name = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                if new_name != name {
-                    r.renamed.push((name, new_name));
-                }
-                r.moves.push((src.to_string_lossy().into_owned(), target.to_string_lossy().into_owned()));
-            }
-            Err(e) => r.failed.push((name, e.to_string())),
-        }
-    }
-    emit(app, list.len(), list.len(), "");
-    Ok(r)
+    Ok(transfer(app, items, groups(items), dest, false))
 }
 
 /// Copie des fichiers et dossiers dans `dest` (copier-coller). Rien n'est écrasé.
 pub fn copy_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Result<OpReport, String> {
+    let list = groups(items);
+    room(Path::new(dest), list.iter().flatten().map(|p| size_of(&p.src)).sum())?;
+    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    Ok(transfer(app, items, list, dest, true))
+}
+
+fn transfer(app: Option<&AppHandle>, items: &[String], list: Vec<Vec<Piece>>, dest: &str, copy: bool) -> OpReport {
     let dest_p = Path::new(dest);
-    let list = with_sidecars(items);
-    room(dest_p, list.iter().map(|p| size_of(p)).sum())?;
-    fs::create_dir_all(dest_p).map_err(|e| e.to_string())?;
     let mut r = OpReport { dest: dest.into(), ..Default::default() };
-    for (i, src) in list.iter().enumerate() {
-        let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        emit(app, i, list.len(), &name);
+    let total = list.iter().map(Vec::len).sum();
+    let lock = files::folder_lock(dest_p);
+    let _turn = files::wait_turn(app, &lock, 0, total);
+    let chosen: HashSet<PathBuf> = items.iter().map(PathBuf::from).collect();
+    let mut seen = files::Stems::new();
+    let mut there = std::mem::take(files::by_stem(dest_p, &mut files::Stems::new()));
+    let mut i = 0;
+    for g in &list {
+        let first = &g[0];
+        let label = |p: &Path| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        emit(app, i, total, &label(&first.src));
+        // Jamais entre une photo et ses réglages.
         if cancelled() {
-            r.failed.push((name, "arrêté avant la fin".into()));
+            r.failed.push((label(&first.src), "arrêté avant la fin".into()));
             break;
         }
-        if src.is_dir() && inside(dest_p, src) {
-            r.failed.push((name, "impossible de copier un dossier dans lui-même".into()));
+        if !copy && first.src.parent() == Some(dest_p) {
+            i += g.len();
+            continue; // déjà dans ce dossier
+        }
+        if first.src.is_dir() && inside(dest_p, &first.src) {
+            r.failed.push((label(&first.src), format!("impossible de {} un dossier dans lui-même", if copy { "copier" } else { "déplacer" })));
+            i += g.len();
             continue;
         }
-        let target = unique(dest_p.join(&name));
-        match copy_any(src, &target) {
-            Ok(n) => {
-                r.done += 1;
-                r.bytes += n;
-                let new_name = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                if new_name != name {
-                    r.renamed.push((name, new_name));
-                }
+        let suffix = free_suffix(g, dest_p, &there);
+        // Photos qui n'ont pas pu partir : leurs réglages restent avec elles.
+        let mut stayed: HashSet<&PathBuf> = HashSet::new();
+        for p in g {
+            let name = label(&p.src);
+            emit(app, i, total, &name);
+            i += 1;
+            let auto_xmp = p.of.is_some() && is_xmp(&p.src);
+            let alone = match &p.of {
+                Some(_) if auto_xmp => g.iter().filter(|x| x.of.is_none()).all(|x| stayed.contains(&x.src)),
+                Some(photo) => stayed.contains(photo),
+                None => false,
+            };
+            if alone {
+                continue;
             }
-            Err(e) => {
-                let _ = if target.is_dir() { fs::remove_dir_all(&target) } else { fs::remove_file(&target) };
-                r.failed.push((name, e.to_string()));
+            let target = p.at(dest_p, &suffix);
+            // Un .xmp qui sert aussi à une photo laissée là (RAW dont on ne prend que le JPEG) : elle garde le sien.
+            let keep = copy || (auto_xmp && (!stayed.is_empty() || files::shared_xmp(&p.src, &chosen, &mut seen)));
+            let twin = is_xmp(&p.src) && target.exists() && same_content(&p.src, &target);
+            let exports = if !copy && p.src.is_dir() { projects::exports_under(&p.src) } else { Vec::new() };
+            let ready = if p.sub.as_os_str().is_empty() { Ok(()) } else { fs::create_dir_all(dest_p.join(&p.sub)) };
+            let done = ready.and_then(|_| match (keep, twin) {
+                (true, true) => Ok(0),
+                (false, true) => merge_twin(&p.src, &target).map(|_| 0),
+                (true, false) => copy_any(&p.src, &target).inspect_err(|_| {
+                    let _ = if target.is_dir() { fs::remove_dir_all(&target) } else { fs::remove_file(&target) };
+                }),
+                (false, false) => move_one(&p.src, &target),
+            });
+            match done {
+                Ok(n) => {
+                    projects::keep_exports(&target, &exports);
+                    r.bytes += n;
+                    let new_name = label(&target);
+                    // Les réglages Capture One suivent sans être comptés : on ne les voit pas dans Trier.
+                    if p.sub.as_os_str().is_empty() {
+                        r.done += 1;
+                        if new_name != name {
+                            r.renamed.push((name, new_name));
+                        }
+                    }
+                    if !is_xmp(&target) {
+                        there.entry(format!("{}{suffix}", p.stem).to_lowercase()).or_default();
+                    }
+                    if !copy {
+                        r.moves.push((p.src.to_string_lossy().into_owned(), target.to_string_lossy().into_owned()));
+                    }
+                }
+                Err(e) => {
+                    if p.of.is_none() {
+                        stayed.insert(&p.src);
+                    }
+                    r.failed.push((name, e.to_string()));
+                }
             }
         }
     }
-    emit(app, list.len(), list.len(), "");
-    Ok(r)
+    emit(app, total, total, "");
+    r
+}
+
+/// Deux .xmp au contenu identique : il ne reste que `keep`. Un renommage plutôt qu'une suppression : si les
+/// deux chemins désignent le même fichier (majuscules), rien n'est perdu.
+fn merge_twin(gone: &Path, keep: &Path) -> io::Result<()> {
+    fs::rename(gone, keep).or_else(|e| if crate::clients::same_disk(gone, keep) { Err(e) } else { fs::remove_file(gone) })
 }
 
 /// Annule un déplacement : chaque fichier revient à sa place (si elle est libre). Les dossiers vidés
@@ -412,16 +541,30 @@ pub fn copy_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Resu
 pub fn undo_moves(moves: &[(String, String)]) -> Result<usize, String> {
     let mut n = 0;
     let mut stuck: Vec<(String, String)> = Vec::new();
-    for (from, to) in moves.iter().rev() {
+    let leaving: HashSet<PathBuf> = moves.iter().map(|(_, to)| PathBuf::from(to)).collect();
+    let mut seen = files::Stems::new();
+    for (i, (from, to)) in moves.iter().enumerate().rev() {
         let (from, to) = (Path::new(from), Path::new(to));
-        if from.exists() || !to.exists() {
+        // Seules les majuscules changent : sur Mac et Windows, les deux noms désignent le même fichier.
+        let same = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase() && (to.is_dir() || same_content(from, to));
+        let xmp = is_xmp(to);
+        let back = match (from.exists() && !same, to.exists()) {
             // Déjà revenu lors d'un premier essai.
-            n += (from.exists() && !to.exists()) as usize;
-            continue;
-        }
-        match from.parent().map(fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| move_one(to, from)) {
-            Ok(_) => n += 1,
-            Err(e) => stuck.push((to.to_string_lossy().into_owned(), e.to_string())),
+            (true, false) => Ok(()),
+            (false, false) if came_back(&moves[..i], from) => Ok(()),
+            (false, false) => Err("introuvable : le disque est-il branché ?".into()),
+            // Le .xmp partagé était resté aussi à l'origine : sa copie s'en va, sauf si une autre photo s'en sert.
+            (true, true) if xmp && same_content(from, to) => {
+                if files::shared_xmp(to, &leaving, &mut seen) { Ok(()) } else { merge_twin(to, from).map_err(|e| e.to_string()) }
+            }
+            (true, true) => Err("sa place d'origine est déjà prise".into()),
+            (false, true) => from.parent().map(fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| {
+                if xmp && files::shared_xmp(to, &leaving, &mut seen) { copy_any(to, from) } else { move_one(to, from) }
+            }).map(|_| ()).map_err(|e| e.to_string()),
+        };
+        match back {
+            Ok(()) => n += 1,
+            Err(e) => stuck.push((to.to_string_lossy().into_owned(), e)),
         }
     }
     crate::clients::undone(moves);
@@ -433,36 +576,73 @@ pub fn undo_moves(moves: &[(String, String)]) -> Result<usize, String> {
     Ok(n)
 }
 
-/// Renomme un fichier (avec son .xmp) ou un dossier. Renvoie le nouveau chemin.
+/// `p` était une étape (déplacé puis renommé, ou parti avec son dossier) : est-il déjà revenu plus loin,
+/// là où les déplacements d'avant l'avaient pris ?
+fn came_back(before: &[(String, String)], p: &Path) -> bool {
+    let mut p = p.to_path_buf();
+    before.iter().rev().any(|(from, to)| {
+        let Ok(rest) = p.strip_prefix(to) else { return false };
+        p = if rest.as_os_str().is_empty() { from.into() } else { Path::new(from).join(rest) };
+        p.exists()
+    })
+}
+
+/// Renomme un fichier (avec ses réglages) ou un dossier. Renvoie le nouveau chemin.
 pub fn rename(path: &str, new_name: &str) -> Result<String, String> {
+    rename_all(path, new_name).map(|(to, _)| to)
+}
+
+/// Pareil, avec tout ce qui a changé de nom (ancien, nouveau) : sert à annuler avec `undo_moves`.
+pub(crate) fn rename_all(path: &str, new_name: &str) -> Result<(String, Vec<(String, String)>), String> {
     let src = Path::new(path);
     let name = valid_name(new_name)?;
-    let dst = src.parent().ok_or("chemin invalide")?.join(name);
+    let dir = src.parent().ok_or("chemin invalide")?;
+    let dst = dir.join(name);
     if dst == src {
-        return Ok(path.into());
+        return Ok((path.into(), Vec::new()));
     }
     // Seule la casse change (Photo.jpg -> photo.jpg) : autorisé.
     let case_only = dst.to_string_lossy().to_lowercase() == src.to_string_lossy().to_lowercase();
     if dst.exists() && !case_only {
         return Err(format!("« {name} » existe déjà ici"));
     }
-    let sc = xmp::sidecar(src);
+    let is_file = src.is_file();
     // Le dossier des retouches porte le nom et la date du projet : il reste lié au projet renommé.
-    let exports = if src.is_dir() { projects::exports_under(src) } else { Vec::new() };
+    let exports = if is_file { Vec::new() } else { projects::exports_under(src) };
     fs::rename(src, &dst).map_err(|e| e.to_string())?;
     projects::keep_exports(&dst, &exports);
-    if src.extension().map(|e| !e.eq_ignore_ascii_case("xmp")).unwrap_or(false) && sc.exists() && sc != *src {
-        let nsc = xmp::sidecar(&dst);
-        if !nsc.exists() {
-            let _ = fs::rename(&sc, nsc);
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let mut moves = vec![(text(src), text(&dst))];
+    if !is_file || is_xmp(src) {
+        return Ok((text(&dst), moves));
+    }
+    let (sc, nsc) = (xmp::sidecar(src), xmp::sidecar(&dst));
+    if sc.exists() && sc != nsc {
+        // Le RAW garde le .xmp qu'il partageait avec ce JPEG. S'il prend le même nom juste après, il le retrouve.
+        let shared = files::shared_xmp(src, &[src.to_path_buf(), dst.clone()].into(), &mut files::Stems::new());
+        let r = match (shared, nsc.exists()) {
+            (true, false) => copy_any(&sc, &nsc).map(|_| true),
+            (false, false) => fs::rename(&sc, &nsc).map(|_| true),
+            (false, true) if same_content(&sc, &nsc) => merge_twin(&sc, &nsc).map(|_| true),
+            _ => Ok(false),
+        };
+        if r.unwrap_or(false) {
+            moves.push((text(&sc), text(&nsc)));
         }
     }
-    for (dev, ndev) in [(crate::raw::sidecar(src), crate::raw::sidecar(&dst)), (crate::raw::store_path(src), crate::raw::store_path(&dst))] {
-        if dev.exists() && !ndev.exists() {
-            let _ = fs::rename(&dev, ndev);
+    let mut own = vec![(crate::raw::sidecar(src), crate::raw::sidecar(&dst)), (crate::raw::store_path(src), crate::raw::store_path(&dst))];
+    let old = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    for (sub, files) in c1_settings(dir) {
+        for f in files.iter().filter(|f| belongs(f, &old)) {
+            own.push((dir.join(&sub).join(f), dir.join(&sub).join(format!("{name}{}", &f[old.len()..]))));
         }
     }
-    Ok(dst.to_string_lossy().into_owned())
+    for (a, b) in own {
+        if a.exists() && !b.exists() && fs::rename(&a, &b).is_ok() {
+            moves.push((text(&a), text(&b)));
+        }
+    }
+    Ok((text(&dst), moves))
 }
 
 /// Crée « Nouveau dossier » (ou le nom donné) sans écraser : renvoie le chemin créé.
@@ -516,7 +696,7 @@ pub fn delete_dir(path: &str, permanent: bool) -> Result<(), String> {
     if !p.is_dir() {
         return Err("dossier introuvable".into());
     }
-    if p.parent().is_none() || p.ancestors().count() < 3 {
+    if p.ancestors().count() < 3 || crate::clients::is_disk(p) {
         return Err("par sécurité, un disque entier ou un dossier racine ne peut pas être supprimé".into());
     }
     if permanent {
@@ -894,7 +1074,7 @@ mod tests {
         assert_eq!(r.done, 2);
         assert_eq!(fs::read(b.join("x.NEF")).unwrap(), b"old");
         assert_eq!(fs::read(b.join("x (2).NEF")).unwrap(), b"new");
-        assert!(b.join("x.xmp").exists());
+        assert!(b.join("x (2).xmp").exists() && !b.join("x.xmp").exists(), "les étoiles suivent leur photo");
         assert!(!a.join("x.NEF").exists());
         assert_eq!(undo_moves(&r.moves).unwrap(), 2);
         assert!(a.join("x.NEF").exists() && a.join("x.xmp").exists());
@@ -906,6 +1086,184 @@ mod tests {
         // Un dossier ne va pas dans lui-même.
         let r = move_paths(None, &[t.to_string_lossy().into_owned()], a.to_str().unwrap()).unwrap();
         assert_eq!((r.done, r.failed.len()), (0, 1));
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Écrit des fichiers (nom, contenu) et rend le chemin en texte.
+    fn put(dir: &Path, files: &[(&str, &str)]) {
+        for (n, data) in files {
+            let p = dir.join(n);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, data).unwrap();
+        }
+    }
+    fn text(p: PathBuf) -> String {
+        p.to_string_lossy().into_owned()
+    }
+    /// Tous les fichiers d'un dossier, triés : « nom=contenu ».
+    fn list(dir: &Path) -> Vec<String> {
+        let mut v = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() { stack.push(p) } else { v.push(format!("{}={}", p.strip_prefix(dir).unwrap().display(), fs::read_to_string(&p).unwrap())) }
+            }
+        }
+        v.sort();
+        v
+    }
+
+    /// Nom déjà pris : la photo, ses étoiles et ses réglages Capture One prennent le même nouveau nom.
+    #[test]
+    fn a_taken_name_never_gives_the_stars_to_another_photo() {
+        let t = tmp("groupe");
+        let (a, b) = (t.join("A"), t.join("B"));
+        let mine = [("D.NEF", "new"), ("D.xmp", "5"), ("D.NEF.s8dev", "dev"), ("CaptureOne/Settings153/D.NEF.cos", "cos"), ("CaptureOne/Settings153/D2.NEF.cos", "autre")];
+        put(&a, &mine);
+        put(&b, &[("D.NEF", "old")]);
+        let before = list(&a);
+        let there = ["CaptureOne/Settings153/D (2).NEF.cos=cos", "D (2).NEF.s8dev=dev", "D (2).NEF=new", "D (2).xmp=5", "D.NEF=old"];
+        let r = copy_paths(None, &[text(a.join("D.NEF"))], &text(b.clone())).unwrap();
+        assert_eq!((r.done, r.failed.len()), (3, 0), "les .cos suivent sans être comptés");
+        assert_eq!(list(&b), there);
+        fs::remove_dir_all(&b).unwrap();
+        put(&b, &[("D.NEF", "old")]);
+        let r = move_paths(None, &[text(a.join("D.NEF"))], &text(b.clone())).unwrap();
+        assert_eq!(list(&b), there);
+        assert_eq!(list(&a), ["CaptureOne/Settings153/D2.NEF.cos=autre"]);
+        assert_eq!(undo_moves(&r.moves).unwrap(), 4);
+        assert_eq!((list(&a), list(&b)), (before, vec!["D.NEF=old".to_string()]));
+        // Une autre photo sans étoiles, seulement en JPEG : elle ne prend pas celles du RAW qui arrive.
+        let c = t.join("C");
+        put(&c, &[("D.JPG", "old")]);
+        move_paths(None, &[text(a.join("D.NEF"))], &text(c.clone())).unwrap();
+        assert!(c.join("D (2).NEF").exists() && c.join("D (2).xmp").exists() && !c.join("D.xmp").exists());
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Le JPEG seul déplacé ou renommé : le RAW garde ses étoiles, et la paire peut se reformer.
+    #[test]
+    fn the_raw_keeps_its_stars_when_the_jpeg_leaves() {
+        let t = tmp("partage");
+        let (a, b) = (t.join("A"), t.join("B"));
+        put(&a, &[("D.NEF", "raw"), ("D.JPG", "jpg"), ("D.xmp", "5")]);
+        fs::create_dir_all(&b).unwrap();
+        let before = list(&a);
+        let r1 = move_paths(None, &[text(a.join("D.JPG"))], &text(b.clone())).unwrap();
+        assert_eq!((list(&a), list(&b)), (vec!["D.NEF=raw".to_string(), "D.xmp=5".into()], vec!["D.JPG=jpg".to_string(), "D.xmp=5".into()]));
+        // Le RAW rejoint son JPEG : même nom, un seul .xmp.
+        let r2 = move_paths(None, &[text(a.join("D.NEF"))], &text(b.clone())).unwrap();
+        assert!(list(&a).is_empty());
+        assert_eq!(list(&b), ["D.JPG=jpg", "D.NEF=raw", "D.xmp=5"]);
+        // Annuler l'un puis l'autre : personne ne perd ses étoiles.
+        assert_eq!(undo_moves(&r2.moves).unwrap(), 2);
+        assert_eq!((list(&a), list(&b)), (vec!["D.NEF=raw".to_string(), "D.xmp=5".into()], vec!["D.JPG=jpg".to_string(), "D.xmp=5".into()]));
+        assert_eq!(undo_moves(&r1.moves).unwrap(), 2);
+        assert_eq!((list(&a), list(&b).len()), (before.clone(), 0));
+        // Les deux ensemble : le .xmp part, comme avant.
+        let r = move_paths(None, &[text(a.join("D.JPG")), text(a.join("D.NEF"))], &text(b.clone())).unwrap();
+        assert_eq!((r.done, list(&a).len(), list(&b)), (3, 0, before.clone()));
+        assert_eq!(undo_moves(&r.moves).unwrap(), 3);
+        assert_eq!(list(&a), before);
+        // Renommer : pareil, puis la paire se reforme sans laisser de .xmp derrière.
+        let z = rename(&text(a.join("D.JPG")), "Z.JPG").unwrap();
+        assert_eq!(list(&a), ["D.NEF=raw", "D.xmp=5", "Z.JPG=jpg", "Z.xmp=5"]);
+        rename(&text(a.join("D.NEF")), "Z.NEF").unwrap();
+        assert_eq!(list(&a), ["Z.JPG=jpg", "Z.NEF=raw", "Z.xmp=5"]);
+        rename(&z, "z.jpg").unwrap();
+        assert!(a.join("Z.xmp").exists(), "le RAW garde le sien");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn capture_one_settings_follow_a_renamed_photo() {
+        let t = tmp("cos");
+        put(&t, &[("D.NEF", "raw"), ("D.xmp", "5"), ("CaptureOne/Settings153/D.NEF.cos", "cos"), ("CaptureOne/Settings153/D.NEF2.cos", "autre")]);
+        let before = list(&t);
+        let (to, moves) = rename_all(&text(t.join("D.NEF")), "Awa_1.NEF").unwrap();
+        assert!(to.ends_with("Awa_1.NEF"));
+        assert_eq!(list(&t), ["Awa_1.NEF=raw", "Awa_1.xmp=5", "CaptureOne/Settings153/Awa_1.NEF.cos=cos", "CaptureOne/Settings153/D.NEF2.cos=autre"]);
+        assert_eq!(undo_moves(&moves).unwrap(), 3);
+        assert_eq!(list(&t), before);
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Déplacement refusé sur le même disque (fichier ouvert sous Windows) : l'original reste entier.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_move_on_the_same_disk_leaves_everything_in_place() {
+        let t = tmp("refus");
+        put(&t, &[("Awa/1.NEF", "1"), ("Awa/2.NEF", "2")]);
+        // Le système refuse de renommer « Awa/. », alors qu'on peut le lire et le vider.
+        let e = move_one(&t.join("Awa/."), &t.join("Ailleurs")).unwrap_err();
+        assert!(e.to_string().contains("rien n'a bougé"), "{e}");
+        assert_eq!(list(&t), ["Awa/1.NEF=1", "Awa/2.NEF=2"]);
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Vers un autre disque : copié, vérifié, puis l'original s'en va.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_move_to_another_disk_still_works() {
+        let t = tmp("autre-disque");
+        let shm = PathBuf::from("/dev/shm");
+        if !shm.is_dir() || crate::clients::same_disk(&t, &shm) {
+            return;
+        }
+        let b = shm.join(t.file_name().unwrap());
+        fs::create_dir_all(&b).unwrap();
+        put(&t, &[("Awa/1.NEF", "1"), ("D.NEF", "raw"), ("D.JPG", "jpg"), ("D.xmp", "5")]);
+        let before = list(&t);
+        let r1 = move_paths(None, &[text(t.join("Awa")), text(t.join("D.JPG"))], &text(b.clone())).unwrap();
+        assert_eq!((list(&t), list(&b)), (vec!["D.NEF=raw".to_string(), "D.xmp=5".into()], vec!["Awa/1.NEF=1".to_string(), "D.JPG=jpg".into(), "D.xmp=5".into()]));
+        let r2 = move_paths(None, &[text(t.join("D.NEF"))], &text(b.clone())).unwrap();
+        assert!(list(&t).is_empty() && list(&b) == before);
+        undo_moves(&r2.moves).unwrap();
+        undo_moves(&r1.moves).unwrap();
+        assert_eq!((list(&t), list(&b).len()), (before, 0));
+        for d in [t, b] {
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn a_whole_disk_is_never_deleted() {
+        let t = tmp("disque");
+        put(&t, &[("PHOTOS/D.NEF", "raw")]);
+        drives::register(&t, "Baladeur", "baladeur").unwrap();
+        for permanent in [true, false] {
+            assert!(delete_dir(t.to_str().unwrap(), permanent).unwrap_err().contains("disque entier"));
+        }
+        assert!(t.join("PHOTOS/D.NEF").exists());
+        delete_dir(t.join("PHOTOS").to_str().unwrap(), true).unwrap();
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Disque débranché ou place reprise : on le dit, et l'annulation peut reprendre plus tard.
+    #[test]
+    fn undo_says_what_could_not_come_back() {
+        let t = tmp("debranche");
+        let (disk, off) = (t.join("disque"), t.join("parti"));
+        put(&disk, &[("A/1.NEF", "1"), ("A/2.NEF", "2")]);
+        for d in ["B", "C"] {
+            fs::create_dir_all(disk.join(d)).unwrap();
+        }
+        // Déplacé puis déplacé encore, et un dossier renommé après coup.
+        let mut moves = move_paths(None, &[text(disk.join("A/1.NEF")), text(disk.join("A/2.NEF"))], &text(disk.join("B"))).unwrap().moves;
+        moves.extend(move_paths(None, &[text(disk.join("B/1.NEF"))], &text(disk.join("C"))).unwrap().moves);
+        moves.extend(rename_all(&text(disk.join("C")), "D").unwrap().1);
+        fs::rename(&disk, &off).unwrap();
+        let e = undo_moves(&moves).unwrap_err();
+        assert!(e.starts_with("0 remis") && e.contains("branché"), "{e}");
+        fs::rename(&off, &disk).unwrap();
+        put(&disk, &[("A/2.NEF", "une autre")]);
+        let e = undo_moves(&moves).unwrap_err();
+        assert!(e.contains("déjà prise") && e.contains("un élément"), "{e}");
+        assert_eq!(list(&disk), ["A/1.NEF=1", "A/2.NEF=une autre", "B/2.NEF=2"]);
+        fs::remove_file(disk.join("A/2.NEF")).unwrap();
+        assert_eq!(undo_moves(&moves).unwrap(), 4, "les étapes déjà défaites ne bloquent pas");
+        assert_eq!(list(&disk), ["A/1.NEF=1", "A/2.NEF=2"]);
         let _ = fs::remove_dir_all(&t);
     }
 

@@ -868,22 +868,9 @@ fn apply_one(app: Option<&AppHandle>, s: &Step) -> Result<StepResult, String> {
         Action::Rename => {
             let from = s.from.clone().ok_or("élément à renommer absent")?;
             let name = s.name.as_deref().ok_or("nouveau nom absent")?;
-            // fsops::rename emporte le .xmp : on le note aussi, pour que l'annulation le ramène.
-            let sc = xmp::sidecar(Path::new(&from));
-            let had_sc = Path::new(&from).is_file() && sc != Path::new(&from) && sc.is_file();
-            let dev = crate::raw::sidecar(Path::new(&from));
-            let had_dev = dev.is_file();
-            let to = fsops::rename(&from, name)?;
+            let (to, moves) = fsops::rename_all(&from, name)?;
             r.message = format!("Renommé en « {} »", name.trim());
-            if to != from { r.moves.push((from, to.clone())); }
-            let nsc = xmp::sidecar(Path::new(&to));
-            if had_sc && !sc.exists() && nsc.is_file() {
-                r.moves.push((sc.to_string_lossy().into_owned(), nsc.to_string_lossy().into_owned()));
-            }
-            let ndev = crate::raw::sidecar(Path::new(&to));
-            if had_dev && !dev.exists() && ndev.is_file() {
-                r.moves.push((dev.to_string_lossy().into_owned(), ndev.to_string_lossy().into_owned()));
-            }
+            r.moves = moves;
             r.new_path = Some(to);
         }
         Action::ColorFolder => {

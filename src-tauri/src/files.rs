@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, TryLockError};
 use tauri::{AppHandle, Emitter};
 use xxhash_rust::xxh3::Xxh3;
 
@@ -75,9 +77,11 @@ fn hash_file(p: &Path) -> std::io::Result<u64> {
 /// On écrit d'abord dans un fichier temporaire : un fichier déjà présent n'est
 /// remplacé qu'une fois la copie vérifiée.
 pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
+    // Un nom à soi : deux copies en même temps n'écrivent jamais dans le même fichier temporaire.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let part = {
         let mut n = dst.file_name().map(|s| s.to_os_string()).unwrap_or_default();
-        n.push(".planche-part");
+        n.push(format!(".{}.planche-part", NEXT.fetch_add(1, Ordering::Relaxed)));
         dst.with_file_name(n)
     };
     let run = || -> std::io::Result<Result<u64, String>> {
@@ -193,6 +197,35 @@ pub fn stems(dir: &Path) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+/// Un seul travail à la fois écrit dans un dossier : le suivant attend la fin, sinon tous deux
+/// choisissent le même nom libre.
+static FOLDERS: Mutex<Vec<(PathBuf, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
+
+/// Verrou de ce dossier (qui doit exister).
+pub(crate) fn folder_lock(dir: &Path) -> Arc<Mutex<()>> {
+    let k = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let mut v = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, m)) = v.iter().find(|(d, _)| *d == k) {
+        return m.clone();
+    }
+    let m = Arc::new(Mutex::new(()));
+    v.push((k, m.clone()));
+    m
+}
+
+/// Prend le verrou, en disant qu'on attend s'il est déjà pris.
+pub(crate) fn wait_turn<'a>(app: Option<&AppHandle>, lock: &'a Mutex<()>, done: usize, total: usize) -> std::sync::MutexGuard<'a, ()> {
+    match lock.try_lock() {
+        Ok(g) => return g,
+        Err(TryLockError::Poisoned(e)) => return e.into_inner(),
+        Err(TryLockError::WouldBlock) => {}
+    }
+    if let Some(app) = app {
+        let _ = app.emit("copy-progress", Progress::new(done, total, "Attend la fin de l'autre copie dans ce dossier…"));
+    }
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub struct CopyJob<'a> {
     pub files: &'a [String],
     pub dest: &'a Path,
@@ -204,11 +237,28 @@ pub struct CopyJob<'a> {
 /// Copie une liste de fichiers (et leurs XMP) dans `dest`. Les fichiers RAW+JPEG
 /// de même nom gardent le même numéro.
 pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usize, rep: &mut Report) {
+    copy_into_with(app, job, &[], done0, total, rep)
+}
+
+/// Pareil. `known` : (fichier de la carte, son exemplaire déjà copié). Le JPEG d'un RAW déjà dans
+/// `dest` prend le numéro de ce RAW.
+pub fn copy_into_with(app: Option<&AppHandle>, job: CopyJob, known: &[(String, String)], done0: usize, total: usize, rep: &mut Report) {
     if let Err(e) = fs::create_dir_all(job.dest) {
         rep.failed.push((job.dest.display().to_string(), e.to_string()));
         return;
     }
+    let lock = folder_lock(job.dest);
+    let _turn = wait_turn(app, &lock, done0, total);
     let mut given: HashMap<(PathBuf, String), String> = HashMap::new();
+    let real = |p: &Path| p.canonicalize().ok();
+    let dest = real(job.dest);
+    for (card, at) in known {
+        let (card, at) = (Path::new(card), Path::new(at));
+        let (Some(dir), Some(name), Some(to)) = (card.parent(), card.file_stem(), at.file_stem()) else { continue };
+        if at.is_file() && dest.is_some() && at.parent().and_then(real) == dest {
+            given.insert((dir.to_path_buf(), name.to_string_lossy().to_lowercase()), to.to_string_lossy().into_owned());
+        }
+    }
     let mut n = job.start;
     // Noms (sans extension) déjà présents : la numérotation continue après eux
     // au lieu de retomber sur « Projet_001 » d'un import précédent.
@@ -231,7 +281,7 @@ pub fn copy_into(app: Option<&AppHandle>, job: CopyJob, done0: usize, total: usi
                         let s = apply_pattern(p, src, n, job.project);
                         n += 1;
                         let t = job.dest.join(match &ext { Some(e) => format!("{s}.{e}"), None => s.clone() });
-                        // Vérifié aussi sur le disque : une autre carte se copie peut-être en même temps.
+                        // Vérifié aussi sur le disque : le shooting en direct y écrit peut-être en même temps.
                         if !numbered || !(existing.contains(&s.to_lowercase()) || t.exists()) {
                             break s;
                         }
@@ -362,10 +412,42 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>, errs: &mut Vec<(String, String)>)
     }
 }
 
+pub(crate) fn is_xmp(p: &Path) -> bool {
+    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xmp"))
+}
+
+/// Fichiers de chaque dossier déjà lu, par nom sans extension (en minuscules), .xmp exclus.
+pub(crate) type Stems = HashMap<PathBuf, HashMap<String, Vec<PathBuf>>>;
+
+fn low_stem(p: &Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+pub(crate) fn by_stem<'a>(dir: &Path, seen: &'a mut Stems) -> &'a mut HashMap<String, Vec<PathBuf>> {
+    seen.entry(dir.to_path_buf()).or_insert_with(|| {
+        let mut m: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if !is_xmp(&p) && !e.file_type().is_ok_and(|t| t.is_dir()) {
+                m.entry(low_stem(&p)).or_default().push(p);
+            }
+        }
+        m
+    })
+}
+
+/// Le .xmp de `f` sert-il aussi à un fichier qui reste là (RAW dont on ne prend que le JPEG) ?
+/// `leaving` : ceux qui partent.
+pub(crate) fn shared_xmp(f: &Path, leaving: &HashSet<PathBuf>, seen: &mut Stems) -> bool {
+    let Some(dir) = f.parent() else { return false };
+    by_stem(dir, seen).get(&low_stem(f)).is_some_and(|v| v.iter().any(|p| !leaving.contains(p)))
+}
+
 /// Fichiers à retirer : les fichiers demandés et leur XMP s'il ne sert à aucun autre fichier.
 fn with_sidecars(files: &[String]) -> (HashSet<PathBuf>, Vec<PathBuf>) {
     let set: HashSet<PathBuf> = files.iter().map(PathBuf::from).collect();
     let mut targets: Vec<PathBuf> = set.iter().cloned().collect();
+    let mut seen = Stems::new();
     for f in &set {
         // Le développement est propre à ce fichier : il part toujours avec lui.
         for dev in [crate::raw::sidecar(f), crate::raw::store_path(f)] {
@@ -377,21 +459,7 @@ fn with_sidecars(files: &[String]) -> (HashSet<PathBuf>, Vec<PathBuf>) {
         if !sc.exists() || targets.contains(&sc) {
             continue;
         }
-        let stem = f.file_stem().map(|s| s.to_string_lossy().to_lowercase());
-        let shared = f
-            .parent()
-            .and_then(|d| fs::read_dir(d).ok())
-            .map(|rd| {
-                rd.flatten().any(|e| {
-                    let p = e.path();
-                    let is_xmp = p.extension().map(|x| x.eq_ignore_ascii_case("xmp")).unwrap_or(false);
-                    !is_xmp
-                        && !set.contains(&p)
-                        && p.file_stem().map(|s| s.to_string_lossy().to_lowercase()) == stem
-                })
-            })
-            .unwrap_or(false);
-        if !shared {
+        if !shared_xmp(f, &set, &mut seen) {
             targets.push(sc);
         }
     }
@@ -501,4 +569,68 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    fn base(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("planche-files-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Deux cartes copiées en même temps dans le même projet : tout arrive, rien n'est mélangé.
+    #[test]
+    fn two_cards_copied_at_once_into_the_same_project() {
+        let base = base("2cartes");
+        let dest = base.join("projet");
+        let cards: Vec<Vec<String>> = (0..2u8).map(|c| (0..40u8).map(|i| {
+            let p = base.join(format!("carte{c}/DSC_{i:04}.NEF"));
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let mut data = vec![i; 200_000];
+            data[0] = c;
+            fs::write(&p, data).unwrap();
+            p.to_string_lossy().into_owned()
+        }).collect()).collect();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            for files in &cards {
+                s.spawn(|| {
+                    start.wait();
+                    let mut rep = Report::default();
+                    copy_into(None, CopyJob { files, dest: &dest, pattern: Some("Awa_{nnnn}"), start: 1, project: "Awa" }, 0, 40, &mut rep);
+                    assert_eq!((rep.copied, rep.failed.len()), (40, 0), "{:?}", rep.failed);
+                });
+            }
+        });
+        let there: HashSet<(u8, u8)> = fs::read_dir(&dest).unwrap().flatten().map(|e| { let d = fs::read(e.path()).unwrap(); (d[0], d[1]) }).collect();
+        assert_eq!((there.len(), fs::read_dir(&dest).unwrap().count()), (80, 80));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Les JPEG copiés après leurs RAW prennent leurs numéros.
+    #[test]
+    fn a_jpeg_copied_later_takes_the_number_of_its_raw() {
+        let base = base("paire");
+        let (card, dest) = (base.join("carte"), base.join("projet"));
+        fs::create_dir_all(&card).unwrap();
+        let path = |n: &str| card.join(n).to_string_lossy().into_owned();
+        for i in 1..=3u8 {
+            fs::write(card.join(format!("DSC_{i}.NEF")), vec![i; 900]).unwrap();
+            fs::write(card.join(format!("DSC_{i}.JPG")), vec![i; 90]).unwrap();
+        }
+        let copy = |files: &[String], known: &[(String, String)]| {
+            let mut rep = Report::default();
+            copy_into_with(None, CopyJob { files, dest: &dest, pattern: Some("Awa_{nnnn}"), start: 1, project: "Awa" }, known, 0, files.len(), &mut rep);
+            assert_eq!((rep.copied, rep.failed.len()), (files.len(), 0));
+        };
+        copy(&["DSC_1.NEF", "DSC_2.NEF", "DSC_3.NEF"].map(path), &[]);
+        // DSC_1 : l'exemplaire connu est dans un autre dossier, son numéro ne vaut rien ici.
+        fs::create_dir_all(base.join("ailleurs")).unwrap();
+        fs::write(base.join("ailleurs/Awa_0002.NEF"), vec![1; 900]).unwrap();
+        let at = |p: PathBuf| p.to_string_lossy().into_owned();
+        let known = [(path("DSC_1.NEF"), at(base.join("ailleurs/Awa_0002.NEF"))), (path("DSC_3.NEF"), at(dest.join("Awa_0003.NEF"))), (path("DSC_2.NEF"), at(dest.join("Awa_0002.NEF")))];
+        copy(&["DSC_2.JPG", "DSC_3.JPG", "DSC_1.JPG"].map(path), &known);
+        for (n, i) in [("Awa_0002.JPG", 2), ("Awa_0003.JPG", 3), ("Awa_0004.JPG", 1)] {
+            assert_eq!(fs::read(dest.join(n)).unwrap()[0], i, "{n}");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
 }
