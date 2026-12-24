@@ -185,6 +185,8 @@ interface Row {
   p: ReviewPhoto; q: QualityPhoto | null;
   ai: BatchPhoto | null; aiStatus: "none" | "skip" | "ok" | "fail"; aiMsg: string;
   proposed: number | null; checked: boolean;
+  /** Note ou case changée à la main : « Réessayer » n'y touche plus. */
+  touched: boolean;
   /** Mode mixte : avis de chaque passe, et modèle dont vient la note affichée. */
   haiku: BatchPhoto | null; opus: BatchPhoto | null; opusSent: boolean; source: "" | "haiku" | "opus";
 }
@@ -206,6 +208,7 @@ function localIssues(q: QualityPhoto | null): string[] {
 }
 /** Proposition : Claude d'abord ; sinon l'analyse locale propose seulement de rejeter les floues et les doublons. */
 function propose(r: Row) {
+  if (r.touched) return;
   if (r.ai && r.aiStatus === "ok") r.proposed = Math.max(-1, Math.min(5, Math.round(r.ai.rating)));
   else if (r.q?.flou || (r.q?.doublonDe && !r.q.meilleureDuGroupe)) r.proposed = -1;
   else r.proposed = null;
@@ -254,7 +257,7 @@ export function openReview(photos: ReviewPhoto[], opts: ReviewOpts) {
   const list = photos.filter((p) => p.kind !== "video");
   if (!list.length) return toast("Aucune photo à analyser");
   const hasKey = !isTauri || !!settings.claudeKey;
-  const rows: Row[] = list.map((p) => ({ p, q: null, ai: null, aiStatus: "none", aiMsg: "", proposed: null, checked: false, haiku: null, opus: null, opusSent: false, source: "" }));
+  const rows: Row[] = list.map((p) => ({ p, q: null, ai: null, aiStatus: "none", aiMsg: "", proposed: null, checked: false, touched: false, haiku: null, opus: null, opusSent: false, source: "" }));
   let job = "";
   let cancelled = false;
   let batches: Batch[] = [];
@@ -462,7 +465,7 @@ export function openReview(photos: ReviewPhoto[], opts: ReviewOpts) {
   }
 
   function starsEdit(r: Row, card: () => void): HTMLElement {
-    const set = (n: number) => { r.proposed = r.proposed === n ? null : n; r.checked = r.proposed !== null && r.proposed !== r.p.rating; card(); updateCount(); };
+    const set = (n: number) => { r.touched = true; r.proposed = r.proposed === n ? null : n; r.checked = r.proposed !== null && r.proposed !== r.p.rating; card(); updateCount(); };
     return h("div.rvw-stars", { title: "Note proposée (cliquez pour la changer)" },
       ...[1, 2, 3, 4, 5].map((n) => h("span" + ((r.proposed ?? 0) >= n ? ".on" : ""), { onclick: (e: Event) => { e.preventDefault(); set(n); } }, "★")),
       h("span.rej" + (r.proposed === -1 ? ".on" : ""), { title: "Rejeter", onclick: (e: Event) => { e.preventDefault(); set(-1); } }, "✕"));
@@ -473,7 +476,7 @@ export function openReview(photos: ReviewPhoto[], opts: ReviewOpts) {
     let el: HTMLElement;
     const redraw = () => { const n = cardOf(r); el.replaceWith(n); };
     const cb = h("input", { type: "checkbox", checked: r.checked, disabled: r.proposed === null,
-      onchange: () => { r.checked = cb.checked; updateCount(); } }) as HTMLInputElement;
+      onchange: () => { r.touched = true; r.checked = cb.checked; updateCount(); } }) as HTMLInputElement;
     el = h("label.rev" + (r.proposed === -1 ? ".bad" : "") + (r.q?.meilleureDuGroupe ? ".best" : "") + (r.aiStatus === "fail" ? ".fail" : ""),
       h("img", { src: fileUrl("thumb", r.p.path, r.p.mtime), loading: "lazy", decoding: "async", alt: "" }),
       h("div.rev-meta", cb, starsEdit(r, redraw),
@@ -526,7 +529,7 @@ export function openReview(photos: ReviewPhoto[], opts: ReviewOpts) {
     applyBtn.disabled = n === 0;
   }
   function checkAll(on: boolean) {
-    for (const r of rows) if (match(r, filter) && r.proposed !== null) r.checked = on;
+    for (const r of rows) if (match(r, filter) && r.proposed !== null && r.checked !== on) { r.checked = on; r.touched = true; }
     renderGrid(); updateCount(); if (filter === "checked") renderFilters();
   }
 

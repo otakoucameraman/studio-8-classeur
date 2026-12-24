@@ -47,7 +47,8 @@ export function editDeadlineDialog(
   const dateIn = h("input", { type: "date" }) as HTMLInputElement;
   const info = h("div.card.soft");
   const sync = () => {
-    daysIn.value = days ? String(days) : "";
+    // Pendant la frappe, le champ reste tel quel : vidé, il peut recevoir un autre nombre.
+    if (document.activeElement !== daysIn) daysIn.value = days ? String(days) : "";
     const q = { shootDate: shoot, created: p.created, deadlineDays: days };
     const due = dueDate(q);
     dateIn.value = due ? ymd(new Date(due)) : "";
@@ -59,7 +60,8 @@ export function editDeadlineDialog(
     presets.forEach((b) => b.classList.toggle("on", +b.dataset.d! === days));
   };
   shootIn.addEventListener("change", () => { if (shootIn.value) shoot = shootIn.value; sync(); });
-  daysIn.addEventListener("input", () => { const v = Math.round(+daysIn.value); days = v > 0 ? v : days; sync(); });
+  daysIn.addEventListener("input", () => { const v = Math.round(+daysIn.value); if (!(v > 0)) return; days = Math.min(v, 730); sync(); });
+  daysIn.addEventListener("blur", () => sync());
   dateIn.addEventListener("change", () => {
     if (!dateIn.value) return;
     const [y, mo, d] = dateIn.value.split("-").map(Number);
