@@ -14,6 +14,7 @@ use rayon::prelude::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::fs;
+use std::io::{Read, Write};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -73,7 +74,8 @@ fn plan(bytes: &[u8], size: usize, output: Option<&str>) -> R<Model> {
 }
 
 /// Un modèle : lu sur l'ordinateur s'il est là et intact, sinon téléchargé et vérifié (adresses essayées dans l'ordre).
-fn fetch(dir: &Path, name: &str, urls: &[String], sum: &str, offline: &str) -> R<Vec<u8>> {
+/// Un téléchargement coupé ou arrêté reprend où il en était, même avec une connexion lente.
+fn fetch(dir: &Path, name: &str, urls: &[String], sum: &str, offline: &str, stop: &dyn Fn() -> bool) -> R<Vec<u8>> {
     use sha2::{Digest, Sha256};
     let good = |b: &[u8]| Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>() == *sum;
     let p = dir.join(format!("{name}.bin"));
@@ -82,25 +84,72 @@ fn fetch(dir: &Path, name: &str, urls: &[String], sum: &str, offline: &str) -> R
             return Ok(b);
         }
     }
-    let c = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(600)).build().map_err(|e| e.to_string())?;
-    let get = |u: &String| c.get(u).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).ok().filter(|b| good(b));
-    let b = urls.iter().find_map(get).ok_or(offline)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = p.with_extension("part");
-    fs::write(&tmp, &b).and_then(|_| fs::rename(&tmp, &p)).map_err(|e| e.to_string())?;
-    Ok(b.to_vec())
+    // Ce délai vaut pour chaque morceau reçu, pas pour tout le fichier.
+    let c = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(60)).build().map_err(|e| e.to_string())?;
+    let get = |u: &String| -> Option<Vec<u8>> {
+        let had = fs::metadata(&tmp).map_or(0, |m| m.len());
+        let mut q = c.get(u);
+        if had > 0 {
+            q = q.header("Range", format!("bytes={had}-"));
+        }
+        let mut r = q.send().ok()?;
+        match r.status().as_u16() {
+            200 | 206 => {}
+            // Rien après ce qu'on a déjà : ce début ne vaut rien.
+            416 => {
+                let _ = fs::remove_file(&tmp);
+                return None;
+            }
+            _ => return None,
+        }
+        let more = r.status().as_u16() == 206;
+        let mut f = fs::OpenOptions::new().create(true).write(true).append(more).truncate(!more).open(&tmp).ok()?;
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            if stop() {
+                return None;
+            }
+            match r.read(&mut buf).ok()? {
+                0 => break,
+                n => f.write_all(&buf[..n]).ok()?,
+            }
+        }
+        drop(f);
+        let b = fs::read(&tmp).ok()?;
+        if good(&b) {
+            return Some(b);
+        }
+        let _ = fs::remove_file(&tmp);
+        None
+    };
+    let mut found = fs::read(&tmp).ok().filter(|b| good(b));
+    for u in urls {
+        if found.is_some() || stop() {
+            break;
+        }
+        found = get(u);
+    }
+    let b = match found {
+        Some(b) => b,
+        None if stop() => return Err("Analyse arrêtée.".into()),
+        None => return Err(offline.into()),
+    };
+    fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
+    Ok(b)
 }
 
-fn brain(dir: &Path) -> R<Arc<Brain>> {
+fn brain(dir: &Path, stop: &dyn Fn() -> bool) -> R<Arc<Brain>> {
     static B: Mutex<Option<Arc<Brain>>> = Mutex::new(None);
     let mut b = B.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(x) = &*b {
         return Ok(x.clone());
     }
-    const NET: &str = "La première fois, la reconnaissance des personnes se télécharge (53 Mo) : vérifiez la connexion internet, puis réessayez.";
+    const NET: &str = "La première fois, la reconnaissance des personnes se télécharge (53 Mo) : vérifiez la connexion internet, puis réessayez. Le téléchargement reprend où il s'était arrêté.";
     let get = |i: usize| {
         let (name, urls, sum) = &sources()[i];
-        fetch(dir, name, urls, sum, NET)
+        fetch(dir, name, urls, sum, NET, stop)
     };
     let x = Arc::new(Brain { find: plan(&get(0)?, FIND, None)?, who: plan(&get(1)?, 112, None)?, place: plan(&get(2)?, PLACE, Some("463"))? });
     *b = Some(x.clone());
@@ -626,7 +675,7 @@ fn read_all(dir: &Path, paths: &[String], stop: &(dyn Fn() -> bool + Sync), prog
     let before = total - todo.len();
     progress(before, total);
     if !todo.is_empty() {
-        let brain = brain(dir)?;
+        let brain = brain(dir, stop)?;
         let (next, done, broken) = (AtomicUsize::new(0), AtomicUsize::new(before), Mutex::new(None::<String>));
         let c = Mutex::new((c, &mut have));
         // La moitié des cœurs : on continue de trier pendant l'analyse.
@@ -1105,6 +1154,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+    #[test]
+    fn cut_download_goes_on() {
+        use sha2::{Digest, Sha256};
+        let d = tmp("reprise");
+        let file: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let sum = Sha256::digest(&file).iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = vec![format!("http://{}/m", l.local_addr().unwrap())];
+        let all = file.clone();
+        // Première demande : coupée au milieu. Ensuite : la suite seulement.
+        let srv = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for i in 0..2 {
+                let (mut c, _) = l.accept().unwrap();
+                let mut b = [0u8; 4096];
+                let n = c.read(&mut b).unwrap();
+                let q = String::from_utf8_lossy(&b[..n]).to_lowercase();
+                let from: usize = q.lines().find_map(|x| x.strip_prefix("range: bytes=")).map_or(0, |x| x.trim_end_matches('-').parse().unwrap());
+                asked.push(from);
+                let code = if from > 0 { "206 Partial Content" } else { "200 OK" };
+                write!(c, "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", all.len() - from).unwrap();
+                let to = if i == 0 { 120_000 } else { all.len() };
+                c.write_all(&all[from..to]).unwrap();
+            }
+            asked
+        });
+        let get = |stop: bool| fetch(&d, "m", &url, &sum, "hors ligne", &move || stop);
+        assert_eq!(get(true).unwrap_err(), "Analyse arrêtée.");
+        assert_eq!(get(false).unwrap_err(), "hors ligne");
+        assert!(get(false).unwrap() == file);
+        assert_eq!(srv.join().unwrap(), [0, 120_000]);
+        // Déjà là : plus aucun téléchargement.
+        assert!(get(false).unwrap() == file && !d.join("m.part").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
     /// Empreinte proche de l'axe `k`, avec un peu de bruit.
     fn near(k: usize, j: usize, dim: usize) -> Vec<f32> {
