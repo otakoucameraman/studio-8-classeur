@@ -337,6 +337,38 @@ fn original(p: &Path) -> Result<Vec<u8>, String> {
     render_jpeg(p, None, 95, None).map(|r| r.0)
 }
 
+/// Album d'un dossier qui n'est pas un projet : sa fiche est gardée dans l'application (`home`), rien
+/// n'est écrit dans le dossier du photographe. `exports` : ce dossier.
+const FREE: &str = "album";
+
+pub fn free_album(home: &Path, dir: &str) -> Result<(String, projects::Project), String> {
+    if !Path::new(dir).is_dir() {
+        return Err("ce dossier est introuvable".into());
+    }
+    let at = home.join(format!("{:016x}", xxhash_rust::xxh3::xxh3_64(dir.as_bytes())));
+    let p = match projects::load(&at) {
+        Some(p) => p,
+        None => {
+            let name = Path::new(dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let p = projects::Project { id: new_id()?, name, media: FREE.into(), exports: dir.into(), created: projects::now(), ..Default::default() };
+            fs::create_dir_all(&at).map_err(|e| e.to_string())?;
+            projects::save(&at, &p)?;
+            p
+        }
+    };
+    Ok((at.to_string_lossy().into_owned(), p))
+}
+
+/// Albums en ligne envoyés sans projet, du plus récent au plus ancien.
+pub fn free_albums(home: &Path) -> Vec<(String, projects::Project)> {
+    let mut out: Vec<_> = fs::read_dir(home).into_iter().flatten().flatten()
+        .filter_map(|e| Some((e.path().to_string_lossy().into_owned(), projects::load(&e.path())?)))
+        .filter(|(_, p)| p.album.as_ref().is_some_and(|g| !g.url.is_empty()))
+        .collect();
+    out.sort_by_key(|(_, p)| std::cmp::Reverse(p.album.as_ref().map_or(0, |g| g.published)));
+    out
+}
+
 /// Met l'album de livraison en ligne. L'album n'est montré au client que complet : si une photo ne passe pas,
 /// rien ne change pour lui, et un nouvel essai ne renvoie que ce qui manque.
 pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Result<Gallery, String> {
@@ -439,7 +471,7 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     }
     let expires = if req.expires_days > 0 { projects::now() + req.expires_days as u64 * 86_400_000 } else { 0 };
     let m = serde_json::json!({
-        "kind": "album", "title": proj.name, "client": req.client, "date": req.date, "studio": req.studio,
+        "kind": "album", "title": if proj.media == FREE { &req.client } else { &proj.name }, "client": req.client, "date": req.date, "studio": req.studio,
         "message": req.message, "thanks": req.thanks, "photos": photos.into_inner().unwrap(), "expires": expires, "pin": req.pin.trim(),
     });
     check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
@@ -451,6 +483,9 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     g.pin = req.pin.trim().to_string();
     proj = projects::load(&root).unwrap_or(proj);
     proj.album = Some(g.clone());
+    if proj.media == FREE {
+        proj.client = req.client;
+    }
     projects::save(&root, &proj)?;
     Ok(g)
 }
@@ -1201,6 +1236,26 @@ mod live {
         r.target = 5;
         let g = publish(None, &cfg, r).unwrap().gallery;
         fs::write(out, format!("{}\n{}\n", g.url, t.display())).unwrap();
+    }
+
+    #[test]
+    fn an_album_needs_no_project() {
+        let t = std::env::temp_dir().join(format!("planche-libre-{}", new_id().unwrap()));
+        let (home, dir) = (t.join("app"), t.join("Exports/Awa"));
+        fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+        let (at, mut p) = free_album(&home, d).unwrap();
+        assert_eq!((p.name.as_str(), p.exports.as_str(), p.media.as_str()), ("Awa", d, FREE));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "rien n'est écrit chez le photographe");
+        assert!(free_albums(&home).is_empty(), "pas encore envoyé");
+        p.album = Some(Gallery { id: "x".into(), url: "https://a/x".into(), published: 5, ..Default::default() });
+        projects::save(Path::new(&at), &p).unwrap();
+        // Le même dossier retrouve son album ; un autre dossier a le sien.
+        assert_eq!(free_album(&home, d).unwrap().1.album.unwrap().id, "x");
+        assert_ne!(free_album(&home, t.to_str().unwrap()).unwrap().0, at);
+        assert_eq!(free_albums(&home).len(), 1);
+        assert!(free_album(&home, "/nulle/part").is_err());
+        let _ = fs::remove_dir_all(&t);
     }
 
     #[test]

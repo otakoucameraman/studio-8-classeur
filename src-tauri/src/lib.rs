@@ -749,6 +749,21 @@ async fn album_publish(app: AppHandle, cfg: online::Cfg, req: online::AlbumReq, 
     }).await
 }
 
+fn albums_home(app: &AppHandle) -> R<PathBuf> {
+    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("albums"))
+}
+
+/// Album d'un dossier qui n'est pas un projet.
+#[tauri::command]
+fn album_free(app: AppHandle, dir: String) -> R<(String, projects::Project)> {
+    online::free_album(&albums_home(&app)?, &dir)
+}
+
+#[tauri::command]
+fn albums_free(app: AppHandle) -> R<Vec<(String, projects::Project)>> {
+    Ok(online::free_albums(&albums_home(&app)?))
+}
+
 #[tauri::command]
 async fn album_state(cfg: online::Cfg, project: String) -> R<online::Selection> {
     blocking(move || online::album_state(&cfg, &project)).await
@@ -1140,6 +1155,8 @@ pub fn run() {
             agent_task_status,
             gallery_publish,
             album_publish,
+            album_free,
+            albums_free,
             album_state,
             album_remove,
             online_usage,

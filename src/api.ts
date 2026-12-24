@@ -70,7 +70,11 @@ export interface People {
   asks: { kind: "p" | "d"; a: string; b: string }[]; unread: number;
 }
 export interface Project {
-  id: string; name: string; client: string; category: Category; media: "photo" | "video";
+  id: string; name: string; client: string; category: Category;
+  /** « album » : album envoyé d'un dossier qui n'est pas un projet. */
+  media: "photo" | "video" | "album";
+  /** Dossier des photos retouchées, s'il n'est pas à sa place habituelle. */
+  exports?: string;
   created: number; shootDate: string; deadlineDays: number | null; status: Status;
   deliveredAt: number | null; lastActivity: number; archivedAt: number | null; archivePath: string; notes: string;
   /** Nombre de photos choisies par le client, à livrer. */
@@ -254,6 +258,8 @@ export const api = {
   peopleCorrect: (kind: "p" | "d", paths: string[], id: string, yes: boolean) => call<string>("people_correct", { kind, paths, id, yes }),
   peopleForget: (id: string | null) => call<void>("people_forget", { id }),
   albumPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job: string) => call<Gallery>("album_publish", { cfg, req, job }),
+  albumFree: (dir: string) => call<[string, Project]>("album_free", { dir }),
+  albumsFree: () => call<[string, Project][]>("albums_free"),
   albumState: (cfg: OnlineCfg, project: string) => call<Selection>("album_state", { cfg, project }),
   albumRemove: (cfg: OnlineCfg, project: string) => call<void>("album_remove", { cfg, project }),
   onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number }>("online_usage", { cfg }),

@@ -98,6 +98,7 @@ const projects = [
   project(7, "Anniversaire Koffi", "client", 15, 7, "livre", true),
 ];
 (projects[0] as Record<string, unknown>).gallery = { id: "k7Qm2xPa9TzR4wHn", url: "https://planche-selection.studio8.workers.dev/g/k7Qm2xPa9TzR4wHn", published: now - 2 * DAY, count: 86, pin: "4821", expires: now + 58 * DAY, files: Object.fromEntries(Array.from({ length: 86 }, (_, i) => [`DSC_${1200 + i}.jpg`, `DSC_${1200 + i}.NEF`])), appliedAt: null, appliedCount: 0 };
+const freeAlbums = new Map<string, Record<string, unknown>>();
 function source() {
   const out = [];
   const base = new Date(); base.setHours(9, 0, 0, 0);
@@ -449,10 +450,13 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       const album = { id: "A1bumDem0Pq7xYz2", url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xYz2", published: now, count: total, pin: r.pin, expires: now + 365 * DAY, files: {}, appliedAt: null, appliedCount: 0 };
       const p = projects.find((x) => x.path === r.project) as Record<string, unknown> | undefined;
       if (p) p.album = album;
+      const f = freeAlbums.get(r.project); if (f) { f.album = album; f.client = (args.req as { client: string }).client; }
       return album;
     }
     case "album_state": return { picked: [], validated: false, updated: now, comment: "", opened: now - 7200_000, validatedAt: null, downloaded: now - 3600_000 };
     case "album_remove": return null;
+    case "album_free": { const dir = String(args.dir), at = "/app/albums/" + dir; if (!freeAlbums.has(at)) freeAlbums.set(at, { id: at, name: dir.split("/").pop(), client: "", category: "", media: "album", exports: dir, status: "", album: null }); return [at, { ...freeAlbums.get(at) }]; }
+    case "albums_free": return [...freeAlbums].filter(([, p]) => p.album);
     case "online_usage": return { used: 1.3e9, free: 10 * 1024 ** 3 };
     case "gallery_notes": case "gallery_mark": case "gallery_reopen": case "gallery_remove": return null;
     case "team_publish": return null;
