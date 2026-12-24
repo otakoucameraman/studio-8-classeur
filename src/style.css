@@ -1148,7 +1148,7 @@ main.view.lk.active { display: grid; grid-template-columns: 78px minmax(0, 1fr) 
 .dv-wait { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: none; align-items: center; gap: 9px; background: #000c; color: #fff; padding: 9px 16px; border-radius: 20px; z-index: 5; } .dv-wait.on { display: flex; }
 .dv-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff4; border-top-color: #fff; animation: dvspin .8s linear infinite; } @keyframes dvspin { to { transform: rotate(1turn); } }
 .dv-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; cursor: default; }
-.dv-strip { display: flex; gap: 5px; padding: 6px 8px; background: var(--bg2); border-top: 1px solid var(--line); overflow-x: auto; height: 92px; flex: none; }
+.dv-strip { display: flex; gap: 5px; padding: 6px 8px; background: var(--bg2); border-top: 1px solid var(--line); overflow-x: auto; min-height: 92px; flex: none; }
 .dv-strip:empty { display: none; }
 .dv-th { position: relative; padding: 2px; width: 92px; flex: none; border: 2px solid transparent; background: var(--bg3); display: flex; flex-direction: column; gap: 1px; } .dv-th img { width: 100%; height: 52px; object-fit: contain; display: block; } .dv-th > span:last-child { font-size: 10px; color: var(--fg3); overflow: hidden; text-overflow: ellipsis; }
 .dv-th.sel { border-color: var(--line2); background: var(--bg4); } .dv-th.cur { border-color: var(--accent); } .dv-th.rejected img { opacity: .35; }

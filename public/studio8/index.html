@@ -1836,6 +1836,14 @@ function iccSpace(icc){
   if(/sRGB/i.test(s))return 'srgb';
   return 'unknown';
 }
+/* Boucles par pixel hors des fonctions « async » : sur Mac (WebKit), elles y tournent sans accélération (un RAW de 24 Mpx prenait plusieurs secondes) */
+function row8(raw,p,n,step,nch,inv,lut,out,op){
+  if(nch===3)for(let x=0;x<n;x++,p+=step){out[op++]=lut[raw[p]];out[op++]=lut[raw[p+1]];out[op++]=lut[raw[p+2]];}
+  else for(let x=0;x<n;x++,p+=step){const v=lut[inv?255-raw[p]:raw[p]];out[op++]=v;out[op++]=v;out[op++]=v;}}
+function row16(raw,p,n,step,nch,inv,a,b,lut,out,op){
+  if(nch===3)for(let x=0;x<n;x++,p+=step){out[op++]=lut[raw[p+a]|(raw[p+b]<<8)];out[op++]=lut[raw[p+2+a]|(raw[p+2+b]<<8)];out[op++]=lut[raw[p+4+a]|(raw[p+4+b]<<8)];}
+  else for(let x=0;x<n;x++,p+=step){let v=raw[p+a]|(raw[p+b]<<8);v=lut[inv?65535-v:v];out[op++]=v;out[op++]=v;out[op++]=v;}}
+function rgba8(d,lut,out,op){for(let i=0;i<d.length;i+=4){out[op++]=lut[d[i]];out[op++]=lut[d[i+1]];out[op++]=lut[d[i+2]];}}
 async function decodeTIFF(buf,onProg){
   const dv=new DataView(buf),bo=dv.getUint16(0);if(bo!==0x4949&&bo!==0x4D4D)throw new Error('Fichier TIFF invalide.');
   const le=bo===0x4949,magic=dv.getUint16(2,le);
@@ -1878,19 +1886,15 @@ async function decodeTIFF(buf,onProg){
     if(raw.length<need){const t=new Uint8Array(need);t.set(raw);raw=t;}
     const cols=Math.min(cw,W-x0),step=spp*bpp;
     for(let r=0;r<rows&&y0+r<H;r++){
-      const rp=r*rowB;let op=((y0+r)*W+x0)*3;
+      const rp=r*rowB,op=((y0+r)*W+x0)*3;
       if(bps===8){
         if(pred===2)for(let i=rp+spp;i<rp+rowB;i++)raw[i]=(raw[i]+raw[i-spp])&255;
-        for(let x=0,p=rp;x<cols;x++,p+=step){
-          if(nch===3){out[op++]=lut[raw[p]];out[op++]=lut[raw[p+1]];out[op++]=lut[raw[p+2]];}
-          else{const v=lut[inv?255-raw[p]:raw[p]];out[op++]=v;out[op++]=v;out[op++]=v;}}
+        row8(raw,rp,cols,step,nch,inv,lut,out,op);
       }else{
         const a=le?0:1,b=le?1:0;
         if(pred===2){const acc=new Int32Array(spp);
           for(let x=0,p=rp;x<cw;x++)for(let s=0;s<spp;s++,p+=2){const v=(acc[s]+(raw[p+a]|(raw[p+b]<<8)))&65535;acc[s]=v;raw[p+a]=v&255;raw[p+b]=v>>8;}}
-        for(let x=0,p=rp;x<cols;x++,p+=step){
-          if(nch===3){out[op++]=lut[raw[p+a]|(raw[p+b]<<8)];out[op++]=lut[raw[p+2+a]|(raw[p+2+b]<<8)];out[op++]=lut[raw[p+4+a]|(raw[p+4+b]<<8)];}
-          else{let v=raw[p+a]|(raw[p+b]<<8);v=lut[inv?65535-v:v];out[op++]=v;out[op++]=v;out[op++]=v;}}
+        row16(raw,rp,cols,step,nch,inv,a,b,lut,out,op);
       }
     }
     if(onProg&&(ci&7)===7)await onProg(ci/offs.length);
@@ -1904,8 +1908,7 @@ async function decodeBitmap(blob,onProg){
   const cv=document.createElement('canvas');cv.width=W;cv.height=bh;const cx=cv.getContext('2d',{willReadFrequently:true});
   if(!cx)throw new Error('Image trop grande pour ce navigateur.');
   for(let y=0,band=0;y<H;y+=bh,band++){const n=Math.min(bh,H-y);cx.clearRect(0,0,W,bh);cx.drawImage(bmp,0,-y);
-    const d=cx.getImageData(0,0,W,n).data;let op=y*W*3;
-    for(let i=0;i<d.length;i+=4){out[op++]=lut[d[i]];out[op++]=lut[d[i+1]];out[op++]=lut[d[i+2]];}
+    rgba8(cx.getImageData(0,0,W,n).data,lut,out,y*W*3);
     if(onProg&&(band&3)===3)await onProg(y/H);}
   bmp.close&&bmp.close();cv.width=cv.height=1;
   return {W,H,data:out,space:'srgb',icc:null,dpi:300,bits:8,fmt:/png/i.test(blob.type)?'PNG':'JPEG',note:''};
