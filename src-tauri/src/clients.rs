@@ -1248,7 +1248,37 @@ fn sources(p: &Place, paths: &[String]) -> Result<Sources, String> {
             return Err(format!("« {} » a une sélection en ligne en attente chez le client. Récupérez-la d'abord (onglet Projets), puis recommencez", x.name));
         }
     }
+    // Une fiche ne garde qu'une sélection et qu'un album : l'autre disparaîtrait de l'application.
+    for (i, d) in s.fiches.iter().enumerate() {
+        for o in p.dirs.iter().chain(&s.fiches[..i]) {
+            let (Some(x), Some(y)) = (projects::load(d), projects::load(o)) else { continue };
+            let what = if is_online(&x.gallery) && is_online(&y.gallery) {
+                "une sélection"
+            } else if is_online(&x.album) && is_online(&y.album) {
+                "un album"
+            } else {
+                continue;
+            };
+            return Err(format!("« {} » et « {} » ont chacun {what} en ligne, et un projet ne peut pas en avoir deux. Supprimez d'abord l'un des deux en ligne (onglet Projets), puis recommencez", label(d), label(o)));
+        }
+    }
     Ok(s)
+}
+
+fn is_online(g: &Option<crate::online::Gallery>) -> bool {
+    g.as_ref().is_some_and(|g| !g.id.is_empty())
+}
+
+/// Galerie ou album du dossier `d`, passé au client `to` : chaque photo est retrouvée à sa nouvelle place.
+fn moved_online(mut g: crate::online::Gallery, d: &Path, to: &Path, moves: &[(String, String)]) -> crate::online::Gallery {
+    let went: HashMap<&Path, &Path> = moves.iter().map(|(a, b)| (Path::new(a), Path::new(b))).collect();
+    for v in g.files.values_mut() {
+        let old = d.join(&*v);
+        // Le fichier lui-même, ou un dossier parti en entier (session Capture One).
+        let new = old.ancestors().find_map(|a| went.get(a).map(|b| if a == old { b.to_path_buf() } else { b.join(old.strip_prefix(a).unwrap_or(a)) })).unwrap_or(old.clone());
+        *v = new.strip_prefix(to).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| text(&new));
+    }
+    g
 }
 
 fn plan(p: &Place, s: &Sources, copy: bool, exact: bool, keep: [bool; 7]) -> Plan {
@@ -1471,11 +1501,15 @@ pub(crate) fn undone(moves: &[(String, String)]) {
         if p.notes == after.notes { p.notes = before.notes }
         if p.assignee == after.assignee { p.assignee = before.assignee }
         if p.deliver_count == after.deliver_count { p.deliver_count = before.deliver_count }
+        // Changée depuis (nouvelles remarques…) : on la laisse.
+        let same = |a: &Option<crate::online::Gallery>, b: &Option<crate::online::Gallery>| serde_json::to_value(a).ok() == serde_json::to_value(b).ok();
+        if same(&p.gallery, &after.gallery) { p.gallery = before.gallery }
+        if same(&p.album, &after.album) { p.album = before.album }
         let _ = projects::save(&dir, &p);
     }
     for d in t.made.iter().rev() {
         // `remove_dir` seul retirerait un dossier vide : la fiche neuve part avant, si elle est seule.
-        let blank = |p: &projects::Project| p.status == "tri" && p.notes.is_empty() && p.assignee.is_empty() && p.gallery.is_none() && p.archived_at.is_none() && p.deliver_count.is_none();
+        let blank = |p: &projects::Project| p.status == "tri" && p.notes.is_empty() && p.assignee.is_empty() && p.gallery.is_none() && p.album.is_none() && p.archived_at.is_none() && p.deliver_count.is_none();
         let alone = fs::read_dir(d).is_ok_and(|rd| rd.flatten().all(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
             n == projects::FILE || junk(&n) || (e.path().is_dir() && !diskorg::has_files(&e.path()))
@@ -1504,6 +1538,12 @@ fn set_sheets_aside(p: &Place, fiches: &[PathBuf], video: bool, moves: &mut Vec<
             if new.notes.trim().is_empty() { new.notes = old.notes }
             if new.assignee.trim().is_empty() { new.assignee = old.assignee }
             new.deliver_count = new.deliver_count.or(old.deliver_count);
+            // Lien, choix et remarques du client restent dans l'application.
+            for (was, now) in [(old.gallery, &mut new.gallery), (old.album, &mut new.album)] {
+                if is_online(&was) && !is_online(now) {
+                    *now = was.map(|g| moved_online(g, d, to, moves));
+                }
+            }
             let _ = projects::save(to, &new);
             trace.notes.push((to.clone(), before, new));
         }
@@ -2454,6 +2494,39 @@ mod tests {
         let p = projects::load(&d.at("PHOTOS/MARIAGES/2026/Stella")).unwrap();
         assert_eq!((p.notes.as_str(), p.deliver_count), ("", None));
         assert!(d.at(&format!("{a}/02_SELECTION")).is_dir());
+    }
+
+    /// Sélection déjà récupérée et album envoyé : liens, remarques et photos suivent chez le client.
+    #[test]
+    fn gallery_and_album_follow_the_client() {
+        use crate::online::{Gallery, Remark};
+        let d = Disk::new("galerie");
+        let a = "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre";
+        let to = "PHOTOS/MARIAGES/2026/Stella";
+        d.put(&format!("{a}/01_RAW/DSC_1.NEF"), "raw");
+        d.put(&format!("{a}/DSC_2.NEF"), "raw 2");
+        fs::create_dir_all(d.at("PHOTOS/MARIAGES")).unwrap();
+        let g = |id: &str, f: &str| Gallery {
+            id: id.into(), applied_at: Some(1), files: [("DSC.jpg".to_string(), f.to_string())].into(),
+            notes: [("DSC.jpg".to_string(), Remark { love: true, text: "enlever le bouton".into() })].into(), ..Default::default()
+        };
+        projects::save(&d.at(a), &projects::Project { id: "a".into(), shoot_date: "2026-12-12".into(), gallery: Some(g("g1", "01_RAW/DSC_1.NEF")), album: Some(g("al1", "DSC_2.NEF")), ..Default::default() }).unwrap();
+        let before = d.all("");
+        let r = d.stella(&[a]);
+        let p = projects::load(&d.at(to)).unwrap();
+        for (x, id, want) in [(p.gallery.clone().unwrap(), "g1", "raw"), (p.album.unwrap(), "al1", "raw 2")] {
+            assert_eq!((x.id.as_str(), x.notes["DSC.jpg"].text.as_str()), (id, "enlever le bouton"));
+            assert_eq!(d.read(&format!("{to}/{}", x.files["DSC.jpg"])), want);
+        }
+        fsops::undo_moves(&r.moves).unwrap();
+        assert_eq!(d.all(""), before);
+        // Le client a déjà sa sélection en ligne : on ne choisit pas à la place du photographe.
+        create(&ClientReq { photo: true, ..d.req("mariage", "Stella", &[]) }).unwrap();
+        let mut p = projects::load(&d.at(to)).unwrap();
+        p.gallery = Some(g("g2", "x.NEF"));
+        projects::save(&d.at(to), &p).unwrap();
+        let e = assign(None, &d.req("mariage", "Stella", &[a])).err().unwrap();
+        assert!(e.contains("chacun une sélection en ligne"), "{e}");
     }
 
     /// Disque exFAT : « ._DSC_1.NEF » porte les étiquettes du Finder.
