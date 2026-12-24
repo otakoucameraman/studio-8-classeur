@@ -66,10 +66,10 @@ pub fn fs_op(op: &str, a: &str, b: Option<&str>) -> R<Value> {
             Ok(Value::Array(l.collect()))
         }
         "rename" => fs::rename(p, full(b.unwrap_or(""))?).map(|_| Value::Null).map_err(s),
-        // Seulement les restes d'une conversion interrompue.
+        // Seulement les restes d'une conversion ou d'un enregistrement interrompus.
         "drop" => {
             let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            if !n.contains(".partiel.") {
+            if !n.contains(".partiel.") && !n.ends_with(".s8tmp") {
                 return Err("suppression refusée".into());
             }
             fs::remove_file(p).map(|_| Value::Null).map_err(s)
@@ -169,6 +169,9 @@ mod tests {
         fs_op("drop", &q, None).unwrap();
         assert_eq!(fs_op("exists", &q, None).unwrap(), false);
         assert!(full("photo.tif").is_err() && full("~/../x").is_err());
+        let t = d.join("x.tif.s8tmp").to_string_lossy().to_string();
+        write(&full(&t).unwrap(), false, b"x").unwrap();
+        fs_op("drop", &t, None).unwrap();
         assert!(run(&["sh".into(), "-c".into(), "true".into()]).is_err());
         fs::remove_dir_all(d).unwrap();
     }

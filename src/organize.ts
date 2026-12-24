@@ -1,6 +1,7 @@
 // « Ranger avec Claude » : Claude regarde un dossier et propose une arborescence, des
 // déplacements, des renommages et des couleurs. Rien n'est fait sans votre accord :
 // vous relisez, décochez ce qui ne vous plaît pas, puis appliquez.
+import { rekeyFolders as rekeyColors } from "./retouches";
 import { api, isTauri, Color } from "./api";
 import { h, modal, toast, confirmBox, plural, settings, saveSettings } from "./ui";
 import { TONES, folderIcon, setFolderColor } from "./icons";
@@ -132,17 +133,6 @@ function describeStep(root: string, s: OrganizeStep): HTMLElement {
     case "labelFiles": return h("span", { style: "display:inline-flex;gap:6px;align-items:center" }, s.label && s.label !== "none" ? dot(s.label) : null,
       `Couleur ${labelName(s.label)} sur ${plural(s.paths.length, "photo")}`);
   }
-}
-
-/** Les couleurs choisies suivent les dossiers déplacés ou renommés (comme dans le navigateur). */
-function rekeyColors(moves: [string, string][]) {
-  let changed = false;
-  for (const [from, to] of moves) for (const k of Object.keys(settings.folderColors)) {
-    if (!isInside(k, from)) continue;
-    settings.folderColors[to + k.slice(from.length)] = settings.folderColors[k];
-    delete settings.folderColors[k]; changed = true;
-  }
-  if (changed) saveSettings();
 }
 
 // ---------- fenêtre ----------

@@ -19,7 +19,7 @@ import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./st
 import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools";
 import { askName, contextMenu, MenuItem } from "./menu";
 import { openAssignClient, openNewClient } from "./client-dialog";
-import { guardExports, putInSelection, screens } from "./retouches";
+import { guardExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, macRightClick } from "./ui";
 
 export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; remark?: import("./api").Remark; picked?: boolean; pair?: Item }
@@ -550,8 +550,9 @@ export class Library {
     m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), h("button.primary", { onclick: async () => {
       settings.libRename = pat.value; saveSettings(); m.close();
       const all = list.flatMap((it, i) => [[it, make(it, i)] as [Item, string], ...(it.pair ? [[it.pair, make(it, i).replace(/\.[^.]+$/, "." + it.pair.name.split(".").pop())] as [Item, string]] : [])]);
-      let ok = 0; const fails: string[] = [];
-      for (const [it, name] of all) { if (name === it.name) { ok++; continue; } try { await api.renamePath(it.path, name); ok++; } catch (e) { fails.push(`${it.name} : ${e}`); } }
+      let ok = 0; const fails: string[] = [], moves: [string, string][] = [];
+      for (const [it, name] of all) { if (name === it.name) { ok++; continue; } try { moves.push([it.path, await api.renamePath(it.path, name)]); ok++; } catch (e) { fails.push(`${it.name} : ${e}`); } }
+      rekeyFolders(moves);
       toast(`${plural(ok, "fichier")} renommé(s)` + (fails.length ? ` · ${fails.length} échec(s) : ${fails[0]}` : ""), fails.length ? "err" : "ok", fails.length ? 9000 : 3000);
       this.refresh();
     } }, "Renommer"));
@@ -1145,7 +1146,7 @@ export class Library {
     const name = await askName("Renommer", it.name, "Renommer");
     if (!name || name === it.name) return;
     try {
-      const to = await api.renamePath(it.path, name);
+      const to = await api.renamePath(it.path, name); rekeyFolders([[it.path, to]]);
       await this.refresh();
       this.select(this.shown.findIndex((x) => x.path === to), false);
     } catch (e) { toast("Impossible de renommer : " + e, "err", 6000); }

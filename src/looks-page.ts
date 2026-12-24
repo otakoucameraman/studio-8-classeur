@@ -2,7 +2,7 @@
 import { openAlbum } from "./album";
 import { api, COLORS, type Color, dirname, type Entry, fileUrl, isTauri, reveal } from "./api";
 import { makeVideoThumb } from "./browser";
-import { forLooks, hasLook, keepLook, lookMap, type LookPhoto, Looks, looksCopy, looksExists, looksMkdir, looksStamp, slash } from "./looks";
+import { forLooks, hasLook, keepLook, lookMap, type LookPhoto, Looks, looksCopy, looksExists, looksMkdir, looksStamp, looksTurned, slash } from "./looks";
 import { closeMenu, contextMenu, type MenuItem } from "./menu";
 import { putInSelection } from "./retouches";
 import { h, isTyping, macRightClick, noteExport, settings, toast } from "./ui";
@@ -21,8 +21,8 @@ export interface LookHost {
   point(path: string): void;
 }
 
-/** Réglages vides : seule la date de la photo change la clé. Même écriture qu'avant, pour retrouver les copies déjà faites. */
-const keyOf = (e: LookItem) => `4.2087897566.${e.mtime}`;
+/** Réglages vides : seules la date et la rotation de la photo changent la clé. Même écriture qu'avant, pour retrouver les copies déjà faites. */
+const keyOf = (e: LookItem, turned: number) => `4.2087897566.${e.mtime}` + (turned ? "." + turned : "");
 export const canLook = (e: { path: string; kind: string | null }) => e.kind === "raw" || e.kind === "image" || (e.kind === "video" && forLooks(e.path));
 const why = (err: unknown) => String(err).replace(/^Error: /, "");
 const svg = (d: string) => { const s = h("span.dv-ic"); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`; return s; };
@@ -40,7 +40,7 @@ export class LooksPage {
     root.classList.add("lk", "lk-wait"); root.append(this.bar, h("div.dv-mid", this.opts, this.stage, this.strip), this.panel);
     this.looks = new Looks(root);
     this.looks.onState = () => { if (this.visible) { this.drawTools(); this.drawPanel(); } };
-    this.looks.onImage = (c, r) => this.lookHist(c, r); this.looks.onKey = (e) => this.key(e);
+    this.looks.onImage = (c, r) => this.lookHist(c, r); this.looks.onKey = (e) => !document.querySelector(".backdrop, .ctx") && this.key(e);
     const bars = new ResizeObserver(() => this.place()); for (const x of [this.opts, this.strip, this.panel]) bars.observe(x);
     root.addEventListener("looks-page", () => this.place());
     document.addEventListener("keydown", (e) => {
@@ -61,7 +61,7 @@ export class LooksPage {
     if (l.length || !this.list.length) {
       this.host = host; this.list = l; const want = l.find((e) => e.path === cur) ?? l.find((e) => sel.includes(e.path)) ?? l[0] ?? null;
       this.picked = new Set(want ? [want.path, ...(sel.includes(want.path) ? l.filter((e) => sel.includes(e.path)).map((e) => e.path) : [])] : []);
-      this.fill(); this.looks.show(); if (this.looks.kind !== "photo") return;
+      this.fill(); this.looks.show(); if (this.looks.kind !== "photo") { this.entry = want; this.rec = null; this.paint(); this.drawTools(); return; }
       if (want && (want.path !== this.entry?.path || want.mtime !== this.entry.mtime)) return this.open(want);
       this.entry = want;
     } else this.looks.show();
@@ -85,8 +85,9 @@ export class LooksPage {
     const pr = await api.projectOf(e.path).catch(() => null), home = slash(pr ? await api.deliveryFolder(pr[0]) : dirname(e.path)), had = lookMap()[e.path];
     // Look posé avec une version d'avant (0.1.48 et moins) : il est repris.
     const alt = had?.file || slash((JSON.parse(localStorage.getItem("s8.versLooks") ?? "{}") as Record<string, { file: string }>)[e.path]?.file ?? "");
-    if (forLooks(e.path)) return { path: slash(e.path), alt, home, fresh: false };
-    const key = keyOf(e), now = had?.file ? await looksStamp(had.file) : null;
+    const turned = e.kind === "video" ? 0 : await looksTurned(e.path);
+    if (forLooks(e.path) && !turned) return { path: slash(e.path), alt, home, fresh: false, lm: e.mtime };
+    const key = keyOf(e, turned), now = had?.file ? await looksStamp(had.file) : null;
     if (had && now !== null && had.key === key) return { path: had.file, alt: slash(e.path), home, fresh: false };
     const [file, note] = await looksCopy(e.path, had && now !== null ? [had.file, now] : null); if (note) toast(note, "info", 7000);
     keepLook(e.path, { ...had, file, key }); return { path: file, alt: alt && alt !== file ? alt : slash(e.path), home, fresh: true };
@@ -100,7 +101,7 @@ export class LooksPage {
     this.working = true;
     try {
       const o = await this.forLook(e);
-      if (now()) { const ok = await this.looks.photo(o); if (now()) { if (!ok) throw new Error("fichier illisible ou disque débranché."); this.rec = { path: e.path, file: o.path, home: o.home }; this.root.classList.remove("lk-wait"); if (this.looks.kind === "photo") this.looks.focus(); } }
+      if (now()) { const said = this.looks.ask("toast.n||0"), ok = await this.looks.photo(o); if (now()) { if (!ok) throw new Error((this.looks.ask("toast.n||0") !== said && String(this.looks.ask("$('#toast').textContent") ?? "").trim()) || "fichier illisible ou disque débranché."); this.rec = { path: e.path, file: o.path, home: o.home }; this.root.classList.remove("lk-wait"); if (this.looks.kind === "photo" && !document.querySelector(".backdrop, .ctx")) this.looks.focus(); } }
     } catch (err) { if (now()) toast("Looks n'a pas pu ouvrir ce fichier : " + why(err), "err", 9000); }
     finally { this.working = false; }
     if (turn !== this.turn) return this.toLook(); this.setWait(""); this.drawTools(); this.drawPanel();
@@ -200,6 +201,7 @@ export class LooksPage {
       return true;
     }
     if (e.altKey) return false;
+    if (k === "delete" || k === "backspace") return true; // la page viserait ses propres photos cochées
     if ((k === "arrowright" || k === "arrowleft") && !slide && !e.shiftKey) { const n = this.list[this.index + (k === "arrowright" ? 1 : -1)]; if (n) { this.picked = new Set([n.path]); this.open(n); } return true; }
     // e.code : les chiffres marchent sans Maj sur un clavier AZERTY.
     const d = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
@@ -227,7 +229,10 @@ export class LooksPage {
   // ---------- coller, exporter, enregistrer ----------
 
   private paste() { return this.withAll(() => this.looks.paste()); }
-  private exportBox() { return this.withAll((n) => this.looks.exportBox(n > 1, this.entry?.kind === "video")); }
+  private exportBox() {
+    if (this.entry?.kind === "video") { if (this.rec && !this.working) this.looks.exportBox(false, true); return; }
+    return this.withAll((n) => this.looks.exportBox(n > 1));
+  }
   /** Plusieurs photos choisies en bas : les autres sont préparées aussi, puis « Coller » ou « Exporter » porte sur toutes. */
   private async withAll(then: (n: number) => void) {
     const others = this.targets().filter((e) => e !== this.entry), rec = this.rec; if (!rec || this.working) return;

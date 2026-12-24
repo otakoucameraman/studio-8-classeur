@@ -2827,7 +2827,8 @@ async function vidFail0(it,e){ // une vidéo refuse de s'ouvrir : on dit pourquo
   if(!DESK.childProcess||!it.path)return say(VID_HOW);
   return vidConvert(it,why,s);}
 let convHome='';
-async function vidConvert(it,why,s){ // application Mac : copie de travail lisible, faite avec les outils de l'ordinateur ; l'original n'est jamais modifié
+async function vidConvert(it,why,s){window.s8Ask&&window.s8Ask(true);try{return await vidConvert0(it,why,s);}finally{window.s8Ask&&window.s8Ask(false);}}
+async function vidConvert0(it,why,s){ // application Mac : copie de travail lisible, faite avec les outils de l'ordinateur ; l'original n'est jamais modifié
   const sh=(c,t)=>DESK.childProcess.exec(c,{timeout:t||0});
   try{busy('Préparation…',.05);
     if(!convHome)convHome=DESK.os&&DESK.os.homedir?await DESK.os.homedir():(await sh('printf %s "$HOME"',10000)).stdout.trim();if(!convHome)throw new Error('dossier personnel introuvable');
@@ -3355,10 +3356,10 @@ window.s8Open=s8Open;
 async function s8Show(o){
   if(MT.on){MT.back=null;mtSet(false);}
   let i=cat.findIndex(c=>c.path===o.path);saveCur();
-  if(i<0){const a=cat.find(c=>c.path===o.alt);cat.push({id:++uid,file:null,name:o.path.split('/').pop(),thumb:null,state:a&&a.state?clone(a.state):null,mask:a&&a.mask?{w:a.mask.w,h:a.mask.h,A:a.mask.A.slice(),B:a.mask.B.slice()}:null,sel:false,dir:null,fh:null,sz:0,lm:0,path:o.path});i=cat.length-1;}
-  else if(o.fresh){const id=cat[i].id;pvMem.delete(id);await dbTx('files','readwrite',s=>s.delete('p'+id)).catch(()=>{});i=cat.findIndex(c=>c.id===id);if(i<0)return false;if(i===catI){saveCur();catI=-1;}cat[i].file=null;cat[i].thumb=null;}
-  const it=cat[i];Object.assign(it,{rt:'developper',home:o.home,out:null});renderCat();if(o.quiet)return true;
-  if(i!==catI)await openCat(i);return !!cur&&cur.it===it;}
+  if(i<0){const a=cat.find(c=>c.path===o.alt);cat.push({id:++uid,file:null,name:o.path.split('/').pop(),thumb:null,state:a&&a.state?clone(a.state):null,mask:a&&a.mask?{w:a.mask.w,h:a.mask.h,A:a.mask.A.slice(),B:a.mask.B.slice()}:null,sel:false,dir:null,fh:null,sz:0,lm:o.lm||0,path:o.path});i=cat.length-1;}
+  else if(o.fresh||(o.lm&&cat[i].lm!==o.lm)){const id=cat[i].id;pvMem.delete(id);await dbTx('files','readwrite',s=>s.delete('p'+id)).catch(()=>{});i=cat.findIndex(c=>c.id===id);if(i<0)return false;if(i===catI){saveCur();catI=-1;}cat[i].file=null;cat[i].thumb=null;}
+  const it=cat[i];Object.assign(it,{rt:'developper',home:o.home,out:null});if(o.lm)it.lm=o.lm;renderCat();if(o.quiet)return true;
+  if(i!==catI){if(openIt===it)while(openIt===it)await pause(50);else await openCat(i);}return !!cur&&cur.it===it;}
 function rtReady(){const l=window.__s8pend;window.__s8pend=null;if(l&&l.length)s8Open(l);rtUI();if(DESK)setInterval(rtInbox,1500);}
 /* Boîte d'envoi du panneau Photoshop : il y dépose la photo (TIFF) et une petite fiche .s8 ; l'application la prend dès qu'elle la voit */
 const RT_BOXES=[['~/Pictures/Studio 8/Photoshop','photoshop'],['~/Pictures/Studio 8/Resolve','resolve']];let rtBusy=false;
@@ -3419,16 +3420,16 @@ async function rtSend(){const it=catI>=0?cat[catI]:null;if(!it||!it.rt||!it.path
     catch(e){toast('Renvoi impossible : '+(e.message||e));}return;}
   const img=cur,ext=(to.split('.').pop()||'').toLowerCase(),fmt=/^jpe?g$/.test(ext)?'jpeg':'tiff',nm=RTN[it.rt]||'',lab=it.out?'Enregistrement':'Renvoi'+(nm?' à '+nm:'')+'…';
   if(ext==='png'){toast('Ce fichier est un PNG : Studio 8 ne sait pas le réécrire tel quel. Utilisez « Exporter… », ou demandez un TIFF à '+(nm||'votre logiciel')+'.');return;}
-  XL=true;lockUI();
+  XL=true;lockUI();const tmp=to+'.s8tmp';
   try{await ensureFull(false);busy(lab,0);await tick();
     const old=expFmt;let blob;try{expFmt=fmt;blob=await renderFull(img,state,img.lockG,fmt,.97,p=>busy(lab,p));}finally{expFmt=old;}
     if(cur!==img)throw new Error('La photo a changé pendant le renvoi : recommencez.');
-    const tmp=to+'.s8tmp',C=4<<20,rd=async o=>new Uint8Array(await blob.slice(o,o+C).arrayBuffer()),dst=DESK.fs.rename?tmp:to; // fichier écrit à côté puis mis en place d'un coup : le logiciel d'origine ne lit jamais un fichier à moitié écrit
+    const C=4<<20,rd=async o=>new Uint8Array(await blob.slice(o,o+C).arrayBuffer()),dst=DESK.fs.rename?tmp:to; // fichier écrit à côté puis mis en place d'un coup : le logiciel d'origine ne lit jamais un fichier à moitié écrit
     await DESK.fs.writeFile(dst,await rd(0));for(let o=C;o<blob.size;o+=C){busy(lab,o/blob.size);await DESK.fs.appendFile(dst,await rd(o));}
     if(dst!==to)await DESK.fs.rename(tmp,to);if(it.out){busy(null);return true;}
     if(it.rt==='photoshop')try{await DESK.fs.writeFile(it.path+'.retour',JSON.stringify({t:Date.now()}));}catch(e){} // signal pour le panneau Studio 8 de Photoshop
     busy(null);toast('Renvoyé'+(nm?' à '+nm:'')+' : « '+it.name+' » est mis à jour'+(it.rt==='photoshop'?' (nouveau calque « Studio 8 »).':'.'),true);
-  }catch(e){console.error(e);busy(null);toast('Renvoi impossible : '+(e.message||e));}
+  }catch(e){console.error(e);busy(null);if(DESK.fs.rename)DESK.childProcess.exec('rm -f '+shq(tmp)).catch(()=>{});toast('Renvoi impossible : '+(e.message||e));}
   finally{busy(null);XL=false;lockUI();dirty=true;invalidate();}}
 const deskErr=e=>{const m=String(e&&e.message||e);toast(/^EPERM/.test(m)?'L\'application n\'a pas l\'autorisation d\'accéder à vos fichiers. Acceptez la demande, ou ouvrez le menu de l\'application puis « Autorisations ».':m);};
 async function deskInit(){
@@ -3823,7 +3824,7 @@ async function doExport(){
           try{await pickRoot();}catch(e){if(e&&e.name==='AbortError')return;rootH=null;}}
         if(rootH&&await rootOK(true))await findOrigins(L);}}
     sink=await mkSink(list?list.length:1,list?list.map(originOf):[originOf(catI>=0?cat[catI]:null)],!list&&!!((MT.on&&MT.segs.length)||(cur&&cur.video)));if(list)for(const c of list){if(!(DESK&&c.path&&!c.file))await fileOf(c);if(!c.mask){const r=await dbTx('files','readonly',s=>s.get('m'+c.id)).catch(()=>null);if(r&&r.A)c.mask={w:r.w,h:r.h,A:r.A,B:r.B};}}}catch(e){toast(e.message||String(e));return;}
-  if(list)await runBatch(list.map(c=>({it:c,state:c.state||clone(state),dir:originOf(c)})),sink);else if((MT.on&&MT.segs.length)||(cur&&cur.video))await (await vidMethod()?exportVideoHQ:exportVideo)(sink);else await exportCurrent(sink);
+  if(list)await runBatch(list.map(c=>({it:c,state:c.state||clone(window.s8emb?NEUTRAL:state),dir:originOf(c)})),sink);else if((MT.on&&MT.segs.length)||(cur&&cur.video))await (await vidMethod()?exportVideoHQ:exportVideo)(sink);else await exportCurrent(sink);
   }finally{XL=false;lockUI();$('#bDo').disabled=false;}
 }
 async function exportCurrent(sink){
@@ -3842,7 +3843,7 @@ async function runBatch(files,sink){
   if($('#dlg').open)$('#dlg').close();let ok=0;const errs=[],own=!XL,st0=clone(state);if(own){XL=true;lockUI();} // l'interface attend la fin du lot : un réglage touché en cours de route ne change pas les photos suivantes
   try{
   for(let i=0;i<files.length;i++){const en=files[i],it=en.it||null,nm=(it||en.file||en).name,st=en.state?sanitize(en.state):st0,label=`Lot ${i+1} / ${files.length} : ${nm}`,had=!!(it&&it.file);let img=null;
-    try{busy(label,0);await tick();const f=it?await fileOf(it):(en.file||en);img=attach(await decodeFile(f,prog(label)));const mk=it?it.mask:en.mask;if(mk){img.mask={w:mk.w,h:mk.h,A:mk.A,B:mk.B};maskOf(img);}
+    try{busy(label,0);await tick();if(it&&it.path&&!it.file&&window.s8Ready)await window.s8Ready(it.path);const f=it?await fileOf(it):(en.file||en);img=attach(await decodeFile(f,prog(label)));const mk=it?it.mask:en.mask;if(mk){img.mask={w:mk.w,h:mk.h,A:mk.A,B:mk.B};maskOf(img);}
       const blob=await renderFull(img,st,1,expFmt,+$('#q').value/100,p=>busy(label,p));busy(null);await sink.put(await fitBlob(blob,img),outName(img),en.dir);ok++;
     }catch(e){console.error(e);const m=String(e.message||e);errs.push(nm+' : '+(/EPERM|EACCES/.test(m)?'accès refusé par le Mac. Ouvrez Réglages Système → Confidentialité et sécurité → Fichiers et dossiers, et autorisez Studio 8':m));}
     finally{release(img);if(it&&!had&&it.path&&DESK&&it!==cat[catI]){it.file=null;it.fmem=false;}} // application Mac : chaque original est lu juste avant son rendu, puis relâché

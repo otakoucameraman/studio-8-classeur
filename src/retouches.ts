@@ -13,8 +13,9 @@ export const screens = {
   refresh: async (_dirs: string[]) => {},
 };
 
-/** Les couleurs et icônes choisies suivent les dossiers déplacés ou renommés. */
+/** Les couleurs et icônes choisies suivent les dossiers déplacés ou renommés ; les écrans ouverts dessus et les looks des photos aussi. */
 export function rekeyFolders(moves: [string, string][]) {
+  if (!moves.length) return;
   let changed = false;
   for (const map of [settings.folderColors, settings.folderIcons]) for (const [from, to] of moves) for (const k of Object.keys(map)) {
     if (!inside(k, from)) continue;
@@ -22,6 +23,7 @@ export function rekeyFolders(moves: [string, string][]) {
     delete map[k]; changed = true;
   }
   if (changed) saveSettings();
+  window.dispatchEvent(new CustomEvent("planche:moved", { detail: moves }));
 }
 
 /** Liste lisible de ce qui n'a pas pu être fait : [chemin, raison]. */

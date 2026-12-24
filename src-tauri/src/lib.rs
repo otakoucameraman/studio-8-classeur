@@ -883,6 +883,16 @@ async fn looks_copy(source: String, replace: Option<(String, u64)>) -> R<(String
     .await
 }
 
+/// Rotation faite dans l'application et notée seulement à côté du fichier (0 : aucune).
+#[tauri::command]
+async fn looks_turned(path: String) -> R<u8> {
+    blocking(move || {
+        let p = Path::new(&path);
+        Ok(xmp::orientation(p).filter(|o| *o != render::file_orientation(p)).unwrap_or(0))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn looks_run(args: Vec<String>) -> R<serde_json::Value> {
     blocking(move || looks::run(&args)).await
@@ -1113,6 +1123,7 @@ pub fn run() {
             looks_write,
             looks_fs,
             looks_run,
+            looks_turned,
             looks_copy,
             organize::organize_propose,
             organize::organize_apply,

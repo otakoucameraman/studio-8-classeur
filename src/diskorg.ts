@@ -14,7 +14,7 @@ import { background } from "./background";
 import { runJob, runningJobs } from "./jobs";
 import type { MenuItem } from "./menu";
 import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast, exportFolderPath, shootFolderPath } from "./ui";
-import { rekeyFolders as rekeyColors } from "./retouches";
+import { rekeyFolders as followMoves } from "./retouches";
 import { rolePicker } from "./settings-view";
 import { openDedupe } from "./dedupe";
 
@@ -425,13 +425,6 @@ function put(el: Element, ...kids: (Node | string | null | undefined | false)[])
   el.replaceChildren(...kids.filter((k): k is Node | string => k !== null && k !== undefined && k !== false));
 }
 const fsChanged = () => window.dispatchEvent(new Event("planche:fs-changed"));
-/** Des dossiers ont changé de place : leurs couleurs les suivent, et les écrans ouverts dessus aussi
- *  (le photographe a pu continuer à travailler ailleurs pendant le rangement). */
-function followMoves(moves: [string, string][]) {
-  if (!moves.length) return;
-  rekeyColors(moves);
-  window.dispatchEvent(new CustomEvent("planche:moved", { detail: moves }));
-}
 /** Rend la main à la fenêtre de rangement déjà ouverte (ou réduite) de ce disque. */
 function showOpened(root: string): boolean {
   opened.get(root)?.();

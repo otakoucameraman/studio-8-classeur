@@ -4,7 +4,7 @@ import { fileUrl, isTauri, pickFolder, reveal } from "./api";
 import { followPath, h } from "./ui";
 
 type Raw = (cmd: string, args?: unknown, opts?: { headers: Record<string, string> }) => Promise<unknown>;
-type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void };
+type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void; s8Ask?: (on: boolean) => void; s8Ready?: (p: string) => Promise<void> };
 declare global { interface Window { __s8pont?: (w: Page) => void; __s8call?: Raw } }
 
 let core: Promise<Raw> | null = null;
@@ -35,6 +35,8 @@ export const slash = (p: string) => p.replace(/\\/g, "/");
 /** Copie de travail d'une photo que Looks ne lit pas (RAW…) : TIFF 16 bits à l'écart des dossiers de photos, et une remarque éventuelle.
  *  `replace` : la copie d'avant et sa date, réécrite sur place si personne ne l'a touchée. */
 export const looksCopy = (source: string, replace: [string, number] | null) => call("looks_copy", { source, replace }) as Promise<[string, string]>;
+/** Rotation faite dans l'application et notée à côté du fichier (0 : aucune). La page de Studio 8 ne la lit pas. */
+export const looksTurned = (path: string) => call("looks_turned", { path }) as Promise<number>;
 export const looksExists = (path: string) => call("looks_fs", { op: "exists", a: path, b: null }) as Promise<boolean>;
 export const looksMkdir = (path: string) => call("looks_fs", { op: "mkdir", a: path, b: null });
 
@@ -42,7 +44,8 @@ export const looksMkdir = (path: string) => call("looks_fs", { op: "mkdir", a: p
 export interface LookCopy { file: string; key: string; out?: string; ot?: number }
 const STORE = "s8.looks";
 export const lookMap = () => JSON.parse(localStorage.getItem(STORE) ?? "{}") as Record<string, LookCopy>;
-const putMap = (all: Record<string, LookCopy>) => { localStorage.setItem(STORE, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-600)))); done = null; };
+/** Une photo enregistrée avec son look n'est jamais oubliée ; les simples copies de travail, au-delà de 600. */
+const putMap = (all: Record<string, LookCopy>) => { const l = Object.entries(all), old = new Set(l.filter(([, r]) => !r.out).slice(0, -600)); localStorage.setItem(STORE, JSON.stringify(Object.fromEntries(l.filter((x) => !old.has(x))))); done = null; };
 export function keepLook(path: string, r: LookCopy) { const all = lookMap(); delete all[path]; all[path] = r; putMap(all); }
 let done: Set<string> | null = null;
 /** Nouvelle place d'un fichier ; en renommage par lot, le nom d'arrivée de l'un peut être celui de départ d'un autre. */
@@ -51,7 +54,7 @@ const goTo = (p: string, moves: [string, string][]) => new Map(moves).get(p) ?? 
 export const hasLook = (path: string) => (done ??= new Set(Object.entries(lookMap()).filter(([, r]) => r.out).map(([p]) => p))).has(path);
 
 /** Une photo à montrer (voir `s8Show` dans la page). */
-export interface LookPhoto { path: string; alt: string; home: string; fresh: boolean; quiet?: boolean }
+export interface LookPhoto { path: string; alt: string; home: string; fresh: boolean; quiet?: boolean; lm?: number }
 export interface LookState { undo: boolean; redo: boolean; paste: boolean; before: boolean; split: boolean; fit: boolean; info: string }
 /** « photo » : la photo ou la vidéo ouverte, entre nos barres. « montage » : la page entière de Studio 8. */
 export type LookKind = "photo" | "montage";
@@ -127,7 +130,7 @@ export class Looks {
   async setKind(k: LookKind) {
     this.kind = k; this.root.classList.toggle("lk-free", k !== "photo"); this.dress(); if (!(await this.ready()) || this.kind !== k) return;
     this.dress(); if (k === "photo") this.ask("if(MT.on){MT.back=null;mtSet(false)}");
-    else { this.ask("mtSet(true)"); const l = this.pending; this.pending = []; if (l.length) this.ask(`(l=>{const n=l.filter(p=>!cat.some(c=>c.path===p));if(n.length)deskAddPaths(n)})(${JSON.stringify(l)})`); }
+    else { this.ask("mtSet(true)"); const l = this.pending; this.pending = []; if (l.length) void this.ask(`(async l=>{for(const p of l){let i=cat.findIndex(c=>c.path===p);if(i<0){cat.push({id:++uid,file:null,name:p.split('/').pop(),thumb:null,state:null,sel:false,dir:null,fh:null,sz:0,lm:0,path:p});i=cat.length-1;renderCat();}const id=cat[i].id;await mtAdd.q;if(!MT.on)return;i=cat.findIndex(c=>c.id===id);if(i>=0&&!MT.segs.some(g=>g.cid===id))await mtAdd(i);}})(${JSON.stringify(l)})`); }
     this.ask("resize();renderCat()"); this.onState();
   }
   private dress() { const w = this.page as (Page & { s8emb?: boolean }) | null; if (!w) return; w.s8emb = this.kind === "photo"; w.document?.documentElement?.classList.toggle("emb", this.kind === "photo"); }
@@ -194,6 +197,10 @@ export class Looks {
     w.claude = { use: async (n: string) => (n === "desktop" && inApp ? desktop : null) };
     if (!inApp) return;
     w.s8Media = (p) => { const u = isTauri ? fileUrl("media", p) : "/__media" + encodeURI(p); this.urls.set(u, p); return u; };
+    // La page pose une question ou convertit une vidéo : elle doit être vue, même pendant « Ouverture… ».
+    w.s8Ask = (on) => { this.root.classList.toggle("lk-ask", on); };
+    // Exporter beaucoup de RAW : une copie de travail effacée entre-temps, faute de place, est refaite juste avant de servir.
+    w.s8Ready = async (p) => { const s = Object.entries(lookMap()).find(([, r]) => r.file === p)?.[0]; if (s && !(await looksExists(p))) await looksCopy(s, null); };
     // Une vidéo sans cette permission rendrait l'image illisible par la carte graphique.
     const make = w.document.createElement.bind(w.document);
     w.document.createElement = ((t: string, o?: ElementCreationOptions) => { const e = make(t, o); if (t.toLowerCase() === "video") (e as HTMLVideoElement).crossOrigin = "anonymous"; return e; }) as typeof w.document.createElement;

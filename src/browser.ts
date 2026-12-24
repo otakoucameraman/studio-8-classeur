@@ -1420,7 +1420,12 @@ class Viewer {
     return [this.b.view[this.i]].filter(Boolean);
   }
 
-  close() { panAbort?.abort(); this.el.remove(); this.b.viewer = null; this.b.setCursor(Math.min(this.i, this.b.view.length - 1), false); }
+  close() {
+    panAbort?.abort(); this.el.remove(); this.b.viewer = null;
+    // Après une comparaison : la photo active, pas celle de départ.
+    const e = this.compare?.[this.active], k = e ? this.b.view.indexOf(e) : -1;
+    this.b.setCursor(Math.min(k >= 0 ? k : this.i, this.b.view.length - 1), false);
+  }
 
   /** Après une suppression : on recale sur une photo qui existe encore. */
   reset() {
