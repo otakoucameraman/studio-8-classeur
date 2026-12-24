@@ -4,9 +4,10 @@ import { people } from "./suivi";
 import { api, basename, Category, fileUrl, ImportPlaces, isTauri, join, notify, pickFolder, reveal, People, PersonCard, ProjectEntry, SourceDouble, SourceFile, Volume } from "./api";
 import { faceImg, sameName, whoKnown } from "./people";
 import { runJob } from "./jobs";
+import { failedList } from "./retouches";
 import { openExport } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
-import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, plural, recentExports, saveSettings, settings, toast, shootFolderPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
+import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, modal, plural, recentExports, saveSettings, settings, toast, shootFolderPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
 
 /** Un shooting récent : son dossier photo et son dossier vidéo. */
 interface Shoot { key: string; p: ProjectEntry; photo: string; video: string; at: number }
@@ -577,7 +578,11 @@ export class Importer {
       photoDest: this.photoDest, assignee: this.assignee, source: this.source,
       skipped: this.chosen().length - sel.length,
     };
-    const req = this.request(sel.map((i) => i.path));
+    // JPEG dont le RAW est déjà sur le disque (pas recopié) : il prendra le numéro de ce RAW.
+    const stem = (p: string) => p.replace(/\.[^.\\/]+$/, "").toLowerCase();
+    const paths = new Set(sel.map((i) => i.path)), stems = new Set(sel.map((i) => stem(i.path)));
+    const known = [...this.doubles.values()].filter((d) => !d.onSource && !paths.has(d.path) && stems.has(stem(d.path))).map((d) => [d.path, d.at]);
+    const req = { ...this.request([...paths]), known };
     if (!(sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video"))) req.videoName = null;
     // Le visage inconnu prend le nom écrit : il sera reconnu à la prochaine carte.
     const face = this.mainPerson();
@@ -602,20 +607,29 @@ export class Importer {
       const rawDir = r.rawDir || (photoDir ? (sub && !c.photoDest ? join(photoDir, sub) : photoDir) : "");
       // Les aperçus se préparent pendant qu'on lit le résultat : le tri sera fluide.
       if (rawDir) api.listFolder(rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
-      if (rep.failed.length) toast(`Import « ${c.name} » : ${rep.failed.length} fichier(s) en échec`, "err", 9000);
+      if (rep.failed.length) toast(`Import « ${c.name} » : ${plural(rep.failed.length, "fichier")} en échec`, "err", 9000);
       else toast(`Import « ${c.name} » terminé et vérifié`, "ok", 5000);
-      notify("Studio 8 Sélection", `Import « ${c.name} » terminé : ${plural(rep.copied, "fichier copié", "fichiers copiés")}`);
-      if (!box.isConnected) return; // l'utilisateur prépare déjà un autre import
+      const bad = rep.failed.length;
+      const warning = `${plural(bad, "fichier n'a pas été copié", "fichiers n'ont pas été copiés")} : ne formatez pas la carte`;
+      notify("Studio 8 Sélection", `Import « ${c.name} » terminé : ${plural(rep.copied, "fichier copié", "fichiers copiés")}${bad ? `. ${warning}` : ""}`);
+      if (!box.isConnected) { // l'utilisateur prépare déjà un autre import
+        if (bad) {
+          const m = modal(`Import « ${c.name} »`);
+          m.body.append(h("p", h("strong", warning + ".")), h("p", "Les photos et vidéos ci-dessous sont encore seulement sur la carte. Relancez l'import de cette carte pour les copier."), failedList(rep.failed));
+          m.foot.append(h("button.primary", { onclick: () => m.close() }, "Compris"));
+        }
+        return;
+      }
       const exportNow = async () => {
         const list = (await api.listFolder(rawDir, false)).filter((e) => e.kind !== "video");
         openExport(list, list.map((e) => e.path), photoDir!, c.name);
       };
       box.replaceChildren(
-        h("div.done-ico", rep.failed.length ? "!" : "✓"),
-        h("h3", rep.failed.length ? "Copie terminée avec des erreurs" : "Copie terminée et vérifiée"),
+        h("div.done-ico", bad ? { style: "background:color-mix(in srgb, var(--red) 25%, transparent);color:var(--red)" } : {}, bad ? "!" : "✓"),
+        bad ? h("p.err-text", h("strong", warning + ".")) : h("h3", "Copie terminée et vérifiée"),
         c.skipped ? h("p.muted", `${plural(c.skipped, "fichier")} déjà sur vos disques ou en double sur la carte : pas ${c.skipped > 1 ? "recopiés" : "recopié"}.`) : null,
         h("p", plural(rep.copied, "fichier copié", "fichiers copiés"), rep.skipped ? ` · ${rep.skipped} déjà présents` : "", " · ", fmtSize(rep.bytes)),
-        rep.failed.length ? h("div.card.err.small", ...rep.failed.slice(0, 6).map(([n, e]) => h("div", n, " : ", e))) : null,
+        bad ? failedList(rep.failed) : null,
         c.deadline ? h("p.muted", `Compte à rebours lancé : ${c.category === "perso" ? "photos au modèle" : "livraison"} le ${fmtDate(dueDate({ shootDate: c.date, created: Date.now(), deadlineDays: c.deadline })!)} (${plural(c.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,
         h("div.row.center",
           photoDir ? h("button.primary", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: rawDir })) }, "Trier maintenant") : null,
