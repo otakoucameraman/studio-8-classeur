@@ -195,7 +195,7 @@ html.solo body{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) 
 .top .r{display:flex;gap:6px;align-items:center}
 .top .r select{flex:1 1 0;width:0}
 .lock{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;cursor:pointer}
-.lock small{display:block;color:var(--tx3);font-size:11.5px}
+.lock>span{flex:1 1 0;min-width:0}.lock small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--tx3);font-size:11.5px}
 .lock input{margin-top:2px;accent-color:var(--acc)}
 #nodes{position:sticky;top:0;z-index:4;background:var(--bg2);border-bottom:1px solid var(--line);padding:8px 10px;display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
 .nrow{display:flex;align-items:center;overflow-x:auto;scrollbar-width:none;padding:2px 1px}.nrow::-webkit-scrollbar{display:none}.nrow>*{flex:none}
@@ -466,7 +466,7 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
         <button id="bPre" class="pri" title="Enregistrer les réglages actuels comme preset, gérer mes presets">＋ Créer un preset</button>
       </div>
       <label class="lock"><input type="checkbox" id="chkLock" checked>
-        <span>Verrou d'exposition<small id="lockInfo">La luminance médiane de votre image est conservée.</small></span></label>
+        <span>Verrou d'exposition<small id="lockInfo">La luminosité de votre photo est gardée.</small></span></label>
     </div>
     <div id="nodes"><div class="nln"><div class="nrow" id="nRow"></div><button id="nMask" title="Agir sur une partie de la photo : sujet, fond, ciel, peau, objet, dégradé, pinceau…" aria-expanded="false">Masque</button></div>
       <div class="ntool" id="nTool" hidden><input type="text" id="nName" maxlength="24" placeholder="Nom du nœud" aria-label="Nom du nœud"><button id="nPow" title="Activer / désactiver ce nœud (Cmd/Ctrl + D)">⏻</button><button id="nDup" title="Dupliquer ce nœud">⧉</button><button id="nL" title="Placer ce nœud plus tôt dans la chaîne">◀</button><button id="nR" title="Placer ce nœud plus tard dans la chaîne">▶</button><button id="nDel" class="dng" title="Supprimer ce nœud">✕</button></div>
@@ -505,7 +505,7 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
     <div id="vsRow" style="display:none"><div class="lb">Taille de la vidéo</div><select id="xVs"><option value="0">Taille d'origine</option><option value="3840">4K — bord long 3840 px</option><option value="2560">1440p — bord long 2560 px</option><option value="1920">Full HD — bord long 1920 px</option><option value="1280">HD — bord long 1280 px</option></select></div>
     <div id="vqRow" style="display:none"><div class="lb">Qualité de la vidéo</div><select id="xVq"><option value="0">Standard (fichier léger)</option><option value="1">Haute</option><option value="2">Maximale (fichier lourd)</option></select></div>
     <div><div class="lb">Nom du fichier</div><div class="rw"><span>nom d'origine +</span><input type="text" id="xSuf" maxlength="40" aria-label="Suffixe ajouté au nom"></div><p id="xEx"></p></div>
-    <div><div class="lb">Destination</div><div class="seg" id="xDest"><button data-v="dl">Téléchargements</button><button data-v="orig">Dossier d'origine de chaque photo</button><button data-v="dir">Un dossier choisi</button><button data-v="zip">Un seul fichier ZIP</button></div>
+    <div><div class="lb">Destination</div><div class="seg" id="xDest"><button data-v="dl">Téléchargements</button><button data-v="orig">Dossier d'origine de chaque photo</button><button data-v="src" hidden>Dossier d'origine</button><button data-v="dir">Un dossier choisi</button><button data-v="zip">Un seul fichier ZIP</button></div>
       <div id="xDirRow" style="margin-top:8px;display:grid;gap:8px"><div class="rw" id="xPickRow"><button id="xPick">Choisir le dossier…</button><span id="xDir"></span></div>
         <div class="rw"><label><input type="checkbox" id="xSub"> Ranger dans un sous-dossier</label><input type="text" id="xSubN" maxlength="60" aria-label="Nom du sous-dossier"></div>
         <p id="xDirHint"></p></div>
@@ -1784,7 +1784,7 @@ function chainRun(img,set,L,fit,fresh){
       if((b.con||b.hi||b.sh)&&(fit||!(F.bm>0)))F.bm=medianOf(set,S,true); // médiane de ce qui entre dans le nœud : pivot du contraste (le gris moyen de l'image ne bouge pas)
       const piv=Math.min(.6,Math.max(.02,Math.min(.5,Math.max(.03,(F.bm>0?F.bm:.18)*gn))*Math.pow(2,(b.piv||0)*1.5))),xw=Math.log2(1/piv),o=rt(set,'bs',W,H),
         BU={uTex:inp||set.src,uGain:wb(b.temp,b.tint,WBA,lw).map(x=>x*gn),uLumW:lw,uConOn:b.con?1:0,uPiv:piv,uXW:xw,uHS:[hi<0?hi*xw:0,hi>0?hi*Math.min(2.4,.8*xw):0,(b.sh||0)*1.4],uSat:1+(b.sat||0)};
-      toneU(BU,'uBC',{g:1+b.con*.35,sh:.5},xw);pass(PR.base,o,BU);set.in=o.tex;}}
+      toneU(BU,'uBC',{g:1+b.con*.35,sh:.5,dose:b.con},xw);pass(PR.base,o,BU);set.in=o.tex;}}
     prepare(set,S);
     if(fit){const r=L[k].ref;F.refU=null;if(r&&r.on&&r.sig&&r.amt>0){F.refU=refFit(set,S,r);Object.assign(S.U,F.refU);}
       F.m=L[k].lock?lockGamma(set,S,[k,JSON.stringify(S.st.base)+JSON.stringify(S.st.vid)],same):{g:1};F.g=F.m.g;}
@@ -1823,8 +1823,8 @@ function refFit(set,S,r){
 /* ---------- État -> uniformes ---------- */
 const XW=Math.log2(1/.18),Z3=[0,0,0];
 const spf=(z,k)=>Math.max(z,0)+Math.log(1+Math.exp(-k*Math.abs(z)))/k;
-function toneU(U,p,t,XWp){const XW=XWp||XW0; // XWp : blanc à XWp diaphs au-dessus du pivot (réglages de base : pivot = médiane de l'image)
-  const sh=t.sh==null?.5:t.sh,k=5+(1.2-5)*sh,m=.1+.5*sh,toe=Math.max(-.4,t.toe||0),gc=t.gc||Z3,bal=t.bal||Z3,g=[],hb=[],ya=[];
+function toneU(U,p,t,XWp){const XW=XWp||XW0; // t.dose : force du réglage de contraste ; l'épaule arrive avec elle, pour qu'un petit pas à gauche de zéro baisse déjà le contraste. XWp : blanc à XWp diaphs au-dessus du pivot (réglages de base : pivot = médiane de l'image)
+  const sh=t.sh==null?.5:t.sh,k=5+(1.2-5)*sh,m=(.1+.5*sh)*(t.dose==null?1:Math.min(1,Math.abs(t.dose))),toe=Math.max(-.4,t.toe||0),gc=t.gc||Z3,bal=t.bal||Z3,g=[],hb=[],ya=[];
   for(let c=0;c<3;c++){const gg=(t.g||1)*(1+gc[c]),xw=XW+bal[c],h=Math.max(0,(XW+m-gg*xw)/(xw*xw)),ylw=gg*xw+h*xw*xw;
     let lo=-4,hi=16;for(let i=0;i<48;i++){const mid=(lo+hi)/2;if(spf(mid,k)-spf(mid-ylw,k)<XW)lo=mid;else hi=mid;}
     g.push(gg);hb.push(h);ya.push((lo+hi)/2);}
@@ -1951,7 +1951,7 @@ function resolve(st,img,refU){
   U.uCSatS=1+co.ssat;U.uCSatH=1+co.hsat;U.uCH=[];U.uCS=[];U.uCL=[];for(const k of 'ROYGCBM'){U.uCH.push(co['h'+k]*30);U.uCS.push(co['s'+k]);U.uCL.push(co['l'+k]*.3);}
   // Finitions
   const fi=st.fin;U.uFinOn=fi.on?1:0;U.uEV=fi.ev;U.uFSat=1+fi.sat;U.uVib=fi.vib;U.uFade=fi.fade*fi.fade*.05;U.uWB=wb(fi.temp,fi.tint,.3,lw);
-  U.uConOn=fi.con!==0?1:0;toneU(U,'uC',{g:1+fi.con*.5,sh:.5});
+  U.uConOn=fi.con!==0?1:0;toneU(U,'uC',{g:1+fi.con*.5,sh:.5,dose:fi.con});
   Object.assign(U,{uRefOn:0,uRefAT:0,uRefAC:0,uRefSat:1,uRefT0:[0,1],uRefT1:[0,1],uRefSh:[0,0],uRefHi:[0,0]},refU||null);
   return S;
 }
@@ -2635,13 +2635,13 @@ function buildUI(){
         const draw=()=>{x.putImageData(cv._bg,0,0);const a=(state.col[C.kg]||0)/2,b=(state.col[C.kt]||0)/2,px=S+a*R0,py=S-b*R0; // bord de la roue = 2 (deux fois la portée des curseurs d'avant)
           x.strokeStyle='rgba(0,0,0,.35)';x.lineWidth=2;x.beginPath();x.moveTo(S-R0,S);x.lineTo(S+R0,S);x.moveTo(S,S-R0);x.lineTo(S,S+R0);x.stroke();
           x.lineWidth=5;x.strokeStyle='#fff';x.beginPath();x.arc(px,py,13,0,7);x.stroke();x.lineWidth=2;x.strokeStyle='#000';x.beginPath();x.arc(px,py,17,0,7);x.stroke();
-          const r=Math.hypot(a,b);lab.textContent=r<.02?'Neutre — glissez vers une couleur pour teinter les '+C.l+'.':'Teinte des '+C.l+' : '+hueName(Math.atan2(b,a))+', force '+Math.round(Math.min(1,r)*100)+' %';};
+          const r=Math.hypot(a,b);lab.style.minHeight='2.7em';lab.textContent=r<.02?'Neutre — glissez vers une couleur pour teinter les '+C.l+'.':'Teinte des '+C.l+' : '+hueName(Math.atan2(b,a))+', force '+Math.round(Math.min(1,r)*100)+' %';};
         const set=e=>{const q=cv.getBoundingClientRect();let a=(e.clientX-q.left-q.width/2)/(q.width/2*R0/S),b=-(e.clientY-q.top-q.height/2)/(q.height/2*R0/S);const r=Math.hypot(a,b);if(r>1){a/=r;b/=r;}
           if(r<.05){a=0;b=0;}state.col[C.kg]=+(a*2).toFixed(3);state.col[C.kt]=+(b*2).toFixed(3);if(!state.col.on)state.col.on=true;wake('col');syncUI();changed();};
         cv.style.touchAction='none';let dn=false;
-        cv.addEventListener('pointerdown',e=>{dn=true;cv.setPointerCapture(e.pointerId);set(e);});cv.addEventListener('pointermove',e=>{if(dn)set(e);});
+        cv.addEventListener('pointerdown',e=>{dn=true;cv.setPointerCapture(e.pointerId);set(e);});let slid=-1e4;cv.addEventListener('pointermove',e=>{if(dn&&(e.movementX||e.movementY)){slid=performance.now();set(e);}});
         cv.addEventListener('pointerup',()=>{dn=false;});cv.addEventListener('pointercancel',()=>{dn=false;});
-        cv.addEventListener('dblclick',()=>{state.col[C.kg]=0;state.col[C.kt]=0;syncUI();changed();});cv.title='Glissez vers une couleur ; double-clic : neutre';
+        cv.addEventListener('dblclick',()=>{if(performance.now()-slid<1500)return;state.col[C.kg]=0;state.col[C.kt]=0;syncUI();changed();});cv.title='Glissez vers une couleur ; double-clic : neutre';
         syncers.push(draw);}
       else if(C.type==='head'){box.innerHTML='<div class="hd2">'+C.l+'</div>';}
       else if(C.type==='lens'){
@@ -2681,7 +2681,7 @@ function buildUI(){
         box.append(l,i);
         const show=()=>{out.textContent=C.f(get());};
         i.addEventListener('input',()=>{state[M.id][C.k]=+i.value;const w=wake(M.id);if(M.id==='lens'&&C.k!=='gmove'&&C.k!=='g'){state.lens.preset='perso';syncUI();}else if(w)syncUI();else show();changed();});
-        const reset=()=>put(DEF[M.id][C.k]);out.addEventListener('dblclick',reset);i.addEventListener('dblclick',reset);out.title='Double-clic : valeur par défaut';
+        const reset=()=>put(DEF[M.id][C.k]);out.addEventListener('dblclick',reset);let slid=-1e4;i.addEventListener('input',()=>{slid=performance.now();});i.addEventListener('dblclick',()=>{if(performance.now()-slid>1500)reset();});/* deux petits gestes à la suite règlent, ils ne remettent pas à zéro */out.title='Double-clic : valeur par défaut';
         syncers.push(()=>{i.value=get();show();});
       }
       if(hint)box.append(hint);
@@ -3635,7 +3635,7 @@ let thumbQ=Promise.resolve();
 /* Application installée sur l'ordinateur (fenêtre propre, depuis Claude) : accès direct aux fichiers par leur chemin */
 let DESK=null,DESKMAC=false,deskDir='';try{deskDir=localStorage.getItem('s8v.deskDir')||'';}catch(e){}
 const shq=s=>"'"+String(s).replace(/'/g,"'\\''")+"'";
-const originOf=c=>!c?null:DESK?c.home?c.home:(c.path?c.path.replace(/\/[^/]*$/,''):null):c.dir;
+const originOf=c=>!c?null:DESK?XS.src&&c.src?c.src:c.home?c.home:(c.path?c.path.replace(/\/[^/]*$/,''):null):c.dir;
 async function osa(lines){const r=await DESK.childProcess.exec('osascript '+lines.map(l=>'-e '+shq(l)).join(' '),{timeout:900000});
   if(r.code!==0){if(/-128|cancel|annul/i.test(r.stderr))return null;throw new Error(r.stderr.trim()||'Fenêtre de choix indisponible.');}return r.stdout.replace(/\n+$/,'');}
 async function deskAddFolder(d){
@@ -3682,7 +3682,7 @@ async function s8Show(o){
   let i=cat.findIndex(c=>c.path===o.path);saveCur();
   if(i<0){const a=cat.find(c=>c.path===o.alt);cat.push({id:++uid,file:null,name:o.path.split('/').pop(),thumb:null,state:a&&a.state?clone(a.state):null,mask:a&&a.mask?{w:a.mask.w,h:a.mask.h,A:a.mask.A.slice(),B:a.mask.B.slice()}:null,sel:false,dir:null,fh:null,sz:0,lm:o.lm||0,path:o.path});i=cat.length-1;if(a&&a.state){const id=cat[i].id;await mkCopy(a.id,id);i=cat.findIndex(c=>c.id===id);if(i<0)return false;}}
   else if(o.fresh||(o.lm&&cat[i].lm!==o.lm)){const id=cat[i].id;pvMem.delete(id);await dbTx('files','readwrite',s=>s.delete('p'+id)).catch(()=>{});i=cat.findIndex(c=>c.id===id);if(i<0)return false;if(i===catI){saveCur();catI=-1;}cat[i].file=null;cat[i].thumb=null;}
-  const it=cat[i];Object.assign(it,{rt:'developper',home:o.home,out:null});if(o.lm)it.lm=o.lm;renderCat();if(o.quiet)return true;
+  const it=cat[i];Object.assign(it,{rt:'developper',home:o.home,src:o.src||'',out:null});if(o.lm)it.lm=o.lm;renderCat();if(o.quiet)return true;
   if(i!==catI){if(openIt===it)while(openIt===it)await pause(50);else await openCat(i);}return !!cur&&cur.it===it;}
 function rtReady(){const l=window.__s8pend;window.__s8pend=null;if(l&&l.length)s8Open(l);rtUI();if(DESK)setInterval(rtInbox,1500);}
 /* Boîte d'envoi du panneau Photoshop : il y dépose la photo (TIFF) et une petite fiche .s8 ; l'application la prend dès qu'elle la voit */
@@ -3719,13 +3719,13 @@ function s8ToResolve(){const A=nodeStates(state),nm=noMask(A),all=nm?nm.map(k=>A
   if(d.on&&(d.hair||d.leak||d.edge))miss.push('cheveux, fuites de lumière ou bords du film');
   const fi=st.fin;P.p_S8Ev=fi.on?n(fi.ev):0;P.p_Con=0;P.p_Fade=0;P.p_Sat=0;P.p_S8Fin=fi.on?1:0; // finitions calculées comme dans l'application
   {const w=wb(fi.temp,fi.tint,.3,[.2126,.7152,.0722]);P.p_S8Wr=n(w[0]);P.p_S8Wg=n(w[1]);P.p_S8Wb=n(w[2]);
-    const U={};toneU(U,'c',{g:1+fi.con*.5,sh:.5});P.p_S8Cg=fi.con?n(U['c.g'][0]):1;P.p_S8Chb=n(U['c.hb'][0]);P.p_S8Cya=n(U['c.ya'][0]);P.p_S8Ck=n(U['c.k']);
+    const U={};toneU(U,'c',{g:1+fi.con*.5,sh:.5,dose:fi.con});P.p_S8Cg=fi.con?n(U['c.g'][0]):1;P.p_S8Chb=n(U['c.hb'][0]);P.p_S8Cya=n(U['c.ya'][0]);P.p_S8Ck=n(U['c.k']);
     P.p_S8Fade=n(fi.fade*fi.fade*.05);P.p_S8Sat=n(1+fi.sat);P.p_S8Vib=n(fi.vib);}
   const lw=[.2126,.7152,.0722],F=cur&&cur.nfit&&cur.nfit[all.length-1];
   {const b=st.base;P.p_S8BOn=0; // Base : mêmes calculs que l'application (pivot = gris moyen mesuré sur l'image)
     if(b&&b.on&&(b.ev||b.con||b.hi||b.sh||b.sat||b.temp||b.tint)){const gn=Math.pow(2,b.ev),hi=b.hi||0,bm=F&&F.bm>0?F.bm:.18;
       const piv=Math.min(.6,Math.max(.02,Math.min(.5,Math.max(.03,bm*gn))*Math.pow(2,(b.piv||0)*1.5))),xw=Math.log2(1/piv),g=wb(b.temp,b.tint,WBA,lw).map(x=>x*gn),U={};
-      toneU(U,'t',{g:1+b.con*.35,sh:.5},xw);
+      toneU(U,'t',{g:1+b.con*.35,sh:.5,dose:b.con},xw);
       Object.assign(P,{p_S8BOn:1,p_S8BGr:n(g[0]),p_S8BGg:n(g[1]),p_S8BGb:n(g[2]),p_S8BPiv:n(piv),p_S8BXw:n(xw),p_S8BCg:b.con?n(U['t.g'][0]):1,p_S8BChb:n(U['t.hb'][0]),p_S8BCya:n(U['t.ya'][0]),p_S8BCk:n(U['t.k']),
         p_S8BHx:n(hi<0?-Math.min(-hi*.9,.36*xw):0),p_S8BHy:n(hi>0?hi*.8:0),p_S8BHz:n((b.sh||0)*1.4),p_S8BSat:n(1+(b.sat||0))});}}
   {const co=st.col;P.p_S8COn=co&&co.on?1:0; // Couleur
@@ -3894,7 +3894,7 @@ function frame(){
 }
 function hud(r){
   const sp=SPACES[cur.space],m=cur.lockM||{};
-  const vk=cur.vk||1,h=`${cur.name} · ${Math.round(cur.W/vk)}×${Math.round(cur.H/vk)} · ${cur.fmt} ${cur.bits} bits · ${sp.n} · ${Math.round(r.z*vk*100)} %`,l=state.lock?(m.a?`Médiane conservée (correction gamma ${(cur.lockGA||cur.lockG).toFixed(3)}).`:'La luminance médiane de votre image est conservée.'):'Désactivé : la pellicule peut déplacer l\'exposition.';
+  const vk=cur.vk||1,h=`${cur.name} · ${Math.round(cur.W/vk)}×${Math.round(cur.H/vk)} · ${cur.fmt} ${cur.bits} bits · ${sp.n} · ${Math.round(r.z*vk*100)} %`,l=state.lock?(m.a?`Luminosité de la photo gardée (gamma ${(cur.lockGA||cur.lockG).toFixed(2)}).`:'La luminosité de votre photo est gardée.'):'Désactivé : l\'exposition peut bouger.';
   if(hud.h!==h){hud.h=h;$('#hud').textContent=h;}if(hud.l!==l){hud.l=l;$('#lockInfo').textContent=l;}
 }
 function updateViewUI(){
@@ -4070,7 +4070,7 @@ function bindView(){
 /* ---------- Export, lot, looks ---------- */
 let expFmt='tiff';
 const baseName=n=>n.replace(/\.[^.]+$/,'');
-const XS={what:'cur',fmt:'tiff',q:95,size:0,suf:'_S8V',dest:'dl',sub:false,subN:'Studio 8',vm:'off',vsz:0,vq:1};let dirH=null;
+const XS={what:'cur',fmt:'tiff',q:95,size:0,suf:'_S8V',dest:'dl',src:false,sub:false,subN:'Studio 8',vm:'off',vsz:0,vq:1};let dirH=null;
 try{const o=JSON.parse(localStorage.getItem('s8v.exp')||'{}');for(const k in XS)if(typeof o[k]===typeof XS[k])XS[k]=o[k];expFmt=XS.fmt==='jpeg'?'jpeg':'tiff';}catch(e){}
 const safeName=s=>s.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_');
 const outName=img=>baseName(img.name)+safeName(XS.suf)+(expFmt==='tiff'?'.tif':'.jpg');
@@ -4297,20 +4297,20 @@ function bindIO(){
   const xSync=()=>{
     XS.fmt=expFmt;try{localStorage.setItem('s8v.exp',JSON.stringify(XS));}catch(e){}
     for(const b of $('#xWhat').children)b.classList.toggle('on',b.dataset.v===XS.what);
-    for(const b of $('#xDest').children)b.classList.toggle('on',b.dataset.v===XS.dest);
+    for(const b of $('#xDest').children){b.classList.toggle('on',b.dataset.v===(XS.dest==='orig'&&XS.src?'src':XS.dest));if(b.dataset.v==='src')b.hidden=!window.s8emb;}
     $('#xNs').textContent=cat.filter(c=>c.sel).length;$('#xNa').textContent=cat.length;
     $('#szRow').style.display=expFmt==='jpeg'?'':'none';$('#xSize').value=String(XS.size);$('#q').value=XS.q;$('#qOut').textContent=XS.q;
     if(document.activeElement!==$('#xSuf'))$('#xSuf').value=XS.suf;if(document.activeElement!==$('#xSubN'))$('#xSubN').value=XS.subN;$('#xSub').checked=XS.sub;
     $('#xEx').textContent='Exemple : '+(cur?baseName(cur.name):'IMG_0001')+safeName(XS.suf)+(expFmt==='tiff'?'.tif':'.jpg');
     $('#xDirRow').style.display=XS.dest==='dir'||XS.dest==='orig'?'grid':'none';$('#xPickRow').style.display=XS.dest==='dir'?'':'none';
     const nk=cat.filter(c=>c.dir).length;
-    $('#xDirHint').textContent=XS.dest==='orig'&&DESK?(window.s8emb?'Les photos vont avec vos photos retouchées, dans le dossier du projet. ':'Chaque photo exportée retourne dans le dossier d\'où elle vient : l\'application le retrouve seule sur cet ordinateur. ')+'Les originaux ne sont jamais écrasés (un numéro est ajouté si le nom existe).':XS.dest==='orig'?'Chaque photo exportée retourne dans le dossier d\'où elle vient. '+(rootH?'Dossier racine : « '+rootH.name+' ». ':'Au premier export, l\'application vous demande une seule fois le dossier qui contient vos photos (Images, disque photo…) ; elle y retrouve ensuite seule le dossier de chaque photo. ')+'Dossier déjà connu pour '+nk+' photo(s) sur '+cat.length+'. Les originaux ne sont jamais écrasés (un numéro est ajouté si le nom existe).':'Choisissez une fois le dossier, il est retenu. Un fichier déjà présent n\'est jamais écrasé (un numéro est ajouté).';$('#xDir').textContent=DESK?(deskDir?'Dossier : '+deskDir:'Aucun dossier choisi'):dirH?'Dossier : '+dirH.name:'Aucun dossier choisi';
+    $('#xDirHint').textContent=XS.dest==='orig'&&DESK?(window.s8emb&&!XS.src?'Les photos vont avec vos photos retouchées, dans le dossier du projet. ':'Chaque photo exportée retourne dans le dossier d\'où elle vient : l\'application le retrouve seule sur cet ordinateur. ')+'Les originaux ne sont jamais écrasés (un numéro est ajouté si le nom existe).':XS.dest==='orig'?'Chaque photo exportée retourne dans le dossier d\'où elle vient. '+(rootH?'Dossier racine : « '+rootH.name+' ». ':'Au premier export, l\'application vous demande une seule fois le dossier qui contient vos photos (Images, disque photo…) ; elle y retrouve ensuite seule le dossier de chaque photo. ')+'Dossier déjà connu pour '+nk+' photo(s) sur '+cat.length+'. Les originaux ne sont jamais écrasés (un numéro est ajouté si le nom existe).':'Choisissez une fois le dossier, il est retenu. Un fichier déjà présent n\'est jamais écrasé (un numéro est ajouté).';$('#xDir').textContent=DESK?(deskDir?'Dossier : '+deskDir:'Aucun dossier choisi'):dirH?'Dossier : '+dirH.name:'Aucun dossier choisi';
     for(const b of $('#xDest').children)if(b.dataset.v==='orig'||b.dataset.v==='dir')b.hidden=!canDir&&!DESK;if(!canDir&&!DESK&&(XS.dest==='orig'||XS.dest==='dir')){XS.dest='dl';for(const b of $('#xDest').children)b.classList.toggle('on',b.dataset.v===XS.dest);$('#xDirRow').style.display='none';}
     $('#xDestHint').textContent=XS.dest==='dl'?(!(window.claude&&window.claude.use)&&shareCan([SHP])?'À la fin, un bouton « Enregistrer » envoie les photos d\'un seul geste dans Photos ou dans Fichiers.':'Chaque fichier est proposé à l\'enregistrement, un par un.'):XS.dest==='zip'?'Toutes les photos dans un seul fichier à enregistrer : pratique pour un lot (une seule confirmation).':(canDir||DESK)?'':'Ce navigateur ne permet pas d\'écrire dans un dossier : utilisez Chrome ou Edge sur ordinateur, ou le fichier ZIP.';
     $('#bDo').textContent=XS.what==='cur'?'Exporter la photo':'Exporter les photos';xVid();
   };
   $('#xWhat').onclick=e=>{const b=e.target.closest('button');if(b){XS.what=b.dataset.v;xSync();}};
-  $('#xDest').onclick=e=>{const b=e.target.closest('button');if(b){XS.dest=b.dataset.v;xSync();}};
+  $('#xDest').onclick=e=>{const b=e.target.closest('button');if(b){XS.src=b.dataset.v==='src';XS.dest=XS.src?'orig':b.dataset.v;xSync();}};
   $('#xSize').onchange=e=>{XS.size=+e.target.value;xSync();};$('#xVm').onclick=e=>{const b=e.target.closest('button');if(b){XS.vm=b.dataset.v;xSync();}};$('#xVs').onchange=e=>{XS.vsz=+e.target.value;xSync();};$('#xVq').onchange=e=>{XS.vq=+e.target.value;xSync();};$('#xSuf').oninput=e=>{XS.suf=e.target.value;xSync();};
   $('#xSub').onchange=e=>{XS.sub=e.target.checked;xSync();};$('#xSubN').oninput=e=>{XS.subN=e.target.value;xSync();};
   $('#cDir').onclick=async()=>{

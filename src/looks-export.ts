@@ -1,11 +1,12 @@
 // « Exporter… » dans Looks : des JPEG prêts à partir (taille, filigrane), dans le dossier du mois des photos retouchées.
 import { livePreview } from "./live-preview";
-import { api, join, pickFolder } from "./api";
+import { api, dirname, join, pickFolder } from "./api";
 import { looksFinish } from "./looks";
 import { h, isExportFolder, isExportsPlace, modal, MONTHS, plural, saveSettings, settings } from "./ui";
 import { watermarkBox } from "./watermark-box";
 
-export interface LookExport { dir: string; maxEdge: number | null; quality: number; watermark: ReturnType<typeof markOf> }
+/** `dir` vide : dans le dossier d'origine de chaque photo, ou son sous-dossier `sub`. */
+export interface LookExport { dir: string; sub: string; maxEdge: number | null; quality: number; watermark: ReturnType<typeof markOf> }
 /** Rien ne change après le calcul de Looks : ses octets partent tels quels, à la qualité demandée. Sinon il rend au mieux, et la qualité est appliquée une seule fois, à la fin. */
 export const lookQuality = (o: Pick<LookExport, "maxEdge" | "quality" | "watermark">) => (o.maxEdge || o.watermark ? 98 : o.quality);
 const markOf = (on: boolean) => { const w = settings.watermark, m = settings.lookExport.mark; return on ? { ...w, text: w.text || "©", ...m } : null; };
@@ -28,16 +29,18 @@ export function openLookExport(o: { n: number; photo: string; home: string; proj
 
   // ---------- où ----------
   const path = h("div.path"), sub = h("input", { type: "text", value: shoot, placeholder: "Aucun : directement dans le dossier", oninput: () => place() }) as HTMLInputElement;
-  const go = h("button.primary", { onclick: () => { saveSettings(); m.close(); o.go({ dir: to(), maxEdge: st.maxEdge, quality: st.quality, watermark: markOf(st.wm) }); } }, o.n > 1 ? `Exporter ${o.n} photos` : "Exporter") as HTMLButtonElement;
-  const to = () => { const base = st.place === "seance" ? o.home : st.place === "autre" ? other : month, s = sub.value.replace(/[\\/:*?"<>|]/g, " ").trim(); return base && s && st.place !== "seance" ? join(base, s) : base; };
+  const go = h("button.primary", { onclick: () => { saveSettings(); m.close(); o.go({ dir: st.place === "origine" ? "" : to(), sub: clean(), maxEdge: st.maxEdge, quality: st.quality, watermark: markOf(st.wm) }); } }, o.n > 1 ? `Exporter ${o.n} photos` : "Exporter") as HTMLButtonElement;
+  const clean = () => sub.value.replace(/[\\/:*?"<>|]/g, " ").trim();
+  const to = () => { const base = st.place === "seance" ? o.home : st.place === "origine" ? dirname(o.photo) : st.place === "autre" ? other : month, s = clean(); return base && s && st.place !== "seance" ? join(base, s) : base; };
   const subRow = h("label.field", h("span", "Sous-dossier"), sub);
-  const place = () => { const d = to(); path.textContent = d || (st.place === "autre" ? "Choisissez un dossier." : "…"); go.disabled = !d; subRow.style.display = st.place === "seance" ? "none" : ""; };
+  const place = () => { const d = to(); path.textContent = d ? d + (st.place === "origine" && o.n > 1 ? " (chaque photo dans son propre dossier)" : "") : (st.place === "autre" ? "Choisissez un dossier." : "…"); go.disabled = !d; subRow.style.display = st.place === "seance" ? "none" : ""; };
   const where = h("select", { onchange: async () => {
     if (where.value === "autre") { const d = await pickFolder("Exporter vers…", other || month); if (d) other = d; else if (!other) { where.value = st.place; return; } }
+    if ((where.value === "origine") !== (st.place === "origine")) sub.value = where.value === "origine" ? "" : shoot;
     st.place = where.value as typeof st.place; place();
-  } }, ...[["mois", `Dossier du mois (${MONTHS[now.getMonth()]} ${now.getFullYear()})`], ...(o.project ? [["seance", "Dossier de la séance"]] : []), ["autre", "Autre dossier…"]].map(([v, t]) => h("option", { value: v }, t))) as HTMLSelectElement;
+  } }, ...[["mois", `Dossier du mois (${MONTHS[now.getMonth()]} ${now.getFullYear()})`], ...(o.project ? [["seance", "Dossier de la séance"]] : []), ["origine", o.n > 1 ? "Dossier d'origine de chaque photo" : "Dossier d'origine de la photo"], ["autre", "Autre dossier…"]].map(([v, t]) => h("option", { value: v }, t))) as HTMLSelectElement;
   // « Autre dossier » se choisit à chaque fois ; sans séance suivie, le mois.
-  if (st.place === "autre" || !o.project) st.place = "mois"; where.value = st.place; place();
+  if (st.place === "autre" || (st.place === "seance" && !o.project)) st.place = "mois"; if (st.place === "origine") sub.value = ""; where.value = st.place; place();
   api.exportsMonth(o.photo, now.getFullYear(), now.getMonth() + 1).then((d) => { month = d; place(); }, (e) => { path.textContent = "Dossier introuvable : " + e; });
 
   // ---------- taille, qualité, filigrane ----------

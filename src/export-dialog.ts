@@ -3,7 +3,7 @@ import { runJob } from "./jobs";
 import { livePreview } from "./live-preview";
 import { api, COLORS, fileUrl, pickFolder, reveal } from "./api";
 import { activeChips, Filters, Host, openAdvanced, Photo, rateBar, Shots, sortControl, sorter } from "./filters";
-import { exportDest, finishedHint, h, isExportFolder, isExportsPlace, modal, noteExport, plural, saveSettings, settings, toast } from "./ui";
+import { exportDest, finishedHint, h, isExportFolder, isExportsPlace, isSelectAll, lasso, modal, noteExport, plural, saveSettings, settings, toast } from "./ui";
 import { watermarkBox } from "./watermark-box";
 
 /** Première étape : cocher les photos, avec les mêmes étoiles, couleurs et tris que dans Trier. */
@@ -53,7 +53,11 @@ function picker(pool: Photo[], chosen: Set<string>, changed: () => void) {
     if (f.needs("shot", sort.key, false)) void shots.load(pool, redraw);
   };
   draw();
-  return { el: h("div", bar, chips, grid, count), files: () => order().filter((x) => chosen.has(x.path)).map((x) => x.path), stop: () => shots.stop() };
+  lasso(grid, ".exp-ph", () => { const base = new Set(chosen); return (hit) => { chosen.clear(); base.forEach((p) => chosen.add(p)); for (const x of shown) if (hit(tiles.get(x.path)!)) chosen.add(x.path); paint(); }; });
+  // Cmd/Ctrl + A : toutes les photos affichées.
+  const all = (e: KeyboardEvent) => { if (!isSelectAll(e)) return; e.preventDefault(); e.stopImmediatePropagation(); if (grid.offsetParent) { shown.forEach((x) => chosen.add(x.path)); draw(); } };
+  document.addEventListener("keydown", all, true);
+  return { el: h("div", bar, chips, grid, count), files: () => order().filter((x) => chosen.has(x.path)).map((x) => x.path), stop: () => { document.removeEventListener("keydown", all, true); shots.stop(); } };
 }
 
 /** `pool` : les photos proposées ; `initial` : celles déjà cochées. */

@@ -1,12 +1,12 @@
 // Onglet « Looks » : les photos et vidéos de Trier ou de la Bibliothèque, avec les outils de Studio 8 (looks.ts).
 import { openAlbum } from "./album";
-import { api, COLORS, type Color, dirname, type Entry, fileUrl, isTauri, reveal } from "./api";
+import { api, COLORS, type Color, dirname, join, type Entry, fileUrl, isTauri, reveal } from "./api";
 import { makeVideoThumb } from "./browser";
 import { forLooks, hasLook, keepLook, lookMap, type LookPhoto, Looks, looksCopy, looksExists, looksMkdir, looksPut, looksStamp, looksTurned, slash } from "./looks";
 import { exportedWords, lookQuality, openLookExport } from "./looks-export";
 import { closeMenu, contextMenu, type MenuItem } from "./menu";
 import { putInSelection } from "./retouches";
-import { h, isTyping, macRightClick, noteExport, settings, toast } from "./ui";
+import { h, isSelectAll, isTyping, lasso, macRightClick, noteExport, settings, toast } from "./ui";
 
 export type LookItem = Pick<Entry, "path" | "name" | "kind" | "mtime" | "rating" | "label">;
 /** D'où viennent les photos : Trier ou la Bibliothèque. Notes et couleurs passent par lui, comme si on y était. */
@@ -35,13 +35,14 @@ export class LooksPage {
   private host: LookHost | null = null; private list: LookItem[] = []; private entry: LookItem | null = null; private picked = new Set<string>(); private cells = new Map<string, HTMLElement>();
   private bar = h("div.dv-tools"); private opts = h("div.dv-opts"); private stage = h("div.dv-stage"); private wait = h("div.dv-wait"); private strip = h("div.dv-strip"); private panel = h("div.dv-panel");
   private hist = h("canvas.dv-hist", { width: 256, height: 72 }) as unknown as HTMLCanvasElement;
-  private visible = false; private working = false; private turn = 0; private rec: { path: string; file: string; home: string; project?: boolean } | null = null; private histTimer = 0;
+  private visible = false; private working = false; private turn = 0; private rec: { path: string; file: string; home: string; project?: boolean } | null = null; private histTimer = 0; private edge = 0;
 
   constructor(private root: HTMLElement) {
     root.classList.add("lk", "lk-wait"); root.append(this.bar, h("div.dv-mid", this.opts, this.stage, this.strip), this.panel);
     this.looks = new Looks(root);
     this.looks.onState = () => { if (this.visible) { this.drawTools(); this.drawPanel(); } };
     this.looks.onImage = (c, r) => this.lookHist(c, r); this.looks.onKey = (e) => !document.querySelector(".backdrop, .ctx") && this.key(e);
+    lasso(this.strip, ".dv-th", (add) => { const base = add ? [...this.picked] : []; return (hit) => { this.picked = new Set([...base, ...this.list.filter((e) => hit(this.cells.get(e.path)!)).map((e) => e.path)]); if (this.entry) this.picked.add(this.entry.path); this.paint(); this.drawPanel(); }; });
     const bars = new ResizeObserver(() => this.place()); for (const x of [this.opts, this.strip, this.panel]) bars.observe(x);
     root.addEventListener("looks-page", () => this.place());
     document.addEventListener("keydown", (e) => {
@@ -76,7 +77,7 @@ export class LooksPage {
 
   private get index() { return this.list.findIndex((e) => e.path === this.entry?.path); }
   private open(e: LookItem) {
-    this.entry = e; this.rec = null; if (!this.picked.has(e.path)) this.picked = new Set([e.path]);
+    this.entry = e; this.rec = null; if (!this.picked.has(e.path)) this.picked = new Set([e.path]); this.edge = this.index;
     this.paint(); this.cells.get(e.path)?.scrollIntoView({ block: "nearest", inline: "nearest" }); this.toLook();
   }
   private setWait(t: string) { this.wait.replaceChildren(...(t ? [h("span.dv-spin"), t] : [])); this.wait.classList.toggle("on", !!t); }
@@ -86,12 +87,12 @@ export class LooksPage {
     const pr = await api.projectOf(e.path).catch(() => null), home = slash(pr ? await api.deliveryFolder(pr[0]) : dirname(e.path)), had = lookMap()[e.path];
     // Look posé avec une version d'avant (0.1.48 et moins) : il est repris.
     const alt = had?.file || slash((JSON.parse(localStorage.getItem("s8.versLooks") ?? "{}") as Record<string, { file: string }>)[e.path]?.file ?? "");
-    const turned = e.kind === "video" ? 0 : await looksTurned(e.path);
-    if (forLooks(e.path) && !turned) return { path: slash(e.path), alt, home, project: !!pr, fresh: false, lm: e.mtime };
+    const src = slash(dirname(e.path)), turned = e.kind === "video" ? 0 : await looksTurned(e.path);
+    if (forLooks(e.path) && !turned) return { path: slash(e.path), alt, src, home, project: !!pr, fresh: false, lm: e.mtime };
     const key = keyOf(e, turned), now = had?.file ? await looksStamp(had.file) : null;
-    if (had && now !== null && had.key === key) return { path: had.file, alt: slash(e.path), home, project: !!pr, fresh: false };
+    if (had && now !== null && had.key === key) return { path: had.file, alt: slash(e.path), src, home, project: !!pr, fresh: false };
     const [file, note] = await looksCopy(e.path, had && now !== null ? [had.file, now] : null); if (note) toast(note, "info", 7000);
-    keepLook(e.path, { ...had, file, key }); return { path: file, alt: alt && alt !== file ? alt : slash(e.path), home, project: !!pr, fresh: true };
+    keepLook(e.path, { ...had, file, key }); return { path: file, alt: alt && alt !== file ? alt : slash(e.path), src, home, project: !!pr, fresh: true };
   }
   /** Amène la photo ouverte dans Looks. En attendant, son aperçu reste à l'écran. */
   private async toLook(): Promise<void> {
@@ -127,10 +128,12 @@ export class LooksPage {
   }
   private pick(e: LookItem, ev: MouseEvent) {
     if (ev.metaKey || ev.ctrlKey) { if (this.picked.has(e.path) && e !== this.entry) this.picked.delete(e.path); else this.picked.add(e.path); }
-    else if (ev.shiftKey) { const i = this.list.indexOf(e), j = Math.max(0, this.index); this.list.slice(Math.min(i, j), Math.max(i, j) + 1).forEach((x) => this.picked.add(x.path)); }
+    else if (ev.shiftKey) return this.upTo(this.list.indexOf(e));
     else { this.picked = new Set([e.path]); if (e.path !== this.entry?.path) return this.open(e); }
     this.paint(); this.drawPanel();
   }
+  /** Maj : de la photo ouverte jusqu'à celle-ci. */
+  private upTo(j: number) { const i = Math.max(0, this.index); this.edge = j; this.picked = new Set(this.list.slice(Math.min(i, j), Math.max(i, j) + 1).map((x) => x.path)); this.paint(); this.drawPanel(); this.cells.get(this.list[j].path)?.scrollIntoView({ block: "nearest", inline: "nearest" }); }
   private targets() { return this.list.filter((e) => this.picked.has(e.path)); }
   private menu(e: LookItem, ev: MouseEvent) {
     if (!this.picked.has(e.path)) { this.picked = new Set([e.path]); if (e !== this.entry) this.open(e); }
@@ -196,13 +199,15 @@ export class LooksPage {
   /** Touches de Looks ; les autres vont à la page de Studio 8. */
   private key(e: KeyboardEvent): boolean {
     const l = this.looks, mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase(), here = !!this.state(), slide = (e.target as HTMLInputElement).type === "range", mine = e.target instanceof Node && e.target.ownerDocument === document;
+    if (isSelectAll(e)) { this.picked = new Set(this.list.map((x) => x.path)); this.paint(); this.drawPanel(); return true; }
     if (mod) {
-      if (!here) return false; if (k === "e") void this.exportBox(); else if (k === "v") void this.paste(); else if (k === "s") void this.save(); else if (k === "a") { this.picked = new Set(this.list.map((x) => x.path)); this.paint(); this.drawPanel(); }
+      if (!here) return false; if (k === "e") void this.exportBox(); else if (k === "v") void this.paste(); else if (k === "s") void this.save();
       else if (mine && k === "z") l.ask(`histGo(${e.shiftKey ? 1 : -1})`); else if (mine && k === "c") l.ask("copySet()"); else return false;
       return true;
     }
     if (e.altKey) return false;
     if (k === "delete" || k === "backspace") return true; // la page viserait ses propres photos cochées
+    if ((k === "arrowright" || k === "arrowleft") && !slide && e.shiftKey && this.list.length) { this.upTo(Math.max(0, Math.min(this.list.length - 1, (this.picked.size > 1 ? this.edge : this.index) + (k === "arrowright" ? 1 : -1)))); return true; }
     if ((k === "arrowright" || k === "arrowleft") && !slide && !e.shiftKey) { const n = this.list[this.index + (k === "arrowright" ? 1 : -1)]; if (n) { this.picked = new Set([n.path]); this.open(n); } return true; }
     // e.code : les chiffres marchent sans Maj sur un clavier AZERTY.
     const d = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
@@ -235,8 +240,8 @@ export class LooksPage {
     if (!this.rec || this.working) return; const { rec, looks } = this, list = this.photosOf(), jpg = { q: 0, b: Promise.resolve(new Uint8Array()) };
     // Un seul calcul à la fois, et le même pour l'aperçu et pour le fichier.
     const render = (q: number) => { if (jpg.q !== q) Object.assign(jpg, { q, b: jpg.b.catch(() => {}).then(() => looks.jpeg(q)) }); return jpg.b.catch((e) => { jpg.q = 0; throw e; }); };
-    openLookExport({ n: list.length, photo: rec.path, home: rec.home, project: !!rec.project, render, other: () => void this.withAll((n) => looks.exportBox(n > 1)), go: async ({ dir, ...o }) => {
-      let last = ""; const n = await this.each(list, "Export", async (r) => { const b = await (r === rec ? render : (q: number) => looks.jpeg(q))(lookQuality(o)); last = await looksPut(b, { ...o, dir, name: r.path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "") + ".jpg" }); return true; });
+    openLookExport({ n: list.length, photo: rec.path, home: rec.home, project: !!rec.project, render, other: () => void this.withAll((n) => looks.exportBox(n > 1)), go: async ({ dir: to, sub, ...o }) => {
+      let last = "", dir = ""; const n = await this.each(list, "Export", async (r) => { dir = to || (sub ? join(dirname(r.path), sub) : dirname(r.path)); const b = await (r === rec ? render : (q: number) => looks.jpeg(q))(lookQuality(o)); last = await looksPut(b, { ...o, dir, name: r.path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, "") + ".jpg" }); return true; });
       if (n) { noteExport(dir, dir.split(/[\\/]/).pop()!, n); window.dispatchEvent(new Event("planche:fs-changed")); toast(exportedWords(n, dir), "ok", 7000, { label: "Afficher", run: () => void reveal(last) }); }
     } });
   }

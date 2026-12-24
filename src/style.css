@@ -391,7 +391,10 @@ body.st-full .awake .st-row, body.st-full .awake .st-ctrl, body.st-full .st-row:
 body.st-full .st-live:not(.awake) { cursor: none; }
 .st-th { position: relative; flex: none; height: var(--th, 80px); width: calc(var(--th, 80px) * 1.5); border-radius: 5px; overflow: hidden; cursor: pointer; border: 2px solid transparent; background: var(--bg3); }
 .st-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.st-th.sel { border-color: color-mix(in srgb, var(--accent) 55%, transparent); } .st-th.sel::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--accent) 24%, transparent); pointer-events: none; }
 .st-th.on { border-color: var(--accent); }
+.st-many { color: var(--accent); font-weight: 600; }
+.lasso { position: fixed; z-index: 150; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); pointer-events: none; }
 .st-th-m { position: absolute; left: 3px; bottom: 3px; display: flex; gap: 3px; align-items: center; font-size: 10px; color: var(--accent); text-shadow: 0 1px 2px #000; }
 .st-th-m:empty { display: none; }
 .st-th-m .dot { width: 8px; height: 8px; }
@@ -1188,7 +1191,7 @@ main.view.lk.active { display: grid; grid-template-columns: 78px minmax(0, 1fr) 
 .dv-strip { display: flex; gap: 5px; padding: 6px 8px; background: var(--bg2); border-top: 1px solid var(--line); overflow-x: auto; min-height: 92px; flex: none; }
 .dv-strip:empty { display: none; }
 .dv-th { position: relative; padding: 2px; width: 92px; flex: none; border: 2px solid transparent; background: var(--bg3); display: flex; flex-direction: column; gap: 1px; } .dv-th img { width: 100%; height: 52px; object-fit: contain; display: block; } .dv-th > span:last-child { font-size: 10px; color: var(--fg3); overflow: hidden; text-overflow: ellipsis; }
-.dv-th.sel { border-color: var(--line2); background: var(--bg4); } .dv-th.cur { border-color: var(--accent); } .dv-th.rejected img { opacity: .35; }
+.dv-th.sel { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 24%, var(--bg3)); } .dv-th.cur { border-color: var(--accent); } .dv-th.rejected img { opacity: .35; }
 .lk-marks { position: absolute; left: 4px; right: 4px; top: 4px; display: flex; align-items: center; gap: 4px; font-size: 10px; } .lk-marks .stars { text-shadow: 0 0 3px #000; } .lk-play { position: absolute; left: 50%; top: 27px; transform: translate(-50%, -50%); font-style: normal; color: #fff; text-shadow: 0 0 6px #000; }
 .lookb { background: #ffb14a; color: #1a1408; border-radius: 4px; padding: 0 5px; font-weight: 700; font-size: 10.5px; } .lk-marks .lookb { margin-left: auto; } .cell .thumb > .lookb { position: absolute; right: 10px; bottom: 10px; }
 .dv-panel { background: var(--bg2); border-left: 1px solid var(--line); overflow: hidden; align-self: start; position: relative; z-index: 2; }

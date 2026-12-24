@@ -406,7 +406,7 @@ export interface Settings {
   /** Reconnaître les personnes et les décors à chaque dossier ouvert et à l'import. */
   recognize: boolean;
   /** « Exporter… » dans Looks. */
-  lookExport: { place: "mois" | "seance" | "autre"; maxEdge: number | null; quality: number; wm: boolean; mark: { position: string; opacity: number; scale: number } };
+  lookExport: { place: "mois" | "seance" | "origine" | "autre"; maxEdge: number | null; quality: number; wm: boolean; mark: { position: string; opacity: number; scale: number } };
   tether: { mode: "camera" | "folder"; watch: string; backup: string; keepOnCard: boolean };
   /** Plan de travail du mode connecté : vue, place de la bande, taille des vignettes (bande et grille). */
   shootView: { view: "photo" | "grille" | "comparer"; strip: "auto" | "bas" | "droite" | "gauche" | "cachee"; th: number; grid: number };
@@ -645,3 +645,51 @@ const MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 export const macRightClick = (ev: MouseEvent) => MAC && ev.ctrlKey && !ev.metaKey;
 /** Champ où l'on écrit : les raccourcis y sont laissés tranquilles (une case ou une réglette n'en est pas un). */
 export const isTyping = (t: HTMLElement | null) => !!t && (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !["checkbox", "radio", "range", "button", "color"].includes((t as HTMLInputElement).type)));
+
+/** Cmd ou Ctrl + A, hors d'un champ où l'on écrit. */
+export const isSelectAll = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a" && !isTyping(e.target as HTMLElement);
+
+export interface Area { x0: number; y0: number; x1: number; y1: number }
+/** Carré tiré à la souris autour des photos (`item`) de `box`. `begin` reçoit « ajouter » (Maj, Cmd ou Ctrl) et rend ce qu'il faut
+ *  faire à chaque mouvement : `hit` dit si un élément est touché, `area` est le carré dans le contenu défilant. `begin` rend null : pas de carré ici.
+ *  Là où l'on peut déplacer les fichiers à la souris, l'image elle-même sert à déplacer ; le carré part de tout le reste. */
+export function lasso(box: HTMLElement, item: string, begin: (add: boolean) => ((hit: (el: Element) => boolean, area: Area) => void) | null) {
+  box.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || macRightClick(e)) return;
+    const t = e.target as HTMLElement, it = t.closest<HTMLElement>(item), ctl = t.closest("button, input, select, textarea, a, video, summary");
+    if (ctl && ctl !== it && box.contains(ctl)) return;
+    let sc = t; while (sc !== box && !/auto|scroll/.test(getComputedStyle(sc).overflow)) sc = sc.parentElement!;
+    const r = sc.getBoundingClientRect(); if (e.clientX >= r.left + sc.clientLeft + sc.clientWidth || e.clientY >= r.top + sc.clientTop + sc.clientHeight) return; // barre de défilement
+    const move = !!it?.draggable; if (move && onImage(it!, e)) return;
+    const X0 = e.clientX - r.left + sc.scrollLeft, Y0 = e.clientY - r.top + sc.scrollTop; let mx = e.clientX, my = e.clientY, frame: HTMLElement | null = null, raf = 0, on: ReturnType<typeof begin> = null;
+    const step = () => {
+      raf = 0; if (!frame || !on) return;
+      const R = sc.getBoundingClientRect(), past = (p: number, a: number, b: number) => (p < a + 8 ? p - a - 8 : p > b - 8 ? p - b + 8 : 0), sx = sc.scrollLeft, sy = sc.scrollTop;
+      sc.scrollLeft += past(mx, R.left, R.right) / 3; sc.scrollTop += past(my, R.top, R.bottom) / 3;
+      const ox = R.left - sc.scrollLeft, oy = R.top - sc.scrollTop, x1 = mx - ox, y1 = my - oy, a = { x0: Math.min(X0, x1), y0: Math.min(Y0, y1), x1: Math.max(X0, x1), y1: Math.max(Y0, y1) };
+      const L = Math.max(a.x0 + ox, R.left), T = Math.max(a.y0 + oy, R.top); Object.assign(frame.style, { left: L + "px", top: T + "px", width: Math.max(0, Math.min(a.x1 + ox, R.right) - L) + "px", height: Math.max(0, Math.min(a.y1 + oy, R.bottom) - T) + "px" });
+      on((el) => { const q = el.getBoundingClientRect(); return q.width > 0 && q.right > a.x0 + ox && q.left < a.x1 + ox && q.bottom > a.y0 + oy && q.top < a.y1 + oy; }, a);
+      if (sc.scrollLeft !== sx || sc.scrollTop !== sy) raf = requestAnimationFrame(step);
+    };
+    const drag = (ev: MouseEvent) => {
+      if (!ev.buttons) return end(); mx = ev.clientX; my = ev.clientY;
+      if (!frame) { if (Math.hypot(mx - e.clientX, my - e.clientY) < 5) return; on = begin(e.shiftKey || e.metaKey || e.ctrlKey); if (!on) return end(); frame = h("div.lasso"); document.body.append(frame); }
+      ev.preventDefault(); if (!raf) raf = requestAnimationFrame(step);
+    };
+    const end = () => {
+      window.removeEventListener("mousemove", drag, true); window.removeEventListener("mouseup", end, true); window.removeEventListener("blur", end); window.removeEventListener("dragstart", still, true); if (move) it!.draggable = true;
+      if (!frame) return; cancelAnimationFrame(raf); step(); cancelAnimationFrame(raf); frame.remove(); frame = null;
+      // Le relâchement ne compte pas comme un clic sur la photo du dessous.
+      const no = (c: Event) => { c.stopPropagation(); c.preventDefault(); }; window.addEventListener("click", no, { capture: true, once: true }); setTimeout(() => window.removeEventListener("click", no, true));
+    };
+    const still = (ev: Event) => ev.preventDefault(); // sinon le navigateur emporte l'image, et le carré s'arrête
+    if (move) it!.draggable = false;
+    window.addEventListener("dragstart", still, true); window.addEventListener("mousemove", drag, true); window.addEventListener("mouseup", end, true); window.addEventListener("blur", end);
+  });
+}
+/** Vrai si l'on appuie sur l'image elle-même (sans ses marges), ou sur un élément sans vraie vignette : on déplace alors le fichier. */
+function onImage(it: HTMLElement, e: MouseEvent): boolean {
+  const img = it.querySelector("img"), r = img?.getBoundingClientRect(); if (!img || !r || r.width < 60 || !img.naturalWidth) return true;
+  const k = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight), w = (img.naturalWidth * k) / 2, hh = (img.naturalHeight * k) / 2;
+  return Math.abs(e.clientX - r.left - r.width / 2) <= w && Math.abs(e.clientY - r.top - r.height / 2) <= hh;
+}

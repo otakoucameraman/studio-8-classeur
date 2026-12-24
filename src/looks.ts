@@ -2,7 +2,7 @@
 // La page vient de scripts/sync-studio8.mjs (public/studio8/index.html).
 import { fileUrl, isTauri, pickFolder, reveal } from "./api";
 import type { Ask } from "./masques";
-import { followPath, h } from "./ui";
+import { followPath, h, isSelectAll } from "./ui";
 
 type Raw = (cmd: string, args?: unknown, opts?: { headers: Record<string, string> }) => Promise<unknown>;
 type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void; s8Ask?: (on: boolean) => void; s8Ready?: (p: string) => Promise<void>; s8Masque?: (a: Ask) => Promise<Uint8Array> };
@@ -62,7 +62,7 @@ const goTo = (p: string, moves: [string, string][]) => new Map(moves).get(p) ?? 
 export const hasLook = (path: string) => (done ??= new Set(Object.entries(lookMap()).filter(([, r]) => r.out).map(([p]) => p))).has(path);
 
 /** Une photo à montrer (voir `s8Show` dans la page). */
-export interface LookPhoto { path: string; alt: string; home: string; fresh: boolean; quiet?: boolean; lm?: number; project?: boolean }
+export interface LookPhoto { path: string; alt: string; home: string; src?: string; fresh: boolean; quiet?: boolean; lm?: number; project?: boolean }
 export interface LookState { undo: boolean; redo: boolean; paste: boolean; before: boolean; split: boolean; fit: boolean; info: string }
 /** « photo » : la photo ou la vidéo ouverte, entre nos barres. « montage » : la page entière de Studio 8. */
 export type LookKind = "photo" | "montage";
@@ -225,7 +225,7 @@ export class Looks {
       (w as unknown as { s8seen: (r: never) => void }).s8seen = (r) => { soon(); this.onImage(w.document.getElementById("gl") as HTMLCanvasElement, r); };
     });
     w.addEventListener("keydown", (e) => {
-      const t = e.target as HTMLElement; if (/^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === "INPUT" && !/^(range|checkbox)$/.test((t as HTMLInputElement).type)) || w.document.querySelector("dialog[open]")) return;
+      const t = e.target as HTMLElement; if (t.tagName === "TEXTAREA" || (t.tagName === "SELECT" && !isSelectAll(e)) || (t.tagName === "INPUT" && !/^(range|checkbox)$/.test((t as HTMLInputElement).type)) || w.document.querySelector("dialog[open]")) return;
       if (this.kind === "photo" && this.onKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
     // Lecture d'une vidéo par morceaux (son, table des matières) : directement par le moteur, sans limite de taille.

@@ -5,7 +5,7 @@
 import { api, basename, CameraInfo, CamSetting, Category, Color, fileUrl, isTauri, isFullscreen, listen, pickFolder, reveal, setFullscreen, TetherDownload, TetherPreview, TetherShot, TetherStatus } from "./api";
 import { whoKnown } from "./people";
 import { rolePicker, roleLabel } from "./settings-view";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtSize, personLabel, personPlaceholder, h, plural, progressBar, saveSettings, settings, shootFolderPath, shotNames, shotPattern, rawSubdir, stars, toast, ymd } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtSize, personLabel, personPlaceholder, h, isSelectAll, lasso, macRightClick, plural, progressBar, saveSettings, settings, shootFolderPath, shotNames, shotPattern, rawSubdir, stars, toast, ymd } from "./ui";
 
 const field = (label: string, ...c: (Node | string | null)[]) => h("label.field", h("span", label), ...c);
 type Mode = "camera" | "folder";
@@ -100,6 +100,7 @@ export class Studio {
   pendingThumbs: TetherShot[] = [];
 
   constructor(root: HTMLElement) {
+    lasso(this.strip, ".st-th", (add) => { const base = add ? [...this.picked] : []; return (hit) => this.setPicked([...base, ...this.shots.filter((x) => { const el = this.thumbs.get(x.path); return !!el && hit(el); }).map((x) => x.path)]); });
     this.root = root;
     this.mode = settings.tether.mode;
     const box = h("div.studio", this.setup, this.live);
@@ -427,7 +428,7 @@ export class Studio {
   }
 
   resetShots() {
-    this.shots = []; this.current = null; this.ref = null; this.meta.clear(); this.thumbs.clear();
+    this.shots = []; this.current = null; this.ref = null; this.picked.clear(); this.meta.clear(); this.thumbs.clear();
     this.strip.replaceChildren(); this.pendingThumbs = []; this.photoFor = "";
   }
 
@@ -544,7 +545,7 @@ export class Studio {
       for (const old of this.shots.splice(STRIP_MAX)) { this.thumbs.get(old.path)?.remove(); this.thumbs.delete(old.path); this.meta.delete(old.path); }
     }
     this.pendingThumbs.push(s);
-    if (select) this.current = s;
+    if (select) { this.current = s; this.picked.clear(); }
     this.schedule();
   }
 
@@ -591,18 +592,34 @@ export class Studio {
   metaOf(path: string): Meta { return this.meta.get(path) ?? { rating: 0, label: null }; }
 
   async rate(rating: number | null, label: Color | null | "") {
-    const c = this.current;
-    if (!c) return;
-    const m = { ...this.metaOf(c.path) };
-    if (rating !== null) m.rating = rating;
-    if (label !== null) m.label = label || null;
-    this.meta.set(c.path, m);
-    this.paintBadge(); this.paintThumbMeta(c.path);
-    try { await api.setMeta([c.path], rating, label); } catch (e) { toast("Note non enregistrée : " + e, "err", 6000); }
+    const list = this.chosen().map((s) => s.path);
+    if (!list.length) return;
+    for (const p of list) {
+      const m = { ...this.metaOf(p) };
+      if (rating !== null) m.rating = rating;
+      if (label !== null) m.label = label || null;
+      this.meta.set(p, m); this.paintThumbMeta(p);
+    }
+    this.paintBadge();
+    try { await api.setMeta(list, rating, label); } catch (e) { toast("Note non enregistrée : " + e, "err", 6000); }
   }
 
-  move(d: number) {
+  /** Photos choisies ensemble dans la bande (Maj, Cmd/Ctrl, carré, Cmd/Ctrl + A), sinon la photo affichée. */
+  picked = new Set<string>(); private edge = 0;
+  chosen(): TetherShot[] { return this.picked.size > 1 ? this.shots.filter((s) => this.picked.has(s.path)) : this.current ? [this.current] : []; }
+  private setPicked(l: Iterable<string>) { this.picked = new Set(l); if (this.current) this.picked.add(this.current.path); this.markOn(false); this.paintInfo(); }
+  private upTo(j: number) { const i = Math.max(0, this.shots.indexOf(this.current!)); this.edge = j; this.setPicked(this.shots.slice(Math.min(i, j), Math.max(i, j) + 1).map((s) => s.path)); this.thumbs.get(this.shots[j].path)?.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+  private click(s: TetherShot, ev: MouseEvent) {
+    if (macRightClick(ev)) return;
+    if (ev.shiftKey) return this.upTo(this.shots.indexOf(s));
+    if (ev.metaKey || ev.ctrlKey) { const l = new Set(this.picked); if (l.has(s.path)) l.delete(s.path); else l.add(s.path); return this.setPicked(l); }
+    this.picked.clear(); this.select(s);
+  }
+
+  move(d: number, extend = false) {
     if (!this.shots.length) return;
+    if (extend) return this.upTo(Math.max(0, Math.min(this.shots.length - 1, (this.picked.size > 1 ? this.edge : this.shots.indexOf(this.current!)) + d)));
+    this.picked.clear();
     const i = this.current ? this.shots.indexOf(this.current) : -1;
     const n = Math.max(0, Math.min(this.shots.length - 1, i + d));
     this.select(this.shots[n]);
@@ -614,7 +631,9 @@ export class Studio {
   }
 
   onKey(e: KeyboardEvent) {
-    if (!this.visible || document.querySelector(".backdrop") || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!this.visible || document.querySelector(".backdrop")) return;
+    if (isSelectAll(e) && this.shots.length) { e.preventDefault(); this.setPicked(this.shots.map((s) => s.path)); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target as HTMLElement;
     // Liste de réglages refermée sans changement : elle garde le focus, mais Espace déclenche quand même.
     if (t?.tagName === "SELECT" && this.ctrl.contains(t) && (e.key === " " || e.code === "Space" || e.key === "Escape")) {
@@ -645,19 +664,19 @@ export class Studio {
     if (digit !== null && +digit <= 5) { e.preventDefault(); this.rate(+digit, null); return; }
     if (digit !== null && KEY_COLOR[digit]) { e.preventDefault(); this.toggleLabel(KEY_COLOR[digit]); return; }
     if (e.key === "v" || e.key === "V") { e.preventDefault(); this.toggleLabel("purple"); return; }
-    if (e.key === "ArrowLeft") { e.preventDefault(); this.move(-1); return; }
-    if (e.key === "ArrowRight") { e.preventDefault(); this.move(1); return; }
+    if (e.key === "ArrowLeft") { e.preventDefault(); this.move(-1, e.shiftKey); return; }
+    if (e.key === "ArrowRight") { e.preventDefault(); this.move(1, e.shiftKey); return; }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       // Dans la grille, on change de ligne ; ailleurs, photo précédente ou suivante.
       const one = this.strip.querySelector<HTMLElement>(".st-th"), row = settings.shootView.view === "grille" && one ? Math.max(1, Math.floor((this.strip.clientWidth - 22) / (one.offsetWidth + 6))) : 1;
-      this.move(e.key === "ArrowUp" ? -row : row);
+      this.move(e.key === "ArrowUp" ? -row : row, e.shiftKey);
     }
   }
 
   toggleLabel(c: Color) {
-    if (!this.current) return;
-    this.rate(null, this.metaOf(this.current.path).label === c ? "" : c);
+    const l = this.chosen();
+    if (l.length) this.rate(null, l.every((s) => this.metaOf(s.path).label === c) ? "" : c);
   }
 
   // ---------- affichage de la séance ----------
@@ -762,6 +781,7 @@ export class Studio {
     }
     const i = c ? this.shots.indexOf(c) : -1;
     this.info2.replaceChildren(...(c ? [
+      this.picked.size > 1 ? h("span.st-many", `${this.picked.size} photos choisies : étoiles et couleurs vont à toutes`) : null,
       h("strong", c.name), h("span.muted", fmtSize(c.size)),
       c.backup === true ? h("span.ok-text", "✓ seconde copie") : c.backup === false ? h("span.err-text", "✕ seconde copie") : null,
       i > 0 ? h("span.muted", `${i + 1}ᵉ plus récente`) : null,
@@ -809,9 +829,9 @@ export class Studio {
     const fresh: string[] = [];
     for (const s of this.pendingThumbs.splice(0).reverse()) {
       if (!this.shots.includes(s) || this.thumbs.has(s.path)) continue;
-      const img = h("img", { src: fileUrl("thumb", s.path, s.mtime), alt: "", loading: "lazy", decoding: "async" }) as HTMLImageElement;
+      const img = h("img", { src: fileUrl("thumb", s.path, s.mtime), alt: "", loading: "lazy", decoding: "async", draggable: false }) as HTMLImageElement;
       img.onerror = () => { img.onerror = null; setTimeout(() => (img.src = fileUrl("thumb", s.path, s.mtime + "-1")), 700); };
-      const el = h("div.st-th", { title: s.name, onclick: () => this.select(s) }, img, h("span.st-th-m"));
+      const el = h("div.st-th", { title: s.name, onclick: (ev: MouseEvent) => this.click(s, ev) }, img, h("span.st-th-m"));
       this.thumbs.set(s.path, el);
       frag.append(el);
       fresh.push(s.path);
@@ -821,10 +841,11 @@ export class Studio {
     this.markOn();
   }
 
-  markOn() {
+  markOn(show = true) {
+    for (const [p, el] of this.thumbs) el.classList.toggle("sel", this.picked.size > 1 && this.picked.has(p));
     this.strip.querySelector(".st-th.on")?.classList.remove("on");
     const el = this.current ? this.thumbs.get(this.current.path) : null;
-    if (el) { el.classList.add("on"); el.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+    if (el) { el.classList.add("on"); if (show) el.scrollIntoView({ block: "nearest", inline: "nearest" }); }
   }
 
   paintThumbMeta(path: string) {

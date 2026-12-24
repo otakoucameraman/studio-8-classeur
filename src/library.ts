@@ -20,7 +20,7 @@ import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools
 import { askName, contextMenu, MenuItem } from "./menu";
 import { openAssignClient, openNewClient } from "./client-dialog";
 import { guardExports, putInSelection, rekeyFolders, screens } from "./retouches";
-import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, macRightClick } from "./ui";
+import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, lasso, macRightClick } from "./ui";
 
 export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; remark?: import("./api").Remark; picked?: boolean; pair?: Item }
 type Mode = "icons" | "list" | "columns" | "film";
@@ -188,6 +188,15 @@ export class Library {
       this.hist = this.hist.map((p) => followPath(p, moves));
       if (settings.libLast) settings.libLast = followPath(settings.libLast, moves);
       saveSettings();
+    });
+    lasso(this.main, ".lib-cell, .film-cell, .lrow", (add) => {
+      if (this.mode === "columns" || !this.shown.length) return null;
+      const base = add ? [...this.sel] : [], els = new Map([...this.main.querySelectorAll<HTMLElement>("[data-path]")].map((el) => [el.dataset.path!, el]));
+      return (hit) => {
+        const got = this.shown.flatMap((x, i) => (els.has(x.path) && hit(els.get(x.path)!) ? [i] : []));
+        this.sel = new Set([...base, ...got.map((i) => this.shown[i].path)]); if (got.length) this.cur = this.anchor = got[0];
+        this.paint();
+      };
     });
     window.addEventListener("planche:picked", () => { if (this.visible) void this.refresh(); });
     window.addEventListener("planche:fs-changed", () => { if (this.visible) this.refresh(); else this.cache.clear(); });

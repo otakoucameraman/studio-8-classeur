@@ -21,7 +21,7 @@ import { openAssignClient } from "./client-dialog";
 import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
   $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, finishedHint, hasExportsPlace, isExportsPlace, isUnfinished, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
-  settings, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, macRightClick } from "./ui";
+  settings, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, lasso, macRightClick } from "./ui";
 
 type Undo =
   | { t: "meta"; items: { path: string; rating: number; label: Color | null }[] }
@@ -86,6 +86,16 @@ export class Browser {
   constructor(root: HTMLElement) {
     this.root = root;
     this.grid.append(this.sizer);
+    lasso(this.grid, ".cell", (add) => {
+      const base = add ? [...this.sel] : [];
+      return (_hit, a) => {
+        const W = this.cellW + GAP, H = this.cellH + GAP, c0 = Math.max(0, Math.ceil((a.x0 - W) / W)), c1 = Math.min(this.cols - 1, Math.floor((a.x1 - GAP) / W)), r0 = Math.max(0, Math.ceil((a.y0 - H) / H)), r1 = Math.floor((a.y1 - GAP) / H);
+        this.sel = new Set(base); this.autoSel = ""; let first = -1;
+        for (let r = r0; r <= r1 && r * this.cols < this.view.length; r++) for (let c = c0; c <= c1; c++) { const i = r * this.cols + c; if (i < this.view.length) { this.sel.add(this.view[i].path); if (first < 0) first = i; } }
+        if (first >= 0) this.cur = this.anchor = first;
+        this.repaint(); this.scheduleInfo();
+      };
+    });
     this.grid.addEventListener("contextmenu", (ev) => this.areaMenu(ev));
     // Un rangement en arrière-plan a déplacé le dossier affiché : on le suit à sa nouvelle place.
     window.addEventListener("planche:picked", () => void this.refreshPicked());
