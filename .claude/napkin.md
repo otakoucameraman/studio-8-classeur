@@ -28,7 +28,7 @@
 1. **[2026-12-23] Dans `public/studio8/index.html`, plusieurs instructions tiennent sur une même ligne**
    Do instead: n'y jamais ajouter de commentaire `//` (il efface la suite de la ligne, rendu noir) ; écrire `/* … */`, puis refaire un rendu avant de conclure.
 2. **[2026-12-23] Ne pas modifier les sources pendant un essai navigateur ou un build**
-   Do instead: finir l'essai, puis éditer ; pour un essai en parallèle, servir une copie du fichier sur un autre port.
+   Do instead: finir l'essai, puis éditer, puis relancer vite avant un essai qui importe des modules ; pour un essai en parallèle, servir une copie du fichier sur un autre port.
 3. **[2026-12-23] GraphQL GitHub est bloqué ; suppression/édition de releases aussi**
    Do instead: `gh api` en REST uniquement ; ne pas tenter de modifier une release.
 4. **[2026-12-23] `innerText` d'un `<select>` ne contient pas le texte des options sous WebKit**
@@ -45,7 +45,7 @@
    Do instead: quand un outil de Looks change (halation, grain…), accorder les paramètres exportés (`p_Hal…`) dans la même passe.
 
 4. **[2026-12-23] Mode connecté : ne jamais supposer qu'il y a une carte dans l'appareil**
-   Do instead: Nikon a deux réglages de destination (`capturetarget` pour le déclenchement à distance, `recordingmedia` pour le bouton du boîtier) : régler les deux ; pas de `--filename` avec `%C`, il fait refuser la visée ; tester sur l'appareil réel.
+   Do instead: Nikon a deux réglages de destination (`capturetarget` pour le déclenchement à distance, `recordingmedia` pour le bouton du boîtier) : régler les deux ; pas de `--filename` avec `%C`, il fait refuser la visée ; tester sur l'appareil réel. Visée noire en studio = l'appareil simule l'exposition sans le flash (`unblind` dans tether.rs).
 5. **[2026-12-23] Un outil de couleur par teinte emporte la peau et les lèvres**
    Do instead: tenir compte aussi de l'intensité (saturation / lumière) et vérifier le visage en gros plan sur une peau foncée.
 
@@ -63,6 +63,6 @@
 6. **[2026-12-24] Pas d'application dans l'application : Looks parle à tous les onglets**
    Do instead: Looks s'ouvre sur la photo courante de Trier ou de la Bibliothèque (`LookHost` dans main.ts), notes et sélection passent par eux ; tout nouvel outil photo suit ce chemin, jamais un écran à part.
 7. **[2026-12-24] Développer et Retouche (IA comprise) retirés à la demande de l'utilisateur, pas au niveau**
-   Do instead: ne pas les remettre sans demande ; le code est dans git au commit aa7a78a (`src/develop/`, `src-tauri/src/develop.rs`, `ia.rs`).
+   Do instead: ne pas les remettre sans demande ; le code est dans git au commit aa7a78a. Seuls les masques intelligents sont revenus, sur demande, DANS Looks (`src/masques/`, un masque = un nœud).
 8. **[2026-12-24] Pellicules « Argentique » de Looks calculées depuis les fiches techniques (données MIT de spectral_film_lut)**
    Do instead: données refaites par `scripts/pellicules-donnees.py` (lecture seule, jamais exécuter ce projet), moteur `argLut` dans `public/studio8/index.html`, contrôle `node scripts/pellicules-verifier.cjs` ; nouvelles pellicules toujours à la FIN de STOCKS (index utilisé par les DCTL).

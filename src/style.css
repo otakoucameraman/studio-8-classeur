@@ -354,7 +354,7 @@ button.big { display: block; width: 100%; padding: 12px; font-size: 15px; margin
 .st-stage.is-live .st-feed { outline: 2px solid color-mix(in srgb, #ff6b6e 60%, transparent); }
 .st-badge { position: absolute; left: 22px; bottom: 22px; display: flex; gap: 8px; align-items: center; padding: 5px 11px; border-radius: 20px; background: rgba(0,0,0,.62); backdrop-filter: blur(6px); }
 .st-stars { color: var(--accent); font-size: 16px; letter-spacing: 1px; }
-.st-wait { font-size: 15px; line-height: 1.5; max-width: 560px; padding: 0 24px; text-align: center; }
+.st-wait { position: relative; font-size: 15px; line-height: 1.5; max-width: 560px; padding: 0 24px; text-align: center; }
 .st-meta { display: flex; gap: 12px; align-items: center; padding: 6px 14px; font-size: 13px; min-height: 31px; }
 .ok-text { color: #8fd29b; } .err-text { color: #ff8a8d; }
 .st-state { font-weight: 650; color: var(--fg2); }

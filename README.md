@@ -76,6 +76,7 @@ Sixtine Studio 8 ne traite pas les images pendant le shooting : il se contente d
 ## Looks
 
 - Pellicules, tirages, objectifs et grain, sur les photos **et les vidéos** affichées dans Trier ou dans la Bibliothèque. Touche `D`, clic droit « Ouvrir dans Looks », bouton « Looks » de la visionneuse, ou simplement l'onglet : il s'ouvre toujours sur la photo courante, avec la même liste et les mêmes photos choisies.
+- Masques intelligents : bouton « Masque » (sujet, fond, ciel, personne, objet, couleur, dégradé, rond, pinceau). Chaque masque a ses propres réglages ; copié sur une autre photo, il y retrouve son sujet. Au premier usage, l'application télécharge les modèles de reconnaissance.
 - Dans Looks, étoiles, couleurs, rejet et « Mettre dans Sélection » marchent comme dans Trier. Clic droit sur la bande : voir la photo dans Trier ou dans la Bibliothèque, ou la livrer au client. Échap revient à la photo, là d'où elle venait.
 - L'original n'est jamais modifié. « Enregistrer » écrit la photo avec son look dans le dossier des photos retouchées ; elle porte ensuite le repère « Look » dans Trier et dans la Bibliothèque. Un RAW est ouvert avec la luminosité de l'appareil, en 16 bits (copie de travail hors des dossiers de photos).
 - « Montage » (colonne de gauche) assemble plusieurs vidéos.

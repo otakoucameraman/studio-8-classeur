@@ -202,7 +202,10 @@ function liveFrame() {
   g.fillStyle = "rgba(255,235,210,.75)";
   g.beginPath(); g.arc(480 + Math.sin(t) * 60, 280 + Math.cos(t * 1.3) * 18, 110, 0, Math.PI * 2); g.fill();
   g.fillStyle = "rgba(0,0,0,.3)"; g.fillRect(0, 470, 960, 170);
-  return { data: c.toDataURL("image/jpeg", 0.7), w: 960, h: 640 };
+  // ?flash : visée presque noire, comme un appareil qui simule l'exposition du flash ; ?noir : capuchon.
+  const q = location.search, k = q.includes("noir") ? 1 : q.includes("flash") ? 0.94 : 0;
+  g.fillStyle = `rgba(0,0,0,${k})`; g.fillRect(0, 0, 960, 640);
+  return { data: c.toDataURL("image/jpeg", 0.7), w: 960, h: 640, light: Math.round(220 * (1 - k)) };
 }
 let mockConfirm: (() => void) | null = null;
 async function fakeProgress(job: string, total: number, ms: number) {

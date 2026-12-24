@@ -131,7 +131,7 @@ export interface CamSetting { key: string; label: string; value: string; choices
 /** État de la connexion avec l'appareil pendant la séance. */
 export interface TetherStatus { state: "connecte" | "reconnexion" | "arrete"; camera: string | null; battery: string | null; message: string | null }
 /** Image de la visée en direct. */
-export interface TetherPreview { data: string; w: number; h: number }
+export interface TetherPreview { data: string; w: number; h: number; /** Luminosité des parties claires, 0-255. */ light: number }
 /** Avancement de la récupération des photos de la carte de l'appareil. */
 export interface TetherDownload { done: number; total: number; name: string }
 /** `font` : nom d'une police installée (`fonts`) ; `color` : « #rrggbb ». Absents : la police de l'application, en blanc. */

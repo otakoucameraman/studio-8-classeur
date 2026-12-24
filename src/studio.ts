@@ -53,6 +53,10 @@ export class Studio {
   dlBar: ReturnType<typeof progressBar> | null = null;
   settingsTimer = 0;
   frameAt = 0;
+  /** Éclaircissement de la visée quand l'appareil envoie une image trop sombre (flash). */
+  boost = 1;
+  liveMsg = "";
+  liveTimer = 0;
   /** Démarrage ou arrêt en cours : pas de double clic, pas de message en double. */
   starting = false;
   stopping = false;
@@ -510,8 +514,15 @@ export class Studio {
     // Au plus ~15 images/s, et jamais plus vite que l'écran ne les dessine.
     const now = performance.now();
     if (now - this.frameAt < 60) return;
+    // L'image d'avant n'est pas encore affichée : la remplacer maintenant laisserait un écran noir.
+    if (this.feed.getAttribute("src") && !this.feed.complete && now - this.frameAt < 1000) return;
     this.frameAt = now;
     this.feed.src = p.data;
+    const was = this.boost, msg = this.liveMsg;
+    this.boost = p.light > 4 && p.light < (was > 1 ? 70 : 48) ? Math.min(8, 170 / p.light) : 1;
+    this.feed.style.filter = this.boost > 1 ? `brightness(${this.boost.toFixed(2)})` : "";
+    this.liveMsg = p.light > 4 ? "" : "L'appareil envoie une image noire. Vérifiez le capuchon de l'objectif. Au flash, coupez dans le menu de l'appareil : « Effet de réglage » (Sony), « Simulation d'exposition » (Canon), ou choisissez une visée « facile à voir » (Nikon).";
+    if (this.liveMsg !== msg || (was > 1) !== (this.boost > 1)) this.schedule();
   }
 
   onShot(s: TetherShot) {
@@ -556,7 +567,10 @@ export class Studio {
   async toggleLive(on = !this.liveOn) {
     if (on && (!this.connected || WIN)) return;
     this.liveOn = on;
-    if (!on) this.feed.removeAttribute("src");
+    this.boost = 1; this.feed.removeAttribute("src"); this.feed.style.filter = "";
+    clearTimeout(this.liveTimer);
+    this.liveMsg = "L'appareil prépare la visée…";
+    if (on) this.liveTimer = window.setTimeout(() => { if (this.liveOn && !this.feed.getAttribute("src")) { this.liveMsg = "Toujours pas d'image : sortez l'appareil de ses menus, retirez le capuchon, puis relancez la visée."; this.renderLive(); } }, 6000);
     this.renderLive();
     try { await api.tetherLive(on); } catch (e) {
       this.liveOn = false; this.renderLive();
@@ -702,11 +716,11 @@ export class Studio {
       const src = fileUrl("preview", this.ref.path, this.ref.mtime);
       if (this.refPhoto.getAttribute("src") !== src) { this.refPhoto.alt = this.ref.name; this.refPhoto.src = src; }
     }
-    this.feed.hidden = !this.liveOn;
+    this.feed.hidden = !this.liveOn || !this.feed.getAttribute("src");
     this.photo.hidden = this.liveOn || !c;
-    this.waiting.hidden = this.liveOn || !!c;
+    this.waiting.hidden = this.liveOn ? !this.liveMsg : !!c;
     // Tant que l'appareil n'est pas trouvé, on dit pourquoi, au lieu d'inviter à déclencher.
-    this.waiting.textContent = !this.running ? "" : this.runMode !== "camera" ? "En attente de la première photo…" : this.connected ? "Déclenchez : la photo s'affichera ici." : this.status?.message || "Recherche de l'appareil…";
+    this.waiting.textContent = this.liveOn ? this.liveMsg : !this.running ? "" : this.runMode !== "camera" ? "En attente de la première photo…" : this.connected ? "Déclenchez : la photo s'affichera ici." : this.status?.message || "Recherche de l'appareil…";
     if (c && this.photoFor !== c.path + c.mtime) {
       // D'abord la vignette (instantanée), puis l'aperçu net dès qu'il est prêt.
       const key = this.photoFor = c.path + c.mtime;
@@ -743,7 +757,7 @@ export class Studio {
   paintInfo() {
     const c = this.current;
     if (this.liveOn) {
-      this.info2.replaceChildren(h("span.rec", "● Visée en direct"), h("span.muted", "Espace pour déclencher"));
+      this.info2.replaceChildren(h("span.rec", "● Visée en direct"), h("span.muted", (this.boost > 1 ? "Image éclaircie · " : "") + "Espace pour déclencher"));
       return;
     }
     const i = c ? this.shots.indexOf(c) : -1;

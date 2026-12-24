@@ -776,6 +776,23 @@ fn base64(data: &[u8]) -> String {
     s
 }
 
+/// L'autre valeur d'un réglage oui/non.
+fn other_choice(c: &GpConfig) -> Option<String> {
+    c.choices.iter().map(|(_, v)| v).find(|v| !c.readonly && **v != c.current && !v.contains(char::is_whitespace)).cloned()
+}
+
+/// Luminosité des parties claires d'une image de visée : 98 % des points sont plus sombres.
+fn highlights(jpeg: &[u8]) -> Option<u8> {
+    let g = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?.into_luma8();
+    let mut n = [0u32; 256];
+    g.as_raw().iter().for_each(|v| n[*v as usize] += 1);
+    let (mut left, total) = (0, g.as_raw().len() as u32);
+    (0..=255u8).find(|v| {
+        left += n[*v as usize];
+        left as u64 * 100 >= total as u64 * 98
+    })
+}
+
 /// Largeur et hauteur d'un JPEG (lecture de l'en-tête SOF, sans décoder).
 fn jpeg_size(d: &[u8]) -> Option<(u32, u32)> {
     if d.len() < 4 || d[0] != 0xFF || d[1] != 0xD8 {
@@ -1244,6 +1261,8 @@ pub struct Preview {
     pub data: String,
     pub w: u32,
     pub h: u32,
+    /// Luminosité des parties claires (0-255) : presque rien quand l'appareil montre l'exposition prévue pour un flash.
+    pub light: u8,
 }
 
 enum Job {
@@ -1318,6 +1337,12 @@ struct Engine {
     stop: Arc<AtomicBool>,
     slot: Slot,
     live: bool,
+    /// Images de visée sombres à la suite.
+    dark: u32,
+    /// « Effet du réglage sur la visée » changé par l'application : réglage et valeur d'origine.
+    sim: Option<(String, String)>,
+    /// Changement en cours d'essai : depuis quand, et luminosité d'avant.
+    sim_try: Option<(Instant, u8)>,
     camera: Option<String>,
     brand: String,
     battery: Option<String>,
@@ -1599,6 +1624,9 @@ impl Shell {
 
 #[cfg(unix)]
 const T_NORMAL: Duration = Duration::from_secs(10);
+/// En dessous, l'image de visée est jugée noire.
+#[cfg(unix)]
+const DARK: u8 = 48;
 #[cfg(unix)]
 const T_LONG: Duration = Duration::from_secs(60);
 
@@ -1725,12 +1753,7 @@ impl Engine {
         self.connected();
         let flow = self.session(&mut sh, rx);
         if matches!(flow, Flow::Stop | Flow::Again) {
-            if self.live {
-                if let Some(v) = self.has("viewfinder") {
-                    let _ = sh.run(&format!("set-config {v}=0"), Duration::from_secs(3));
-                }
-                self.live = false;
-            }
+            self.end_live(&mut sh, Duration::from_secs(3));
             if matches!(flow, Flow::Stop) {
                 self.drain(&mut sh);
             }
@@ -1800,15 +1823,64 @@ impl Engine {
         self.gp(sh, &line, T_NORMAL).map(|_| ())
     }
 
+    /// Fin de la visée : l'appareil retrouve son réglage et son écran.
+    fn end_live(&mut self, sh: &mut Shell, limit: Duration) {
+        if !self.live {
+            return;
+        }
+        self.live = false;
+        if let Some((name, old)) = self.sim.take() {
+            let _ = sh.run(&format!("set-config {name}={old}"), limit);
+        }
+        if let Some(v) = self.has("viewfinder") {
+            let _ = sh.run(&format!("set-config {v}=0"), limit);
+        }
+    }
+
+    /// Au flash (petite ouverture, ISO bas), l'appareil montre une visée noire : il simule la photo
+    /// sans l'éclair. On coupe cette simulation, et on la remet si l'image n'en est pas plus claire.
+    fn unblind(&mut self, sh: &mut Shell, light: u8) -> Result<(), Fail> {
+        if let Some((_, before)) = self.sim_try.filter(|(t, _)| t.elapsed() > Duration::from_millis(1500)) {
+            self.sim_try = None;
+            if light < before.saturating_add(12) {
+                if let Some((name, old)) = self.sim.take() {
+                    if let Err(Fail::Lost(m)) = self.gp(sh, &format!("set-config {name}={old}"), T_NORMAL) {
+                        return Err(Fail::Lost(m));
+                    }
+                }
+            }
+        }
+        self.dark = if light < DARK { self.dark + 1 } else { 0 };
+        if self.dark != 8 || self.sim.is_some() {
+            return Ok(());
+        }
+        // d1b7 : simulation d'exposition chez Canon (tout autre chose chez les autres marques).
+        let canon = if self.brand.to_lowercase().contains("canon") { "d1b7" } else { "" };
+        let Some(name) = ["liveviewsettingeffect", "liveviewexposurepreview", canon].iter().find_map(|n| self.has(n)) else { return Ok(()) };
+        let c = match self.gp(sh, &format!("get-config {name}"), T_NORMAL) {
+            Ok(out) => parse_get_config(&out),
+            Err(Fail::Lost(m)) => return Err(Fail::Lost(m)),
+            Err(_) => None,
+        };
+        let Some((old, new)) = c.and_then(|c| other_choice(&c).map(|n| (c.current.clone(), n))) else { return Ok(()) };
+        match self.gp(sh, &format!("set-config {name}={new}"), T_NORMAL) {
+            Ok(_) => (self.sim, self.sim_try) = (Some((name, old)), Some((Instant::now(), light))),
+            Err(Fail::Lost(m)) => return Err(Fail::Lost(m)),
+            Err(_) => {}
+        }
+        Ok(())
+    }
+
     /// Une image de visée : capture-preview, lue, envoyée, effacée.
-    fn preview(&self, sh: &mut Shell) -> Result<(), Fail> {
+    fn preview(&mut self, sh: &mut Shell) -> Result<(), Fail> {
         let out = self.gp(sh, "capture-preview", T_NORMAL)?;
         let p = self.staging.join(saved_files(&out).into_iter().find(|p| is_preview(p)).unwrap_or_else(|| "capture_preview.jpg".into()));
         let data = fs::read(&p).map_err(|e| Fail::Msg(e.to_string()))?;
         let _ = fs::remove_file(&p);
         let (w, h) = jpeg_size(&data).ok_or_else(|| Fail::Msg("image de visée illisible".into()))?;
-        let _ = self.app.emit("tether-preview", Preview { data: format!("data:image/jpeg;base64,{}", base64(&data)), w, h });
-        Ok(())
+        let light = highlights(&data).unwrap_or(255);
+        let _ = self.app.emit("tether-preview", Preview { data: format!("data:image/jpeg;base64,{}", base64(&data)), w, h, light });
+        self.unblind(sh, light)
     }
 
     fn session(&mut self, sh: &mut Shell, rx: &mpsc::Receiver<Cmd>) -> Flow {
@@ -1825,12 +1897,7 @@ impl Engine {
                     let r: Result<Reply, Fail> = match job {
                         Job::Download(dest, only_new, pattern) => {
                             // gphoto2 ne parle qu'à un programme à la fois : on met le shell en pause.
-                            if self.live {
-                                if let Some(v) = self.has("viewfinder") {
-                                    let _ = sh.run(&format!("set-config {v}=0"), Duration::from_secs(3));
-                                }
-                                self.live = false;
-                            }
+                            self.end_live(sh, Duration::from_secs(3));
                             sh.quit();
                             kill_slot(&self.slot);
                             let _ = reply.send(self.download(&dest, only_new, pattern.as_deref()));
@@ -1839,9 +1906,7 @@ impl Engine {
                         Job::Trigger => self.trigger(sh),
                         Job::Live(on) => {
                             if !on && self.live {
-                                if let Some(v) = self.has("viewfinder") {
-                                    let _ = self.gp(sh, &format!("set-config {v}=0"), T_NORMAL);
-                                }
+                                self.end_live(sh, T_NORMAL);
                                 // La visée fait passer un Nikon sur sa mémoire interne : on remet la destination choisie.
                                 let _ = self.set_target(sh);
                             }
@@ -1851,6 +1916,7 @@ impl Engine {
                             }
                             live_since = Instant::now();
                             self.live = on;
+                            (self.dark, self.sim_try) = (0, None);
                             prev_errs = 0;
                             Ok(Reply::Done)
                         }
@@ -2435,6 +2501,9 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
                 stop: stop_flag.clone(),
                 slot: slot.clone(),
                 live: false,
+                dark: 0,
+                sim: None,
+                sim_try: None,
                 camera: None,
                 brand: String::new(),
                 battery: None,
@@ -2691,6 +2760,22 @@ mod tests {
         assert!(explain("PTP Store Full").contains("pleine"));
         assert!(explain("PTP Store Not Available").contains("Pas de carte"));
         assert_eq!(gp_error("Waiting for 400 milliseconds for events from camera. Press Ctrl-C to abort."), None);
+    }
+
+    #[test]
+    fn dark_live_view_is_recognised() {
+        let jpeg = |v: u8, spot: u8| {
+            let im = image::GrayImage::from_fn(100, 60, |x, _| image::Luma([if x < 10 { spot } else { v }]));
+            let mut b = std::io::Cursor::new(Vec::new());
+            im.write_to(&mut b, image::ImageFormat::Jpeg).unwrap();
+            b.into_inner()
+        };
+        // Visée au flash : tout est presque noir. Portrait sur fond noir : une partie claire suffit.
+        assert!(highlights(&jpeg(4, 20)).unwrap() < DARK);
+        assert!(highlights(&jpeg(4, 170)).unwrap() > 150);
+        assert_eq!(highlights(b"rien"), None);
+        let c = |cur: &str| other_choice(&parse_get_config(&format!("Label: Live View Setting Effect\nReadonly: 0\nType: RADIO\nCurrent: {cur}\nChoice: 0 On\nChoice: 1 Off\nEND\n")).unwrap());
+        assert_eq!((c("On").as_deref(), c("Off").as_deref()), (Some("Off"), Some("On")));
     }
 
     #[test]
