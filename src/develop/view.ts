@@ -1,7 +1,7 @@
 // Onglet « Développer » : lumière, couleurs, calques et masques, retouche, recadrage, export.
 import { api, dirname, fileUrl, isTauri, pickFolder, reveal, type Entry } from "../api";
 import { closeMenu, contextMenu, type MenuItem } from "../menu";
-import { confirmBox, h, modal, progressBar, settings, toast } from "../ui";
+import { confirmBox, h, modal, noteExport, progressBar, settings, toast } from "../ui";
 import { apply3, BLUSH, curveTable, Engine, levelAt, geometry, HAIR, inv3, LIPS, mul3, type Geo } from "./engine";
 import { makeHeal } from "./heal";
 import { PARTS, objectMask, partsMask, scanPeople, subjectMask, type Part, type Scan } from "./ia";
@@ -1166,7 +1166,7 @@ export class Develop {
         }
       } catch (err) { fails.push(String(err)); }
       eng?.gl.getExtension("WEBGL_lose_context")?.loseContext(); this.exporting = false; m.beforeClose = undefined; m.close(); void path;
-      const n = done - fails.length; if (n > 0) toast(`${n} photo${n > 1 ? "s" : ""} exportée${n > 1 ? "s" : ""}`, "ok", 7000, { label: "Afficher", run: () => void reveal(last) }); if (fails.length) toast("Non exporté : " + fails.slice(0, 3).join(" · "), "err", 10000);
+      const n = done - fails.length; if (n > 0) noteExport(dirname(last), pr?.[1].name ?? "", n); if (n > 0) toast(`${n} photo${n > 1 ? "s" : ""} exportée${n > 1 ? "s" : ""}`, "ok", 7000, { label: "Afficher", run: () => void reveal(last) }); if (fails.length) toast("Non exporté : " + fails.slice(0, 3).join(" · "), "err", 10000);
     };
   }
 

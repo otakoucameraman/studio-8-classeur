@@ -6,7 +6,18 @@ import { faceImg, sameName, whoKnown } from "./people";
 import { runJob } from "./jobs";
 import { openExport } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, plural, saveSettings, settings, toast, shootFolderPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
+import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, plural, recentExports, saveSettings, settings, toast, shootFolderPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
+
+/** Un shooting récent : son dossier photo et son dossier vidéo. */
+interface Shoot { key: string; p: ProjectEntry; photo: string; video: string; at: number }
+
+/** Heure de la dernière copie dans chaque dossier (une deuxième carte le remet en haut de la liste). */
+const importTimes = () => JSON.parse(localStorage.getItem("s8.imports") ?? "{}") as Record<string, number>;
+function noteImport(...dirs: (string | null)[]) {
+  const all = importTimes();
+  for (const d of dirs) if (d) { delete all[d]; all[d] = Date.now(); }
+  localStorage.setItem("s8.imports", JSON.stringify(Object.fromEntries(Object.entries(all).slice(-60))));
+}
 
 interface Item extends SourceFile { day: string; minutes: number; time: string }
 
@@ -69,6 +80,8 @@ export class Importer {
   private metFor = "";
   private metError = "";
   private projects: ProjectEntry[] = [];
+  /** Shooting déjà copié auquel cette carte s'ajoute. */
+  cont: Shoot | null = null;
   /** Retenir le visage inconnu sous le nom écrit. */
   keepFace: boolean | null = null;
   date = ymd(new Date());
@@ -111,7 +124,7 @@ export class Importer {
     this.unsupported = [];
     this.loading = true;
     this.category = null; this.name = ""; this.nameAuto = true; this.client = ""; this.clientTyped = false; this.met = null; this.metState = ""; this.metFor = ""; this.keepFace = null; this.aiReason = ""; this.deliverCount = null; this.assignee = "";
-    this.sameShoot = true; this.videoName = ""; this.photoDest = ""; this.videoDest = "";
+    this.cont = null; this.sameShoot = true; this.videoName = ""; this.photoDest = ""; this.videoDest = "";
     this.studioLayout = false; this.places = null; this.placesFor = ""; this.doubles = new Map(); this.doublesState = ""; this.skipDoubles = true;
     this.render();
     try {
@@ -130,7 +143,76 @@ export class Importer {
     this.loading = false;
     this.render();
     void this.findDoubles();
-    api.listProjects().then((l) => { this.projects = l; this.greet(); }).catch(() => {});
+    void this.loadProjects().then(() => this.greet());
+  }
+
+  private async loadProjects() {
+    this.projects = await api.listProjects().catch(() => this.projects);
+    this.paintRecent?.();
+  }
+
+  // ---------- derniers dossiers ----------
+
+  /** Les six derniers shootings des disques branchés, photos et vidéos réunies. */
+  recent(): Shoot[] {
+    const times = importTimes(), out = new Map<string, Shoot>();
+    const at = (p: ProjectEntry) => Math.max(p.created, p.lastActivity, times[p.path] ?? 0);
+    for (const p of this.projects.filter((x) => !x.misplaced).sort((a, b) => at(b) - at(a))) {
+      const key = [p.drivePath, p.category, p.name, p.shootDate].join("\n");
+      const s = out.get(key) ?? { key, p, photo: "", video: "", at: at(p) };
+      if (p.media === "video") s.video ||= p.path; else s.photo ||= p.path;
+      out.set(key, s);
+    }
+    return [...out.values()].slice(0, 6);
+  }
+
+  /** Une autre carte du même shooting : tout se remplit, la copie va dans le même dossier. */
+  follow(s: Shoot) {
+    const p = s.p;
+    this.cont = s; this.category = p.category; this.client = p.client.trim() || p.name; this.clientTyped = true; this.name = p.name; this.nameAuto = false;
+    this.date = p.shootDate || this.date; this.deadline = p.deadlineDays; this.deliverCount = p.deliverCount; this.assignee = p.assignee;
+    this.sameShoot = true; this.photoDest = s.photo; this.videoDest = s.video; this.drive = p.drivePath || this.drive;
+    this.render();
+  }
+
+  /** Le nom, le type ou le disque change : ce n'est plus la suite de ce shooting. */
+  leave() {
+    if (!this.cont) return;
+    this.cont = null; this.photoDest = ""; this.videoDest = ""; this.nameAuto = true; this.deliverCount = null; this.assignee = "";
+    this.date = [...this.days].sort().pop() ?? this.date;
+    this.paintRecent?.();
+  }
+
+  /** Redessine tout pendant la frappe, sans perdre le champ ni la place du curseur. */
+  private retype(e: Event) {
+    const { id, selectionStart: at } = e.target as HTMLInputElement;
+    this.render();
+    const n = this.root.querySelector("#" + id) as HTMLInputElement | null;
+    n?.focus(); n?.setSelectionRange(at, at);
+  }
+
+  private paintRecent: (() => void) | null = null;
+  recentBox(): HTMLElement {
+    const box = h("div.recents");
+    const open = (dir: string) => h("button.small", { title: "Voir ce dossier dans Trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: dir })) }, "Ouvrir");
+    const paint = () => {
+      const list = this.recent(), done = recentExports().slice(0, 5);
+      box.replaceChildren(...[
+        list.length ? h("div.card.soft.recent", h("strong.small", "Derniers dossiers"),
+          h("div.small.muted", "Une autre carte du même shooting ? Choisissez son dossier : les photos s'y ajoutent, à la suite."),
+          ...list.map((s) => {
+            const on = this.cont?.key === s.key;
+            return h("div.recent-row" + (on ? ".on" : ""), h("div.grow", h("div.strong", s.p.name),
+              h("div.small.muted", [CATEGORY_LABEL[s.p.category], s.photo && s.video ? "photos et vidéos" : s.video ? "vidéos" : "photos", s.p.driveName, ago(s.at)].join(" · "))),
+              open(s.photo || s.video),
+              h("button.small" + (on ? ".on.primary" : ""), { onclick: () => { if (on) { this.leave(); this.client = ""; this.name = ""; this.clientTyped = false; this.render(); } else this.follow(s); } }, on ? "✓ Copie ici" : "Copier ici"));
+          })) : null,
+        done.length ? h("div.card.soft.recent", h("strong.small", "Dernières exportations"),
+          ...done.map((x) => h("div.recent-row", h("div.grow", h("div.strong", x.name || basename(x.dir)), h("div.small.muted", [plural(x.count, "photo"), basename(x.dir), ago(x.at)].join(" · "))), open(x.dir)))) : null,
+      ].filter((x): x is HTMLElement => !!x));
+    };
+    this.paintRecent = paint; paint();
+    return box;
   }
 
   // ---------- qui est sur la carte ? ----------
@@ -185,7 +267,7 @@ export class Importer {
     if (this.metState === "erreur") return [h("div.small.muted", "Je n'ai pas pu regarder les visages : ", this.metError)];
     const p = this.mainPerson();
     if (!p) return this.metState === "fait" ? [h("div.small.muted", this.met?.persons.length ? "Plusieurs personnes différentes : écrivez le nom vous-même." : "Aucun visage reconnu sur ces photos.")] : [];
-    const use = (n: string) => { this.client = n; this.clientTyped = true; this.autoName(); this.render(); };
+    const use = (n: string) => { this.leave(); this.client = n; this.clientTyped = true; this.autoName(); this.render(); };
     const others = this.met!.persons.filter((x) => x.name && x.id !== p.id).slice(0, 4);
     const also = others.length ? [h("div.small.muted", "Aussi sur ces photos : ", ...others.map((o) => h("button.mini", { onclick: () => use(o.name!) }, o.name!)))] : [];
     if (p.name) return [h("div.met-line", faceImg(p), h("div.grow", h("div", "J'ai reconnu ", h("strong", p.name), "."), sameName(this.client, p.name) ? null : h("button.mini", { onclick: () => use(p.name!) }, `Mettre « ${p.name} »`)),
@@ -272,7 +354,7 @@ export class Importer {
       list.forEach((i) => hist[Math.floor(i.minutes / 60)]++);
       const max = Math.max(...hist);
       const on = this.days.has(day);
-      return h("div.day" + (on ? ".on" : ""), { onclick: () => { if (on) this.days.delete(day); else this.days.add(day); if (this.days.size === 1) this.date = [...this.days][0]; this.render(); } },
+      return h("div.day" + (on ? ".on" : ""), { onclick: () => { if (on) this.days.delete(day); else this.days.add(day); if (this.days.size === 1 && !this.cont) this.date = [...this.days][0]; this.render(); } },
         h("input", { type: "checkbox", checked: on }),
         h("div.day-main",
           h("div.strong", dayTitle(day)),
@@ -305,9 +387,9 @@ export class Importer {
           h("div.path.grow", shown || "Choisissez le type, le nom et le disque, ou un dossier à la main"),
           h("button.small", { onclick: async () => {
             const p = await pickFolder(video ? "Dossier où copier les vidéos" : "Dossier où copier les photos");
-            if (p) { if (video) this.videoDest = p; else this.photoDest = p; this.render(); }
+            if (p) { this.leave(); if (video) this.videoDest = p; else this.photoDest = p; this.render(); }
           } }, "Modifier…"),
-          custom ? h("button.small", { title: "Revenir au rangement automatique", onclick: () => { if (video) this.videoDest = ""; else this.photoDest = ""; this.render(); } }, "↺ Auto") : null),
+          custom ? h("button.small", { title: "Revenir au rangement automatique", onclick: () => { this.leave(); if (video) this.videoDest = ""; else this.photoDest = ""; this.render(); } }, "↺ Auto") : null),
         place && HOW[place.how] ? h("div.small.dest-how", "✓ ", HOW[place.how]) : null);
     };
     const paintDest = () => {
@@ -323,15 +405,17 @@ export class Importer {
     const destOk = (!selPhotos || this.photoDest || drive?.config) && (!nVideos || this.videoDest || drive?.config);
 
     const typeBtns = (["mariage", "evenement", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
-      this.category = c; this.deadline = defaultDeadline(c); this.autoName(); this.render();
+      this.leave(); this.category = c; this.deadline = defaultDeadline(c); this.autoName(); this.render();
       setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
     } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", !defaultDeadline(c) ? "sans délai" : c === "perso" ? `modèles · ${defaultDeadline(c)} j` : `livraison ${defaultDeadline(c)} j`)));
     const nameHint = h("span#imp-hint.hint");
     const paintHint = () => { nameHint.textContent = this.client.trim() ? `Les fichiers s'appelleront ${shotNames(this.client, (sel[0]?.path.split(".").pop() ?? "NEF").toUpperCase())}` : "Obligatoire : c'est le nom que porteront les photos et les vidéos."; };
     paintHint();
     const personField = h("div.who-field", h("label.field", h("span", `Nom du ${this.category ? personLabel(this.category).toLowerCase() : "modèle ou du client"} (obligatoire)`), h("input#imp-client", { id: "imp-client", type: "text", value: this.client, list: "who-known", placeholder: this.category ? personPlaceholder(this.category) : "Awa", oninput: (e: Event) => {
+      const was = this.cont; this.leave();
       this.client = (e.target as HTMLInputElement).value;
       this.clientTyped = !!this.client.trim();
+      if (was) { this.autoName(); return this.retype(e); }
       if (this.autoName()) { const n = this.root.querySelector("#imp-name") as HTMLInputElement | null; if (n) n.value = this.name; }
       paintHint(); this.refreshGo();
     } }), nameHint, whoKnown()), this.metBox());
@@ -350,17 +434,18 @@ export class Importer {
             h("button.small", { onclick: () => { this.from = "00:00"; this.to = "23:59"; this.render(); } }, "Toute la journée")),
           this.typeChooser(),
           h("div.card.soft.sum", h("strong", plural(selPhotos, "photo")), " et ", h("strong", plural(sel.length - selPhotos, "vidéo")), " · ", fmtSize(bytes),
-            !sel.length ? h("div.small.muted", this.chosen().length ? "Toutes ces photos sont déjà sur vos disques." : "Cochez au moins un jour.") : null),
+            !sel.length ? h("div.small.muted", this.chosen().length ? "Tous ces fichiers sont déjà sur vos disques." : "Cochez au moins un jour.") : null),
           this.doublesBox(),
           this.unsupported.length ? h("div.card.err.small",
             "Non importés (format non pris en charge) : ", this.unsupported.map(([e, n]) => `${n} ${e}`).join(", "),
-            ". Copiez-les à la main avant de formater la carte.") : null),
+            ". Copiez-les à la main avant de formater la carte.") : null,
+          this.recentBox()),
         h("section.imp-col",
           h("h3", "2. C'est quoi ?"),
           personField,
           h("div.types", ...typeBtns),
           h("label.field", h("span", "Nom du projet (libre)"), h("div.row",
-            h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Shooting perso - Awa" : "Shooting studio Awa", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.nameAuto = !this.name.trim(); this.refreshGo(); } }),
+            h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Shooting perso - Awa" : "Shooting studio Awa", oninput: (e: Event) => { const was = this.cont; this.leave(); this.name = (e.target as HTMLInputElement).value; this.nameAuto = !this.name.trim(); if (was) this.retype(e); else this.refreshGo(); } }),
             h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer"))),
           this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null,
           both ? h("div.card.soft.same-shoot",
@@ -371,21 +456,21 @@ export class Importer {
             this.sameShoot
               ? h("div.small.muted", "Même nom pour les deux, chacun dans son dossier (voir « Rangé dans » plus bas).")
               : h("label.field", h("span", "Nom du projet vidéo"), h("input#imp-vname", { id: "imp-vname", type: "text", value: this.videoName, placeholder: "Clip, making-of…", oninput: (e: Event) => { this.videoName = (e.target as HTMLInputElement).value; this.refreshGo(); } }))) : null,
-          h("div.row.wrap",
+          this.cont ? h("div.card.soft.small", "Ces fichiers s'ajoutent à ", h("strong", this.cont.p.name), ". Son délai et ses réglages ne changent pas.") : h("div.row.wrap",
             h("label.field.inline", h("span", "Date du shooting"), h("input", { type: "date", value: this.date, onchange: (e: Event) => { this.date = (e.target as HTMLInputElement).value || this.date; this.render(); } })),
             this.category ? h("label.field.inline", h("span", this.category === "perso" ? "Délai" : "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours après le shooting"),
               h("button.small", { title: "Livraison express : 2 semaines après le shooting", onclick: () => { this.deadline = 14; this.render(); } }, "Express 2 sem.")) : null),
-          this.category ? h("div.row.wrap",
+          this.category && !this.cont ? h("div.row.wrap",
             h("label.field.inline", h("span", "Photos à livrer"), h("input.num", { type: "number", min: 1, max: 2000, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } }), h("span.muted.small", "facultatif, à remplir plus tard si besoin")),
             h("label.field.inline", h("span", "Qui retouche"), h("input", { type: "text", list: "imp-people", placeholder: "Nom", value: this.assignee, onchange: (e: Event) => { this.assignee = (e.target as HTMLInputElement).value.trim(); } }),
               h("datalist#imp-people", ...people().map((n) => h("option", { value: n }))))) : null,
           h("label.field", h("span", "Disque de destination"),
-            disks.length ? h("select", { onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...disks.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`)))
+            disks.length ? h("select", { onchange: (e: Event) => { this.leave(); this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...disks.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`)))
               : h("div.card.err.small", "Aucun disque externe branché. Branchez le disque où ranger le shooting."),
             drive ? rolePicker(drive, () => this.render()) : null,
             drive && !drive.config ? h("span.hint", "Dites d'abord si ce disque est un baladeur (disque de travail) ou une archive.") : null),
           sel.length ? destBox : null,
-          h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `Copier ${plural(sel.length, "fichier")}` : "Copier")),
+          h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `${this.cont ? "Ajouter" : "Copier"} ${plural(sel.length, "fichier")}` : "Copier")),
       )));
   }
 
@@ -404,7 +489,7 @@ export class Importer {
     if (this.doublesState === "erreur") return h("div.card.soft.small.doubles", h("span.muted", "Impossible de chercher les photos déjà copiées."), h("button.small", { onclick: () => void this.findDoubles() }, "Réessayer"));
     if (this.doublesState !== "fait") return null;
     const list = this.chosen().map((i) => this.doubles.get(i.path)).filter((d): d is SourceDouble => !!d);
-    if (!list.length) return this.chosen().length ? h("div.card.soft.small.doubles", h("span.muted", "✓ Aucune de ces photos n'est déjà sur vos disques branchés.")) : null;
+    if (!list.length) return this.chosen().length ? h("div.card.soft.small.doubles", h("span.muted", "✓ Aucun de ces fichiers n'est déjà sur vos disques branchés.")) : null;
     const places = new Map<string, SourceDouble[]>();
     for (const d of list) { const k = d.onSource ? "" : d.at.replace(/[\\/][^\\/]*$/, ""); (places.get(k) ?? places.set(k, []).get(k)!).push(d); }
     const rows = [...places].sort((a, b) => b[1].length - a[1].length);
@@ -478,7 +563,7 @@ export class Importer {
     btn.disabled = true; btn.textContent = "✦ Claude regarde…";
     try {
       const s = await api.aiSuggestImport(settings.claudeKey, sel.map((i) => i.path), this.name);
-      this.category = s.category; this.name = s.projectName; this.nameAuto = false; this.aiReason = s.reason; this.deadline = defaultDeadline(s.category);
+      this.leave(); this.category = s.category; this.name = s.projectName; this.nameAuto = false; this.aiReason = s.reason; this.deadline = defaultDeadline(s.category);
     } catch (e) { toast(String(e), "err", 8000); }
     this.render();
   }
@@ -488,7 +573,7 @@ export class Importer {
     if (!this.category || !this.client.trim() || !this.name.trim() || !this.destOk()) return;
     // Tout ce dont la copie a besoin est figé ici : on peut préparer un autre import pendant ce temps.
     const c = {
-      category: this.category, name: this.name.trim(), date: this.date, deadline: this.deadline, drive: this.drive,
+      category: this.category, name: this.name.trim(), date: this.date, deadline: this.cont ? null : this.deadline, drive: this.drive,
       photoDest: this.photoDest, assignee: this.assignee, source: this.source,
       skipped: this.chosen().length - sel.length,
     };
@@ -510,6 +595,7 @@ export class Importer {
       if (usedCfg) { settings.defaultDrive = usedCfg.name; saveSettings(); }
       const rep = r.report;
       const photoDir = r.photoDir;
+      noteImport(photoDir, r.videoDir);
       const photos = sel.filter((i) => i.kind !== "video");
       // Photos directement dans le dossier du client (rawInRoot), sinon dans le 1er sous-dossier (ancien réglage).
       const sub = rawSubdir(usedCfg?.layout);
@@ -544,6 +630,7 @@ export class Importer {
       if (box.isConnected) this.render();
     } finally {
       this.copies--;
+      void this.loadProjects();
     }
   }
 }

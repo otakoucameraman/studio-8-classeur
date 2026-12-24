@@ -104,6 +104,12 @@ export function ago(ms: number): string {
   if (d < 86_400_000) return "il y a " + Math.round(d / 3600_000) + " h";
   return "il y a " + plural(Math.round(d / 86_400_000), "jour");
 }
+/** Dossiers où l'application vient d'exporter, du plus récent au plus ancien. */
+export interface RecentExport { dir: string; name: string; count: number; at: number }
+export const recentExports = (): RecentExport[] => JSON.parse(localStorage.getItem("s8.exports") ?? "[]") as RecentExport[];
+export function noteExport(dir: string, name: string, count: number) {
+  localStorage.setItem("s8.exports", JSON.stringify([{ dir, name, count, at: Date.now() }, ...recentExports().filter((x) => x.dir !== dir)].slice(0, 12)));
+}
 export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export const CATEGORY_LABEL: Record<Category, string> = { perso: "Perso", client: "Client", mariage: "Mariage", evenement: "Événement" };

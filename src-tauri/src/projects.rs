@@ -1062,7 +1062,10 @@ fn target(root: &Path, cfg: &DriveConfig, cat: &Category, req: &ImportReq, video
 fn make_target(l: &drives::Layout, cat: &Category, t: &Target, video: bool) -> Result<(PathBuf, PathBuf), String> {
     if t.how != "studio" {
         fs::create_dir_all(&t.dir).map_err(|e| e.to_string())?;
-        return Ok((t.dir.clone(), t.dir.clone()));
+        // Une autre carte d'un projet rangé avec un 01_RAW : à côté des premières photos.
+        let sub = l.media_dir(&t.dir, video);
+        let dest = if load(&t.dir).is_some() && sub.is_dir() { sub } else { t.dir.clone() };
+        return Ok((t.dir.clone(), dest));
     }
     let pdir = drives::project_dir(t.dir.parent().unwrap_or(&t.dir), cat, &shoots::label(&t.dir), l.subdirs(video), l.placeholders > 0)?;
     let dest = l.media_dir(&pdir, video);
@@ -1210,7 +1213,10 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         }
         save(&pdir, &p)?;
         remember(&pdir);
-        learn_from(&root, &cfg, &cat.key, &req, &t, video, (y, m));
+        // La suite d'un projet déjà là ne dit rien de la façon de ranger les prochains.
+        if new || t.how != "choisi" {
+            learn_from(&root, &cfg, &cat.key, &req, &t, video, (y, m));
+        }
         let s = Some(pdir.to_string_lossy().into_owned());
         if video {
             res.video_dir = s;
@@ -1649,6 +1655,13 @@ mod auto_tests {
             fs::write(mine.join(d).join("x.jpg"), b"x").unwrap();
         }
         assert_eq!(goes(req("Lyne", Some(&mine), false)).dir, mine.join("Lyne"));
+        // Une deuxième carte dans un dossier déjà copié : au même endroit, sans rien apprendre ni changer.
+        fs::write(card.join("DSC_0001.NEF"), b"photo de la carte 2").unwrap();
+        let first = month.join("Maïga");
+        let sheet = load(&first).unwrap();
+        assert_eq!(goes(ImportReq { rename: Some("Maïga_{nnnn}".into()), deadline_days: Some(3), ..req("Maïga", Some(&first), false) }).dir, first);
+        assert!(first.join("DSC_0001.NEF").exists() && first.join("Maïga_0001.NEF").exists());
+        assert_eq!((load(&first).unwrap().id, load(&first).unwrap().deadline_days), (sheet.id, sheet.deadline_days));
         let t = goes(req("Trecy", None, false));
         assert_eq!((t.dir, t.how), (mine.join("Trecy"), "appris"));
         // Il préfère Studio 8 : retenu aussi, et réversible.

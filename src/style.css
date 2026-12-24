@@ -1111,6 +1111,13 @@ label.dd-row { cursor: pointer; }
 .dup-row .grow { min-width: 0; overflow-wrap: anywhere; }
 .dup-n { min-width: 30px; text-align: right; font-weight: 700; color: var(--amber); }
 
+.recents { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.recent { display: flex; flex-direction: column; gap: 6px; }
+.recent-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); }
+.recent-row.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--bg3)); }
+.recent-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.recent-row button { flex: none; }
+
 .update-btn.ready { border-color: var(--amber); color: var(--amber); }
 
 /* ---------- coups de cœur et notes du client ---------- */

@@ -237,9 +237,10 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "folder_stamp": return (window as unknown as { __stamp?: string }).__stamp ?? "0";
     case "scan_source": return source();
     case "import_places": {
-      const r = args.req as Req & { files: string[]; photoDest?: string; studioLayout?: boolean };
+      const r = args.req as Req & { files: string[]; photoDest?: string; videoDest?: string; studioLayout?: boolean };
       const own = r.drive === "/Volumes/Kobayashi" && !r.studioLayout;
-      const one = (video: boolean) => ({ dir: r.photoDest && !video ? `${r.photoDest}/${r.name}` : own ? `${r.drive}/MR KOBAYASHY 2026/${video ? "VIDEO" : "CLIENT/decembre"}/${r.name}` : clientDir(r, video).toString(), how: r.photoDest && !video ? "choisi" : own ? "vu" : "studio" });
+      const hand = (video: boolean) => (video ? r.videoDest : r.photoDest) || "", known = (d: string) => projects.some((x) => x.path === d);
+      const one = (video: boolean) => ({ dir: hand(video) ? (known(hand(video)) ? hand(video) : `${hand(video)}/${r.name}`) : own ? `${r.drive}/MR KOBAYASHY 2026/${video ? "VIDEO" : "CLIENT/decembre"}/${r.name}` : clientDir(r, video).toString(), how: hand(video) ? "choisi" : own ? "vu" : "studio" });
       const vid = (f: string) => /\.(mov|mp4)$/i.test(f);
       return { photo: r.files.some((f) => !vid(f)) ? one(false) : null, video: r.files.some(vid) ? one(true) : null, habit: r.drive === "/Volumes/Kobayashi" };
     }

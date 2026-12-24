@@ -2,7 +2,7 @@
 import { runJob } from "./jobs";
 import { api, COLORS, fileUrl, pickFile, pickFolder, reveal } from "./api";
 import { activeChips, Filters, Host, openAdvanced, Photo, rateBar, Shots, sortControl, sorter } from "./filters";
-import { exportDest, finishedHint, h, isExportFolder, isExportsPlace, modal, plural, saveSettings, settings, toast } from "./ui";
+import { exportDest, finishedHint, h, isExportFolder, isExportsPlace, modal, noteExport, plural, saveSettings, settings, toast } from "./ui";
 
 /** Première étape : cocher les photos, avec les mêmes étoiles, couleurs et tris que dans Trier. */
 function picker(pool: Photo[], chosen: Set<string>, changed: () => void) {
@@ -155,6 +155,7 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
       }, job), (x) => plural(x.exported, "photo exportée", "photos exportées") + (x.failed.length ? ` · ${x.failed.length} en échec` : ""));
       if (r.failed.length) toast(`${r.exported} exportées, ${r.failed.length} en échec : ${r.failed[0][1]}`, "err", 9000);
       else toast(plural(r.exported, "photo exportée", "photos exportées"), "ok");
+      if (r.exported) noteExport(r.dest, projectName, r.exported);
       reveal(r.dest);
     } catch (e) { toast("Échec de l'export : " + e, "err"); }
   });
