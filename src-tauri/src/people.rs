@@ -141,6 +141,25 @@ fn fetch(dir: &Path, name: &str, urls: &[String], sum: &str, offline: &str, stop
     Ok(b)
 }
 
+/// Modèles de Google MediaPipe (licence Apache 2.0) pour les masques de Looks. Les photos ne sortent jamais de l'ordinateur.
+const MASKS: [(&str, &str, &str); 3] = [
+    ("personnes", "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite", "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"),
+    ("visage", "face_landmarker/face_landmarker/float16/latest/face_landmarker.task", "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"),
+    ("objet", "interactive_segmenter/magic_touch/float32/1/magic_touch.tflite", "e24338a717c1b7ad8d159666677ef400babb7f33b8ad60c4d96db4ecf694cd25"),
+];
+
+#[tauri::command]
+pub async fn looks_model(app: AppHandle, name: String) -> R<tauri::ipc::Response> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("reconnaissance");
+    crate::blocking(move || {
+        let (_, url, sum) = MASKS.iter().find(|m| m.0 == name).ok_or("modèle inconnu")?;
+        const NET: &str = "La première fois, l'outil des masques se télécharge (26 Mo) : vérifiez la connexion internet, puis réessayez.";
+        fetch(&dir, &name, &[format!("https://storage.googleapis.com/mediapipe-models/{url}")], sum, NET, &|| false)
+    })
+    .await
+    .map(tauri::ipc::Response::new)
+}
+
 fn brain(dir: &Path, stop: &dyn Fn() -> bool) -> R<Arc<Brain>> {
     static B: Mutex<Option<Arc<Brain>>> = Mutex::new(None);
     let mut b = B.lock().unwrap_or_else(|e| e.into_inner());

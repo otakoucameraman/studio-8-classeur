@@ -197,7 +197,7 @@ html.solo body{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) 
 .lock{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;cursor:pointer}
 .lock small{display:block;color:var(--tx3);font-size:11.5px}
 .lock input{margin-top:2px;accent-color:var(--acc)}
-#nodes{position:sticky;top:0;z-index:4;background:var(--bg2);border-bottom:1px solid var(--line);padding:8px 10px;display:grid;gap:7px}
+#nodes{position:sticky;top:0;z-index:4;background:var(--bg2);border-bottom:1px solid var(--line);padding:8px 10px;display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
 .nrow{display:flex;align-items:center;overflow-x:auto;scrollbar-width:none;padding:2px 1px}.nrow::-webkit-scrollbar{display:none}.nrow>*{flex:none}
 .nsrc{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--tx3)}
 .nw{width:12px;height:2px;background:var(--line2)}
@@ -205,6 +205,16 @@ html.solo body{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) 
 .nd b{font-size:11px;color:var(--tx2);max-width:100%;overflow:hidden;text-overflow:ellipsis}.nd span{font-size:10.5px;color:var(--tx3);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nd.cur{border-color:var(--acc);background:#2a2518}.nd.cur b{color:var(--acc2)}.nd.off{opacity:.55;border-style:dashed}
 .nd i{position:absolute;top:6px;right:7px;width:8px;height:8px;border-radius:50%;background:var(--ok)}.nd.off i{background:#555}
+.nln{display:flex;align-items:center;gap:8px}.nln .nrow{flex:1 1 0;min-width:0;position:relative}#nMask{flex:none;padding:6px 9px;border-radius:9px;font-size:12px}#nMask.on{border-color:var(--acc);color:var(--acc2)}
+#nMask::before,.nd.mk b::before{content:'';display:inline-block;width:8px;height:8px;margin-right:5px;border:1.5px solid currentColor;border-radius:50%;background:linear-gradient(90deg,currentColor 50%,transparent 50%);vertical-align:-1px;box-sizing:border-box}
+#panel.mkon #mods .hint,#panel.mkon .mact{display:none}
+.mkg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.mkg[hidden],#mkBox[hidden],#mkBox [hidden]{display:none}.mkg button{padding:7px 4px;font-size:12px}
+#mkBox{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;font-size:12px}#mkBox .rw{display:flex;gap:5px;align-items:center}#mkBox .rw button{flex:1 1 0;padding:5px 4px;font-size:12px;min-width:0}#mkBox button.on{border-color:var(--acc);color:var(--acc2);background:#2a2518}
+#mkBox label{display:grid;grid-template-columns:62px minmax(0,1fr) 26px;gap:8px;align-items:center;color:var(--tx2)}#mkBox label span:last-child{text-align:right;color:var(--tx3)}#mkBox input{width:100%;min-width:0}
+#mkPt{display:flex;flex-wrap:wrap;gap:4px}#mkPt button{padding:3px 8px;font-size:11.5px;border-radius:12px}
+#mkG{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;overflow:hidden}#mkG circle{pointer-events:all;cursor:move;fill:#fff;stroke:#000a;stroke-width:1.5}#mkG_c{fill:var(--acc)!important}#mkG line,#mkG ellipse{stroke:#fff;stroke-width:1.5;fill:none;filter:drop-shadow(0 0 1px #000)}#mkG_l1{stroke-dasharray:5 5}
+#mkTrS{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}#mkTr{fill:none;stroke:var(--acc);stroke-width:4;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+#mkWait{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:5;background:var(--bg2);border:1px solid var(--line2);border-radius:8px;padding:7px 12px;font-size:12px;max-width:calc(100% - 24px)}#mkWait[hidden]{display:none}
 #nAdd{padding:5px 11px;border-radius:9px;border-style:dashed;color:var(--tx2)}
 .ntool{display:flex;gap:5px;align-items:center}.ntool[hidden]{display:none}
 .ntool input{flex:1 1 0;min-width:0;width:0;background:var(--bg);color:var(--tx);border:1px solid var(--line2);border-radius:6px;padding:5px 7px}
@@ -432,7 +442,9 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
     <div id="brushBar" hidden><b id="brN"></b><button id="brE" class="on" title="Peindre pour enlever l'effet">Gommer</button><button id="brR" title="Peindre pour remettre l'effet">Remettre</button>
       <label>Taille <input type="range" id="brS" min=".01" max=".3" step=".005" value=".06"></label><label>Force <input type="range" id="brF" min=".1" max="1" step=".05" value="1"></label>
       <label><input type="checkbox" id="brV" checked> Voir le masque</label><button id="brC">Tout effacer</button><button id="brX" class="pri">Terminer</button></div>
-    <div id="bcur"></div>
+    <div id="bcur"></div><div id="mkWait" role="status" hidden></div>
+    <svg id="mkTrS" aria-hidden="true"><polyline id="mkTr"/></svg>
+    <svg id="mkG" style="display:none"><line id="mkG_l0"/><line id="mkG_l1"/><ellipse id="mkG_e"/><circle id="mkG_a" r="7"/><circle id="mkG_b" r="7"/><circle id="mkG_c" r="8"/></svg>
     <div id="curtain"><span class="tg b">Avant</span><span class="tg a">Après</span><div class="ln"></div><div class="hd" title="Glisser">⇆</div></div>
     <div id="flag">Original</div><div id="shut"></div><button id="bigX" title="Quitter le grand écran (F ou Échap)">✕</button>
     <div id="vbar" hidden><button id="vPlay" title="Lecture / pause">▶</button><input type="range" id="vSeek" min="0" max="1" step="0.0005" value="0" aria-label="Position dans la vidéo"><span id="vTime">0:00</span><button id="vMute" title="Son">🔇</button><span id="vMsg"></span><button id="vStop" hidden>Arrêter</button><button id="vSave" class="pri" hidden>Enregistrer la vidéo</button></div>
@@ -456,8 +468,22 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
       <label class="lock"><input type="checkbox" id="chkLock" checked>
         <span>Verrou d'exposition<small id="lockInfo">La luminance médiane de votre image est conservée.</small></span></label>
     </div>
-    <div id="nodes"><div class="nrow" id="nRow"></div>
+    <div id="nodes"><div class="nln"><div class="nrow" id="nRow"></div><button id="nMask" title="Agir sur une partie de la photo : sujet, fond, ciel, peau, objet, dégradé, pinceau…" aria-expanded="false">Masque</button></div>
       <div class="ntool" id="nTool" hidden><input type="text" id="nName" maxlength="24" placeholder="Nom du nœud" aria-label="Nom du nœud"><button id="nPow" title="Activer / désactiver ce nœud (Cmd/Ctrl + D)">⏻</button><button id="nDup" title="Dupliquer ce nœud">⧉</button><button id="nL" title="Placer ce nœud plus tôt dans la chaîne">◀</button><button id="nR" title="Placer ce nœud plus tard dans la chaîne">▶</button><button id="nDel" class="dng" title="Supprimer ce nœud">✕</button></div>
+      <div id="mkNew" class="mkg" hidden></div>
+      <div id="mkBox" hidden>
+        <div class="rw"><button id="mkSee" title="Voir la zone en rouge sur la photo">Voir la zone</button><button id="mkInv" title="Agir partout sauf dans cette zone">Inverser</button></div>
+        <div id="mkPt" hidden></div>
+        <label id="mkSoftR"><span>Adoucir</span><input type="range" id="mkSoft" min="0" max="1" step=".01"><span id="mkSoftV"></span></label>
+        <label><span>Force</span><input type="range" id="mkAmt" min="0" max="1" step=".01"><span id="mkAmtV"></span></label>
+        <div id="mkHand" style="display:grid;grid-template-columns:minmax(0,1fr);gap:7px">
+          <div class="rw"><button id="mkPlus" title="Ce que vous touchez entre dans la zone">＋ Ajouter</button><button id="mkMinus" title="Ce que vous touchez sort de la zone">－ Enlever</button></div>
+          <div class="rw"><button id="mkT_pin" title="Peindre à la main">Pinceau</button><button id="mkT_objet" title="Cliquer sur un objet, ou passer un trait dessus">Objet</button><button id="mkT_couleur" title="Passer sur une couleur : elle s'étend à tout ce qui lui ressemble">Couleur</button></div>
+          <label id="mkSizeR" hidden><span>Taille</span><input type="range" id="mkSize" min=".004" max=".25" step=".002" value=".05"><span></span></label>
+          <label id="mkTolR" hidden><span>Étendue</span><input type="range" id="mkTol" min="0" max="100" step="1" value="35"><span id="mkTolV"></span></label>
+          <button id="mkClr" hidden>Effacer mes retouches de la zone</button>
+        </div>
+      </div>
       <button id="nAll" hidden>Appliquer cet étalonnage à tous les clips</button>
       <div id="fxBan" hidden><span id="fxBanT"></span><button id="fxBanX">Terminé</button></div></div>
     <div id="mods" class="home"><div id="tiles"></div></div>
@@ -1128,6 +1154,8 @@ const LOOKS=[
  {n:'Jouet plastique',s:{film:{stock:'lomo400'},hal:{on:true,amt:.4},grain:{amt:.55},lens:{on:true,...lensV('plastique')}}}
 ];
 function merge(base,over){const o=clone(base);for(const k in over||{}){if(o[k]&&typeof o[k]==='object'&&typeof over[k]==='object')Object.assign(o[k],over[k]);else o[k]=over[k];}return o;}
+/* Ce qui vaut pour toute l'image, sans les nœuds à masque (LUT, DaVinci Resolve) ; i : leur place dans la chaîne */
+function noMask(L){const i=L.map((n,k)=>k).filter(k=>!L[k].mk&&!L[k].mkEnd);return i.length===L.length?null:i.length?i:[L.length-1];}
 function sanitize(s,sub){ // valide un état chargé depuis un fichier
   const o=clone(DEF);if(!s||typeof s!=='object')return o;
   if(typeof s.lock==='boolean')o.lock=s.lock;
@@ -1149,8 +1177,8 @@ function sanitize(s,sub){ // valide un état chargé depuis un fichier
   const ch=s.chain;
   if(!sub&&ch&&typeof ch==='object'&&Array.isArray(ch.nodes)&&ch.nodes.length){
     const ns=ch.nodes.slice(0,NMAX),i=Number.isInteger(ch.i)&&ch.i>=0&&ch.i<ns.length?ch.i:0;
-    const nodes=ns.map((n,k)=>({n:n&&typeof n.n==='string'?n.n.slice(0,24):'',on:!(n&&n.on===false),st:k===i?null:nodePull(sanitize(n&&n.st,true))}));
-    if(nodes.length>1||!nodes[0].on||nodes[0].n)o.chain={i,nodes};
+    const nodes=ns.map((n,k)=>({n:n&&typeof n.n==='string'?n.n.slice(0,24):'',on:!(n&&n.on===false),st:k===i?null:nodePull(sanitize(n&&n.st,true))}));ns.forEach((n,k)=>{const mk=mkClean(n&&n.mk);if(mk)nodes[k].mk=mk;});
+    if(nodes.length>1||!nodes[0].on||nodes[0].n||nodes[0].mk)o.chain={i,nodes};
   }
   return o;
 }
@@ -1163,7 +1191,8 @@ const nodePull=st=>{const o={};for(const k in DEF)if(!NGLOB.includes(k))o[k]=st[
 function nodeStates(st){ // états à rendre, dans l'ordre : seulement les nœuds activés (au moins un état, neutre si tout est coupé)
   const ch=st.chain;if(!ch)return [st];
   const g={lock:st.lock,vid:st.vid,zone:st.zone},out=[];
-  ch.nodes.forEach((n,k)=>{if(n.on===false)return;if(k===ch.i){const o=Object.assign({},st);delete o.chain;out.push(o);}else if(n.st)out.push(Object.assign({},n.st,g));});
+  ch.nodes.forEach((n,k)=>{if(n.on===false)return;if(k===ch.i){const o=Object.assign({},st);delete o.chain;if(n.mk)o.mk=n.mk;out.push(o);}else if(n.st)out.push(Object.assign({},n.st,g,n.mk?{mk:n.mk}:null));});
+  if(out.length&&out[out.length-1].mk)out.push(Object.assign({},NEUTRAL,g,{lock:false,mkEnd:true})); // un masque se mélange à ce qu'il reçoit : une étape neutre termine la chaîne
   return out.length?out:[Object.assign({},NEUTRAL,g)];
 }
 
@@ -1318,6 +1347,9 @@ void main(){ // exposition et balance des blancs (gains), puis contraste autour 
   o=vec4(max(c,0.),1.);}`;
 const FS_PICK=`uniform sampler2D uTex;uniform vec2 uC,uR;
 void main(){o=vec4(sqrt(clamp(texture(uTex,uC+(vUV-.5)*uR).rgb,0.,1.)),1.);}`;
+const FS_MK=`uniform sampler2D uTex,uM;uniform vec2 uMA,uMB;uniform float uInv,uAmt,uRed;
+void main(){vec2 p=gl_FragCoord.xy*uMA+uMB;float m=texture(uM,p).r;m=mix(m,1.-m,uInv)*uAmt;
+  if(uRed>.5){if(p.x<0.||p.y<0.||p.x>1.||p.y>1.)discard;o=vec4(1.,.16,.16,m*.5);}else o=vec4(texture(uTex,p).rgb,1.-m);}`;
 const FS_MAIN=G_GAM+G_LENS+`
 uniform vec2 uA,uB;uniform float uBypass,uSplit,uMeasure,uLockG,uDither;uniform vec3 uBg,uLumW,uFlick;uniform sampler2D uOrig;
 uniform sampler2D uLensA,uLensB,uVeilT,uStreakT,uDiffLin,uDiffHi,uGlowT,uHalT,uShA,uShB;uniform float uShOn,uShAmt,uShClar;uniform float uZOn,uZF,uZLens,uZDiff,uZGrain,uZShow;uniform vec2 uZC,uZR;uniform sampler2D uMA,uMB;uniform float uMOn;uniform vec4 uMSelA,uMSelB;
@@ -1641,7 +1673,7 @@ function initGL(canvas){
   GLX.dummy=mkTex(gl.RGBA8,1,1);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]));
   GLX.dummy3=gl.createTexture();gl.bindTexture(gl.TEXTURE_3D,GLX.dummy3);gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA8,1,1,1);
   PR.lens=mkProg(FS_LENS);PR.down=mkProg(FS_DOWN);PR.downx=mkProg(FS_DOWNX);PR.extract=mkProg(FS_EXTRACT);
-  PR.vdec=mkProg(FS_VDEC);PR.gauss=mkProg(FS_GAUSS);PR.mix=mkProg(FS_MIX);PR.main=mkProg(FS_MAIN);PR.base=mkProg(FS_BASE);PR.pick=mkProg(FS_PICK);PR.yuv=mkProg(FS_YUV);
+  PR.vdec=mkProg(FS_VDEC);PR.gauss=mkProg(FS_GAUSS);PR.mix=mkProg(FS_MIX);PR.main=mkProg(FS_MAIN);PR.base=mkProg(FS_BASE);PR.pick=mkProg(FS_PICK);PR.mk=mkProg(FS_MK);PR.yuv=mkProg(FS_YUV);
   return true;
 }
 /* Jeux de travail : une texture source (linéaire, demi-flottant) + ses tampons intermédiaires */
@@ -1745,7 +1777,7 @@ function chainRun(img,set,L,fit,fresh){
   if(!img.nfit||img.nfit.length!==n){img.nfit=L.map(()=>({g:1,refU:null,m:null,key:''}));fit=true;fresh=true;}
   const fr=img.video?fclk(img):0;
   let inp=null,S=null,stale=!!fresh||!pv;
-  for(let k=0;k<n;k++){const F=img.nfit[k],last=k===n-1,key=last?'':JSON.stringify(L[k]);
+  for(let k=0;k<n;k++){const F=img.nfit[k],last=k===n-1,key=last?'':JSON.stringify(L[k])+mkVer(img,L[k].mk);
     if(!last&&!stale&&F.key===key&&set.rts.has('nd'+k)){inp=set.rts.get('nd'+k).tex;continue;} // nœud inchangé : son résultat est réutilisé
     const same=!stale&&!(img.video&&(!img.video.paused||img.video.seeking));stale=true;set.in=inp;S=resolve(L[k],img,fit?null:F.refU);
     {const b=S.st.base;if(b&&b.on&&(b.ev||b.con||b.hi||b.sh||b.sat||b.temp||b.tint)){const lw=S.U.uLumW,gn=Math.pow(2,b.ev),hi=b.hi||0;
@@ -1758,7 +1790,7 @@ function chainRun(img,set,L,fit,fresh){
       F.m=L[k].lock?lockGamma(set,S,[k,JSON.stringify(S.st.base)+JSON.stringify(S.st.vid)],same):{g:1};F.g=F.m.g;}
     if(!last){const o=rt(set,'nd'+(pv?k:k&1),W,H);
       draw(set,S,o,null,Object.assign({uA:[1/W,1/H],uB:[0,0],uOutMode:2,uLockG:F.g,uGrainRes:Math.max(W,H)},img.video?{uSeed:11+fr%4096}:null));
-      F.key=pv?key:'';inp=o.tex;}
+      if(L[k].mk)mkBlend(img,L[k].mk,inp||set.src,o);F.key=pv?key:'';inp=o.tex;}
   }
   for(let k=pv?n-1:Math.min(n-1,2);k<NMAX;k++){const r=set.rts.get('nd'+k);if(r){freeRT(r);set.rts.delete('nd'+k);}}
   return S;
@@ -2109,9 +2141,9 @@ async function lutMake(N){
   img.pv=Object.assign(mkSet(W,H,null),{k:1});img.pv.src=rt(img.pv,'vsrc',W,H).tex;
   try{pass(PR.vdec,img.pv.rts.get('vsrc'),{uTex:lt,uCv:cam[2],uM:cam[4],uRoll:state.vid?state.vid.roll:.5,uVGain:Math.pow(2,state.vid&&state.vid.on?state.vid.ev:0)});
     const st=LUT_SPATIAL(state);if(st.chain)st.chain.nodes=st.chain.nodes.map(nd=>nd.st?Object.assign({},nd,{st:LUT_SPATIAL(nd.st)}):nd);
-    const L=nodeStates(st);img.nfit=(cur.nfit&&cur.nfit.length===L.length?cur.nfit:L.map(()=>({g:1,refU:null,m:null}))).map(F=>Object.assign({},F,{key:''})); // gris moyen, référence et verrou : ceux mesurés sur l'image affichée
+    const A=nodeStates(st),ks=noMask(A)||A.map((n,k)=>k),L=ks.map(k=>A[k]);img.nfit=ks.map(k=>cur.nfit&&cur.nfit.length===A.length?cur.nfit[k]:{g:1,refU:null,m:null}).map(F=>Object.assign({},F,{key:''})); // gris moyen, référence et verrou : ceux mesurés sur l'image affichée
     const S=chainRun(img,img.pv,L,false,true),out=rt(img.pv,'lut',W,H);
-    draw(img.pv,S,out,[0,0,W,H],{uA:[1/W,1/H],uB:[0,0],uLockG:cur.lockG||1,uGrainRes:W,uOutMode:2,uDither:0,uMeasure:0,uBypass:0,uSplit:-1});
+    draw(img.pv,S,out,[0,0,W,H],{uA:[1/W,1/H],uB:[0,0],uLockG:img.nfit[L.length-1].g||1,uGrainRes:W,uOutMode:2,uDither:0,uMeasure:0,uBypass:0,uSplit:-1});
     const px=new Float32Array(W*H*4);gl.readPixels(0,0,W,H,gl.RGBA,gl.FLOAT,px);if(gl.getError())throw new Error('lecture du résultat impossible sur cet appareil');
     const enc=v=>Math.pow(Math.min(1,Math.max(0,v)),1/2.4).toFixed(6),lines=[];
     for(let b=0;b<N;b++)for(let g=0;g<N;g++)for(let r=0;r<N;r++){const o=(b*W+g*N+r)*4;lines.push(enc(px[o])+' '+enc(px[o+1])+' '+enc(px[o+2]));}
@@ -2121,6 +2153,7 @@ async function lutMake(N){
     return {name:('Studio8_'+look+'_'+nm+'_to_Rec709_'+N).slice(0,80)+'.cube',txt,cam};
   }finally{freeSet(img.pv);gl.deleteTexture(lt);dirty=true;invalidate();}}
 async function renderFull(img,st,lockG,fmt,quality,onProg){
+  await mkReady(img,st);
   if(!img.full)img.full=img.pv&&img.pv.k===1?img.pv:Object.assign(mkSet(img.W,img.H,texFromHalf(img.W,img.H,img.data)),{k:0});
   const set=img.full,L=nodeStates(st),W=img.W,H=img.H,long=Math.max(W,H);
   chainRun(img,img.pv,L,true,true); // référence et verrou d'exposition mesurés sur l'aperçu, nœud par nœud
@@ -2280,16 +2313,165 @@ function dab(m,i,c,px,py,r,force,erase){
 function snapStroke(m,i,c){const a=i?m.B:m.A,snap=new Uint8Array(m.w*m.h);for(let k=0;k<snap.length;k++)snap[k]=a[k*4+c];strokes.push({m,i,c,snap,t:Date.now()});if(strokes.length>20)strokes.shift();updHist();}
 function keepMask(){if(typeof cat==='undefined'||catI<0||!cat[catI]||!cur||!cur.mask)return;const it=cat[catI];it.mask=cur.mask;clearTimeout(maskT);
   maskT=setTimeout(()=>{const m=it.mask;if(m)dbTx('files','readwrite',s=>s.put({id:'m'+it.id,w:m.w,h:m.h,A:m.A,B:m.B})).catch(dbFail);},800);}
-function setBrush(id){brush.mod=id;$('#brushBar').hidden=!id;if(id)$('#brN').textContent='Pinceau · '+MODS.find(m=>m.id===id).t;else $('#bcur').style.display='none';syncUI();updateViewUI();invalidate();}
+function setBrush(id){if(id)MK.tool=null;brush.mod=id;$('#brushBar').hidden=!id;if(id)$('#brN').textContent='Pinceau · '+MODS.find(m=>m.id===id).t;else $('#bcur').style.display='none';syncUI();updateViewUI();invalidate();}
+/* ---------- Masques intelligents : un masque est un nœud limité à une zone (tous les effets s'y utilisent) ----------
+   La recette (« mk ») est rangée dans le nœud : genre, forme, adoucir, force. Elle suit un look copié, et chaque photo retrouve son propre sujet.
+   Les pixels (« zm ») restent propres à chaque photo : base trouvée, puis ce qui est ajouté ou enlevé à la main. */
+const MK_K={sujet:'Sujet',fond:'Fond',ciel:'Ciel',pers:'Personne',lin:'Dégradé',rad:'Rond',main:'À la main'};
+const MK_PT=[['visage','Visage'],['corps','Peau du corps'],['cheveux','Cheveux'],['vetements','Vêtements'],['levres','Lèvres'],['iris','Iris'],['sclere','Blanc des yeux'],['sourcils','Sourcils'],['barbe','Barbe'],['tatouages','Tatouages']];
+const MK_NEW=[['sujet','Sujet','La personne ou l\'objet principal, et ce qu\'il porte'],['fond','Fond','Tout sauf le sujet'],['ciel','Ciel','Le ciel, jusqu\'entre les branches'],['pers','Personne','Peau, cheveux, lèvres, yeux, barbe, vêtements…'],
+  ['objet','Objet','Cliquez sur n\'importe quel objet, ou passez un trait dessus'],['couleur','Couleur','Passez sur une couleur : tout ce qui lui ressemble et qui touche est pris'],['lin','Dégradé','De plein à rien, dans le sens voulu'],['rad','Rond','Un cercle ou un ovale à bord doux'],['pin','Pinceau','Dessinez la zone à la main']];
+const MK={show:true,tool:null,minus:false,r:.05,tol:35,last:null,busy:0,open:false,drag:null};
+const mkAuto=k=>k==='sujet'||k==='fond'||k==='ciel'||k==='pers',mkGeo=k=>k==='lin'||k==='rad',mkKey=mk=>mk.k+(mk.pt?':'+mk.pt.join():'');
+function mkClean(m){ /* valide une recette lue dans un fichier */
+  if(!m||typeof m!=='object'||!MK_K[m.k]||typeof m.id!=='string'||!/^[a-z0-9]{1,20}$/i.test(m.id))return null;
+  const n=(v,a,b,d)=>typeof v==='number'&&isFinite(v)?Math.min(b,Math.max(a,v)):d,o={id:m.id,k:m.k,inv:m.inv===true,soft:n(m.soft,0,1,0),a:n(m.a,0,1,1)},g=m.g||{};
+  if(m.k==='pers'){o.pt=MK_PT.map(p=>p[0]).filter(p=>Array.isArray(m.pt)&&m.pt.includes(p));if(!o.pt.length)o.pt=['visage','corps'];}
+  if(m.k==='lin')o.g={x0:n(g.x0,-1,2,.5),y0:n(g.y0,-1,2,.1),x1:n(g.x1,-1,2,.5),y1:n(g.y1,-1,2,.55)};
+  if(m.k==='rad')o.g={x:n(g.x,-1,2,.5),y:n(g.y,-1,2,.45),rx:n(g.rx,.01,2,.2),ry:n(g.ry,.01,2,.2),t:n(g.t,-7,7,0),f:n(g.f,0,1,.5)};
+  return o;}
+const mkId=()=>Date.now().toString(36)+Math.floor(Math.random()*46656).toString(36);
+const mkSize=img=>{const k=Math.min(1,1536/Math.max(img.W,img.H));return [Math.max(8,Math.round(img.W*k)),Math.max(8,Math.round(img.H*k))];};
+const mkNode=()=>{const ch=state.chain,n=ch&&ch.nodes[ch.i];return n&&n.mk?n:null;};
+function mkRec(img,mk){const z=img.zm||(img.zm={});let r=z[mk.id];if(!r){const [w,h]=mkSize(img);r=z[mk.id]={w,h,b:null,add:null,sub:null,key:'',n:0};}return r;}
+function mkBlur(s,w,h,r){ /* flou par moyenne, deux passages */
+  const t=new Float32Array(s.length),o=new Float32Array(s.length);let a=s;r=Math.max(1,Math.min(r,Math.min(w,h)-1));
+  for(let p=0;p<2;p++){
+    for(let y=0;y<h;y++){let v=0,n=0;const q=y*w;for(let x=0;x<=r&&x<w;x++){v+=a[q+x];n++;}
+      for(let x=0;x<w;x++){t[q+x]=v/n;if(x+r+1<w){v+=a[q+x+r+1];n++;}if(x-r>=0){v-=a[q+x-r];n--;}}}
+    const c=new Float64Array(w);let n=0;for(let y=0;y<=r&&y<h;y++){for(let x=0;x<w;x++)c[x]+=t[y*w+x];n++;}
+    for(let y=0;y<h;y++){for(let x=0;x<w;x++)o[y*w+x]=c[x]/n;if(y+r+1<h){const q=(y+r+1)*w;for(let x=0;x<w;x++)c[x]+=t[q+x];n++;}if(y-r>=0){const q=(y-r)*w;for(let x=0;x<w;x++)c[x]-=t[q+x];n--;}}
+    a=o;}
+  return o;}
+function mkShape(mk,w,h){const m=new Uint8Array(w*h),g=mk.g,ss=t=>{t=t<0?0:t>1?1:t;return t*t*(3-2*t);};
+  if(mk.k==='lin'){const ax=g.x0*w,ay=g.y0*h,dx=g.x1*w-ax,dy=g.y1*h-ay,l=Math.max(1e-3,dx*dx+dy*dy);
+    for(let y=0,i=0;y<h;y++)for(let x=0;x<w;x++,i++)m[i]=255*(1-ss(((x+.5-ax)*dx+(y+.5-ay)*dy)/l))+.5;}
+  else{const L=Math.max(w,h),cx=g.x*w,cy=g.y*h,rx=g.rx*L,ry=g.ry*L,c=Math.cos(g.t),s=Math.sin(g.t),f=Math.min(.99,Math.max(.01,g.f));
+    for(let y=0,i=0;y<h;y++)for(let x=0;x<w;x++,i++){const X=x+.5-cx,Y=y+.5-cy,d=Math.hypot((X*c+Y*s)/rx,(-X*s+Y*c)/ry);m[i]=255*(1-ss((d-(1-f))/f))+.5;}}
+  return m;}
+function mkCompose(base,add,sub){const n=base?base.length:add?add.length:sub.length,o=new Uint8Array(n);
+  for(let i=0;i<n;i++){let v=base?base[i]:0;if(sub)v=v*(255-sub[i])/255;if(add&&add[i]>v)v=add[i];o[i]=v+.5;}return o;}
+function mkTexture(img,mk){ /* texture du masque à jour ; rien tant que la zone n'est pas trouvée */
+  if(!img.W||(!mkGeo(mk.k)&&!(img.zm&&img.zm[mk.id])))return null;const r=mkRec(img,mk);if(!mkGeo(mk.k)&&!r.b&&!r.add)return null;
+  const ck=JSON.stringify([mk.k,mk.g||0,mk.soft,r.n]);if(r.tex&&r.ck===ck)return r.tex;
+  let b=r.b;if(mkGeo(mk.k)){const gk=JSON.stringify(mk.g);if(r.gk!==gk){r.gk=gk;r.gb=mkShape(mk,r.w,r.h);}b=r.gb;}
+  else if(b&&mk.soft>0){if(r.sb!==b||r.ss!==mk.soft){r.sb=b;r.ss=mk.soft;r.sv=mkBlur(b,r.w,r.h,Math.round(mk.soft*mk.soft*.06*Math.max(r.w,r.h)+1));}b=r.sv;}
+  if(!r.tex)r.tex=mkTex(gl.R8,r.w,r.h);else gl.bindTexture(gl.TEXTURE_2D,r.tex);
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,r.w,r.h,gl.RED,gl.UNSIGNED_BYTE,mkCompose(b,r.add,r.sub));r.ck=ck;return r.tex;}
+const mkVer=(img,mk)=>mk?'|'+(img.zm&&img.zm[mk.id]?img.zm[mk.id].n:-1):'';
+/* Hors du masque, le nœud rend ce qu'il a reçu : l'entrée est remise par-dessus sa sortie, sur place. */
+function mkBlend(img,mk,inp,o){const t=mkTexture(img,mk);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE);
+  try{pass(PR.mk,o,{uTex:inp,uM:t,uMA:[1/o.w,1/o.h],uMB:[0,0],uInv:t&&mk.inv?1:0,uAmt:t?mk.a:0,uRed:0});}finally{gl.disable(gl.BLEND);}}
+function mkOverlay(r,cw,ch,gy){ /* « Voir » : la zone en rouge, par-dessus l'image affichée */
+  const n=mkNode();if(!n||!(MK.show||MK.drag)||n.on===false||view.before||REC||!r)return;const t=mkTexture(cur,n.mk);if(!t)return;
+  gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE);
+  try{pass(PR.mk,null,{uTex:null,uM:t,uMA:[1/r.dw,-1/r.dh],uMB:[-r.x/r.dw,1+gy/r.dh],uInv:n.mk.inv?1:0,uAmt:1,uRed:1},[0,0,cw,ch]);}finally{gl.disable(gl.BLEND);}}
+/* Image de repérage : la photo d'origine, 1600 px, relue sur la carte graphique. */
+function mkGuide(img){if(img.mkG)return img.mkG;const k=Math.min(1,1600/Math.max(img.W,img.H)),w=Math.max(8,Math.round(img.W*k)),h=Math.max(8,Math.round(img.H*k)),r=mkRT(w,h,true);
+  pass(PR.pick,r,{uTex:img.pv.src,uC:[.5,.5],uR:[1,1]});const data=new Uint8ClampedArray(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);freeRT(r);return img.mkG={w,h,data};}
+const mkWait=on=>{MK.busy+=on?1:-1;const w=$('#mkWait');w.hidden=!MK.busy;let first=true;try{first=!localStorage.getItem('s8v.mk');}catch(e){}w.textContent='Recherche de la zone…'+(first?' La première fois, l\'outil se télécharge (26 Mo).':'');};
+let mkQ=Promise.resolve();
+function mkAsk(a){ /* une demande à la fois */
+  if(!window.s8Masque)return Promise.reject(new Error('Les masques intelligents se calculent dans l\'application Sixtine Studio 8.'));
+  const p=mkQ.then(()=>window.s8Masque(a));mkQ=p.catch(()=>{});return p.then(b=>{try{localStorage.setItem('s8v.mk','1');}catch(e){}return b;});}
+function mkFind(img,mk){const key=mkKey(mk),r=mkRec(img,mk);if(r.key===key&&r.b)return Promise.resolve();const J=img.mkJ||(img.mkJ=new Map()),jk=mk.id+key;if(J.has(jk))return J.get(jk);
+  const p=mkAsk(Object.assign({op:mk.k,g:mkGuide(img),w:r.w,h:r.h},mk.pt?{pt:mk.pt}:null)).then(b=>{r.b=b;r.key=key;r.n++;}).finally(()=>J.delete(jk));J.set(jk,p);return p;}
+const mkMissing=(img,L)=>img.video?[]:L.map(s=>s.mk).filter(mk=>mk&&mkAuto(mk.k)&&!(img.zm&&img.zm[mk.id]&&img.zm[mk.id].b&&img.zm[mk.id].key===mkKey(mk)));
+async function mkReady(img,st){for(const mk of mkMissing(img,nodeStates(st)))await mkFind(img,mk);} /* avant un export : aucune zone ne manque */
+function mkNeed(img,L){ /* pendant l'affichage : les zones manquantes se calculent à côté, puis l'image se redessine */
+  const bad=img.mkBad||(img.mkBad=new Set());for(const mk of mkMissing(img,L)){const jk=mk.id+mkKey(mk);if(bad.has(jk)||(img.mkJ&&img.mkJ.has(jk)))continue;mkWait(true);
+    let p;try{p=mkFind(img,mk);}catch(e){p=Promise.reject(e);}
+    p.then(()=>{if(img===cur){dirty=true;invalidate();mkKeep();}},e=>{bad.add(jk);console.warn(e);if(img===cur)toast(e.message||String(e));}).finally(()=>mkWait(false));}}
+/* Rangement sur l'ordinateur, par photo */
+const mkPend=new Map();let mkT=0;
+async function mkPack(a){if(!a)return null;try{return {z:await new Response(new Blob([a]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()};}catch(e){return {a};}}
+async function mkUnpack(o){return !o?null:o.a?o.a:new Uint8Array(await new Response(new Blob([o.z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());}
+async function mkStore(id,zm){const m=[];for(const k in zm){const r=zm[k];if(r.b||r.add||r.sub)m.push({id:k,w:r.w,h:r.h,key:r.key,b:await mkPack(r.b),add:await mkPack(r.add),sub:await mkPack(r.sub)});}
+  await dbTx('files','readwrite',s=>s.put({id:'z'+id,m}));}
+function mkKeep(){const it=catI>=0?cat[catI]:null,img=cur;if(!it||!img||!img.zm||img.it&&img.it!==it)return;const old=mkPend.get(it.id);if(old)clearTimeout(old.t);const e={zm:img.zm};mkPend.set(it.id,e);
+  e.t=setTimeout(()=>mkStore(it.id,e.zm).catch(dbFail).finally(()=>{if(mkPend.get(it.id)===e)mkPend.delete(it.id);}),700);}
+async function mkLoad(id,img,st){ /* les masques de cette photo ; ceux que ses nœuds n'utilisent plus sont oubliés */
+  const want=nodeStates(st).concat((st.chain?st.chain.nodes:[]).map(n=>({mk:n.mk}))).map(s=>s.mk&&s.mk.id).filter(Boolean);if(!want.length)return null;const e=mkPend.get(id),zm={},[w,h]=mkSize(img);
+  if(e){for(const k in e.zm)if(want.includes(k)){const r=e.zm[k];zm[k]={w:r.w,h:r.h,key:r.key,b:r.b,add:r.add,sub:r.sub,n:r.n};}}
+  else{const q=await dbTx('files','readonly',s=>s.get('z'+id)).catch(()=>null);for(const r of q&&q.m||[])if(want.includes(r.id))try{zm[r.id]={w:r.w,h:r.h,key:r.key,b:await mkUnpack(r.b),add:await mkUnpack(r.add),sub:await mkUnpack(r.sub),n:0};}catch(x){console.warn(x);}}
+  for(const k in zm)if(zm[k].w!==w||zm[k].h!==h)delete zm[k]; /* photo tournée ou recadrée depuis : la zone est cherchée à nouveau */
+  return zm;}
+async function mkCopy(from,to){const e=mkPend.get(from);if(e)await mkStore(from,e.zm).catch(()=>{});const r=await dbTx('files','readonly',s=>s.get('z'+from)).catch(()=>null);if(r)await dbTx('files','readwrite',s=>s.put(Object.assign({},r,{id:'z'+to}))).catch(dbFail);}
+/* Création et outils */
+function mkCreate(k){if(!cur){toast('Ouvrez d\'abord une photo.');return;}if(cur.video&&!mkGeo(k)){toast('Sur une vidéo, seuls le dégradé et le rond sont possibles.');return;}
+  const nm=MK_NEW.find(x=>x[0]===k)[1],hand=k==='objet'||k==='couleur'||k==='pin';if(!nodeAdd(false,true))return;const ch=state.chain,n=ch.nodes[ch.i];n.n=nm;n.mk=mkClean({id:mkId(),k:hand?'main':k});
+  state.base.on=true;MK.show=true;MK.open=false;MK.minus=false;MK.last=null;mkTool(hand?k:null);syncUI();changed();if(window.modOpen)modOpen('base');
+  toast(hand?{objet:'Cliquez sur l\'objet, ou passez un trait dessus.',couleur:'Passez sur la couleur à prendre.',pin:'Peignez la zone sur la photo.'}[k]+' La zone apparaît en rouge.':'La zone apparaît en rouge. Réglez-la : la photo change seulement à cet endroit.',true);}
+function mkTool(t){if(t&&brush.mod)setBrush(null);MK.tool=t;if(!t)$('#bcur').style.display='none';mkUI();updateViewUI();invalidate();}
+function mkUndo(r,f){strokes.push({f,img:cur,t:Date.now()});if(strokes.length>20)strokes.shift();updHist();}
+function mkSnap(r){const a=r.add&&r.add.slice(),s=r.sub&&r.sub.slice();return ()=>{r.add=a&&a.slice();r.sub=s&&s.slice();r.n++;};}
+const mkMinus=mk=>MK.minus!==mk.inv; /* masque inversé : ajouter à ce qu'on voit, c'est enlever à la zone */
+function mkPut(r,m,minus){const N=r.w*r.h,A=r.add||(r.add=new Uint8Array(N)),S=r.sub||(r.sub=new Uint8Array(N)),up=minus?S:A,dn=minus?A:S;for(let i=0;i<N;i++){const v=m[i];if(!v)continue;if(v>up[i])up[i]=v;const t=255-v;if(t<dn[i])dn[i]=t;}r.n++;}
+function mkDab(r,px,py,rad,up,dn){const w=r.w,x0=Math.max(0,Math.floor(px-rad)),x1=Math.min(w-1,Math.ceil(px+rad)),y0=Math.max(0,Math.floor(py-rad)),y1=Math.min(r.h-1,Math.ceil(py+rad)),hr=rad*.4;
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const d=Math.hypot(x-px,y-py);if(d>=rad)continue;let f=d<=hr?1:1-(d-hr)/(rad-hr);f=255*f*f*(3-2*f);const i=y*w+x;if(f>up[i])up[i]=f;if(dn){const t=255-f;if(t<dn[i])dn[i]=t;}}}
+function mkClear(){const n=mkNode();if(!n||!cur)return;const r=mkRec(cur,n.mk);if(!r.add&&!r.sub)return;mkUndo(r,mkSnap(r));r.add=r.sub=null;r.n++;MK.last=null;dirty=true;invalidate();mkKeep();mkUI();}
+/* Objet et couleur : la zone est cherchée à partir du trait ; bouger la tolérance refait le dernier trait. */
+async function mkGrab(kind,pts,redo){const n=mkNode(),img=cur;if(!n||!img)return;const r=mkRec(img,n.mk),back=redo?MK.last.back:mkSnap(r),minus=redo?MK.last.minus:mkMinus(n.mk),tk=MK.tk=(MK.tk||0)+1;mkWait(true);
+  try{let a;if(kind==='objet')a={op:'objet',pts};else{const p=new Uint8Array(r.w*r.h),rad=Math.max(2,MK.r*.35*Math.max(r.w,r.h));let L=null;
+        for(const [u,v] of pts){const x=u*r.w,y=v*r.h,k=L?Math.max(1,Math.ceil(Math.hypot(x-L[0],y-L[1])/(rad*.5))):1;for(let s=1;s<=k;s++)mkDab(r,L?L[0]+(x-L[0])*s/k:x,L?L[1]+(y-L[1])*s/k:y,rad,p,null);L=[x,y];}
+        a={op:'couleur',painted:p,tol:MK.tol};}
+    const m=await mkAsk(Object.assign(a,{g:mkGuide(img),w:r.w,h:r.h}));if(img!==cur||tk!==MK.tk)return;let any=0;for(let i=0;i<m.length;i+=37)any+=m[i]>127?1:0;
+    if(redo)back();else if(any)mkUndo(r,back);if(!any){toast('Rien trouvé à cet endroit : passez un trait plus long dessus.');dirty=true;invalidate();return;}
+    mkPut(r,m,minus);MK.last={id:n.mk.id,kind,pts,back,minus};MK.show=true;dirty=true;invalidate();mkKeep();mkUI();
+  }catch(e){console.warn(e);toast(e.message||String(e));}finally{mkWait(false);}}
+function mkEdit(f){const n=mkNode();if(!n)return;f(n.mk);mkUI();changed();}
+function mkUI(){const box=$('#mkBox'),nw=$('#mkNew'),n=mkNode(),mk=n&&n.mk;if(!box)return;nw.hidden=!MK.open;$('#nMask').classList.toggle('on',MK.open);$('#nMask').setAttribute('aria-expanded',MK.open);$('#panel').classList.toggle('mkon',!!mk);
+  if(!nw.firstChild)for(const [k,t,d] of MK_NEW){const b=el('button',null,t);b.title=d;b.dataset.k=k;b.onclick=()=>mkCreate(k);nw.append(b);}
+  if(cur)[...nw.children].forEach(b=>{b.disabled=!!cur.video&&!mkGeo(b.dataset.k);});
+  box.hidden=!mk;if(!mk){MK.tool=null;MK.last=null;mkHandles();return;}
+  $('#mkSee').classList.toggle('on',MK.show);$('#mkInv').classList.toggle('on',mk.inv);const pt=$('#mkPt');pt.hidden=mk.k!=='pers';
+  if(!pt.firstChild)for(const [k,t] of MK_PT){const b=el('button',null,t);b.dataset.k=k;b.onclick=()=>{MK.show=true;mkEdit(m=>{const s=m.pt.includes(k)?m.pt.filter(x=>x!==k):m.pt.concat(k);if(s.length)m.pt=MK_PT.map(p=>p[0]).filter(p=>s.includes(p));});};pt.append(b);}
+  if(mk.pt)[...pt.children].forEach(b=>b.classList.toggle('on',mk.pt.includes(b.dataset.k)));
+  $('#mkSoftR').hidden=mk.k==='lin'||mk.k==='main';const s=$('#mkSoft'),v=mk.k==='rad'?mk.g.f:mk.soft;if(document.activeElement!==s||+s.value!==v)s.value=v;$('#mkAmt').value=mk.a;$('#mkSoftV').textContent=Math.round(v*100);$('#mkAmtV').textContent=Math.round(mk.a*100);
+  $('#mkHand').hidden=!!(cur&&cur.video);$('#mkPlus').classList.toggle('on',!MK.minus);$('#mkMinus').classList.toggle('on',MK.minus);for(const t of ['pin','objet','couleur'])$('#mkT_'+t).classList.toggle('on',MK.tool===t);
+  $('#mkSizeR').hidden=MK.tool!=='pin'&&MK.tool!=='couleur';$('#mkTolR').hidden=MK.tool!=='couleur';$('#mkTolV').textContent=Math.round(MK.tol);
+  const r=cur&&cur.zm&&cur.zm[mk.id];$('#mkClr').hidden=!(r&&(r.add||r.sub));mkHandles();}
+/* Poignées du dégradé et du rond */
+function mkHandles(){const g=$('#mkG'),n=cur&&mkNode(),mk=n&&n.mk;if(!g)return;if(!mk||!mkGeo(mk.k)||view.before||REC||MK.tool){g.style.display='none';return;}g.style.display='';
+  const r=viewRect(),d=canvas.width/Math.max(1,viewer.clientWidth),X=u=>(r.x+u*r.dw)/d,Y=v=>(r.y+v*r.dh)/d,q=mk.g,at=(id,x,y)=>{const c=$('#mkG_'+id);c.setAttribute('cx',x);c.setAttribute('cy',y);},ln=(id,a,b,c,e)=>{const l=$('#mkG_'+id);l.setAttribute('x1',a);l.setAttribute('y1',b);l.setAttribute('x2',c);l.setAttribute('y2',e);};
+  const lin=mk.k==='lin';$('#mkG_e').style.display=lin?'none':'';for(const i of ['l0','l1'])$('#mkG_'+i).style.display=lin?'':'none';
+  if(lin){const x0=X(q.x0),y0=Y(q.y0),x1=X(q.x1),y1=Y(q.y1),l=Math.hypot(x1-x0,y1-y0)||1,nx=-(y1-y0)/l*4000,ny=(x1-x0)/l*4000;at('a',x0,y0);at('b',x1,y1);at('c',(x0+x1)/2,(y0+y1)/2);ln('l0',x0-nx,y0-ny,x0+nx,y0+ny);ln('l1',x1-nx,y1-ny,x1+nx,y1+ny);}
+  else{const L=Math.max(r.dw,r.dh)/d,cx=X(q.x),cy=Y(q.y),c=Math.cos(q.t),s=Math.sin(q.t),e=$('#mkG_e');at('c',cx,cy);at('a',cx+c*q.rx*L,cy+s*q.rx*L);at('b',cx-s*q.ry*L,cy+c*q.ry*L);
+    e.setAttribute('cx',cx);e.setAttribute('cy',cy);e.setAttribute('rx',q.rx*L);e.setAttribute('ry',q.ry*L);e.setAttribute('transform','rotate('+q.t*180/Math.PI+' '+cx+' '+cy+')');}}
+function mkBind(){const dpr=()=>canvas.width/Math.max(1,viewer.clientWidth),uv=e=>{const b=canvas.getBoundingClientRect(),k=dpr(),r=viewRect();return [((e.clientX-b.left)*k-r.x)/r.dw,((e.clientY-b.top)*k-r.y)/r.dh];};
+  for(const id of ['a','b','c']){const h=$('#mkG_'+id);let s=null;
+    h.addEventListener('pointerdown',e=>{const n=mkNode();if(!n||e.button)return;e.stopPropagation();h.setPointerCapture(e.pointerId);s={p:uv(e),g:clone(n.mk.g)};MK.show=true;MK.drag=true;});
+    h.addEventListener('pointermove',e=>{const n=s&&mkNode();if(!n)return;const p=uv(e),g=n.mk.g,o=s.g,dx=p[0]-s.p[0],dy=p[1]-s.p[1],r=viewRect(),L=Math.max(r.dw,r.dh);
+      if(n.mk.k==='lin'){if(id!=='b'){g.x0=o.x0+dx;g.y0=o.y0+dy;}if(id!=='a'){g.x1=o.x1+dx;g.y1=o.y1+dy;}}
+      else if(id==='c'){g.x=o.x+dx;g.y=o.y+dy;}else{const x=(p[0]-g.x)*r.dw/L,y=(p[1]-g.y)*r.dh/L,l=Math.max(.01,Math.hypot(x,y));if(e.shiftKey)g.rx=g.ry=l;else if(id==='a')g.rx=l;else g.ry=l;g.t=id==='a'?Math.atan2(y,x):Math.atan2(-x,y);}
+      changed();mkHandles();});
+    const up=()=>{if(s){s=null;MK.drag=null;mkUI();changed();}};h.addEventListener('pointerup',up);h.addEventListener('pointercancel',up);}
+  let d=null;const stop=e=>{e.preventDefault();e.stopImmediatePropagation();},bcur=$('#bcur');
+  canvas.addEventListener('pointerdown',e=>{const n=MK.tool&&cur&&mkNode();if(!n||e.button)return;stop(e);canvas.setPointerCapture(e.pointerId);const r=mkRec(cur,n.mk);d={r,pts:[uv(e)],last:null,img:cur};MK.show=true;
+    if(MK.tool==='pin'){mkUndo(r,mkSnap(r));const N=r.w*r.h;if(!r.add)r.add=new Uint8Array(N);if(!r.sub)r.sub=new Uint8Array(N);const m=mkMinus(n.mk);d.up=m?r.sub:r.add;d.dn=m?r.add:r.sub;MK.drag=true;paint(e);}},true);
+  const paint=e=>{const r=d.r,[u,v]=uv(e),x=u*r.w,y=v*r.h,rad=Math.max(1,MK.r*Math.max(r.w,r.h)),L=d.last;
+    if(L){const k=Math.max(1,Math.ceil(Math.hypot(x-L[0],y-L[1])/(rad*.25)));for(let s=1;s<=k;s++)mkDab(r,L[0]+(x-L[0])*s/k,L[1]+(y-L[1])*s/k,rad,d.up,d.dn);}else mkDab(r,x,y,rad,d.up,d.dn);d.last=[x,y];r.n++;dirty=true;invalidate();};
+  canvas.addEventListener('pointermove',e=>{if(!MK.tool||!cur||!mkNode())return;stop(e);
+    if(MK.tool!=='objet'){const k=dpr(),r=viewRect(),w=2*MK.r*(MK.tool==='couleur'?.35:1)*Math.max(r.dw,r.dh)/k,vb=viewer.getBoundingClientRect();Object.assign(bcur.style,{display:'block',width:w+'px',height:w+'px',left:(e.clientX-vb.left-w/2)+'px',top:(e.clientY-vb.top-w/2)+'px'});}
+    if(!d)return;if(d.img!==cur){d=null;return;}if(MK.tool==='pin')paint(e);else{d.pts.push(uv(e));mkTrail(d.pts);}},true);
+  const up=e=>{if(!d)return;stop(e);const q=d;d=null;MK.drag=null;mkTrail(null);if(q.img!==cur)return;if(q.up){dirty=true;invalidate();mkKeep();mkUI();}else if(e.type==='pointerup'&&MK.tool)mkGrab(MK.tool,q.pts.map(p=>p.map(v=>Math.min(1,Math.max(0,v)))));};
+  canvas.addEventListener('pointerup',up,true);canvas.addEventListener('pointercancel',up,true);canvas.addEventListener('dblclick',e=>{if(MK.tool)stop(e);},true);
+  $('#nMask').onclick=()=>{MK.open=!MK.open;mkUI();};$('#mkSee').onclick=()=>{MK.show=!MK.show;mkUI();invalidate();};$('#mkInv').onclick=()=>mkEdit(m=>{m.inv=!m.inv;});
+  $('#mkSoft').oninput=e=>mkEdit(m=>{if(m.k==='rad')m.g.f=+e.target.value;else m.soft=+e.target.value;});$('#mkAmt').oninput=e=>{MK.show=false;mkEdit(m=>{m.a=+e.target.value;});};
+  $('#mkPlus').onclick=()=>{MK.minus=false;if(!MK.tool)mkTool('pin');mkUI();};$('#mkMinus').onclick=()=>{MK.minus=true;if(!MK.tool)mkTool('pin');mkUI();};for(const t of ['pin','objet','couleur'])$('#mkT_'+t).onclick=()=>{MK.show=true;mkTool(MK.tool===t?null:t);};
+  $('#mkSize').oninput=e=>{MK.r=+e.target.value;};$('#mkTol').oninput=e=>{MK.tol=+e.target.value;$('#mkTolV').textContent=Math.round(MK.tol);};$('#mkTol').onchange=()=>{const l=MK.last,n=mkNode();if(l&&n&&l.id===n.mk.id&&l.kind==='couleur')mkGrab('couleur',l.pts,true);};
+  $('#mkClr').onclick=mkClear;$('#mods').addEventListener('input',()=>{if(MK.show&&mkNode()){MK.show=false;mkUI();}},true);}
+function mkTrail(pts){const p=$('#mkTr'),b=pts?viewRect():null,d=canvas.width/Math.max(1,viewer.clientWidth);p.setAttribute('points',pts?pts.map(([u,v])=>(b.x+u*b.dw)/d+','+(b.y+v*b.dh)/d).join(' '):'');}
 let hist=[],hi=-1,histT=0,histMute=false;
 function updHist(){if(MT.on){$('#bUndo').disabled=MT.hi<=0;$('#bRedo').disabled=MT.hi>=MT.hist.length-1;return;}$('#bUndo').disabled=hi<=0&&!strokes.length;$('#bRedo').disabled=hi>=hist.length-1;}
 function histPush(){if(MT.on){mtHistPush();return;}const s=JSON.stringify(state);if(s===hist[hi])return;if(typeof keepSoon==='function'){saveCur();keepSoon();}hist=hist.slice(0,hi+1);hist.push(s);if(hist.length>200)hist.shift();hi=hist.length-1;stateT=Date.now();updHist();}
 function histGo(d){clearTimeout(histT);histPush();if(MT.on){mtHistGo(d);return;}
-  if(d<0&&strokes.length){const s=strokes[strokes.length-1];if(cur&&s.m===cur.mask&&(s.t>stateT||hi<=0)){strokes.pop();const a=s.i?s.m.B:s.m.A;for(let k=0;k<s.snap.length;k++)a[k*4+s.c]=s.snap[k];
+  if(d<0&&strokes.length){const s=strokes[strokes.length-1];if(cur&&(s.f?s.img===cur:s.m===cur.mask)&&(s.t>stateT||hi<=0)){strokes.pop();if(s.f){s.f();MK.last=null;dirty=true;invalidate();mkKeep();mkUI();updHist();return;}const a=s.i?s.m.B:s.m.A;for(let k=0;k<s.snap.length;k++)a[k*4+s.c]=s.snap[k];
     if(s.m.tA)upMask(s.m,s.i);dirty=true;invalidate();keepMask();updHist();return;}}const n=hi+d;if(n<0||n>=hist.length)return;hi=n;state=sanitize(JSON.parse(hist[hi]));histMute=true;syncUI();changed();histMute=false;updHist();}
 let nodeT=0;
 const typing=t=>{const tg=t&&t.tagName;return tg==='TEXTAREA'||(tg==='INPUT'&&!/^(range|checkbox|color|button|file|radio)$/.test(t.type))||!!(t&&t.isContentEditable);};
-const keepOwn=(dst,own)=>{dst.lock=own.lock;if(own.zone)dst.zone=clone(own.zone);if(own.vid)dst.vid=clone(own.vid);if(own.base)dst.base=clone(own.base);return dst;}; // exposition, blancs et contraste de base restent propres à chaque image
+const baseHome=st=>{const ch=st.chain;if(!ch||!ch.nodes[ch.i].mk)return st;const n=ch.nodes.find(x=>!x.mk&&x.st);return n?n.st:null;}; /* là où sont les réglages de base de toute l'image : jamais dans un masque */
+const keepOwn=(dst,own)=>{dst.lock=own.lock;if(own.zone)dst.zone=clone(own.zone);if(own.vid)dst.vid=clone(own.vid);const a=baseHome(own),b=baseHome(dst);if(a&&a.base&&b)b.base=clone(a.base);return dst;}; // exposition, blancs et contraste de base restent propres à chaque image
 const TSHORT={vid:'Source vidéo',base:'Réglages de base',ref:'Référence',lens:'Objectif',prism:'Prisme',flick:'Flicker',diff:'Diffusion',glow:'Glow',hal:'Halation',film:'Pellicule',grain:'Grain',fin:'Finitions',col:'Couleur',zone:'Zone protégée',dmg:'Usure du film',net:'Netteté'};
 const ICO={vid:'<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 10.5l6-3v9l-6-3z"/>',
  base:'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/><path d="M12 1.2v1.3M12 21.5v1.3"/>',
@@ -2309,12 +2491,14 @@ const ICO={vid:'<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 10
  net:'<path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/><circle cx="12" cy="12" r="3"/>'};
 /* ---------- Nœuds : la chaîne d'étalonnage. Les réglages affichés sont ceux du nœud sélectionné ; les autres nœuds sont rangés dans state.chain ---------- */
 function nodeEnsure(){if(!state.chain)state.chain={i:0,nodes:[{n:'',on:true,st:null}]};return state.chain;}
-function nodeTidy(){const ch=state.chain;if(ch&&ch.nodes.length===1&&ch.nodes[0].on!==false&&!ch.nodes[0].n)delete state.chain;}
+function nodeTidy(){const ch=state.chain;if(ch&&ch.nodes.length===1&&ch.nodes[0].on!==false&&!ch.nodes[0].n&&!ch.nodes[0].mk)delete state.chain;}
 function nodeSel(j,quiet){const ch=state.chain;if(!ch||j===ch.i||!ch.nodes[j])return;if(MT.on)mtFxSel(-1);
   ch.nodes[ch.i].st=nodePull(state);const st=ch.nodes[j].st||clone(nodePull(NEUTRAL));ch.nodes[j].st=null;ch.i=j;for(const k in st)state[k]=st[k];
-  if(brush.mod)setBrush(null);if(!quiet){syncUI();changed();}}
+  if(brush.mod)setBrush(null);if(MK.tool)mkTool(null);MK.last=null;if(!quiet){syncUI();changed();}}
 function nodeAdd(dup,quiet){const ch=nodeEnsure();if(ch.nodes.length>=NMAX){nodeTidy();toast('Huit nœuds au maximum.');return false;}if(MT.on)mtFxSel(-1);
-  ch.nodes.splice(ch.i+1,0,{n:'',on:true,st:clone(nodePull(dup?state:NEUTRAL))});nodeSel(ch.i+1,true);
+  ch.nodes.splice(ch.i+1,0,{n:'',on:true,st:clone(nodePull(dup?state:NEUTRAL))});
+  {const m=dup&&ch.nodes[ch.i].mk;if(m){const n=ch.nodes[ch.i+1],o=cur&&cur.zm&&cur.zm[m.id];n.n=ch.nodes[ch.i].n;n.mk=Object.assign(clone(m),{id:mkId()});if(o){cur.zm[n.mk.id]={w:o.w,h:o.h,b:o.b,key:o.key,add:o.add&&o.add.slice(),sub:o.sub&&o.sub.slice(),n:0};mkKeep();}}}
+  nodeSel(ch.i+1,true);
   if(!quiet){syncUI();changed();toast(dup?'Nœud dupliqué.':'Nœud '+(ch.i+1)+' ajouté : il s\'applique après les précédents. Activez-y les effets voulus, ou glissez-y une pastille.',true);}return true;}
 function nodeDel(j){const ch=state.chain;if(!ch||ch.nodes.length<2)return;if(j==null)j=ch.i;if(!ch.nodes[j])return;if(MT.on)mtFxSel(-1);
   if(j===ch.i)nodeSel(j>0?j-1:1,true);ch.nodes.splice(j,1);if(ch.i>j)ch.i--;nodeTidy();syncUI();changed();}
@@ -2333,8 +2517,10 @@ function nodeMenu(e,k){const ch=state.chain,n=ch?ch.nodes.length:1,on=!ch||ch.no
 function nodeUI(){const row=$('#nRow');if(!row)return;const ch=state.chain,ns=ch?ch.nodes:[{n:'',on:true}],ci=ch?ch.i:0;
   row.textContent='';row.append(el('span','nsrc','Source'));
   ns.forEach((n,k)=>{row.append(el('i','nw'));const b=el('button','nd'+(k===ci?' cur':'')+(n.on===false?' off':'')),t=el('b'),sp=el('span');b.dataset.k=k;t.textContent=n.n||'Nœud '+(k+1);sp.textContent=nodeLabel(k);b.append(t,sp,el('i'));
-    b.onclick=()=>{if(k!==ci)nodeSel(k);};b.oncontextmenu=e=>nodeMenu(e,k);row.append(b);});
+    if(n.mk)b.classList.add('mk');b.onclick=()=>{if(k!==ci)nodeSel(k);};b.oncontextmenu=e=>nodeMenu(e,k);row.append(b);});
   row.append(el('i','nw'));const add=el('button',null,'＋');add.id='nAdd';add.title='Ajouter un nœud : une nouvelle étape d\'étalonnage, appliquée après les autres (Alt + S)';add.onclick=()=>nodeAdd(false);add.disabled=ns.length>=NMAX;row.append(add);
+  $('#nMask').disabled=ns.length>=NMAX;{const c=row.querySelector('.nd.cur');if(c&&nodeUI.k!==ci+'/'+ns.length){nodeUI.k=ci+'/'+ns.length;row.scrollLeft=c.offsetLeft-row.clientWidth/2+c.offsetWidth/2;}}
+  mkUI();
   $('#nTool').hidden=!ch;if(ch){const nm=$('#nName');if(document.activeElement!==nm)nm.value=ns[ci].n||'';$('#nPow').classList.toggle('on',ns[ci].on!==false);$('#nL').disabled=ci<=0;$('#nR').disabled=ci>=ns.length-1;$('#nDel').disabled=ns.length<2;$('#nDup').disabled=ns.length>=NMAX;}
   $('#nAll').hidden=!(MT.on&&MT.segs.length>1);}
 /* Ranger un effet dans un nœud (k = -1 : dans un nouveau nœud). S'il était actif dans le nœud affiché, il y est retiré : c'est un déplacement. */
@@ -2347,7 +2533,7 @@ function modToNode(mod,k){if(mod==='vid'||mod==='zone'){toast('Ce réglage vaut 
   state[mod]=p;syncUI();changed();if(window.modOpen)modOpen(mod);
   toast('« '+(TSHORT[mod]||mod)+' » '+(was?'déplacé':'ajouté')+' dans le nœud '+(ch.i+1)+'. Ses réglages sont ouverts.',true);}
 /* Appliquer un look ou un preset : un look simple remplace le nœud affiché ; un look à plusieurs nœuds remplace toute la chaîne. La source vidéo, la zone et le verrou restent ceux de l'image. */
-function applyLook(s){if(MT.on)mtFxSel(-1);const ch=state.chain,own={lock:state.lock,vid:state.vid,zone:state.zone,base:state.base};if(!s.chain&&ch)s.chain=ch;state=Object.assign(s,own);if(brush.mod)setBrush(null);syncUI();changed();}
+function applyLook(s){if(MT.on)mtFxSel(-1);const ch=state.chain,own={lock:state.lock,vid:state.vid,zone:state.zone};if(s.chain){const a=baseHome(state),b=baseHome(s);if(a&&b)b.base=a.base;}else{own.base=state.base;if(ch)s.chain=ch;}state=Object.assign(s,own);if(brush.mod)setBrush(null);syncUI();changed();}
 /* Glisser-déposer à la souris ou au doigt (appui long sur un écran tactile) : une étiquette suit le pointeur jusqu'à la cible */
 function dragOut(src,label,targets,onDrop){let d=null,lp=0;const gh=$('#ghost');
   const at=(x,y)=>{const e=document.elementFromPoint(x,y);return e&&e.closest?e.closest(targets):null;};
@@ -2560,7 +2746,7 @@ const VSP=[],COARSE=(()=>{try{return matchMedia('(pointer:coarse)').matches;}cat
 for(const n of ['click','keydown','touchend'])window.addEventListener(n,e=>{if(!e.isTrusted||VSP.length)return;try{const v=document.createElement('video');v.muted=true;VSP.push(v);}catch(x){}},true);
 try{if(/iPhone|iPod/.test(navigator.userAgent))document.documentElement.classList.add('iph');}catch(e){} // iPhone : champs en 16 px, sinon Safari zoome la page dès qu'on touche un champ
 for(const n of ['visibilitychange','pagehide'])(n==='pagehide'?window:document).addEventListener(n,()=>{if(n==='visibilitychange'&&!document.hidden)return;try{if(REC||XL)return;saveCur();if(MT.on)mtSave();keepNow();}catch(e){}}); // l'application passe à l'arrière-plan (iPad, iPhone) : tout est enregistré sur-le-champ
-function release(img){if(!img)return;if(img._dc){img._dc.width=img._dc.height=1;img._dc=img._dx=null;}if(img.video){const v=img.video;try{v.pause();for(const q of img._ls||[])v.removeEventListener(q[0],q[1]);v.onloadedmetadata=v.onerror=null;v.removeAttribute('src');v.load();v.remove();URL.revokeObjectURL(img.url);gl.deleteTexture(img.vtex);if(img.aSrc)img.aSrc.disconnect();if(VSP.length<2)VSP.push(v);}catch(e){}img.video=null;$('#vbar').hidden=true;}if(img.mask&&img.mask.tA){gl.deleteTexture(img.mask.tA);gl.deleteTexture(img.mask.tB);img.mask.tA=img.mask.tB=null;}if(img.full&&img.full!==img.pv)freeSet(img.full);freeSet(img.pv);img.pv=img.full=null;img.data=null;img._p=null;}
+function release(img){if(!img)return;if(img._dc){img._dc.width=img._dc.height=1;img._dc=img._dx=null;}if(img.video){const v=img.video;try{v.pause();for(const q of img._ls||[])v.removeEventListener(q[0],q[1]);v.onloadedmetadata=v.onerror=null;v.removeAttribute('src');v.load();v.remove();URL.revokeObjectURL(img.url);gl.deleteTexture(img.vtex);if(img.aSrc)img.aSrc.disconnect();if(VSP.length<2)VSP.push(v);}catch(e){}img.video=null;$('#vbar').hidden=true;}if(img.mask&&img.mask.tA){gl.deleteTexture(img.mask.tA);gl.deleteTexture(img.mask.tB);img.mask.tA=img.mask.tB=null;}for(const k in img.zm||{})if(img.zm[k].tex){gl.deleteTexture(img.zm[k].tex);img.zm[k].tex=null;}img.mkG=null;if(img.full&&img.full!==img.pv)freeSet(img.full);freeSet(img.pv);img.pv=img.full=null;img.data=null;img._p=null;}
 function setImage(img){
   release(cur);cur=attach(img);view.mode='fit';view.cx=view.cy=.5;dirty=true;
   $('#drop').style.display='none';for(const b of ['#bExport','#bBefore','#bSplit','#bZoom'])$(b).disabled=false;
@@ -2613,7 +2799,7 @@ function keepNow(){clearTimeout(keepT);keepT=0;const pj=PJ.cur,p=pjCur();if(catI
 function keepSoon(){clearTimeout(keepT);keepT=setTimeout(keepNow,400);}
 async function dbDrop(items){ // retire des éléments du stockage ; un fichier partagé avec un projet dupliqué n'est effacé que lorsque plus aucun projet ne s'en sert
   const ids=new Set(items.map(c=>c.id)),used=new Set((await metaAll().catch(()=>[])).filter(r=>!ids.has(r.id)).map(r=>r.fid||r.id));
-  await dbTx('files','readwrite',s=>{for(const c of items){const k=c.fid||c.id;if(!used.has(k))s.delete(k);s.delete('m'+c.id);s.delete('p'+c.id);}}).catch(dbFail);
+  await dbTx('files','readwrite',s=>{for(const c of items){const k=c.fid||c.id;if(!used.has(k))s.delete(k);s.delete('m'+c.id);s.delete('z'+c.id);s.delete('p'+c.id);}}).catch(dbFail);
   await dbTx('meta','readwrite',s=>{for(const c of items)s.delete(c.id);}).catch(dbFail);}
 async function fileOf(it){
   if(!it.file){const r=await dbTx('files','readonly',s=>s.get(it.fid||it.id)).catch(()=>null);if(r&&r.file)it.file=r.file;}
@@ -2646,7 +2832,7 @@ async function pjDuplicate(){if(pjBusy())return;const src=pjCur();busy('Copie du
     const mine=(await metaAll()).filter(r=>pjOf(r)===src.id),p={id:pjId(),name:pjName(src.name+' (copie)'),t:Date.now(),n:mine.length},map=new Map();
     const recs=mine.map(r=>{const id=++uid;map.set(r.id,id);return Object.assign({},r,{id,proj:p.id,fid:r.fid||r.id});}); // les fichiers ne sont pas recopiés : la copie pointe vers les mêmes
     await dbTx('meta','readwrite',s=>{recs.forEach(r=>s.put(r));});
-    for(const r of mine){const m=await dbTx('files','readonly',s=>s.get('m'+r.id)).catch(()=>null);if(m)await dbTx('files','readwrite',s=>s.put(Object.assign({},m,{id:'m'+map.get(r.id)}))).catch(dbFail);} // les retouches au pinceau, elles, sont propres à chaque copie
+    for(const r of mine){const m=await dbTx('files','readonly',s=>s.get('m'+r.id)).catch(()=>null);if(m)await dbTx('files','readwrite',s=>s.put(Object.assign({},m,{id:'m'+map.get(r.id)}))).catch(dbFail);await mkCopy(r.id,map.get(r.id));} // les retouches au pinceau, elles, sont propres à chaque copie
     try{const d=JSON.parse(localStorage.getItem(pjKey('s8v.mt',src.id))||'null');if(d&&Array.isArray(d.segs)){d.segs.forEach(g=>{g.cid=map.get(g.cid);});localStorage.setItem(pjKey('s8v.mt',p.id),JSON.stringify(d));}
       const l=map.get(+localStorage.getItem(pjKey('s8v.last',src.id)));if(l)localStorage.setItem(pjKey('s8v.last',p.id),String(l));}catch(e){}
     PJ.list.push(p);pjSave();busy(null);if(await pjOpen(p.id,true))toast('Copie créée : vous êtes dans « '+p.name+' ». L\'original n\'est pas modifié.',true);
@@ -3434,10 +3620,12 @@ async function openCat(i){
       else fullT=setTimeout(()=>{if(tk===openTk)ensureFull(true).catch(e=>console.warn(e));},900);}
     if(!cur||cur.it!==it){if(ok())renderCat();return;} // rien n'a pu être affiché pour cet élément, ou une autre ouverture a déjà pris la suite
     const im=cur;let mk=it.mask;if(!mk){try{const r=await dbTx('files','readonly',s=>s.get('m'+it.id));if(r&&r.A)mk={w:r.w,h:r.h,A:r.A,B:r.B};}catch(e){}}
+    const zm=it.state&&!im.video?await mkLoad(it.id,im,sanitize(it.state)):null;
     if(cur!==im)return;const k=cat.indexOf(it);if(k<0){catI=-1;renderCat();return;}
     if(catI!==k){saveCur();const o=cat[catI];if(o&&o.fmem&&o!==it){o.file=null;o.fmem=false;}} // application Mac : l'original de la photo qu'on quitte n'est pas gardé en mémoire (il sera relu sur le disque au besoin)
     catI=k;strokes=[]; // l'élément ouvert et ses réglages changent ensemble : aucun enregistrement ne peut tomber entre les deux
     if(mk){it.mask=mk;mk.tA=mk.tB=null;cur.mask=mk;maskOf(cur);}
+    cur.zm=zm||{};cur.mkOK=true;MK.tool=MK.last=null;MK.open=false;
     state=it.state?sanitize(it.state):clone(window.s8emb?NEUTRAL:DEF);hist=[];hi=-1;histMute=true;syncUI();changed();histMute=false;histPush();
     if(!it.thumb){try{it.thumb=cur.video?(cur.video.readyState>=2?vidThumbNow(cur.video):null):thumbFromPv(cur);}catch(e){}}
     renderCat();
@@ -3492,7 +3680,7 @@ window.s8Open=s8Open;
 async function s8Show(o){
   if(MT.on){MT.back=null;mtSet(false);}
   let i=cat.findIndex(c=>c.path===o.path);saveCur();
-  if(i<0){const a=cat.find(c=>c.path===o.alt);cat.push({id:++uid,file:null,name:o.path.split('/').pop(),thumb:null,state:a&&a.state?clone(a.state):null,mask:a&&a.mask?{w:a.mask.w,h:a.mask.h,A:a.mask.A.slice(),B:a.mask.B.slice()}:null,sel:false,dir:null,fh:null,sz:0,lm:o.lm||0,path:o.path});i=cat.length-1;}
+  if(i<0){const a=cat.find(c=>c.path===o.alt);cat.push({id:++uid,file:null,name:o.path.split('/').pop(),thumb:null,state:a&&a.state?clone(a.state):null,mask:a&&a.mask?{w:a.mask.w,h:a.mask.h,A:a.mask.A.slice(),B:a.mask.B.slice()}:null,sel:false,dir:null,fh:null,sz:0,lm:o.lm||0,path:o.path});i=cat.length-1;if(a&&a.state){const id=cat[i].id;await mkCopy(a.id,id);i=cat.findIndex(c=>c.id===id);if(i<0)return false;}}
   else if(o.fresh||(o.lm&&cat[i].lm!==o.lm)){const id=cat[i].id;pvMem.delete(id);await dbTx('files','readwrite',s=>s.delete('p'+id)).catch(()=>{});i=cat.findIndex(c=>c.id===id);if(i<0)return false;if(i===catI){saveCur();catI=-1;}cat[i].file=null;cat[i].thumb=null;}
   const it=cat[i];Object.assign(it,{rt:'developper',home:o.home,out:null});if(o.lm)it.lm=o.lm;renderCat();if(o.quiet)return true;
   if(i!==catI){if(openIt===it)while(openIt===it)await pause(50);else await openCat(i);}return !!cur&&cur.it===it;}
@@ -3508,8 +3696,8 @@ async function rtInbox(){if(rtBusy||!DESK)return;rtBusy=true;
     if(got.length)s8Open(got);
   }catch(e){}finally{rtBusy=false;}}
 /* Réglage de l'application -> réglages du plugin Studio 8 de Resolve (mêmes noms que dans resolve/template.dctl) */
-function s8ToResolve(){const all=nodeStates(state),st=dosed(all[all.length-1]),P={},miss=[],n=x=>+(+x||0).toFixed(5);
-  if(all.length>1)miss.push(all.length+' nœuds (seul le dernier est repris)');
+function s8ToResolve(){const A=nodeStates(state),nm=noMask(A),all=nm?nm.map(k=>A[k]):A,st=dosed(all[all.length-1]),P={},miss=[],n=x=>+(+x||0).toFixed(5);
+  if(all.length>1)miss.push(all.length+' nœuds (seul le dernier est repris)');if(nm)miss.push('masques');
   P.p_Comp=0;P.p_Expo=0;P.p_Temp=0;P.p_Tint=0;P.p_Vig=0;P.p_Breath=0;P.p_LensAmt=1;P.p_S8Lock=n(cur&&cur.lockG||1);
   const f=st.film,PR=PRINTS.filter(q=>q.id!=='none');
   if(f.on&&argCle(f.stock))miss.push('pellicule argentique (Portra 400 classique à la place)');
@@ -3698,9 +3886,10 @@ function frame(){
     const msel=[[0,0,0,0],[0,0,0,0]];if(brush.mod&&$('#brV').checked){const q=MCH[brush.mod];msel[q[0]][q[1]]=1;}
     const sx=view.split?Math.round(view.splitX*cw):-1;
     draw(set,S,null,[0,0,cw,ch],Object.assign({uA:[1/r.dw,-1/r.dh],uB:[-r.x/r.dw,1+gy/r.dh],uBypass:view.before?1:0,uMSelA:msel[0],uMSelB:msel[1],uZShow:state.zone.on&&window.modPage&&modPage()==='zone'?1:0,uSplit:sx,uLockG:cur.lockG,uGrainRes:Math.max(r.dw,r.dh),uDither:1},EMB()?{uBg:[.0745,.0745,.0824]}:null,cur.video?{uSeed:11+fclk(cur)%4096}:null,REC?{uZShow:0,uSplit:-1,uBypass:0,uMSelA:[0,0,0,0],uMSelB:[0,0,0,0]}:null));
+    mkOverlay(r,cw,ch,gy);if(cur.mkOK)mkNeed(cur,L);
     if(XR){const z=Math.min(XR.w/cur.W,XR.h/cur.H),dw=cur.W*z,dh=cur.H*z,x=Math.round((XR.w-dw)/2),y=Math.round((XR.h-dh)/2); // export : même image, à la taille du fichier, sans les repères d'écran
       draw(set,S,XR.rt,null,Object.assign({uA:[1/dw,1/dh],uB:[-x/dw,-y/dh],uLockG:cur.lockG,uGrainRes:Math.max(dw,dh),uDither:1,uBg:[0,0,0]},cur.video?{uSeed:11+fclk(cur)%4096}:null));}
-    hud(r);if(window.s8seen)window.s8seen(r);
+    hud(r);mkHandles();if(window.s8seen)window.s8seen(r);
   }catch(e){console.error(e);if(REC&&REC.hq)REC.err=e;else toast(e.message||String(e));}
 }
 function hud(r){
@@ -3711,7 +3900,7 @@ function hud(r){
 function updateViewUI(){
   $('#bZoom').textContent=view.mode==='fit'?'100 %':'Ajuster';$('#bSplit').classList.toggle('on',view.split);
   $('#curtain').style.display=view.split&&cur?'block':'none';$('#curtain').style.left=(view.splitX*100)+'%';
-  $('#flag').style.display=view.before&&cur?'block':'none';viewer.style.cursor=brush.mod?'crosshair':cur&&view.mode==='100'?'grab':'';
+  $('#flag').style.display=view.before&&cur?'block':'none';viewer.style.cursor=brush.mod||MK.tool?'crosshair':cur&&view.mode==='100'?'grab':'';
 }
 function toggleZoom(px,py){
   if(!cur)return;
@@ -3721,6 +3910,7 @@ function toggleZoom(px,py){
 }
 function setBefore(b){if(view.before===b)return;view.before=b;updateViewUI();invalidate();}
 function bindView(){
+  mkBind();
   new ResizeObserver(resize).observe(viewer);resize();
   let drag=null;const dpr=()=>canvas.width/Math.max(1,viewer.clientWidth);
   let bdrag=null;const bcur=$('#bcur');
@@ -3828,7 +4018,7 @@ function bindView(){
     if(tg==='INPUT'&&t.type==='range'&&/^(Arrow|Home|End|Page)/.test(e.key))return;
     if(tg==='INPUT'&&t.type==='checkbox'&&e.code==='Space')return;
     const v=cur&&cur.video;
-    if(e.key==='Escape'){if(document.body.classList.contains('big'))bigView(false);else if(brush.mod)setBrush(null);else if(pickZone||pickWB){pickZone=pickWB=false;updateViewUI();}else if(MT.on&&MT.fs>=0)mtFxSel(-1);else if(window.modPage&&modPage())modOpen(null);return;}
+    if(e.key==='Escape'){if(document.body.classList.contains('big'))bigView(false);else if(brush.mod)setBrush(null);else if(MK.tool)mkTool(null);else if(pickZone||pickWB){pickZone=pickWB=false;updateViewUI();}else if(MT.on&&MT.fs>=0)mtFxSel(-1);else if(window.modPage&&modPage())modOpen(null);return;}
     if(e.key==='?'||e.key==='F1'){e.preventDefault();$('#bKeys').click();return;}
     if(e.code==='Space'){e.preventDefault();if(e.repeat)return;if(v)playPause();else setBefore(true);return;}
     if(k==='a'){if(!e.repeat)setBefore(true);return;}
@@ -3987,8 +4177,8 @@ async function runBatch(files,sink){
   if($('#dlg').open)$('#dlg').close();let ok=0;const errs=[],own=!XL,st0=clone(state);if(own){XL=true;lockUI();} // l'interface attend la fin du lot : un réglage touché en cours de route ne change pas les photos suivantes
   try{
   for(let i=0;i<files.length;i++){const en=files[i],it=en.it||null,nm=(it||en.file||en).name,st=en.state?sanitize(en.state):st0,label=`Lot ${i+1} / ${files.length} : ${nm}`,had=!!(it&&it.file);let img=null;
-    try{busy(label,0);await tick();if(it&&it.path&&!it.file&&window.s8Ready)await window.s8Ready(it.path);const f=it?await fileOf(it):(en.file||en);img=attach(await decodeFile(f,prog(label)));const mk=it?it.mask:en.mask;if(mk){img.mask={w:mk.w,h:mk.h,A:mk.A,B:mk.B};maskOf(img);}
-      const blob=await renderFull(img,st,1,expFmt,+$('#q').value/100,p=>busy(label,p));busy(null);await sink.put(await fitBlob(blob,img),outName(img),en.dir);ok++;
+    try{busy(label,0);await tick();if(it&&it.path&&!it.file&&window.s8Ready)await window.s8Ready(it.path);const f=it?await fileOf(it):(en.file||en);img=attach(await decodeFile(f,prog(label)));const mk=it?it.mask:en.mask;if(mk){img.mask={w:mk.w,h:mk.h,A:mk.A,B:mk.B};maskOf(img);}if(it)img.zm=await mkLoad(it.id,img,st)||{};const miss=mkMissing(img,nodeStates(st)).length;if(miss)busy(label+' : recherche des zones…',0);
+      const blob=await renderFull(img,st,1,expFmt,+$('#q').value/100,p=>busy(label,p));if(miss&&it&&it!==cat[catI])await mkStore(it.id,img.zm).catch(dbFail);busy(null);await sink.put(await fitBlob(blob,img),outName(img),en.dir);ok++;
     }catch(e){console.error(e);const m=String(e.message||e);errs.push(nm+' : '+(/EPERM|EACCES/.test(m)?'accès refusé par le Mac. Ouvrez Réglages Système → Confidentialité et sécurité → Fichiers et dossiers, et autorisez Studio 8':m));}
     finally{release(img);if(it&&!had&&it.path&&DESK&&it!==cat[catI]){it.file=null;it.fmem=false;}} // application Mac : chaque original est lu juste avant son rendu, puis relâché
     if(sink.flush)try{await sink.flush(i<files.length-1);}catch(e){console.error(e);}
@@ -4179,7 +4369,7 @@ function main(){
     ask({title:'Affichage interrompu',text:'L\'appareil a repris la mémoire graphique de l\'application (cela arrive après un long passage en arrière-plan, ou avec de très grandes images). Vos réglages sont enregistrés : rechargez pour continuer.',ok:'Recharger',cancel:'Plus tard'})
       .then(v=>{if(v){again();return;}later();toast('L\'affichage est interrompu : touchez « ⟳ Recharger », en haut, pour continuer.');});});
   bindView();renderCat();deskInit().then(restoreCat,restoreCat).then(rtReady,rtReady);webInit();$('#bBack').onclick=rtSend;$('#bLut').onclick=async()=>{try{busy('Calcul du LUT…',.3);await tick();const r=await lutMake(33);busy(null);$('#dlg').close();await download(new Blob([r.txt],{type:'text/plain'}),r.name);
-    toast('LUT enregistré : « '+r.name+' » ('+(r.cam[2]>1?'depuis '+r.cam[1]:'depuis une vidéo standard : choisissez d\'abord le profil log de la caméra dans « Source vidéo »')+'). Grain, halation, glow, diffusion, objectif, prisme, netteté et usure ne peuvent pas entrer dans un LUT. Nikon ZR : copiez-le dans NIKON › LUTS sur la carte.',true);}catch(e){busy(null);toast('LUT impossible : '+(e.message||e));}};$('#bShow').onclick=xShow;
+    toast('LUT enregistré : « '+r.name+' » ('+(r.cam[2]>1?'depuis '+r.cam[1]:'depuis une vidéo standard : choisissez d\'abord le profil log de la caméra dans « Source vidéo »')+'). Grain, halation, glow, diffusion, objectif, prisme, netteté, usure et masques ne peuvent pas entrer dans un LUT. Nikon ZR : copiez-le dans NIKON › LUTS sur la carte.',true);}catch(e){busy(null);toast('LUT impossible : '+(e.message||e));}};$('#bShow').onclick=xShow;
   window.__lab={get state(){return state;},set state(s){state=sanitize(s);syncUI();changed();},get cur(){return cur;},GLX,setImage,decodeFile,renderFull,resolve,prepare,draw,medianOf,lockGamma,rt,changed,frame,view,
     nodeStates,chainRun,MT,sanitize,mtSeek,mtGlobal,mtTotal,applyLook,get nodes(){return {nodeSel,nodeAdd,nodeDel,nodeMove,nodeToggle,modToNode};},
     pixels(w,h,over){const L=nodeStates(state),S=chainRun(cur,cur.pv,L,true,true),r=mkRT(w,h,true);draw(cur.pv,S,r,null,Object.assign({uA:[1/w,1/h],uB:[0,0],uLockG:cur.nfit[L.length-1].g,uGrainRes:Math.max(w,h),uOutMode:1},over));dirty=true;

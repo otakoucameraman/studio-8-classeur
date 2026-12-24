@@ -1,10 +1,11 @@
 // Le cadre de Studio 8 (pellicules, tirages, objectifs, montage vidéo), montré par looks-page.ts. Il ne parle aux fichiers que par `claude.use("desktop")` : on lui fournit ici cette porte.
 // La page vient de scripts/sync-studio8.mjs (public/studio8/index.html).
 import { fileUrl, isTauri, pickFolder, reveal } from "./api";
+import type { Ask } from "./masques";
 import { followPath, h } from "./ui";
 
 type Raw = (cmd: string, args?: unknown, opts?: { headers: Record<string, string> }) => Promise<unknown>;
-type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void; s8Ask?: (on: boolean) => void; s8Ready?: (p: string) => Promise<void> };
+type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void; s8Ask?: (on: boolean) => void; s8Ready?: (p: string) => Promise<void>; s8Masque?: (a: Ask) => Promise<Uint8Array> };
 declare global { interface Window { __s8pont?: (w: Page) => void; __s8call?: Raw } }
 
 let core: Promise<Raw> | null = null;
@@ -37,6 +38,8 @@ export const slash = (p: string) => p.replace(/\\/g, "/");
 export const looksCopy = (source: string, replace: [string, number] | null) => call("looks_copy", { source, replace }) as Promise<[string, string]>;
 /** Rotation faite dans l'application et notée à côté du fichier (0 : aucune). La page de Studio 8 ne la lit pas. */
 export const looksTurned = (path: string) => call("looks_turned", { path }) as Promise<number>;
+/** Modèle de reconnaissance des masques (téléchargé une fois, vérifié, gardé sur l'ordinateur). En démonstration : `/__ia/<nom>`. */
+export const looksModel = async (name: string) => new Uint8Array(isTauri ? ((await call("looks_model", { name })) as ArrayBuffer) : await (await fetch(`/__ia/${name}`)).arrayBuffer());
 /** Réduit et signe le JPEG rendu par Looks. Avec `dir` et `name`, il y est rangé sans rien remplacer (voir `looksPut`). */
 export const looksFinish = (jpeg: Uint8Array, opts: { dir?: string; name?: string; maxEdge: number | null; quality: number; watermark: unknown }) =>
   call("looks_finish", jpeg, { headers: { opts: encodeURIComponent(JSON.stringify(opts)) } }) as Promise<ArrayBuffer>;
@@ -203,6 +206,8 @@ export class Looks {
     const inApp = isTauri || !!window.__s8call;
     w.claude = { use: async (n: string) => (n === "desktop" && inApp ? desktop : null) };
     if (!inApp) return;
+    // Masques intelligents : la zone demandée est calculée dans l'application, jamais en ligne.
+    w.s8Masque = async (a) => (await import("./masques")).zone(a);
     w.s8Media = (p) => { const u = isTauri ? fileUrl("media", p) : "/__media" + encodeURI(p); this.urls.set(u, p); return u; };
     // La page pose une question ou convertit une vidéo : elle doit être vue, même pendant « Ouverture… ».
     w.s8Ask = (on) => { this.root.classList.toggle("lk-ask", on); };

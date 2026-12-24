@@ -1200,6 +1200,7 @@ pub fn run() {
             shot_infos,
             quality::quality_analyze,
             quality::quality_cancel,
+            people::looks_model,
             people::people_analyze,
             people::people_meet,
             people::people_known,
