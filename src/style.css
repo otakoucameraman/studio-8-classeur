@@ -217,6 +217,15 @@ dl.exif dt { color: var(--fg3); } dl.exif dd { margin: 0; overflow-wrap: anywher
 .export-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; }
 .wm-preview { position: relative; background: #0c0c0d; border-radius: var(--r); aspect-ratio: 3/2; display: flex; align-items: center; justify-content: center; overflow: hidden; container-type: inline-size; }
 .wm-preview > img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.send-see { display: grid; grid-template-columns: 1.7fr 1fr; gap: 16px; margin: 6px 0 10px; }
+.send-see .wm-box .field { margin: 8px 0; }
+.send-see + .send-grid { height: 150px; margin-bottom: 8px; }
+.send-see .wm-preview { aspect-ratio: 4/3; cursor: zoom-in; }
+.send-see .warn { color: var(--warn); }
+.send-big { position: fixed; inset: 0; z-index: 999; background: rgba(0,0,0,.92); display: grid; place-items: center; cursor: zoom-out; }
+.send-big img { max-width: 96vw; max-height: 96vh; }
+.modal .send-grid .exp-ph { border-color: transparent; }
+.modal .send-grid .exp-ph.seen { border-color: var(--accent); }
 .wm-layer { position: absolute; inset: 0; display: flex; pointer-events: none; padding: 3%; }
 .wm-layer.pos-center { align-items: center; justify-content: center; }
 .wm-layer.pos-bottom-right { align-items: flex-end; justify-content: flex-end; }

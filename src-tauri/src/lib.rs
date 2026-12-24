@@ -739,6 +739,11 @@ async fn online_ping(cfg: online::Cfg) -> R<()> {
 }
 
 #[tauri::command]
+async fn gallery_preview(files: Vec<String>, max_edge: u32, quality: u8, watermark: Option<export::Watermark>) -> R<tauri::ipc::Response> {
+    blocking(move || online::preview(&files, max_edge, quality, watermark.as_ref())).await.map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
 async fn gallery_publish(app: AppHandle, cfg: online::Cfg, req: online::PublishReq, job: Option<String>) -> R<online::PublishReport> {
     blocking(move || {
         let _use = diskorg::use_guard(&[&req.project])?;
@@ -1196,6 +1201,7 @@ pub fn run() {
             agent_reset,
             agent_memory,
             agent_task_status,
+            gallery_preview,
             gallery_publish,
             album_publish,
             album_new,

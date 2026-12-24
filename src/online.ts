@@ -1,6 +1,6 @@
 // Sélection client en ligne : Studio 8 Sélection met des JPEG légers sur le serveur du studio,
 // le client choisit depuis un lien, et Studio 8 Sélection récupère les originaux choisis.
-import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFolder, Project, ProjectEntry, reveal, Selection, Remark, fileUrl } from "./api";
+import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFile, pickFolder, Project, ProjectEntry, reveal, Selection, Remark, fileUrl } from "./api";
 import { openAlbum } from "./album";
 import { CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, h, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
@@ -266,7 +266,8 @@ export function setupHelp() {
 function publishForm(p: ProjectEntry, onChange: () => void, adding = false, start?: Start) {
   const o = settings.online;
   const w = qui(p.category);
-  const m = modal((adding ? "Ajouter des photos · " : `Faire choisir le ${w} · `) + p.name, { wide: true });
+  const m = modal((adding ? "Ajouter des photos · " : `Faire choisir le ${w} · `) + p.name, { wide: true, onClose: () => { closed = true; URL.revokeObjectURL(big.src); } });
+  let closed = false;
   const st = { source: "", files: [] as Entry[], onlyRated: false, maxEdge: o.maxEdge || 1600, wm: o.watermark, days: o.days || 60 };
   const count = h("div.strong", "Recherche des photos…");
   const srcLabel = h("div.path", "…");
@@ -280,13 +281,73 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
   let picked = false;
   const visible = () => st.files.filter((e) => isPhoto(e) && (picked || e.rating >= 0) && (!st.onlyRated || e.rating > 0));
   // Un RAW et son JPEG font une seule photo en ligne.
-  const shots = (list: Entry[]) => new Set(list.map((e) => e.dir + "/" + e.name.replace(/\.[^.]+$/, "").toLowerCase())).size;
+  const grouped = (list: Entry[]) => {
+    const by = new Map<string, Entry[]>();
+    for (const e of list) { const k = e.dir + "/" + e.name.replace(/\.[^.]+$/, "").toLowerCase(); by.set(k, [...(by.get(k) ?? []), e]); }
+    return [...by.values()];
+  };
+  const shots = (list: Entry[]) => grouped(list).length;
+
+  // ---------- les photos envoyées, et l'une d'elles telle que le client la verra ----------
+  const wm = settings.watermark, mark = { ...o.mark };
+  const quality = () => (st.maxEdge <= 1200 ? 55 : 62);
+  const watermark = () => (st.wm ? { text: wm.text || "©", logo: wm.logo, ...mark } : null);
+  const strip = h("div.exp-grid.send-grid"), big = h("img", { draggable: false, alt: "" }) as HTMLImageElement, bigName = h("div.small.muted");
+  let shown: Entry[] | null = null, drawing = false, again = false;
+  /** Une image à la fois ; pendant ce temps, seul le dernier réglage compte. */
+  const draw = async () => {
+    if (drawing) { again = true; return; }
+    drawing = true;
+    do {
+      again = false;
+      const s = shown;
+      if (!s) { big.removeAttribute("src"); bigName.textContent = ""; break; }
+      try {
+        const url = URL.createObjectURL(new Blob([await api.galleryPreview(s.map((e) => e.path), st.maxEdge, quality(), watermark())], { type: "image/jpeg" }));
+        URL.revokeObjectURL(big.src);
+        if (closed) { URL.revokeObjectURL(url); break; }
+        big.src = url;
+        await big.decode().catch(() => {}); // le nom ne change qu'avec l'image
+        bigName.textContent = `${s[0].name} · telle que le ${w} la verra`;
+      } catch (e) {
+        big.removeAttribute("src");
+        bigName.textContent = `${s[0].name} : aperçu impossible (${e})`;
+      }
+    } while (again);
+    drawing = false;
+  };
+  /** En plein écran ; un clic ou Échap revient à la fenêtre, sans la fermer. */
+  const enlarge = () => {
+    if (!big.src) return;
+    const esc = (e: KeyboardEvent) => { e.stopImmediatePropagation(); e.preventDefault(); off(); };
+    const off = () => { el.remove(); window.removeEventListener("keydown", esc, true); };
+    const el = h("div.send-big", { onclick: off }, h("img", { src: big.src }));
+    window.addEventListener("keydown", esc, true);
+    document.body.append(el);
+  };
+  const fill = () => {
+    const list = grouped(visible());
+    shown = list.find((s) => s.some((e) => e.path === shown?.[0].path)) ?? list[0] ?? null;
+    strip.replaceChildren(...list.map((s) => {
+      const el = h("div.exp-ph.on" + (s === shown ? ".seen" : ""), { title: s[0].name, onclick: () => {
+        shown = s;
+        strip.querySelector(".seen")?.classList.remove("seen"); el.classList.add("seen");
+        void draw();
+        bigName.textContent = `Préparation de ${s[0].name}…`;
+      } }, h("img", { loading: "lazy", draggable: false, src: fileUrl("thumb", s[0].path, s[0].mtime) }), h("div.nm", s[0].name));
+      return el;
+    }));
+    void draw();
+  };
   const recount = () => {
     const n = shots(visible());
     const rejected = picked ? 0 : st.files.filter((e) => isPhoto(e) && e.rating < 0).length;
     count.textContent = n ? `${plural(n, "photo")} ${n > 1 ? "seront mises" : "sera mise"} en ligne` : "Aucune photo dans ce dossier";
-    if (rejected) count.append(h("span.muted.small", ` · ${plural(rejected, "photo rejetée")} laissée${rejected > 1 ? "s" : ""} de côté`));
+    if (rejected) count.append(h("span.muted.small", ` · ${plural(rejected, "photo rejetée", "photos rejetées")} laissée${rejected > 1 ? "s" : ""} de côté`));
+    const more = visible().length - n;
+    if (more > 0) count.append(h("span.muted.small", ` · un RAW et son JPEG font une seule photo (${plural(n + more, "fichier")})`));
     (go as HTMLButtonElement).disabled = !n;
+    fill();
   };
   const load = async (dir: string) => {
     st.source = dir; srcLabel.textContent = dir; picked = false;
@@ -328,9 +389,34 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
     return el;
   };
 
+  const markText = h("input", { type: "text", value: wm.text, placeholder: "© Votre studio", oninput: () => { wm.text = markText.value; paintMark(); void draw(); } }) as HTMLInputElement;
+  const hint = h("span.warn.small");
+  const example = () => { hint.textContent = !wm.logo && wm.text === "© Mon Studio" ? "« Mon Studio » est un nom d'exemple : écrivez le vôtre." : ""; };
+  const logo = h("div.row");
+  const paintLogo = () => logo.replaceChildren(
+    h("button.small", { onclick: async () => { const f = await pickFile("Logo (PNG transparent)", ["png"]); if (f) { wm.logo = f; paintLogo(); paintMark(); void draw(); } } }, wm.logo ? "Changer de logo…" : "Mettre un logo…"),
+    ...(wm.logo ? [h("span.muted.small", basename(wm.logo)), h("button.small", { onclick: () => { wm.logo = null; paintLogo(); paintMark(); void draw(); } }, "Revenir au texte")] : []));
+  const paintMark = () => { markText.disabled = !!wm.logo; example(); box.classList.toggle("off", !st.wm); };
+  const slider = (min: number, max: number, k: "opacity" | "scale") => h("input", { type: "range", min, max, value: Math.round(mark[k] * 100), oninput: (e: Event) => { mark[k] = +(e.target as HTMLInputElement).value / 100; void draw(); } });
+  const box = h("div.wm-box",
+    h("label.field", h("span", "Texte"), markText, hint), logo,
+    h("label.field", h("span", "Position"), h("select", { onchange: (e: Event) => { mark.position = (e.target as HTMLSelectElement).value; void draw(); } },
+      ...[["center", "Au centre"], ["tile", "Partout (mosaïque)"], ["bottom-right", "En bas à droite"], ["bottom-left", "En bas à gauche"]].map(([v, t]) => h("option", { value: v, selected: mark.position === v }, t)))),
+    h("div.grid2", h("label.field", h("span", "Visibilité"), slider(5, 100, "opacity")), h("label.field", h("span", "Taille"), slider(5, 90, "scale"))));
+  // Le nom du studio changé ici suit dans le filigrane, tant que celui-ci n'est que « © » et ce nom.
+  let was = studio.value;
+  studio.addEventListener("input", () => { if (wm.text === "© " + was) { markText.value = wm.text = "© " + studio.value; paintMark(); void draw(); } was = studio.value; });
+  paintLogo(); paintMark();
+
   const prog = progressBar(); prog.el.style.display = "none";
   m.body.append(
     h("p.muted", `Studio 8 Sélection prépare des copies légères avec filigrane et les met en ligne. Le ${w} reçoit un lien, voit `, h("strong", "seulement ses photos"), " et choisit ses préférées depuis son téléphone. Vos originaux ne quittent pas le disque."),
+    h("div.send-see",
+      h("div", h("div.wm-preview", { title: "Agrandir", onclick: enlarge }, big), bigName),
+      h("div",
+        h("label.check", h("input", { type: "checkbox", checked: st.wm, onchange: (e: Event) => { st.wm = (e.target as HTMLInputElement).checked; paintMark(); void draw(); } }), "Filigrane sur les photos"),
+        box)),
+    strip,
     h("div.grid2",
       h("div",
         h("div.field", h("span", "Photos proposées"), scope, srcLabel, h("div.row", count), h("div.row",
@@ -343,8 +429,7 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
         h("label.field.inline", h("span", "Photos à choisir"), target, h("span.hint", `le ${w} voit un compteur « 8 / 15 »`)),
         h("div.field", h("span", "Code d'accès (facultatif)"), h("div.row", pin, h("button.small", { onclick: () => { pin.value = String(Math.floor(1000 + Math.random() * 9000)); } }, "Générer"), h("button.small", { onclick: () => { pin.value = ""; } }, "Sans code")),
           h("span.hint", "Le lien est déjà secret ; le code ajoute une protection si le lien circule.")),
-        h("div.field", h("span", "Qualité en ligne"), seg<number>([[1200, "Légère · 1200 px"], [1600, "Normale · 1600 px"], [2048, "Grande · 2048 px"]], () => st.maxEdge, (v) => (st.maxEdge = v))),
-        h("label.check", h("input", { type: "checkbox", checked: st.wm, onchange: (e: Event) => (st.wm = (e.target as HTMLInputElement).checked) }), `Filigrane « ${settings.watermark.logo ? "logo" : settings.watermark.text || "©"} » au centre`),
+        h("div.field", h("span", "Qualité en ligne"), seg<number>([[1200, "Légère · 1200 px"], [1600, "Normale · 1600 px"], [2048, "Grande · 2048 px"]], () => st.maxEdge, (v) => { st.maxEdge = v; void draw(); })),
         h("div.field", h("span", "La galerie s'efface toute seule après"), seg<number>([[30, "30 jours"], [60, "60 jours"], [90, "90 jours"], [0, "Jamais"]], () => st.days, (v) => (st.days = v))))),
     prog.el,
   );
@@ -353,19 +438,18 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
     const files = visible().map((e) => e.path);
     if (!files.length) return;
     (go as HTMLButtonElement).disabled = true; prog.el.style.display = "";
-    o.studio = studio.value.trim(); o.maxEdge = st.maxEdge; o.watermark = st.wm; o.days = st.days; saveSettings();
+    o.studio = studio.value.trim(); o.maxEdge = st.maxEdge; o.watermark = st.wm; o.mark = mark; o.days = st.days; saveSettings();
     const job = "pub" + Date.now().toString(36);
     const off = await listen<{ done: number; total: number; name: string; job?: string }>("copy-progress", (x) => { if (x.job === job) prog.set(x.done, x.total, x.name); });
     try {
-      const wm = settings.watermark;
       // En ajout, les photos déjà en ligne sont gardées (elles ne sont pas renvoyées).
       const all = adding ? [...new Set([...Object.values(p.gallery?.files ?? {}).map((r) => (/^([A-Za-z]:|\/)/.test(r) ? r : join(p.path, r))), ...files])] : files;
       const had = p.gallery?.files ?? {};
       const r = await api.galleryPublish(cfg(), {
         project: p.path, files: all, title: title.value.trim() || p.name, studio: studio.value.trim(), message: message.value.trim(),
         target: Math.max(0, Math.round(+target.value || 0)), pin: pin.value.trim(),
-        maxEdge: st.maxEdge, quality: st.maxEdge <= 1200 ? 55 : 62, expiresDays: st.days,
-        watermark: st.wm ? { text: wm.text || "©", logo: wm.logo, position: "center", opacity: 0.35, scale: 0.45 } : null,
+        maxEdge: st.maxEdge, quality: quality(), expiresDays: st.days,
+        watermark: watermark(),
       }, job);
       m.close();
       const more = adding && Object.keys(r.gallery.files).some((n) => !(n in had));

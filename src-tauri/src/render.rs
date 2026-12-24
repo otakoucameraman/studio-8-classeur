@@ -78,7 +78,7 @@ pub fn handle(kind: Kind, req: Request<Vec<u8>>, responder: UriSchemeResponder) 
 
 // ---------- cache ----------
 
-fn key(path: &Path, tag: &str) -> Option<String> {
+pub(crate) fn key(path: &Path, tag: &str) -> Option<String> {
     let m = fs::metadata(path).ok()?;
     let mt = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis();
     // L'orientation du XMP (rotation sans perte) change l'image sans changer le fichier.

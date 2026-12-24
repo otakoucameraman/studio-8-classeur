@@ -277,6 +277,8 @@ export const api = {
   archiveProject: (path: string, archive: string, job?: string) => call<Report>("archive_project", { path, archive, job }),
   exportJpeg: (req: Record<string, unknown>, job?: string) => call<ExportReport>("export_jpeg", { req, job }),
   onlinePing: (cfg: OnlineCfg) => call<void>("online_ping", { cfg }),
+  /** JPEG tel que le client le verra. `files` : la photo, ou le RAW et son JPEG. */
+  galleryPreview: (files: string[], maxEdge: number, quality: number, watermark: Watermark | null) => call<ArrayBuffer>("gallery_preview", { files, maxEdge, quality, watermark }),
   galleryPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job?: string) => call<PublishReport>("gallery_publish", { cfg, req, job }),
   gallerySelection: (cfg: OnlineCfg, project: string) => call<Selection>("gallery_selection", { cfg, project }),
   galleryApply: (project: string, picked: string[]) => call<ApplyReport>("gallery_apply", { project, picked }),

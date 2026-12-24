@@ -219,11 +219,34 @@ pub fn unique(p: PathBuf) -> PathBuf {
 
 /// Prépare une photo en JPEG (taille, filigrane) : renvoie les octets et les dimensions.
 pub fn render_jpeg(src: &Path, max_edge: Option<u32>, quality: u8, wm: Option<&Watermark>) -> Result<(Vec<u8>, u32, u32), String> {
+    finish(src, sized(src, max_edge)?, quality, wm)
+}
+
+/// La même photo que `render_jpeg`, pour l'aperçu : elle reste en mémoire pendant qu'on règle le filigrane.
+pub fn preview_jpeg(src: &Path, max_edge: u32, quality: u8, wm: Option<&Watermark>) -> Result<Vec<u8>, String> {
+    static LAST: Mutex<Option<(String, RgbImage)>> = Mutex::new(None);
+    let key = render::key(src, &format!("apercu{max_edge}")).ok_or("photo introuvable")?;
+    let kept = LAST.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, i)| i.clone());
+    let img = match kept {
+        Some(i) => i,
+        None => {
+            let i = sized(src, Some(max_edge))?;
+            *LAST.lock().unwrap() = Some((key, i.clone()));
+            i
+        }
+    };
+    finish(src, img, quality, wm).map(|r| r.0)
+}
+
+fn sized(src: &Path, max_edge: Option<u32>) -> Result<RgbImage, String> {
     let img: DynamicImage = render::load(src, 0)?;
-    let mut rgb = match max_edge {
+    Ok(match max_edge {
         Some(e) if img.width().max(img.height()) > e => fast_resize(img.into_rgb8(), e),
         _ => img.into_rgb8(),
-    };
+    })
+}
+
+fn finish(src: &Path, mut rgb: RgbImage, quality: u8, wm: Option<&Watermark>) -> Result<(Vec<u8>, u32, u32), String> {
     if let Some(wm) = wm {
         apply_watermark(&mut rgb, wm);
     }
@@ -334,6 +357,21 @@ mod tests {
         assert_eq!(out.width(), 1600);
         // Le filigrane a éclairci une partie de l'image.
         assert!(out.pixels().any(|p| p.0[0] > 120));
+    }
+
+    /// L'aperçu montre exactement le fichier que le client recevra, à chaque réglage.
+    #[test]
+    fn the_preview_is_the_file_sent() {
+        let dir = std::env::temp_dir().join(format!("s8-apercu-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("photo.jpg");
+        RgbImage::from_fn(900, 600, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 90])).save(&src).unwrap();
+        for (position, scale) in [("center", 0.45), ("tile", 0.2)] {
+            let wm = Watermark { text: "© Studio".into(), logo: None, position: position.into(), opacity: 0.5, scale };
+            assert_eq!(preview_jpeg(&src, 600, 62, Some(&wm)).unwrap(), render_jpeg(&src, Some(600), 62, Some(&wm)).unwrap().0);
+        }
+        assert_eq!(preview_jpeg(&src, 400, 62, None).unwrap(), render_jpeg(&src, Some(400), 62, None).unwrap().0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// TIFF en Adobe RGB (Capture One) : le JPEG garde son profil, sinon les couleurs sont ternes.

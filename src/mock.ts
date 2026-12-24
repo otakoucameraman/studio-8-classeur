@@ -1,4 +1,5 @@
 // Données fictives pour travailler sur l'interface dans un navigateur, hors application.
+import { fileUrl } from "./api";
 import { exportFolderPath, isExportFolder, shootFolderPath } from "./ui";
 const DAY = 86_400_000;
 const now = Date.now();
@@ -434,6 +435,21 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "gallery_selection": if ((projects.find((x) => x.path === args.project) as { gallery?: { id: string } } | undefined)?.gallery?.id === "N3wGa11eryX9pQ2m") return { picked: [], validated: false, updated: now, comment: "", opened: 0, validatedAt: null };
       return { picked: Array.from({ length: 8 }, (_, i) => `DSC_${1201 + i * 3}.jpg`), validated: true, notes: { "DSC_1204.jpg": { love: true, text: "Ma préférée, je la veux en grand format" }, "DSC_1210.jpg": { love: false, text: "Pouvez-vous enlever le bouton sur la joue ?" } }, updated: now - 3600_000, comment: "Merci beaucoup ! Pouvez-vous enlever le bouton sur la photo 12 ?", opened: now - DAY, validatedAt: now - 3600_000 };
     case "gallery_apply": return { copied: 8, already: 0, missing: [], dest: "/Volumes/Baladeur 1/…/02_SELECTION" };
+    // Même calcul de place et de taille que le vrai filigrane (export.rs), en plus simple.
+    case "gallery_preview": {
+      const r = args as { files: string[]; maxEdge: number; watermark: { text: string; position: string; opacity: number; scale: number } | null };
+      const im = new Image(); im.src = fileUrl("preview", r.files[0]); await im.decode();
+      const k = r.maxEdge / Math.max(im.width, im.height), c = document.createElement("canvas"), x = c.getContext("2d")!;
+      const W = (c.width = Math.round(im.width * k)), H = (c.height = Math.round(im.height * k)), t = r.watermark;
+      x.drawImage(im, 0, 0, W, H);
+      if (t) {
+        x.font = "bold 100px sans-serif"; const size = 100 * W * t.scale / x.measureText(t.text).width, w = W * t.scale;
+        x.font = `bold ${size}px sans-serif`; x.globalAlpha = t.opacity; x.fillStyle = "#fff"; x.textBaseline = "middle";
+        if (t.position === "tile") for (let y = 0, n = 0; y < H; y += size * 3, n++) for (let q = n % 2 ? -w * 0.75 : 0; q < W; q += w * 1.5) x.fillText(t.text, q, y);
+        else x.fillText(t.text, t.position === "bottom-right" ? W - w - H * 0.03 : t.position === "bottom-left" ? H * 0.03 : (W - w) / 2, t.position === "center" ? H / 2 : H - size);
+      }
+      return new Promise((ok) => c.toBlob(async (b) => ok(await b!.arrayBuffer()), "image/jpeg", 0.8));
+    }
     case "gallery_publish": {
       const total = (args.req as { files: string[] }).files.length;
       for (let i = 1; i <= total; i += 7) setTimeout(() => emit("copy-progress", { done: Math.min(i, total), total, name: "DSC_" + (3000 + i) + ".jpg", job: args.job }), i * 8);

@@ -209,6 +209,12 @@ pub fn ping(cfg: &Cfg) -> Result<(), String> {
     check(http()?.get(format!("{base}/api/admin/ping")).bearer_auth(cfg.token.trim()).send()).map(|_| ())
 }
 
+/// Une photo de la galerie (`files` : le fichier, ou le RAW et son JPEG) telle que le client la verra.
+pub fn preview(files: &[String], max_edge: u32, quality: u8, wm: Option<&Watermark>) -> Result<Vec<u8>, String> {
+    let (_, show) = pairs(files).into_iter().next().ok_or("aucune photo")?;
+    crate::export::preview_jpeg(&show, max_edge, quality, wm)
+}
+
 pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<PublishReport, String> {
     let base = cfg.base()?;
     let root = PathBuf::from(&req.project);
