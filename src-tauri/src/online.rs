@@ -56,6 +56,8 @@ pub struct Gallery {
     pub theme: String,
     pub message: String,
     pub thanks: String,
+    /// Photo de couverture (nom en ligne).
+    pub cover: String,
 }
 
 /// Ce que le client dit d'une photo.
@@ -349,32 +351,40 @@ fn original(p: &Path) -> Result<Vec<u8>, String> {
     render_jpeg(p, None, 95, None).map(|r| r.0)
 }
 
-/// Album d'un dossier qui n'est pas un projet : sa fiche est gardée dans l'application (`home`), rien
-/// n'est écrit dans le dossier du photographe. `exports` : ce dossier.
+/// Album de livraison : un envoi = une fiche = un lien. La fiche est gardée dans l'application (`home`), rien
+/// n'est écrit chez le photographe. `exports` : dossier des photos ; `album_of` : leur projet, s'il y en a un.
 const FREE: &str = "album";
 
-pub fn free_album(home: &Path, dir: &str) -> Result<(String, projects::Project), String> {
+/// Fiche d'un nouvel envoi : un album déjà envoyé n'est jamais repris. Seul un envoi coupé en route, que
+/// personne n'a vu, continue sur la même fiche pour ne pas tout renvoyer.
+pub fn new_album(home: &Path, dir: &str, project: &str) -> Result<(String, projects::Project), String> {
     if !Path::new(dir).is_dir() {
         return Err("ce dossier est introuvable".into());
     }
-    let at = home.join(format!("{:016x}", xxhash_rust::xxh3::xxh3_64(dir.as_bytes())));
-    let p = match projects::load(&at) {
-        Some(p) => p,
-        None => {
-            let name = Path::new(dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let p = projects::Project { id: new_id()?, name, media: FREE.into(), exports: dir.into(), created: projects::now(), ..Default::default() };
-            fs::create_dir_all(&at).map_err(|e| e.to_string())?;
-            projects::save(&at, &p)?;
-            p
-        }
+    let cut = records(home).find(|(_, p)| p.exports == dir && p.album.as_ref().is_none_or(|g| g.url.is_empty()));
+    let from = if project.is_empty() { None } else { projects::load(Path::new(project)) };
+    let (at, id) = match cut {
+        Some((at, p)) => (PathBuf::from(at), p),
+        None => { let id = new_id()?; (home.join(&id), projects::Project { id, ..Default::default() }) }
     };
+    let own = Path::new(dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let p = projects::Project {
+        name: from.as_ref().map_or(own, |f| f.name.clone()),
+        category: from.as_ref().map(|f| f.category.clone()).unwrap_or_default(),
+        media: FREE.into(), exports: dir.into(), album_of: if from.is_some() { project.into() } else { String::new() }, created: projects::now(), ..id
+    };
+    fs::create_dir_all(&at).map_err(|e| e.to_string())?;
+    projects::save(&at, &p)?;
     Ok((at.to_string_lossy().into_owned(), p))
 }
 
-/// Albums en ligne envoyés sans projet, du plus récent au plus ancien.
+fn records(home: &Path) -> impl Iterator<Item = (String, projects::Project)> {
+    fs::read_dir(home).into_iter().flatten().flatten().filter_map(|e| Some((e.path().to_string_lossy().into_owned(), projects::load(&e.path())?)))
+}
+
+/// Albums en ligne, du plus récent au plus ancien.
 pub fn free_albums(home: &Path) -> Vec<(String, projects::Project)> {
-    let mut out: Vec<_> = fs::read_dir(home).into_iter().flatten().flatten()
-        .filter_map(|e| Some((e.path().to_string_lossy().into_owned(), projects::load(&e.path())?)))
+    let mut out: Vec<_> = records(home)
         .filter(|(_, p)| p.album.as_ref().is_some_and(|g| !g.url.is_empty()))
         .collect();
     out.sort_by_key(|(_, p)| std::cmp::Reverse(p.album.as_ref().map_or(0, |g| g.published)));
@@ -494,6 +504,7 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     (g.theme, g.message, g.thanks) = (req.theme.clone(), req.message.clone(), req.thanks.clone());
     g.published = projects::now();
     g.count = total as u32;
+    g.cover = plan[0].0.clone();
     g.files = plan.iter().map(|(n, p)| (n.clone(), rel(&root, p))).collect();
     g.expires = expires;
     g.pin = req.pin.trim().to_string();
@@ -1282,17 +1293,28 @@ mod live {
         let (home, dir) = (t.join("app"), t.join("Exports/Awa"));
         fs::create_dir_all(&dir).unwrap();
         let d = dir.to_str().unwrap();
-        let (at, mut p) = free_album(&home, d).unwrap();
+        let (at, mut p) = new_album(&home, d, "").unwrap();
         assert_eq!((p.name.as_str(), p.exports.as_str(), p.media.as_str()), ("Awa", d, FREE));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "rien n'est écrit chez le photographe");
         assert!(free_albums(&home).is_empty(), "pas encore envoyé");
+        // Envoi coupé : on continue le même. Envoi fini : le suivant, même du même dossier, a son propre lien.
+        p.album = Some(Gallery { id: "x".into(), ..Default::default() });
+        projects::save(Path::new(&at), &p).unwrap();
+        assert_eq!(new_album(&home, d, "").unwrap().0, at);
         p.album = Some(Gallery { id: "x".into(), url: "https://a/x".into(), published: 5, ..Default::default() });
         projects::save(Path::new(&at), &p).unwrap();
-        // Le même dossier retrouve son album ; un autre dossier a le sien.
-        assert_eq!(free_album(&home, d).unwrap().1.album.unwrap().id, "x");
-        assert_ne!(free_album(&home, t.to_str().unwrap()).unwrap().0, at);
+        let (at2, p2) = new_album(&home, d, "").unwrap();
+        assert!(at2 != at && p2.album.is_none() && p2.id != p.id);
+        assert_eq!(projects::load(Path::new(&at)).unwrap().album.unwrap().url, "https://a/x", "le lien envoyé ne bouge pas");
+        // Depuis un projet : son nom et son type, et la fiche du projet reste comme elle est.
+        let job = t.join("Mariage");
+        fs::create_dir_all(&job).unwrap();
+        projects::save(&job, &projects::Project { id: "m".into(), name: "Ama et Kouamé".into(), category: "mariage".into(), ..Default::default() }).unwrap();
+        let p3 = new_album(&home, t.to_str().unwrap(), job.to_str().unwrap()).unwrap().1;
+        assert_eq!((p3.name.as_str(), p3.category.as_str(), p3.album_of.as_str()), ("Ama et Kouamé", "mariage", job.to_str().unwrap()));
+        assert!(projects::load(&job).unwrap().album.is_none());
         assert_eq!(free_albums(&home).len(), 1);
-        assert!(free_album(&home, "/nulle/part").is_err());
+        assert!(new_album(&home, "/nulle/part", "").is_err());
         let _ = fs::remove_dir_all(&t);
     }
 

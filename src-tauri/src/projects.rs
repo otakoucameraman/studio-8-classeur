@@ -41,6 +41,9 @@ pub struct Project {
     /// projet renommé, redaté, homonyme… Relatif au disque, ou complet s'il est sur un autre disque.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub exports: String,
+    /// Fiche d'un album envoyé : projet dont viennent les photos, s'il y en a un.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub album_of: String,
     pub notes: String,
     /// Nombre de photos choisies par le client, à livrer.
     pub deliver_count: Option<u32>,

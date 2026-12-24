@@ -75,6 +75,8 @@ export interface Project {
   media: "photo" | "video" | "album";
   /** Dossier des photos retouchées, s'il n'est pas à sa place habituelle. */
   exports?: string;
+  /** Fiche d'un album envoyé : projet dont viennent les photos. */
+  albumOf?: string;
   created: number; shootDate: string; deadlineDays: number | null; status: Status;
   deliveredAt: number | null; lastActivity: number; archivedAt: number | null; archivePath: string; notes: string;
   /** Nombre de photos choisies par le client, à livrer. */
@@ -92,7 +94,7 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   /** Coups de cœur et petites notes du client (noms en ligne). */
   notes?: Record<string, Remark>;
   /** Album de livraison : occasion et textes choisis. */
-  theme?: string; message?: string; thanks?: string }
+  theme?: string; message?: string; thanks?: string; cover?: string }
 /** Ce que le client dit d'une photo dans sa galerie. */
 export interface Remark { love: boolean; text: string }
 export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null; downloaded?: number | null; keep?: number | null }
@@ -260,7 +262,7 @@ export const api = {
   peopleCorrect: (kind: "p" | "d", paths: string[], id: string, yes: boolean) => call<string>("people_correct", { kind, paths, id, yes }),
   peopleForget: (id: string | null) => call<void>("people_forget", { id }),
   albumPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job: string) => call<Gallery>("album_publish", { cfg, req, job }),
-  albumFree: (dir: string) => call<[string, Project]>("album_free", { dir }),
+  albumNew: (dir: string, project: string) => call<[string, Project]>("album_new", { dir, project }),
   albumsFree: () => call<[string, Project][]>("albums_free"),
   albumState: (cfg: OnlineCfg, project: string) => call<Selection>("album_state", { cfg, project }),
   finishedPlace: (dir: string) => call<boolean>("finished_place", { dir }),
@@ -339,6 +341,12 @@ export async function pickFolder(title: string, defaultPath?: string): Promise<s
   return typeof r === "string" ? r : null;
 }
 
+export async function pickPhotos(title: string, defaultPath?: string): Promise<string[]> {
+  if (!isTauri) return ["/Volumes/Baladeur 1/PHOTOS/DSC_1200.JPG", "/Volumes/Baladeur 1/PHOTOS/DSC_1206.JPG"];
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ multiple: true, title, defaultPath, filters: [{ name: "Photos", extensions: ["jpg", "jpeg", "png", "tif", "tiff", "heic", "webp"] }] });
+  return Array.isArray(r) ? r : r ? [r] : [];
+}
 export async function pickFile(title: string, exts: string[]): Promise<string | null> {
   if (!isTauri) return null;
   const { open } = await import("@tauri-apps/plugin-dialog");

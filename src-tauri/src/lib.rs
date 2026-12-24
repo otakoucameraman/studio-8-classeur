@@ -753,10 +753,10 @@ fn albums_home(app: &AppHandle) -> R<PathBuf> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("albums"))
 }
 
-/// Album d'un dossier qui n'est pas un projet.
+/// Fiche d'un nouvel album : un nouvel envoi a toujours son propre lien.
 #[tauri::command]
-fn album_free(app: AppHandle, dir: String) -> R<(String, projects::Project)> {
-    online::free_album(&albums_home(&app)?, &dir)
+fn album_new(app: AppHandle, dir: String, project: String) -> R<(String, projects::Project)> {
+    online::new_album(&albums_home(&app)?, &dir, &project)
 }
 
 #[tauri::command]
@@ -1170,7 +1170,7 @@ pub fn run() {
             agent_task_status,
             gallery_publish,
             album_publish,
-            album_free,
+            album_new,
             albums_free,
             album_state,
             album_remove,

@@ -13,7 +13,7 @@ import { openOrganizer } from "./organize";
 import { openReview } from "./review";
 import { activeChips, Filters, Host, rateBar, renderPanel, Shots, sideTabs, sortControl, sorter } from "./filters";
 import { clientPicks, clientRemarks, pickKey, remarkBadges, remarkCard, recoverSelection, sendToClient } from "./online";
-import { openAlbum } from "./album";
+import { delivered, openAlbum } from "./album";
 import { Who } from "./people";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
@@ -1217,7 +1217,7 @@ export class Browser {
       this.hasC1 ? this.c1Line() : null,
       this.followBox(path, p),
       h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
-      h("div.row.wrap", p.media !== "video" ? this.sendButton() : null, p.media !== "video" ? h("button.small" + (p.album?.url ? ".on" : ""), { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition", onclick: () => void openAlbum(path, [], () => this.afterSend()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`) : null, h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
+      h("div.row.wrap", p.media !== "video" ? this.sendButton() : null, p.media !== "video" ? h("button.small" + (p.album?.url || delivered.has(path) ? ".on" : ""), { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition", onclick: () => void openAlbum(path, [], () => this.afterSend()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`) : null, h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
         p.status = "livre"; p.deliveredAt = Date.now();
         await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt }); toast("Projet marqué livré", "ok"); this.renderInfo();
       }) }, "Vérifier la livraison")),
