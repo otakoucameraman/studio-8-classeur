@@ -1,5 +1,5 @@
 //! « Ce dossier est-il une séance ? » Règle unique pour tous les chemins qui créent ou
-//! reconnaissent des projets (recherche automatique, « Suivre », « Envoyer au client »).
+//! reconnaissent des projets (recherche automatique, « Suivre », « Faire choisir le client »).
 //!
 //! Sur un disque, on trouve trois sortes de dossiers :
 //! - les dossiers de RANGEMENT, qui regroupent plusieurs séances : catégories (CLIENT,
@@ -544,7 +544,7 @@ pub fn role_in(dir: &Path, month_seen: bool, dated: bool) -> Role {
     }
 }
 
-/// Rôle d'un dossier quelconque (pour « Suivre », « Envoyer au client », les fiches
+/// Rôle d'un dossier quelconque (pour « Suivre », « Faire choisir le client », les fiches
 /// enregistrées) : on regarde les dossiers au-dessus pour savoir si un mois a été passé.
 pub fn role(dir: &Path) -> Role {
     let month_seen = dir.ancestors().skip(1).take(4).any(|a| classify(&name_of(a)) == Kind::Month);

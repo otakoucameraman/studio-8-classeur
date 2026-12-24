@@ -769,6 +769,12 @@ async fn album_state(cfg: online::Cfg, project: String) -> R<online::Selection> 
     blocking(move || online::album_state(&cfg, &project)).await
 }
 
+/// Ce dossier est-il parmi des photos déjà finies (PHOTO RETOUCHE, LIVRAISON…) ?
+#[tauri::command]
+fn finished_place(dir: String) -> bool {
+    shoots::in_exports(std::path::Path::new(&dir)).is_some()
+}
+
 #[tauri::command]
 async fn album_keep(cfg: online::Cfg, project: String, expires: u64) -> R<online::Gallery> {
     blocking(move || {
@@ -1169,6 +1175,7 @@ pub fn run() {
             album_state,
             album_remove,
             album_keep,
+            finished_place,
             online_usage,
             gallery_selection,
             gallery_apply,

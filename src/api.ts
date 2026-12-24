@@ -261,6 +261,7 @@ export const api = {
   albumFree: (dir: string) => call<[string, Project]>("album_free", { dir }),
   albumsFree: () => call<[string, Project][]>("albums_free"),
   albumState: (cfg: OnlineCfg, project: string) => call<Selection>("album_state", { cfg, project }),
+  finishedPlace: (dir: string) => call<boolean>("finished_place", { dir }),
   albumKeep: (cfg: OnlineCfg, project: string, expires: number) => call<Gallery>("album_keep", { cfg, project, expires }),
   albumRemove: (cfg: OnlineCfg, project: string) => call<void>("album_remove", { cfg, project }),
   onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number }>("online_usage", { cfg }),

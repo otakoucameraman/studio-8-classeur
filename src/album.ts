@@ -2,7 +2,7 @@
 // que le client télécharge en haute définition depuis un lien. Même serveur que la sélection en ligne.
 import { api, basename, copyText, Entry, fileUrl, Gallery, listen, notify, openUrl, pickFolder, Project, ProjectEntry } from "./api";
 import { cfg, onlineReady, sendWhatsApp, setupHelp } from "./online";
-import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportsPlace, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
+import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportFolder, isExportsPlace, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
 /** Au-delà, l'album devient lourd à envoyer et à regarder : un mariage entier se livre autrement. */
 const MAX = 60;
@@ -52,7 +52,7 @@ async function form(path: string, p: Project, onChange: () => void, files: strin
   const grid = h("div.alb-grid"), count = h("div.strong", "Recherche des photos…"), room = h("div.small.muted"), warn = h("div.small.warn-text");
   const input = (value: string, placeholder = "") => h("input", { type: "text", value, placeholder, spellcheck: false }) as HTMLInputElement;
   const area = (value: string, rows: number) => h("textarea", { rows }, value) as HTMLTextAreaElement;
-  const name = input(p.client || (free ? "" : p.name), "Ex. Awa Koné"), date = input(p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : ""), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
+  const name = input(p.client || (free && isExportFolder(p.name) ? "" : p.name.charAt(0).toUpperCase() + p.name.slice(1)), "Ex. Awa Koné"), date = input(p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : ""), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
   const message = area("Voici vos photos. Prenez le temps de les regarder.", 2), thanks = area(o.thanks, 4);
   const pin = h("input", { type: "text", value: p.album?.pin ?? "", placeholder: "Aucun", maxlength: 12, style: "max-width:140px" }) as HTMLInputElement;
   let days = p.album?.url && !p.album.expires ? 0 : [30, 365, 0].includes(o.albumDays) ? o.albumDays : 365;

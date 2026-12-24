@@ -229,6 +229,7 @@ export class Browser {
         h("button", { title: "Copier la sélection vers… (Ctrl+Maj+C)", onclick: () => this.copyDialog(this.targets()) }, "Copier vers…"),
         h("button", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "Mettre dans Sélection"),
         h("button", { title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
+        h("button", { title: "Livrer les photos finies : le client reçoit un lien et télécharge en haute définition (photos choisies, ou tout le dossier)", onclick: () => this.deliver() }, "Livrer au client"),
         h("button.claude", { title: "Demander à Claude d'aider au tri", onclick: () => this.claudeReview() }, "✦ Claude")),
       ...(this.f.count ? [h("div.factive", ...activeChips(this.f, rebuild))] : []),
     );
@@ -841,7 +842,7 @@ export class Browser {
       { label: "Copier vers…", key: "Ctrl+Maj+C", action: () => this.copyDialog(list) },
       list.some((x) => x.kind !== "video") ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(list) } : null,
       { label: "C'est pour un client…", action: () => openAssignClient(paths) },
-      { label: "Livrer au client (album en ligne)…", disabled: !list.some((e) => e.kind !== "video"), action: () => void openAlbum(list[0].dir, paths, () => this.afterSend()) },
+      { label: "Livrer les photos finies au client…", disabled: !list.some((e) => e.kind !== "video"), action: () => void openAlbum(list[0].dir, paths, () => this.afterSend()) },
       ...this.who.menu(list),
       ...(this.who.data ? ["-"] : []),
       { label: "Renommer…", key: "F2", disabled: n !== 1, action: () => this.renameItem(e.path) },
@@ -872,8 +873,8 @@ export class Browser {
       } },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
       { label: "C'est pour un client…", action: () => openAssignClient([path]) },
-      { label: "Envoyer au client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
-      { label: "Livrer au client (album en ligne)…", action: () => void openAlbum(path, [], () => this.afterSend()) },
+      { label: "Faire choisir le client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
+      { label: "Livrer les photos finies au client…", action: () => void openAlbum(path, [], () => this.afterSend()) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
       { label: "✦ Ranger avec Claude…", action: () => openOrganizer(path, { refresh: () => { this.refreshTreeIcons(); void this.reload([path, dirname(path)]); } }) },
       "-",
@@ -1128,7 +1129,7 @@ export class Browser {
         if (!p) return;
         this.project = [this.folder!, p]; this.renderInfo(); toast("Projet suivi : délai et rappels activés", "ok");
       } }, "Suivre (" + CATEGORY_LABEL[c] + ")"))),
-      h("div.row", this.sendButton())) : null;
+      h("div.row.wrap", h("button.small", { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition. Pas besoin d'un projet", onclick: () => this.deliver() }, "Livrer au client"), this.sendButton())) : null;
     if (!e) { this.info.replaceChildren(projBox ?? h("div")); return; }
     const sel = this.sel.size;
     const exif = h("dl.exif");
@@ -1183,7 +1184,7 @@ export class Browser {
   /** Sélection en ligne du dossier ouvert (le suit comme projet si besoin). */
   sendButton(folder = this.folder): HTMLElement {
     const who = personLabel(this.project?.[1].category).toLowerCase();
-    return h("button.small", { title: `Mettre les photos en ligne : le ${who} reçoit un lien et choisit ses préférées`, onclick: () => folder && sendToClient(folder, { onChange: () => this.afterSend() }) }, `Envoyer au ${who}`);
+    return h("button.small", { title: `Mettre les photos en ligne : le ${who} reçoit un lien et choisit ses préférées`, onclick: () => folder && sendToClient(folder, { onChange: () => this.afterSend() }) }, `Faire choisir le ${who}`);
   }
 
   async afterSend() {
@@ -1329,6 +1330,14 @@ export class Browser {
       } catch (e) { toast("Échec de la copie : " + e, "err"); }
     } }, "Copier");
     m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
+  }
+
+  /** Album de livraison : les photos choisies, sinon celles que le filtre montre. */
+  deliver() {
+    if (!this.folder) return;
+    const pool = this.view.filter((e) => e.kind !== "video"), sel = pool.filter((e) => this.sel.has(e.path) && e.path !== this.autoSel);
+    if (!pool.length) return toast("Aucune photo à livrer dans ce dossier.");
+    void openAlbum(this.folder, (sel.length ? sel : pool).map((e) => e.path), () => this.afterSend());
   }
 
   exportSel() {

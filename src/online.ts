@@ -1,6 +1,7 @@
 // Sélection client en ligne : Studio 8 Sélection met des JPEG légers sur le serveur du studio,
 // le client choisit depuis un lien, et Studio 8 Sélection récupère les originaux choisis.
 import { api, ApplyReport, basename, Category, copyText, dirname, Entry, join, listen, OnlineCfg, openUrl, pickFolder, Project, ProjectEntry, reveal, Selection, Remark, fileUrl } from "./api";
+import { openAlbum } from "./album";
 import { CATEGORY_LABEL, confirmBox, fmtDate, fmtDateTime, h, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
 /** « client » ou « modèle » (shooting perso), en minuscules pour les phrases. */
@@ -107,7 +108,7 @@ async function copyPicked(p: ProjectEntry, s: Selection): Promise<boolean> {
 export async function recoverSelection(folder: string, onDone: () => void) {
   if (!onlineReady()) return setupHelp();
   const found = await api.projectOf(folder).catch(() => null);
-  if (!found?.[1].gallery?.id) return toast(`Aucun lien de sélection n'a été envoyé pour « ${basename(folder)} ». Utilisez d'abord « Envoyer au client… ».`, "info", 7000);
+  if (!found?.[1].gallery?.id) return toast(`Aucun lien de sélection n'a été envoyé pour « ${basename(folder)} ». Utilisez d'abord « Faire choisir le client… ».`, "info", 7000);
   const p: ProjectEntry = { drivePath: "", driveName: "", lastFileChange: 0, fileCount: 0, ...found[1], path: found[0] };
   const s = await fetchSelection(p);
   if (!s) return toast("Sélection illisible : " + (selErr.get(p.path) ?? "vérifiez la connexion internet") + ".", "err", 8000);
@@ -189,7 +190,7 @@ export function askTrack(folder: string): Promise<[string, Project] | null> {
     let done = false;
     // Le type se devine d'après les dossiers au-dessus (CLIENT/…), jamais d'après le dossier lui-même.
     let cat = guessCategory(dirname(root));
-    const m = modal(`Envoyer au ${qui(cat)}`, { onClose: () => !done && res(null) });
+    const m = modal(`Faire choisir le ${qui(cat)}`, { onClose: () => !done && res(null) });
     const client = h("input", { type: "text", placeholder: "Ex. Awa Koné" }) as HTMLInputElement;
     const cats = h("div.seg");
     const who = h("span");
@@ -197,7 +198,7 @@ export function askTrack(folder: string): Promise<[string, Project] | null> {
       // Shooting perso : on parle du modèle, sinon du client.
       who.textContent = `Nom du ${qui(cat)} (obligatoire)`;
       client.placeholder = cat === "perso" ? "Ex. Awa (modèle)" : "Ex. Awa Koné";
-      m.el.querySelector(".modal-head h2")!.textContent = `Envoyer au ${qui(cat)}`;
+      m.el.querySelector(".modal-head h2")!.textContent = `Faire choisir le ${qui(cat)}`;
       cats.replaceChildren(...(["client", "mariage", "evenement", "perso"] as const).map((c) => h("button" + (cat === c ? ".on" : ""), { onclick: () => { cat = c; paint(); } }, CATEGORY_LABEL[c])));
       (ok as HTMLButtonElement).disabled = !cat || !client.value.trim();
     };
@@ -225,13 +226,15 @@ export function askTrack(folder: string): Promise<[string, Project] | null> {
   });
 }
 
-/** « Envoyer au client » depuis n'importe où (Bibliothèque, Trier) : un dossier, ou des photos choisies.
+/** « Faire choisir le client » depuis n'importe où (Bibliothèque, Trier) : un dossier, ou des photos choisies.
  *  Si le dossier n'est pas encore un projet, on demande le type de séance et on le suit. */
 export async function sendToClient(folder: string, opts: { files?: string[]; onChange?: () => void } = {}) {
   if (!onlineReady()) return setupHelp();
   const onChange = opts.onChange ?? (() => {});
   let found = await api.projectOf(folder).catch(() => null);
   if (!found) {
+    // Photos déjà retouchées : il n'y a plus rien à choisir, on les livre.
+    if (await api.finishedPlace(folder).catch(() => false)) return openAlbum(folder, opts.files, onChange);
     found = await askTrack(folder);
     if (!found) return;
     toast("Projet créé : il apparaît dans l'onglet Projets", "ok");
@@ -256,7 +259,7 @@ export function setupHelp() {
 function publishForm(p: ProjectEntry, onChange: () => void, adding = false, start?: Start) {
   const o = settings.online;
   const w = qui(p.category);
-  const m = modal((adding ? "Ajouter des photos · " : `Envoyer au ${w} pour sélection · `) + p.name, { wide: true });
+  const m = modal((adding ? "Ajouter des photos · " : `Faire choisir le ${w} · `) + p.name, { wide: true });
   const st = { source: "", files: [] as Entry[], onlyRated: false, maxEdge: o.maxEdge || 1600, wm: o.watermark, days: o.days || 60 };
   const count = h("div.strong", "Recherche des photos…");
   const srcLabel = h("div.path", "…");
