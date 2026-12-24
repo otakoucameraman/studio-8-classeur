@@ -6,6 +6,8 @@ import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportFolder, isExports
 
 /** Au-delà, l'album devient lourd à envoyer et à regarder : un mariage entier se livre autrement. */
 const MAX = 60;
+/** 4 Go au plus : au-delà, l'archive « Tout télécharger » serait illisible (même calcul dans online.rs). */
+const MAX_BYTES = 4e9, sent = (e: Entry) => Math.min(e.size, /\.jpe?g$/i.test(e.name) ? 95 * 1024 * 1024 : 30e6);
 const isPhoto = (e: Entry) => e.kind !== "video";
 
 /** Le projet d'un dossier ; les retouches sont rangées à part, on cherche alors à quel projet elles sont. */
@@ -116,12 +118,13 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
       h("button.alb-i", { title: "Mettre en couverture", onclick: () => { cover = e.path; paint(); } }, h("img", { src: fileUrl("thumb", e.path, e.mtime), loading: "lazy" })),
       e.path === cover ? h("span.alb-c", "Couverture") : null,
       h("button.alb-x", { title: "Retirer de l'album", onclick: () => { list = list.filter((x) => x !== e); paint(); } }, "✕"))));
-    const raw = list.filter((e) => e.kind === "raw").length;
+    const raw = list.filter((e) => e.kind === "raw").length, heavy = list.reduce((n, e) => n + sent(e), 0) > MAX_BYTES;
     count.textContent = list.length ? `${plural(list.length, "photo")} · ${fmtSize(list.reduce((n, e) => n + e.size, 0))}` : "Aucune photo ici";
     warn.textContent = list.length > MAX ? `Un album contient ${MAX} photos au plus. Retirez-en, ou choisissez-les d'abord dans Trier.`
+      : heavy ? "Cet album est trop lourd (plus de 4 Go). Retirez des photos, ou faites deux albums."
       : raw ? `${plural(raw, "photo")} en RAW : vos retouches ne sont pas dessus. Choisissez plutôt le dossier des photos retouchées.`
       : !list.length ? "Cliquez sur « Changer de dossier… » et choisissez celui où vous avez exporté vos photos, n'importe où sur l'ordinateur." : "";
-    go.disabled = !list.length || list.length > MAX;
+    go.disabled = !list.length || list.length > MAX || heavy;
   };
   const load = async (d: string) => {
     list = (await api.listFolder(d, false).catch(() => [] as Entry[])).filter((e) => isPhoto(e) && e.rating >= 0);
@@ -206,7 +209,7 @@ export async function watchAlbums(list: ProjectEntry[]) {
     const key = s?.keep && !settings.notified[asks] ? asks : s && soon && !s.downloaded ? late : "";
     if (!key) continue;
     settings.notified[key] = new Date().toISOString().slice(0, 10); saveSettings();
-    const t = key === late ? `${p.client || p.name} n'a pas encore téléchargé ses photos : c'est possible jusqu'au ${fmtDate(end)}.`
+    const t = key === late ? `${p.client || p.name} n'a pas encore téléchargé ${s!.got?.length ? "toutes " : ""}ses photos : c'est possible jusqu'au ${fmtDate(end)}.`
       : g.until ? `${p.client || p.name} demande plus de temps pour télécharger ses photos.` : `${p.client || p.name} demande à garder son album en ligne.`;
     toast(t, "ok", 15000, { label: "Voir l'album", run: () => void status(path, p, () => {}) });
     if (settings.notify) notify("Studio 8 Sélection · album", t);
@@ -254,8 +257,9 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
       } }, "Supprimer en ligne")));
   m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Fermer"));
   try {
-    const s = await api.albumState(cfg(), path);
+    const s = await api.albumState(cfg(), path), some = (s.got ?? []).filter((n) => n in g.files).length;
     state.replaceChildren(s.downloaded ? h("div.strong.ok-text", `✓ Photos téléchargées par le ${who} le ${fmtDateTime(s.downloaded)}`)
+      : some ? h("div.strong", `Le ${who} a téléchargé ${plural(some, "photo")} sur ${g.count} pour l'instant.`)
       : s.opened ? h("div.strong", `Le ${who} a ouvert l'album le ${fmtDateTime(s.opened)}, sans rien télécharger pour l'instant.`)
         : h("div.strong", `Pas encore ouvert par le ${who}.`),
     ...(s.keep && g.until ? [h("div.warn-text", over ? `Le ${who} demande à nouveau ses photos. Si vous êtes d'accord, cliquez sur « Remettre le téléchargement… ».` : `Le ${who} demande plus de temps pour télécharger. Si vous êtes d'accord, cliquez sur « 2 semaines de plus ».`)] : []),

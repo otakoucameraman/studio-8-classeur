@@ -360,6 +360,7 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
       const wm = settings.watermark;
       // En ajout, les photos déjà en ligne sont gardées (elles ne sont pas renvoyées).
       const all = adding ? [...new Set([...Object.values(p.gallery?.files ?? {}).map((r) => (/^([A-Za-z]:|\/)/.test(r) ? r : join(p.path, r))), ...files])] : files;
+      const had = p.gallery?.files ?? {};
       const r = await api.galleryPublish(cfg(), {
         project: p.path, files: all, title: title.value.trim() || p.name, studio: studio.value.trim(), message: message.value.trim(),
         target: Math.max(0, Math.round(+target.value || 0)), pin: pin.value.trim(),
@@ -367,11 +368,12 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
         watermark: st.wm ? { text: wm.text || "©", logo: wm.logo, position: "center", opacity: 0.35, scale: 0.45 } : null,
       }, job);
       m.close();
+      const more = adding && Object.keys(r.gallery.files).some((n) => !(n in had));
       p.gallery = r.gallery;
-      if (+target.value > 0 && !p.deliverCount) p.deliverCount = Math.round(+target.value);
+      p.deliverCount = Math.round(+target.value) > 0 ? Math.round(+target.value) : null;
       if (r.failed.length) toast(`${r.failed.length} photo(s) non envoyée(s) : ${r.failed[0][1]}`, "err", 9000);
       onChange();
-      statusView(p, onChange, true);
+      statusView(p, onChange, !more || await reopened(p));
     } catch (e) { toast("Envoi impossible : " + e, "err", 9000); (go as HTMLButtonElement).disabled = false; prog.el.style.display = "none"; }
     finally { off(); }
   } }, adding ? "Mettre à jour la galerie" : "Mettre en ligne");
@@ -379,6 +381,18 @@ function publishForm(p: ProjectEntry, onChange: () => void, adding = false, star
   if (start?.files?.length) { const f = start.files; void loadFiles(f).then(() => offerAll(f, start.dir ?? dirname(f[0]))); }
   else if (start?.dir) void load(start.dir);
   else defaultSource(p).then(load);
+}
+
+/** Photos ajoutées après la validation : le client ne peut les choisir que si sa sélection est rouverte.
+ *  Faux : elle reste fermée. */
+async function reopened(p: ProjectEntry): Promise<boolean> {
+  if (!(await fetchSelection(p))?.validated) return true;
+  const w = qui(p.category);
+  if (await confirmBox("Rouvrir la sélection ?", `Le ${w} a déjà validé ses choix. Rouvrir sa sélection pour qu'il puisse aussi choisir parmi les nouvelles photos ? Ses choix sont gardés.`, "Rouvrir")) {
+    try { await api.galleryReopen(cfg(), p.path); return true; } catch (e) { toast("Sélection non rouverte : " + e, "err", 9000); return false; }
+  }
+  toast(`Photos ajoutées, mais le ${w} ne peut pas encore les choisir : cliquez sur « Rouvrir pour le ${w} ».`, "info", 9000);
+  return false;
 }
 
 async function statusView(p: ProjectEntry, onChange: () => void, fresh = false, start?: Start) {
