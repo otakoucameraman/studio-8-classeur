@@ -64,3 +64,5 @@
    Do instead: Looks s'ouvre sur la photo courante de Trier ou de la Bibliothèque (`LookHost` dans main.ts), notes et sélection passent par eux ; tout nouvel outil photo suit ce chemin, jamais un écran à part.
 7. **[2026-12-24] Développer et Retouche (IA comprise) retirés à la demande de l'utilisateur, pas au niveau**
    Do instead: ne pas les remettre sans demande ; le code est dans git au commit aa7a78a (`src/develop/`, `src-tauri/src/develop.rs`, `ia.rs`).
+8. **[2026-12-24] Pellicules « Argentique » de Looks calculées depuis les fiches techniques (données MIT de spectral_film_lut)**
+   Do instead: données refaites par `scripts/pellicules-donnees.py` (lecture seule, jamais exécuter ce projet), moteur `argLut` dans `public/studio8/index.html`, contrôle `node scripts/pellicules-verifier.cjs` ; nouvelles pellicules toujours à la FIN de STOCKS (index utilisé par les DCTL).
