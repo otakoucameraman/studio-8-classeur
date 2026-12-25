@@ -1850,10 +1850,11 @@ const hsh1=x=>{const q=Math.sin(x*127.1+311.7)*43758.5453;return (q-Math.floor(q
    hsI = tirage entier exact, snI = variation douce, fclk = numéro de l'image de pellicule (cadence de la vidéo, 24 par défaut). */
 const hsI=(a,b)=>{let x=(Math.imul(a|0,0x9E3779B1)^Math.imul((b|0)+0x7F4A7C15,0x85EBCA77))>>>0;x^=x>>>15;x=Math.imul(x,0x2C1B3C6D)>>>0;x^=x>>>12;x=Math.imul(x,0x297A2D39)>>>0;x^=x>>>15;return (x>>>0)/4294967296;};
 const snI=(x,k)=>{const i=Math.floor(x),u=x-i,s=u*u*(3-2*u);return hsI(i,k)*(1-s)+hsI(i+1,k)*s;};
-const fclk=img=>{const r=img.fps?(img.fps>33?img.fps/2:img.fps):24;return Math.floor(img.video.currentTime*r+.02);};
+let XT=null,XF=null; // export image par image : instant demandé, et image lue à la suite dans le fichier (sinon, celles de la vidéo affichée)
+const vT=v=>XT!=null?XT:v.currentTime,fclk=img=>{const r=img.fps?(img.fps>33?img.fps/2:img.fps):24;return Math.floor(vT(img.video)*r+.02);};
 const DMZ16=new Float32Array(16),DMZ8=new Float32Array(8);
 function filmAnim(U,dm,img){
-  const t=img.video.currentTime,fr=fclk(img),K=Math.round(U.uDmSeed*100)*131,R=(a,k)=>hsI(a,K+k),N=(x,k)=>snI(x,K+k),A=img.W/img.H,qx=A/Math.max(A,1),qy=1/Math.max(A,1);
+  const t=vT(img.video),fr=fclk(img),K=Math.round(U.uDmSeed*100)*131,R=(a,k)=>hsI(a,K+k),N=(x,k)=>snI(x,K+k),A=img.W/img.H,qx=A/Math.max(A,1),qy=1/Math.max(A,1);
   U.uDmV=1;
   const b=(.25+1.5*R(fr,3)**2)*(.4+1.2*N(t*.35,4))*(R(fr,5)<.03?3:1); // rafales : des passages propres, d'autres sales
   const gs=Math.floor(t/2.7+R(0,6));                                    // saleté collée : change toutes les 2 à 3 secondes
@@ -1892,13 +1893,13 @@ function resolve(st,img,refU){
   const ct=wb(le.coatT,le.coatG,.07,lw);lensU.uCoat=ct;
   {const pz=st.prism;lensU.uPrOn=pz.on&&pz.amt>0?1:0;lensU.uPrType=PRT[pz.type]||0;lensU.uPrN=pz.n;lensU.uPrAmt=pz.amt;lensU.uPrCen=pz.cen;lensU.uPrSoft=pz.soft;lensU.uPrDisp=pz.disp;
     // En vidéo le prisme vit : il flotte comme tenu à la main (rotation, position et force qui respirent), en plus de la rotation continue
-    const vt=img.video?img.video.currentTime:0,mv=img.video?pz.move:0,f=.25+pz.mspd*1.6;
+    const vt=img.video?vT(img.video):0,mv=img.video?pz.move:0,f=.25+pz.mspd*1.6;
     lensU.uPrRot=pz.rot*Math.PI/180+vt*pz.spin*1.5+mv*.5*wob(vt*f,3);lensU.uPrOff=[mv*.09*wob(vt*f*.8,17),mv*.09*wob(vt*f*.7,31)];lensU.uPrAmt=pz.amt*(1+mv*.3*wob(vt*f*.6,47));
     // Les reflets internes glissent et respirent comme quand la caméra ou la lumière bouge
     const gm=img.video?le.gmove:0;U.uGhM=[gm*.06*wob(vt*.55,61),gm*.06*wob(vt*.47,73),gm*.16*wob(vt*.4,89)];}
   U.uEdge=le.edge;U.uSph=le.sph;U.uVeil=le.veil;U.uStreak=le.streak;U.uVeilTint=wb(le.coatT,le.coatG,.35,lw);U.uGhost=le.ghost;U.uFringe=le.fringe;U.uMicro=le.micro;U.uStreakCol=STREAKC[le.streakCol]||STREAKC.bleu;U.uCornerTint=wb(le.cornerT,0,.3,lw);
   {const fk=st.flick;let fg=[1,1,1]; // Flicker : la lumière vacille d'une image à l'autre (vidéo seulement ; la moyenne reste celle de l'image)
-    if(fk&&fk.on&&fk.amt>0&&img.video){const t=img.video.currentTime,h=x=>{const q=Math.sin(x*127.1+311.7)*43758.5453;return (q-Math.floor(q))*2-1;},fr=fclk(img),fps=img.fps?(img.fps>33?img.fps/2:img.fps):24,sl=t*(1.5+fk.speed*6),i0=Math.floor(sl),u=sl-i0,sm=u*u*(3-2*u),
+    if(fk&&fk.on&&fk.amt>0&&img.video){const t=vT(img.video),h=x=>{const q=Math.sin(x*127.1+311.7)*43758.5453;return (q-Math.floor(q))*2-1;},fr=fclk(img),fps=img.fps?(img.fps>33?img.fps/2:img.fps):24,sl=t*(1.5+fk.speed*6),i0=Math.floor(sl),u=sl-i0,sm=u*u*(3-2*u),
       slow=h(i0*1.7)*(1-sm)+h((i0+1)*1.7)*sm,v=(1-fk.rnd)*Math.sin(6.2832*(1+fk.speed*(.42*fps-1))*t)+fk.rnd*(.65*h(fr)+.6*slow),e=Math.pow(2,fk.amt*.9*v),w=fk.col*fk.amt*.25*(.6*h(fr+91)+.7*slow);
       fg=[e*(1+w),e,e*(1-w)];}
     U.uFlick=fg;}
@@ -2944,7 +2945,7 @@ const lockUI=()=>{try{const on=!!(REC||XL);wake(on);document.body.classList.togg
   if(on){const a=document.activeElement;if(a&&a.closest&&a.closest('#bar,#strip,#panel'))a.blur();}}catch(e){}}; // pendant un export, la barre, la bibliothèque et les réglages sont mis en attente
 /* Image vidéo -> carte graphique. Une très grande vidéo (Insta360 5,7K ou 8K, 4K sur téléphone) est d'abord réduite à la taille de travail :
    envoyée entière, chaque image prendrait plus de 100 Mo de mémoire graphique et l'iPhone ou l'iPad finirait par la reprendre */
-function vidUp(c){const v=c.video,vw=v.videoWidth,vh=v.videoHeight;gl.bindTexture(gl.TEXTURE_2D,c.vtex);
+function vidUp(c){const v=XF||c.video,vw=XF?v.displayWidth:v.videoWidth,vh=XF?v.displayHeight:v.videoHeight;gl.bindTexture(gl.TEXTURE_2D,c.vtex);
   if(Math.max(vw,vh)>(COARSE?2560:4096)&&(vw>c.W*1.15||vh>c.H*1.15)){
     let cv=c._dc;if(!cv||cv.width!==c.W||cv.height!==c.H){cv=c._dc=document.createElement('canvas');cv.width=c.W;cv.height=c.H;c._dx=cv.getContext('2d',{alpha:false});if(c._dx)c._dx.imageSmoothingQuality='high';}
     if(c._dx){c._dx.drawImage(v,0,0,c.W,c.H);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cv);return;}}
@@ -3076,6 +3077,16 @@ async function hqAudioCfg(){if(!window.AudioEncoder||!window.AudioData)return nu
     if(c.codec==='opus'&&APPLE_WEB)continue; // son Opus dans un MP4 : Photos le refuse et l'iPhone ne le lit pas
     try{if((await AudioEncoder.isConfigSupported(c)).supported)return c;}catch(e){}}
   return null;}
+function stTab(m,one,sb){ // MP4 / MOV : place, taille et instant de chaque échantillon d'une piste
+  const z=one(sb,'stsz'),sc=one(sb,'stsc'),tt=one(sb,'stts'),co=one(sb,'stco'),c8=one(sb,'co64');if(!z||!sc||!tt||!(co||c8))return null;
+  const n=U4(m,z.a+8),fix=U4(m,z.a+4),size=new Array(n);for(let i=0;i<n;i++)size[i]=fix||U4(m,z.a+12+i*4);
+  const nc=U4(m,(co||c8).a+4),chk=new Array(nc);for(let i=0;i<nc;i++)chk[i]=co?U4(m,co.a+8+i*4):U8(m,c8.a+8+i*8);
+  const ns=U4(m,sc.a+4),off=new Array(n);let s=0;
+  for(let j=0;j<ns;j++){const f=U4(m,sc.a+8+j*12)-1,per=U4(m,sc.a+12+j*12),l=j+1<ns?U4(m,sc.a+8+(j+1)*12)-1:nc;
+    for(let c=f;c<l&&s<n;c++){let o=chk[c];for(let k=0;k<per&&s<n;k++){off[s]=o;o+=size[s];s++;}}}
+  if(s<n)return null;
+  const t=new Array(n),d=new Array(n);{let q=0,cur=0;const ne=U4(m,tt.a+4);for(let j=0;j<ne;j++){const cnt=U4(m,tt.a+8+j*8),dl=U4(m,tt.a+12+j*8);for(let k=0;k<cnt&&q<n;k++){t[q]=cur;d[q]=dl;cur+=dl;q++;}}if(q<n)return null;}
+  return {n,size,off,t,d};}
 /* Son AAC d'origine d'un MP4 / MOV (vidéos d'iPhone, d'appareils photo…) : recopié tel quel dans l'export, sans réencodage ni perte */
 async function aacTrack(it){try{
   const R=await rdOf(it);if(!R)return null;const M=await mp4Read(R);if(!M.moov||M.frag)return null;const m=M.moov,{one,kids}=M;
@@ -3091,16 +3102,9 @@ async function aacTrack(it){try{
     while(p<es.b&&!asc){const tag=m[p++],n=len();if(tag===3){p+=2;const f=m[p++];if(f&128)p+=2;if(f&64)p+=1+m[p];if(f&32)p+=2;}else if(tag===4){if(m[p]!==0x40)return null;p+=13;}else if(tag===5){asc=m.slice(p,p+n);}else p+=n;}}
   if(!asc||asc.length<2)return null;
   const SR=[96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000,7350],fi=((asc[0]&7)<<1)|(asc[1]>>7),sr=SR[fi]||0,ch=(asc[1]>>3)&15;if(!sr||!ch)return null;
-  const z=one(sb,'stsz'),sc=one(sb,'stsc'),tt=one(sb,'stts'),co=one(sb,'stco'),c8=one(sb,'co64');if(!z||!sc||!tt||!(co||c8))return null;
-  const n=U4(m,z.a+8),fix=U4(m,z.a+4),size=new Array(n);for(let i=0;i<n;i++)size[i]=fix||U4(m,z.a+12+i*4);
-  const nc=U4(m,(co||c8).a+4),chk=new Array(nc);for(let i=0;i<nc;i++)chk[i]=co?U4(m,co.a+8+i*4):U8(m,c8.a+8+i*8);
-  const ns=U4(m,sc.a+4),off=new Array(n);let s=0;
-  for(let j=0;j<ns;j++){const f=U4(m,sc.a+8+j*12)-1,per=U4(m,sc.a+12+j*12),l=j+1<ns?U4(m,sc.a+8+(j+1)*12)-1:nc;
-    for(let c=f;c<l&&s<n;c++){let o=chk[c];for(let k=0;k<per&&s<n;k++){off[s]=o;o+=size[s];s++;}}}
-  if(s<n)return null;
-  const t=new Array(n),d=new Array(n);{let q=0,cur=0;const ne=U4(m,tt.a+4);for(let j=0;j<ne;j++){const cnt=U4(m,tt.a+8+j*8),dl=U4(m,tt.a+12+j*8);for(let k=0;k<cnt&&q<n;k++){t[q]=cur;d[q]=dl;cur+=dl;q++;}}if(q<n)return null;}
+  const Q=stTab(m,one,sb);if(!Q)return null;
   let t0=0;{const ed=one(one(tk,'edts'),'elst');if(ed&&U4(m,ed.a+4)>0){const v=m[ed.a];const mt=v===1?U8(m,ed.a+16):U4(m,ed.a+12);if(mt>0&&mt<0x7fffffff)t0=mt;}} // retard de démarrage du codeur AAC
-  return {R,asc,sr,ch,ts,n,size,off,t,d,t0};
+  return Object.assign({R,asc,sr,ch,ts,t0},Q);
 }catch(e){console.warn('son AAC',e);return null;}}
 /* Lecture d'un fichier de la bibliothèque par tranches, sans le charger en mémoire (application Mac : directement sur le disque) */
 async function rdOf(it){
@@ -3229,10 +3233,45 @@ async function hqSeek(v,t,fps){ // se place sur l'image qui couvre l'instant t, 
     await new Promise(res=>{let d=false;const fin=()=>{if(d)return;d=true;clearTimeout(to);v.removeEventListener('seeked',fin);res();},to=setTimeout(fin,8000);v.addEventListener('seeked',fin);v.currentTime=t;});
     if(pf&&!md)await Promise.race([pf,pause(200)]);
     if(!md)return;const dt=t-md.mediaTime;if(dt>-.2/fps&&dt<1.2/fps)return;}}
+/* Lecture suivie : l'export lit les images du fichier l'une après l'autre au lieu d'y sauter image par image (bien plus rapide, surtout en 4K).
+   Rend null si le fichier ou l'appareil ne s'y prête pas : l'export garde alors la méthode par sauts. */
+async function vidTrack(it){try{
+  if(!window.VideoDecoder||!it)return null;const R=await rdOf(it);if(!R)return null;const M=await mp4Read(R);if(!M.moov||M.frag)return null;const m=M.moov,{one,kids}=M;
+  const tk=M.top.find(t=>{if(t.ty!=='trak')return false;const h=one(one(t,'mdia'),'hdlr');return h&&S4(m,h.a+8)==='vide';});if(!tk)return null;
+  const md=one(tk,'mdia'),mh=one(md,'mdhd'),mv=M.top.find(k=>k.ty==='mvhd'),sb=one(one(md,'minf'),'stbl'),sd=one(sb,'stsd');if(!mh||!mv||!sd||U4(m,sd.a+4)!==1)return null;
+  const ts=U4(m,mh.a+(m[mh.a]===1?20:12)),mts=U4(m,mv.a+(m[mv.a]===1?20:12)),e=sd.a+8,ty=S4(m,e+4),hx=x=>x.toString(16).padStart(2,'0').toUpperCase();if(!ts||!mts)return null;
+  const box=kids(e+86,Math.min(sd.b,e+U4(m,e))),av=box.find(k=>k.ty==='avcC'),hv=box.find(k=>k.ty==='hvcC');let codec;
+  if(av&&/^avc[13]$/.test(ty))codec=ty+'.'+hx(m[av.a+1])+hx(m[av.a+2])+hx(m[av.a+3]);
+  else if(hv&&/^(hvc1|hev1)$/.test(ty)){const h=hv.a,b=m[h+1],f=U4(m,h+2);let q=0;for(let i=0;i<32;i++)if(f>>>i&1)q|=1<<(31-i);const c=[...m.slice(h+6,h+12)];while(c.length&&!c[c.length-1])c.pop();
+    codec=[ty,['','A','B','C'][b>>6]+(b&31),(q>>>0).toString(16).toUpperCase(),(b&32?'H':'L')+m[h+12],...c.map(x=>x.toString(16).toUpperCase())].join('.');}
+  else return null;
+  const Q=stTab(m,one,sb),k=av||hv,cfg={codec,description:m.slice(k.a,k.b),codedWidth:(m[e+32]<<8)|m[e+33],codedHeight:(m[e+34]<<8)|m[e+35]};if(!Q||!Q.n||!(await VideoDecoder.isConfigSupported(cfg)).supported)return null;
+  let sh=0;const ed=one(one(tk,'edts'),'elst');if(ed){const v1=m[ed.a]===1,n=U4(m,ed.a+4),w=v1?20:12;let real=0;for(let i=0;i<n;i++){const o=ed.a+8+i*w,du=v1?U8(m,o):U4(m,o),neg=U4(m,o+(v1?8:4))===0xffffffff;if(neg&&!real)sh+=du/mts;else if(!neg&&!real++)sh-=(v1?U8(m,o+8):U4(m,o+4))/ts;else return null;}} // début décalé dans le fichier
+  const ct=one(sb,'ctts'),ss=one(sb,'stss'),pts=new Float64Array(Q.n),key=new Uint8Array(Q.n).fill(ss?0:1);let i=0;
+  if(ct)for(let j=0,n=U4(m,ct.a+4);j<n;j++)for(let c=U4(m,ct.a+8+j*8),x=U4(m,ct.a+12+j*8)|0;c>0&&i<Q.n;c--,i++)pts[i]=x;
+  for(let j=0;j<Q.n;j++)pts[j]=(pts[j]+Q.t[j])/ts+sh;if(ss)for(let j=0,n=U4(m,ss.a+4);j<n;j++)key[U4(m,ss.a+8+j*4)-1]=1;
+  return Object.assign({R,cfg,pts,key},Q);
+}catch(e){console.warn('lecture suivie',e);return null;}}
+function vidReader(T,from){ // images dans l'ordre à partir de l'instant « from » ; frame(t) rend celle qui couvre t
+  let i=0,fr=[],bad=null,end=false,dead=false,busyP=false,wake=null,blk=null,nxt=null;for(let j=0;j<T.n;j++)if(T.key[j]&&T.pts[j]<=from+1e-4)i=j;
+  const ping=()=>{if(wake){const w=wake;wake=null;w();}},fail=e=>{bad=bad||e;ping();},ts=f=>f.timestamp/1e6-1e-5;
+  const dec=new VideoDecoder({output:f=>{if(dead)f.close();else{fr.push(f);ping();}},error:fail});dec.configure(T.cfg);dec.addEventListener('dequeue',()=>pump());
+  const read=a=>{let b=a,e=T.off[a]+T.size[a];while(b+1<T.n&&T.off[b+1]>=e&&T.off[b+1]-e<1<<20&&T.off[b+1]+T.size[b+1]-T.off[a]<12<<20){b++;e=T.off[b]+T.size[b];}const p=T.R.rd(T.off[a],e-T.off[a]);p.catch(()=>{});return {a,b,p};}; // une dizaine de Mo à la fois, la suite est lue d'avance
+  async function pump(){if(busyP||dead||bad)return;busyP=true;
+    try{while(!dead&&i<T.n&&dec.decodeQueueSize<4&&fr.length<4){if(!blk||i>blk.b){blk=nxt&&nxt.a===i?nxt:read(i);nxt=blk.b+1<T.n?read(blk.b+1):null;}
+        const u=await blk.p;if(dead)break;const o=T.off[i]-T.off[blk.a];dec.decode(new EncodedVideoChunk({type:T.key[i]?'key':'delta',timestamp:Math.round(T.pts[i]*1e6),data:u.subarray(o,o+T.size[i])}));i++;
+        if(i===T.n)dec.flush().then(()=>{end=true;ping();},fail);}}catch(e){fail(e);}busyP=false;}
+  return {async frame(t){for(let k=0;;){while(fr.length>1&&ts(fr[1])<=t)fr.shift().close();pump();if(bad)throw bad;if(fr.length>1||(end&&fr.length))return fr[0];if(end||k>9)throw new Error('image absente');
+      let to;const w=new Promise(r=>{wake=()=>r(0);to=setTimeout(()=>r(1),1000);});k=await w?k+1:0;clearTimeout(to);}},
+    close(){dead=true;for(const f of fr)f.close();fr=[];try{dec.close();}catch(e){}}};}
+/* Avant de s'y fier : une image du milieu, lue des deux façons, doit être la même (couleurs, sens, instant) */
+async function vidSame(c,T,t,fps){let F=null;const o=mkRT(96,54,true),cam=VCAMS[0],shot=()=>{vidUp(c);pass(PR.vdec,o,{uTex:c.vtex,uCv:cam[2],uM:cam[4],uRoll:0,uVGain:1});const b=new Uint8Array(96*54*4);gl.readPixels(0,0,96,54,gl.RGBA,gl.UNSIGNED_BYTE,b);return b;};
+  try{await hqSeek(c.video,t,fps);const a=shot();F=vidReader(T,t);XF=await F.frame(t);const b=shot();let d=0;for(let i=0;i<a.length;i++)d+=Math.abs(a[i]-b[i]);d/=96*54*3;if(d>1.5)console.warn('lecture suivie : écart '+d.toFixed(2));return d<=1.5;}
+  catch(e){console.warn('lecture suivie',e);return false;}finally{XF=null;if(F)F.close();freeRT(o);}}
 async function exportVideoHQ(sink){
   $('#dlg').close();if(MT.on)mtFxSel(-1);const seq=MT.on&&MT.segs.length>0;if(seq)mtKeep();
   const name0=seq?'montage':baseName(cur.name),msg=$(seq?'#mMsg':'#vMsg'),bStop=$(seq?'#mStop':'#vStop'),bSave=$(seq?'#mSave':'#vSave'),hide=seq?['#mAdd','#mPlay','#mCut','#mIn','#mOut','#mL','#mR','#mDel','#mFxAdd','#mMore','#mZo','#mZi']:['#vPlay','#vSeek','#vMute'];
-  let ok=false,failed=false,blob=null,note='',venc=null,aenc=null,X=null,err=null,info='';
+  let ok=false,failed=false,blob=null,note='',venc=null,aenc=null,X=null,err=null,info='',F=null;const PB=[],TK=new Map();
   try{
     if(cur&&cur.video){cur.video.pause();vqFull(cur);}view.split=false;view.before=false;if(brush.mod)$('#brX').click();updateViewUI();
     if(!seq&&dirty)frame(); // un réglage pas encore affiché : il est d'abord appliqué sur l'image à l'écran
@@ -3272,6 +3311,16 @@ async function exportVideoHQ(sink){
     // cibles : image finale 8 bits, puis ses plans Y, U, V rangés pour une seule lecture
     const CW8=Math.ceil(EW/8),TW=2*CW8,TH=EH+EH/2,st=TW*4,cw=EW/2,chh=EH/2;
     X={rt:mkRT(EW,EH,true),pk:mkRT(TW,TH,true),w:EW,h:EH,buf:new Uint8Array(st*TH),yuv:new Uint8Array(EW*EH*3/2)};glCheck('export '+EW+'×'+EH);XR=X;
+    for(let i=0;i<3;i++){const b=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,b);gl.bufferData(gl.PIXEL_PACK_BUFFER,st*TH,gl.STREAM_READ);PB.push({b,on:false});}gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+    const turn=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();r();};c.port2.postMessage(0);});
+    const enc=async q=>{ // image calculée il y a deux tours : la carte graphique a eu le temps de la finir, on la relit sans l'arrêter
+      for(let i=0;i<400&&gl.clientWaitSync(q.s,gl.SYNC_FLUSH_COMMANDS_BIT,0)===gl.TIMEOUT_EXPIRED;i++)await turn();gl.deleteSync(q.s);q.on=false;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,q.b);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,X.buf);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+      const B=X.buf,Y=X.yuv,uo=EW*EH,vo=uo+cw*chh;
+      if(st===EW)Y.set(B.subarray(0,uo));else for(let r=0;r<EH;r++)Y.set(B.subarray(r*st,r*st+EW),r*EW);
+      for(let r=0;r<chh;r++){const o=(EH+r)*st;Y.set(B.subarray(o,o+cw),uo+r*cw);Y.set(B.subarray(o+CW8*4,o+CW8*4+cw),vo+r*cw);}
+      const vf=new VideoFrame(Y,{format:'I420',codedWidth:EW,codedHeight:EH,timestamp:Math.round(q.gi*1e6/fps),duration:Math.round(1e6/fps),colorSpace:CS});
+      venc.encode(vf,{keyFrame:q.gi%gop===0});vf.close();};
     let aDone=0;
     let pFirst=true;
     const feedPass=async(g,g0,upTo)=>{const T=g.aac;if(!T||T==='none')return;if(g.ai==null)g.ai=0;
@@ -3292,25 +3341,28 @@ async function exportVideoHQ(sink){
       const v=cur.video;v.pause();v.loop=false;REC.fit=seq;
       {const z=Math.min(EW/v.videoWidth,EH/v.videoHeight,1);vidSize(cur,Math.max(2,Math.round(v.videoWidth*z/2)*2),Math.max(2,Math.round(v.videoHeight*z/2)*2));} // le clip est calculé à la taille du fichier
       g.ab=null;if(audio&&!apass){const ab=await hqAudioOf(g.it);if(ab==='big')note=BIG;else if(ab==='err')note=ERR;else g.ab=ab;}
+      if(!TK.has(g.it)){msg.textContent='Préparation de l\'export…';let T=await vidTrack(g.it);if(T&&!(await vidSame(cur,T,Math.min((g.a+g.b)/2,(v.duration||1e9)-.001),fps)))T=null;TK.set(g.it,T);}
+      if(TK.get(g.it))F=vidReader(TK.get(g.it),g.a+.5/fps);
       for(let n=0;n<g.n&&!REC.cancel;n++,gi++){
-        await hqSeek(v,Math.min(g.a+(n+.5)/fps,(v.duration||1e9)-.001),fps);if(REC.cancel)break;
+        const t=Math.min(g.a+(n+.5)/fps,(v.duration||1e9)-.001);
+        if(F)try{XF=await F.frame(t);XT=t;}catch(e){console.warn('lecture suivie arrêtée',e);F.close();F=XF=XT=null;}
+        if(!F)await hqSeek(v,t,fps);if(REC.cancel)break;
+        {const w=performance.now();X.quiet=n>0&&w-(X.seen||0)<400;if(!X.quiet)X.seen=w;} // l'écran n'est rafraîchi que de temps en temps : tout le calcul va au fichier
         vidDecode();cur.vNew=true;frame();if(REC.err)throw REC.err;
-        pass(PR.yuv,X.pk,{uTex:X.rt.tex,uSz:[EW,EH],uCW:CW8});gl.readPixels(0,0,TW,TH,gl.RGBA,gl.UNSIGNED_BYTE,X.buf);
-        const B=X.buf,Y=X.yuv,uo=EW*EH,vo=uo+cw*chh;
-        if(st===EW)Y.set(B.subarray(0,uo));else for(let r=0;r<EH;r++)Y.set(B.subarray(r*st,r*st+EW),r*EW);
-        for(let r=0;r<chh;r++){const o=(EH+r)*st;Y.set(B.subarray(o,o+cw),uo+r*cw);Y.set(B.subarray(o+CW8*4,o+CW8*4+cw),vo+r*cw);}
-        const vf=new VideoFrame(Y,{format:'I420',codedWidth:EW,codedHeight:EH,timestamp:Math.round(gi*1e6/fps),duration:Math.round(1e6/fps),colorSpace:CS});
-        venc.encode(vf,{keyFrame:gi%gop===0});vf.close();
+        const q=PB[gi%3];if(q.on)await enc(q);
+        pass(PR.yuv,X.pk,{uTex:X.rt.tex,uSz:[EW,EH],uCW:CW8});gl.bindBuffer(gl.PIXEL_PACK_BUFFER,q.b);gl.readPixels(0,0,TW,TH,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+        q.s=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);q.gi=gi;q.on=true;gl.flush();await turn();
         feed(g,g0,g0+(n+1)/fps+.5);if(apass)await feedPass(g,g0,g0+(n+1)/fps+.5);if(err)throw err;
         while(venc.encodeQueueSize>3&&!REC.cancel&&!err)await new Promise(r=>{const to=setTimeout(r,250);venc.addEventListener('dequeue',()=>{clearTimeout(to);r();},{once:true});});
         if(gi%2===0){const left=(performance.now()-t0)/1000/(gi+1)*(N-gi-1);msg.textContent='Export image par image : '+Math.round(100*(gi+1)/N)+' %'+(gi>6?' — reste environ '+(left>90?Math.round(left/60)+' min':Math.max(1,Math.round(left))+' s'):'')+' — gardez l\'application à l\'écran';}
       }
+      if(F){F.close();F=XF=XT=null;}
       feed(g,g0,g0+g.n/fps);if(apass)await feedPass(g,g0,g0+g.n/fps);g0+=g.n/fps;g.ab=null;if(g.it&&!segs.slice(k+1).some(x=>x.it===g.it))AUC.delete(g.it.id); // son de ce fichier libéré dès qu'il ne sert plus
     }
-    if(!REC.cancel){msg.textContent='Finalisation du fichier…';await venc.flush();if(aenc)await aenc.flush();if(err)throw err;muxer.finalize();
+    if(!REC.cancel){msg.textContent='Finalisation du fichier…';for(const q of PB.filter(q=>q.on).sort((a,b)=>a.gi-b.gi))await enc(q);await venc.flush();if(aenc)await aenc.flush();if(err)throw err;muxer.finalize();
       blob=new Blob(parts.map(p=>p.b),{type:'video/mp4'});ok=true;info=EW+'×'+EH+' px, '+String(fps).replace('.',',')+' images/s'+(plan.mux==='vp9'?', codec VP9 (lisible dans Chrome et VLC ; H.264 indisponible sur cet appareil)':'');}
   }catch(e){console.error(e);failed=true;toast('Export image par image impossible : '+(/M.moire GPU|OUT_OF_MEMORY/i.test(e.message||'')?'mémoire graphique insuffisante pour cette taille. Choisissez une taille plus petite.':(e.message||e)));}
-  finally{XR=null;try{if(venc&&venc.state!=='closed')venc.close();}catch(e){}try{if(aenc&&aenc.state!=='closed')aenc.close();}catch(e){}
+  finally{XR=XF=XT=null;if(F)F.close();for(const q of PB){if(q.on)gl.deleteSync(q.s);gl.deleteBuffer(q.b);}try{if(venc&&venc.state!=='closed')venc.close();}catch(e){}try{if(aenc&&aenc.state!=='closed')aenc.close();}catch(e){}
     if(X){freeRT(X.rt);freeRT(X.pk);}AUC.clear();
     try{if(cur&&cur.video){const [w,h]=vidPvSize(cur.video);vidSize(cur,w,h);cur.video.loop=!seq;cur.video.muted=MT.muted;vidDecode();cur.vNew=true;}}catch(e){console.error(e);}
     REC=null;lockUI();bStop.hidden=true;hide.forEach(h=>$(h).hidden=false);msg.textContent='';resize();invalidate();vidUI();}
@@ -3395,7 +3447,7 @@ function mtSave(){mtKeep();try{localStorage.setItem(pjKey('s8v.mt'),JSON.stringi
 function mtSaveSoon(){clearTimeout(mtT);mtT=setTimeout(mtSave,600);}
 function mtRestore(){try{const d=JSON.parse(localStorage.getItem(pjKey('s8v.mt'))||'null');if(d&&Array.isArray(d.segs))MT.segs=d.segs.filter(g=>g&&cat.some(c=>c.id===g.cid)&&g.b>g.a).map(g=>({id:MT.uid++,cid:g.cid,a:+g.a,b:+g.b,d:+g.d||0,state:sanitize(g.state)}));
     if(d&&Array.isArray(d.fx))MT.fx=d.fx.filter(f=>f&&FXN[f.mod]&&f.p&&f.t1>f.t0).map(f=>({mod:f.mod,t0:+f.t0,t1:+f.t1,p:f.p}));}catch(e){}}
-const mtGlobal=()=>{let t=0;for(let i=0;i<MT.k;i++)t+=MT.segs[i].b-MT.segs[i].a;const g=MT.segs[MT.k];if(g&&cur&&cur.video)t+=Math.min(g.b,Math.max(g.a,cur.video.currentTime))-g.a;return t;};
+const mtGlobal=()=>{let t=0;for(let i=0;i<MT.k;i++)t+=MT.segs[i].b-MT.segs[i].a;const g=MT.segs[MT.k];if(g&&cur&&cur.video)t+=Math.min(g.b,Math.max(g.a,vT(cur.video)))-g.a;return t;};
 const mtTotal=()=>MT.segs.reduce((t,x)=>t+x.b-x.a,0);
 const mtPPS=()=>$('#mInner').getBoundingClientRect().width/Math.max(.01,mtTotal()); // pixels par seconde
 const mtTAt=x=>{const r=$('#mInner').getBoundingClientRect();return Math.min(1,Math.max(0,(x-r.left)/Math.max(1,r.width)))*mtTotal();};
@@ -3931,11 +3983,12 @@ function frame(){
     const r=viewRect(),cw=canvas.width,ch=canvas.height,gy=ch-r.y-r.dh;
     const msel=[[0,0,0,0],[0,0,0,0]];if(brush.mod&&$('#brV').checked){const q=MCH[brush.mod];msel[q[0]][q[1]]=1;}
     const sx=view.split?Math.round(view.splitX*cw):-1;
-    draw(set,S,null,[0,0,cw,ch],Object.assign({uA:[1/r.dw,-1/r.dh],uB:[-r.x/r.dw,1+gy/r.dh],uBypass:view.before?1:0,uMSelA:msel[0],uMSelB:msel[1],uZShow:state.zone.on&&window.modPage&&modPage()==='zone'?1:0,uSplit:sx,uLockG:cur.lockG,uGrainRes:Math.max(r.dw,r.dh),uDither:1},EMB()?{uBg:[.0745,.0745,.0824]}:null,cur.video?{uSeed:11+fclk(cur)%4096}:null,REC?{uZShow:0,uSplit:-1,uBypass:0,uMSelA:[0,0,0,0],uMSelB:[0,0,0,0]}:null));
-    mkOverlay(r,cw,ch,gy);if(cur.mkOK)mkNeed(cur,L);
+    const calm=XR&&XR.quiet;
+    if(!calm)draw(set,S,null,[0,0,cw,ch],Object.assign({uA:[1/r.dw,-1/r.dh],uB:[-r.x/r.dw,1+gy/r.dh],uBypass:view.before?1:0,uMSelA:msel[0],uMSelB:msel[1],uZShow:state.zone.on&&window.modPage&&modPage()==='zone'?1:0,uSplit:sx,uLockG:cur.lockG,uGrainRes:Math.max(r.dw,r.dh),uDither:1},EMB()?{uBg:[.0745,.0745,.0824]}:null,cur.video?{uSeed:11+fclk(cur)%4096}:null,REC?{uZShow:0,uSplit:-1,uBypass:0,uMSelA:[0,0,0,0],uMSelB:[0,0,0,0]}:null));
+    if(!calm)mkOverlay(r,cw,ch,gy);if(cur.mkOK)mkNeed(cur,L);
     if(XR){const z=Math.min(XR.w/cur.W,XR.h/cur.H),dw=cur.W*z,dh=cur.H*z,x=Math.round((XR.w-dw)/2),y=Math.round((XR.h-dh)/2); // export : même image, à la taille du fichier, sans les repères d'écran
       draw(set,S,XR.rt,null,Object.assign({uA:[1/dw,1/dh],uB:[-x/dw,-y/dh],uLockG:cur.lockG,uGrainRes:Math.max(dw,dh),uDither:1,uBg:[0,0,0]},cur.video?{uSeed:11+fclk(cur)%4096}:null));}
-    hud(r);mkHandles();if(window.s8seen)window.s8seen(r);
+    if(!calm){hud(r);mkHandles();if(window.s8seen)window.s8seen(r);}
   }catch(e){console.error(e);if(REC&&REC.hq)REC.err=e;else toast(e.message||String(e));}
 }
 function hud(r){
