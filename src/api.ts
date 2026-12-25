@@ -94,7 +94,9 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   /** Coups de cœur et petites notes du client (noms en ligne). */
   notes?: Record<string, Remark>;
   /** Album de livraison : occasion et textes choisis. */
-  theme?: string; message?: string; thanks?: string; cover?: string; until?: number; design?: Design | null }
+  theme?: string; message?: string; thanks?: string; cover?: string; until?: number; design?: Design | null;
+  /** Album à solder : le client regarde (photos signées), sans pouvoir télécharger ; `days` : jours de téléchargement à partir du solde. */
+  locked?: boolean; days?: number }
 /** Album dessiné par Claude : du style, des traits et l'ordre des photos (numéros à partir de 1, la couverture). */
 export interface Design { concept: string; message: string; thanks: string; motif: string[]; rows: { style: string; photos: number[]; say: string }[]; css: string }
 /** Ce que le client dit d'une photo dans sa galerie. */
@@ -281,6 +283,8 @@ export const api = {
   albumState: (cfg: OnlineCfg, project: string) => call<Selection>("album_state", { cfg, project }),
   finishedPlace: (dir: string) => call<boolean>("finished_place", { dir }),
   albumKeep: (cfg: OnlineCfg, project: string, date: number, until: boolean) => call<Gallery>("album_keep", { cfg, project, date, until }),
+  /** Le client a soldé : le même lien s'ouvre au téléchargement. */
+  albumUnlock: (cfg: OnlineCfg, project: string) => call<Gallery>("album_unlock", { cfg, project }),
   albumRemove: (cfg: OnlineCfg, project: string) => call<void>("album_remove", { cfg, project }),
   onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number }>("online_usage", { cfg }),
   albumDesign: (key: string, ask: Record<string, unknown>) => call<{ design: Design; usd: number }>("album_design", { key, ask }),

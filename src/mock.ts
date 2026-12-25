@@ -468,9 +468,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return { gallery, uploaded: total, failed: [] };
     }
     case "album_publish": {
-      const r = args.req as { files: string[]; project: string; pin: string; days: number }, total = r.files.length;
+      const r = args.req as { files: string[]; project: string; pin: string; days: number; lock: unknown }, total = r.files.length;
       for (let i = 1; i <= total; i++) { emit("copy-progress", { done: i, total, name: `Awa_${i}.jpg`, job: args.job }); await new Promise((ok) => setTimeout(ok, 40)); }
-      const album = { id: "A1bumDem0Pq7xY" + freeAlbums.size, url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xY" + freeAlbums.size, published: now, count: total, pin: r.pin, expires: 0, until: r.days ? now + r.days * DAY : 0, files: Object.fromEntries(r.files.map((f) => [f.split("/").pop()!, f])), cover: r.files[0].split("/").pop(), appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, design: (args.req as { design: Design | null }).design, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
+      const album = { id: "A1bumDem0Pq7xY" + freeAlbums.size, url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xY" + freeAlbums.size, published: now, count: total, pin: r.pin, expires: 0, until: r.days && !r.lock ? now + r.days * DAY : 0, locked: !!r.lock, days: r.days, files: Object.fromEntries(r.files.map((f) => [f.split("/").pop()!, f])), cover: r.files[0].split("/").pop(), appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, design: (args.req as { design: Design | null }).design, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
       const p = projects.find((x) => x.path === r.project) as Record<string, unknown> | undefined;
       if (p) p.album = album;
       const f = freeAlbums.get(r.project); if (f) { f.album = album; f.client = (args.req as { client: string }).client; }
@@ -482,6 +482,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
         rows: q.photos.slice(1).map((_, i) => ({ style: i % 3 ? "inset" : "solo", photos: [i + 2], say: "" })), css: `:root{--paper:hsl(${hue} 40% 95%);--ink:hsl(${hue} 60% 16%);--soft:hsl(${hue} 20% 36%);--mark:hsl(${hue} 60% 40%);--glow:hsl(${hue} 80% 82%);--serif:Gloock,serif;--sans:Jost,sans-serif}${q.defects.length ? "" : ".open p{color:var(--paper)}"}` } };
     }
     case "album_state": return { picked: [], validated: false, updated: now, comment: "", opened: now - 7200_000, validatedAt: null, downloaded: now - 3600_000, keep: now - 1800_000 };
+    case "album_unlock": { const a = ((projects.find((x) => x.path === args.project) ?? freeAlbums.get(args.project as string)) as { album: { days: number; until: number; locked: boolean } }).album; return Object.assign(a, { locked: false, until: a.days ? now + a.days * DAY : 0 }); }
     case "album_remove": return null;
     case "finished_place": return /retouch|export|livr/i.test(String(args.dir));
     case "album_keep": { const f = freeAlbums.get(String(args.project)) ?? projects.find((x) => x.path === args.project) as Record<string, unknown>; return (f.album = { ...(f.album as object), [args.until ? "until" : "expires"]: args.date }); }

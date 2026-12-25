@@ -145,6 +145,12 @@ dialog::backdrop{background:#0c0d0e}
  .cover .tx{animation:f 1.3s .25s ease both}
  @keyframes z{from{transform:scale(1.07)}}@keyframes f{from{opacity:0}}
 }
+/* Album à solder : la photo ne s'enregistre pas d'un appui long, ne s'imprime pas, et se voile quand la page n'est plus au premier plan. */
+.locked{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.locked img{pointer-events:none}
+.locked main img,.locked .rail img{-webkit-user-drag:none}
+.veil main img,.veil .rail img{filter:blur(40px)!important}
+@media print{.locked body{display:none!important}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.pl img{transition:none}}
 </style>
 </head>
@@ -167,7 +173,7 @@ let pin = ""; try { pin = sessionStorage.getItem("pin-" + id) || ""; } catch {}
 const el = (t, a = {}, ...c) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) { if (v == null || v === false) continue; if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k in e && k !== "style") e[k] = v; else e.setAttribute(k, v); } e.append(...c.filter((x) => x != null)); return e; };
 const q = (v) => { const l = [v, pin && "p=" + encodeURIComponent(pin), preview && "apercu"].filter(Boolean); return l.length ? "?" + l.join("&") : ""; };
 // `v` : une photo refaite sous le même nom a une autre adresse, le navigateur ne remontre pas l'ancienne.
-const web = (p) => demo ? demo.img[p.n] : `/img/${id}/${encodeURIComponent(p.n)}${q("v=" + (p.c || 0))}`, full = (p) => `/full/${id}/${encodeURIComponent(p.n)}${q()}`;
+const web = (p) => demo ? demo.img[p.n] : `/img/${id}/${encodeURIComponent(p.n)}${q("v=" + (p.c || 0) + (G.locked ? "s" : ""))}`, full = (p) => `/full/${id}/${encodeURIComponent(p.n)}${q()}`;
 const size = (n) => n >= 1e9 ? (n / 1e9).toFixed(1).replace(".", ",") + " Go" : n >= 1e6 ? Math.round(n / 1e6) + " Mo" : Math.max(1, Math.round(n / 1e3)) + " Ko";
 const day = (t) => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 const many = (n) => n > 1 ? n + " photos" : "1 photo";
@@ -184,7 +190,20 @@ async function load() {
   if (r.status === 401) return askPin(j.error);
   if (!r.ok || j.kind !== "album") return tell("Album introuvable", "Il a peut-être expiré. Écrivez au studio pour recevoir un nouveau lien.");
   try { if (pin) sessionStorage.setItem("pin-" + id, pin); } catch {}
-  G = j; if (G.hd === undefined) G.hd = true; await dress();
+  G = j; if (G.hd === undefined) G.hd = true; if (G.locked) guard(); await dress();
+}
+/** Photos pas encore soldées. Aucune page web ne peut interdire une capture d'écran : ce qui protège, c'est le filigrane dans l'image. Ceci gêne seulement les gestes simples. */
+function guard() {
+  const root = document.documentElement, veil = (on) => root.classList.toggle("veil", on);
+  root.classList.add("locked");
+  for (const e of ["contextmenu", "dragstart", "copy"]) addEventListener(e, (x) => x.preventDefault());
+  addEventListener("blur", () => veil(true)); addEventListener("focus", () => veil(false)); addEventListener("pointerdown", () => veil(false)); // certains téléphones ne disent pas que la page est revenue
+  addEventListener("keydown", (e) => { if (e.key === "PrintScreen" || (e.metaKey && e.shiftKey)) { veil(true); setTimeout(() => veil(false), 2500); } });
+  // Le client revient après avoir payé : la page s'ouvre toute seule si le studio a débloqué.
+  document.addEventListener("visibilitychange", async () => {
+    veil(document.hidden); if (document.hidden) return;
+    try { const j = await (await fetch(`/api/g/${id}${preview ? "?apercu" : ""}`, { headers: pin ? { "x-pin": pin } : {} })).json(); if (j.photos && !j.locked) location.reload(); } catch {}
+  });
 }
 /** Le dessin fait par Claude pour ce client. S'il cache le nom, une photo ou le bouton sur cet écran, la page reprend son dessin simple. */
 let broken = null;
@@ -347,9 +366,12 @@ function show() {
       note,
       el("ul", { className: "sheet" }, ...ph.map((p, k) => el("li", {}, el("button", { "aria-label": `Télécharger la photo ${k + 1}`, onclick: () => save(full(p), p.n) },
         el("div", { className: "th" }, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s))))))),
+      ] : G.locked ? [
+      el("h2", {}, ph.length > 1 ? "Vos photos vous attendent" : "Votre photo vous attend"),
+      el("p", { className: "sub" }, `${many(ph.length)} en haute définition, sans filigrane. Le téléchargement s'ouvre ici, avec ce même lien, dès que votre solde est réglé auprès du studio.`),
       ] : [el("h2", {}, "Le téléchargement est terminé"), el("p", { className: "sub" }, `Il était possible jusqu'au ${day(G.until)}. Votre album, lui, reste visible ici.`)]).filter(Boolean),
       G.expires || G.until ? keepBox() : null,
-      el("footer", { className: "end" }, el("span", {}, G.studio), el("span", {}, G.expires ? `Album en ligne jusqu'au ${day(G.expires)}.` : "Album en ligne sans limite de durée."))));
+      el("footer", { className: "end" }, el("span", {}, G.studio), el("span", {}, G.locked ? "" : G.expires ? `Album en ligne jusqu'au ${day(G.expires)}.` : "Album en ligne sans limite de durée."))));
   $("gate").hidden = true; $("album").hidden = false;
   $("rail").replaceChildren(...ph.map((p, k) => el("div", {}, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "Photo " + (k + 1) }))));
 }

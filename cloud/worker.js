@@ -7,10 +7,12 @@
 //   g/<id>/img/<nom>.jpg   photos en petite qualité, avec filigrane (préparées par Planche)
 //   g/<id>/selection.json  { picked: [...], validated, updated, comment, opened, got: [...], downloaded }
 //   g/<id>/full/<nom>.jpg  album de livraison : photos en haute définition, sans filigrane
+//   g/<id>/lock/<nom>.jpg  album à solder : la même photo, réduite et signée ; c'est la seule que le client reçoit
 //
 // Un album de livraison (/a/<code>) est une galerie dont le manifeste porte kind: "album" :
 // rien à choisir, le client regarde et télécharge. Après la date `until`, les fichiers en haute définition
 // (full/) sont effacés pour libérer la place ; l'album, lui, reste visible.
+// Album verrouillé (`locked`) : le client n'a pas encore soldé. Ni img/ ni full/ ne sortent d'ici avant que le studio débloque.
 import PAGE from "./gallery.html";
 import ALBUM from "./album.html";
 import BODONI from "./fonts/bodoni.woff2";
@@ -68,7 +70,7 @@ async function manifest(env, id) {
 }
 
 /** Les photos en haute définition sont-elles encore à télécharger ? */
-const hd = (m) => !m.cleared && (!m.until || Date.now() < m.until);
+const hd = (m) => !m.locked && !m.cleared && (!m.until || Date.now() < m.until);
 
 async function pinOk(m, pin) {
   return !m.pinHash || (pin && sameText(await sha256(m.salt + ":" + pin), m.pinHash));
@@ -128,7 +130,7 @@ async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 4 });
+  if (parts[0] === "ping") return json({ ok: true, album: 5 });
   // Place prise sur le stockage gratuit.
   if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE });
   // /api/admin/g/<id>/...
@@ -146,17 +148,17 @@ async function admin(req, env, parts) {
     return json({ ok: true });
   }
   // Photo en haute définition : écrite au fil de l'eau, elle ne tient pas toujours en mémoire.
-  if (what === "full" && req.method === "PUT") {
+  if ((what === "full" || what === "lock") && req.method === "PUT") {
     const len = +(req.headers.get("content-length") || 0), crc = +(req.headers.get("x-crc") || -1);
     if (!NAME.test(name || "") || !len || !(crc >= 0)) return json({ error: "envoi invalide" }, 400);
     if (len > MAX_FULL) return json({ error: "photo trop lourde" }, 413);
-    await env.BUCKET.put(base + "full/" + name, req.body, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: { crc: String(crc) } });
+    await env.BUCKET.put(base + what + "/" + name, req.body, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: { crc: String(crc) } });
     return json({ ok: true });
   }
   // Ce qui est déjà en ligne : un envoi coupé reprend où il s'était arrêté.
   if (what === "have" && req.method === "GET") {
-    const l = await listAll(env, base + "full/", ["customMetadata"]);
-    return json({ files: Object.fromEntries(l.map((o) => [o.key.slice(base.length + 5), { size: o.size, crc: +(o.customMetadata?.crc ?? -1) }])) });
+    const of = async (d) => Object.fromEntries((await listAll(env, base + d, ["customMetadata"])).map((o) => [o.key.slice(base.length + 5), { size: o.size, crc: +(o.customMetadata?.crc ?? -1) }]));
+    return json({ files: await of("full/"), locks: await of("lock/") });
   }
   if (what === "manifest" && req.method === "PUT") {
     const m = await req.json().catch(() => null);
@@ -182,19 +184,22 @@ async function admin(req, env, parts) {
       out.thanks = String(m.thanks || "").slice(0, 1200);
       out.theme = ["noel", "mariage", "anniversaire", "naissance"].includes(m.theme) ? m.theme : "";
       out.design = drawing(m.design);
+      // Une application d'avant cette nouveauté ne dit rien du verrou : un album verrouillé le reste.
+      out.locked = m.locked === undefined ? !!old?.locked : !!m.locked;
+      if (out.locked) out.until = 0; // le temps de télécharger compte à partir du solde
     }
     if (m.pin === undefined && old) out.pinHash = old.pinHash; // PIN inchangé
     else if (m.pin) out.pinHash = await sha256(out.salt + ":" + String(m.pin));
     const there = out.kind === "album" ? (await listAll(env, base)).map((o) => o.key) : [];
     if (out.kind === "album") { // le ménage de la nuit a pu passer pendant l'envoi
       const has = new Set(there);
-      if (out.photos.some((p) => !has.has(base + "full/" + p.n) || !has.has(base + "img/" + p.n))) return json({ error: "des photos manquent en ligne, réessayez" }, 409);
+      if (out.photos.some((p) => !has.has(base + "full/" + p.n) || !has.has(base + "img/" + p.n) || (out.locked && !has.has(base + "lock/" + p.n)))) return json({ error: "des photos manquent en ligne, réessayez" }, 409);
     }
     await env.BUCKET.put(base + "manifest.json", JSON.stringify(out), { httpMetadata: { contentType: "application/json" } });
     if (out.kind === "album") {
       // Photos retirées de l'album : effacées, elles prendraient de la place pour rien.
       const keep = new Set(out.photos.map((p) => p.n));
-      const dead = there.filter((k) => /\/(img|full)\/[^/]+$/.test(k) && !keep.has(k.slice(k.lastIndexOf("/") + 1)));
+      const dead = there.filter((k) => /\/(img|full|lock)\/[^/]+$/.test(k) && (!keep.has(k.slice(k.lastIndexOf("/") + 1)) || (!out.locked && k.startsWith(base + "lock/"))));
       for (let i = 0; i < dead.length; i += 1000) await env.BUCKET.delete(dead.slice(i, i + 1000));
       await answered(env, id);
     }
@@ -215,6 +220,14 @@ async function admin(req, env, parts) {
     if (what === "until" && m.cleared) return json({ error: "les photos en haute définition ont été effacées en ligne : renvoyez-les avec « Remettre le téléchargement »" }, 409);
     await env.BUCKET.put(base + "manifest.json", JSON.stringify({ ...m, [what]: +b[what] }), { httpMetadata: { contentType: "application/json" } });
     await answered(env, id);
+    return json({ ok: true });
+  }
+  // Le client a soldé : le même lien s'ouvre, et le temps de télécharger commence.
+  if (what === "unlock" && req.method === "PUT") {
+    const m = await readJson(env, base + "manifest.json"), b = await req.json().catch(() => null);
+    if (!m || m.kind !== "album") return json({ error: "album introuvable" }, 404);
+    if (!b || !(b.until === 0 || b.until > Date.now())) return json({ error: "date invalide" }, 400);
+    await env.BUCKET.put(base + "manifest.json", JSON.stringify({ ...m, locked: false, until: +b.until }), { httpMetadata: { contentType: "application/json" } });
     return json({ ok: true });
   }
   if (what === "reopen" && req.method === "POST") {
@@ -242,7 +255,7 @@ async function client(req, env, parts, url) {
   if (!what && req.method === "GET") {
     // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
     if (!s.opened && !url.searchParams.has("apercu")) await change(env, id, (s) => (s.opened ? null : { ...s, opened: Date.now() }));
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, photos: m.photos, expires: m.expires, until: m.until || 0, hd: hd(m), keep: !!s.keep });
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, photos: m.photos, expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   // Le client demande plus de temps (album ou téléchargement) : le studio le voit dans l'application.
@@ -287,7 +300,7 @@ async function image(req, env, id, name, url) {
   if (!ID.test(id) || !NAME.test(name)) return new Response("Introuvable", { status: 404 });
   const m = await manifest(env, id);
   if (!m || !(await pinOk(m, url.searchParams.get("p") || ""))) return new Response("Introuvable", { status: 404 });
-  const o = await env.BUCKET.get(`g/${id}/img/${name}`);
+  const o = await env.BUCKET.get(`g/${id}/${m.locked ? "lock" : "img"}/${name}`);
   if (!o) return new Response("Introuvable", { status: 404 });
   return new Response(o.body, {
     headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", etag: o.httpEtag, "x-robots-tag": "noindex" },

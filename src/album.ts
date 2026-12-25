@@ -2,6 +2,8 @@
 // que le client télécharge en haute définition depuis un lien. Même serveur que la sélection en ligne.
 import { api, basename, copyText, Design, dirname, Entry, fileUrl, Gallery, join, listen, notify, openUrl, pickFolder, pickPhotos, Project, ProjectEntry } from "./api";
 import { preview } from "./album-art";
+import { livePreview } from "./live-preview";
+import { watermarkBox } from "./watermark-box";
 import { roomField } from "./settings-view";
 import { cfg, onlineReady, sendWhatsApp, setupHelp } from "./online";
 import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportFolder, isExportsPlace, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
@@ -38,7 +40,7 @@ export async function readDelivered() {
   if (l) { delivered.clear(); for (const [, p] of l) if (p.albumOf) delivered.add(p.albumOf); }
 }
 const sentRow = ([path, p]: Sent, close: () => void, onChange: () => void) => h("div.recent-row",
-  h("div.grow", h("div.strong", p.client || p.name), h("div.small.muted", `${plural(p.album!.count, "photo")} · envoyé le ${fmtDate(p.album!.published)}`)),
+  h("div.grow", h("div.strong", p.client || p.name), h("div.small.muted", `${plural(p.album!.count, "photo")} · envoyé le ${fmtDate(p.album!.published)}`, p.album!.locked ? h("span.warn-text", " · à solder") : null)),
   h("button.small", { onclick: () => { close(); void status(path, p, onChange); } }, "Voir le lien"));
 
 /** « Livrer un album » : n'importe quel dossier ou photos de l'ordinateur ; les liens déjà envoyés restent à portée. */
@@ -92,7 +94,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const { dir, own, p } = src, edit = !!src.at;
   let at = src.at ?? "";
   const o = settings.online, who = personLabel(p.category).toLowerCase();
-  const m = modal(edit ? `Modifier l'album · ${p.client || p.name}` : `Nouvel album pour le ${who} · ${p.name}`, { wide: true });
+  const m = modal(edit ? `Modifier l'album · ${p.client || p.name}` : `Nouvel album pour le ${who} · ${p.name}`, { wide: true, onClose: () => live.stop() });
   let list: Entry[] = [], cover = "";
   const grid = h("div.alb-grid"), count = h("div.strong", "Recherche des photos…"), room = h("div.small.muted"), warn = h("div.small.warn-text");
   const input = (value: string, placeholder = "") => h("input", { type: "text", value, placeholder, spellcheck: false }) as HTMLInputElement;
@@ -124,10 +126,24 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   } }, t)));
   paintTheme();
   const pin = h("input", { type: "text", value: p.album?.pin ?? "", placeholder: "Aucun", maxlength: 12, style: "max-width:140px" }) as HTMLInputElement;
-  let days = edit && !p.album?.until && !p.album?.expires ? 0 : [14, 30, 0].includes(o.dlDays) ? o.dlDays : 14;
+  let days = edit && p.album?.locked ? p.album.days ?? 14 : edit && !p.album?.until && !p.album?.expires ? 0 : [14, 30, 0].includes(o.dlDays) ? o.dlDays : 14;
 
+  // ---------- déjà payé, ou à solder : le client regarde des photos signées, et télécharge quand le studio débloque ----------
+  let locked = !!g?.locked;
+  const mark = () => { const w = settings.watermark; return { ...w, text: !w.text.trim() || w.text === "© Mon Studio" ? "© " + (studio.value.trim() || "Aperçu") : w.text, ...o.lockMark }; };
+  const seen = h("img", { alt: "La photo telle que le client la verra" }) as HTMLImageElement, live = livePreview(seen, () => (locked && cover ? { files: [cover], maxEdge: 1280, quality: 76, watermark: mark() } : null));
+  const signed = watermarkBox(settings.watermark, o.lockMark, () => { saveSettings(); void live.draw(); }), lockBox = h("div", h("div.wm-preview", seen), signed.el), lockSeg = h("div.seg"), lockHint = h("span.hint");
+  const paintLock = () => {
+    lockSeg.replaceChildren(...([[false, "Oui, déjà payé"], [true, "Non, à solder"]] as const).map(([v, t]) => h("button" + (locked === v ? ".on" : ""), { onclick: () => { locked = v; paintLock(); } }, t)));
+    lockHint.textContent = locked ? `Le ${who} voit toutes ses photos, en plus petit et avec votre filigrane. Il ne peut rien télécharger. Quand il a payé, cliquez sur « Solde reçu : débloquer » : le même lien donne tout, sans filigrane.` : `Le ${who} peut télécharger tout de suite.`;
+    lockBox.style.display = locked ? "" : "none"; if (locked) void live.draw();
+  };
+  paintLock();
+
+  let drawnFor = "";
   const paint = () => {
     if (!list.some((e) => e.path === cover)) cover = list[0]?.path ?? "";
+    if (locked && drawnFor !== cover) { drawnFor = cover; void live.draw(); }
     grid.replaceChildren(...list.map((e) => h("div.alb-t" + (e.path === cover ? ".on" : ""),
       h("button.alb-i", { title: "Mettre en couverture", onclick: () => { cover = e.path; paint(); } }, h("img", { src: fileUrl("thumb", e.path, e.mtime), loading: "lazy" })),
       e.path === cover ? h("span.alb-c", "Couverture") : null,
@@ -155,7 +171,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     if (art && artOf && artOf !== now) art = { ...art, rows: [] };
     artOf = now;
     preview({ photos, claude: byClaude, design: byClaude ? art : null, own: { message: said(message, 0), thanks: said(thanks, 1) }, occasion: theme ? THEMES.find((x) => x[0] === theme)![1] : "", past: o.looks, key: settings.claudeKey,
-      album: () => ({ client: name.value.trim(), date: date.value.trim(), studio: studio.value.trim(), message: message.value.trim(), thanks: thanks.value.trim(), theme, days }),
+      album: () => ({ client: name.value.trim(), date: date.value.trim(), studio: studio.value.trim(), message: message.value.trim(), thanks: thanks.value.trim(), theme, days, locked }),
       drawn: (d) => { const a = said(message, 0), b = said(thanks, 1); art = d; if (!a) message.value = d.message; if (!b) thanks.value = d.thanks; },
       go: edit ? "Mettre l'album à jour" : "Créer le lien", send: (d) => void send(d) });
   };
@@ -171,7 +187,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     const off = await listen<{ done: number; total: number; name: string; job?: string }>("copy-progress", (x) => { if (x.job === job) prog.set(x.done, x.total, x.name); });
     try {
       if (!at) [at, rec] = await api.albumNew(dirOf(), own);
-      rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, design, pin: pin.value.trim(), days, maxGo: o.maxGo }, job);
+      rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, design, pin: pin.value.trim(), days, lock: locked ? mark() : null, maxGo: o.maxGo }, job);
       if (rec.media === "album") rec.client = name.value.trim();
       if (own) delivered.add(own);
       if (design) { const f = [...new Set(design.css.match(/Bodoni|Cormorant|Garamond|Gloock|Italiana|Pinyon|Jost|DM Sans|Syne|Fredoka|Big Shoulders/g))]; o.looks = [`${design.concept} (${f.join(", ")})`, ...o.looks].slice(0, 6); saveSettings(); }
@@ -190,11 +206,12 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
         h("button.small", { onclick: async () => { const l = await pickPhotos("Photos à ajouter", dirOf()), add = (await entries(l)).filter((e) => !list.some((x) => x.path === e.path)); list = [...list, ...add]; paint(); } }, "Ajouter des photos…")),
         warn, h("div.small.muted", "Cliquez sur une photo pour la mettre en couverture."), grid, room, roomField(() => paintRoom())),
       h("div",
+        h("div.field", h("span", `Le ${who} a tout payé ?`), lockSeg, lockHint), lockBox,
         h("label.field", h("span", "Nom sur la couverture"), name), h("label.field", h("span", "Date"), date),
         h("div.field", h("span", "Dessin de l'album"), artSeg, artHint), h("div.field", h("span", "Occasion"), themeSeg, h("span.hint", "Elle change le dessin et les mots.")),
         h("label.field", h("span", "Mot d'ouverture"), message), h("label.field", h("span", "Après « Merci »"), thanks),
         h("label.field", h("span", "Nom du studio"), studio),
-        h("div.field", h("span", "Téléchargement possible pendant"), daySeg, h("span.hint", "Ensuite, les fichiers en haute définition s'effacent en ligne pour libérer votre espace. Le lien marche toujours et l'album reste visible. Vos photos sur le disque ne bougent pas.")),
+        h("div.field", h("span", "Téléchargement possible pendant"), daySeg, h("span.hint", "Pour un album à solder, le compte commence le jour où vous débloquez. Ensuite, les fichiers en haute définition s'effacent en ligne pour libérer votre espace. Le lien marche toujours et l'album reste visible. Vos photos sur le disque ne bougent pas.")),
         h("div.field", h("span", "Code d'accès (facultatif)"), h("div.row", pin, h("button.small", { onclick: () => { pin.value = String(Math.floor(1000 + Math.random() * 9000)); } }, "Générer"))))),
     prog.el);
   m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), go);
@@ -217,6 +234,7 @@ async function entries(files: string[]): Promise<Entry[]> {
 const WEEKS = 14 * 86_400_000;
 /** Ce que le client doit savoir : jusqu'à quand télécharger, ou jusqu'à quand l'album est là. */
 function lasts(g: Gallery): string {
+  if (g.locked) return "";
   if (g.until) return `Téléchargez vos photos jusqu'au ${fmtDate(g.until)}. Après cette date, votre album reste visible avec ce lien, mais les photos ne peuvent plus être téléchargées.`;
   if (!g.expires) return "Il reste en ligne sans limite de durée.";
   const d = Math.round((g.expires - g.published) / 86_400_000);
@@ -244,10 +262,12 @@ export async function watchAlbums(list: ProjectEntry[]) {
   }
 }
 
-async function status(path: string, p: Project, onChange: () => void, fresh: "" | "new" | "edit" = "") {
+async function status(path: string, p: Project, onChange: () => void, fresh: "" | "new" | "edit" | "paid" = "") {
   const g = p.album!, who = personLabel(p.category).toLowerCase(), own = p.media === "album" ? p.albumOf || "" : path;
   const m = modal(`Album en ligne · ${p.media === "album" ? p.client || p.name : p.name}`, { wide: true });
-  const text = `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, vos photos sont prêtes. Merci pour votre confiance !\nVotre album, à regarder et à télécharger :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`;
+  const text = g.locked ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, vos photos sont prêtes ! Vous pouvez déjà toutes les regarder ici :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\nDès que votre solde est réglé, ce même lien vous permet de les télécharger en haute qualité, sans filigrane.`
+    : fresh === "paid" ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, votre solde est bien reçu, merci ! Vos photos sont débloquées, sans filigrane, avec le même lien :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`
+    : `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, vos photos sont prêtes. Merci pour votre confiance !\nVotre album, à regarder et à télécharger :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`;
   const phone = h("input", { type: "tel", placeholder: "Ex. 07 08 09 10 11", value: settings.clientPhones[path] ?? settings.clientPhones[own] ?? "",
     onchange: () => { const v = phone.value.trim(); if (v) settings.clientPhones[path] = v; else delete settings.clientPhones[path]; saveSettings(); } }) as HTMLInputElement;
   const state = h("div.card.soft", h("span.muted", "Lecture…"));
@@ -256,13 +276,19 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
     try { p.album = await api.albumKeep(cfg(), path, date, until); toast(until ? `Téléchargement possible jusqu'au ${fmtDate(date)}` : "Album gardé pour toujours", "ok"); m.close(); onChange(); void status(path, p, onChange); }
     catch (e) { toast("Durée non changée : " + e, "err", 9000); }
   };
+  const unlock = async () => {
+    if (!(await confirmBox("Le solde est bien reçu ?", `Le ${who} pourra télécharger toutes ses photos en haute définition, sans filigrane.`, "Débloquer l'album"))) return;
+    try { p.album = await api.albumUnlock(cfg(), path); m.close(); onChange(); void status(path, p, onChange, "paid"); }
+    catch (e) { toast("Album non débloqué : " + e, "err", 9000); }
+  };
   const change = () => {
     // Les photos de l'album telles qu'elles sont, la couverture d'abord.
     const f = Object.entries(g.files).sort(([a], [b]) => Number(b === g.cover) - Number(a === g.cover)).map(([, x]) => (/^([\\/]|[A-Za-z]:)/.test(x) ? x : join(path, x)));
     m.close(); void form({ dir: p.exports && p.media === "album" ? p.exports : path, own, p, at: path }, onChange, f);
   };
   m.body.append(
-    ...(fresh ? [h("div.card.ok-box", h("strong", fresh === "new" ? "Le nouveau lien est prêt. " : "L'album est à jour. "), fresh === "new" ? `Il reste à l'envoyer au ${who}.` : "Le lien n'a pas changé.")] : []),
+    ...(fresh ? [h("div.card.ok-box", h("strong", fresh === "new" ? "Le nouveau lien est prêt. " : fresh === "paid" ? "L'album est débloqué. " : "L'album est à jour. "), fresh === "new" ? `Il reste à l'envoyer au ${who}.` : fresh === "paid" ? `Prévenez le ${who} : le lien est le même.` : "Le lien n'a pas changé.")] : []),
+    g.locked ? h("div.card.soft", h("div.strong", "Album à solder"), h("p.small.muted", `Le ${who} voit ses photos avec votre filigrane, sans pouvoir les télécharger.`), h("button.primary", { onclick: () => void unlock() }, "Solde reçu : débloquer")) : null,
     h("div.share", h("div.share-url", g.url), g.pin ? h("div.small", "Code d'accès : ", h("strong", g.pin)) : null,
       h("label.wa-phone", `Numéro WhatsApp du ${who} (facultatif) `, phone),
       h("div.row.wrap",
@@ -288,7 +314,7 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
     const s = await api.albumState(cfg(), path), some = (s.got ?? []).filter((n) => n in g.files).length;
     state.replaceChildren(s.downloaded ? h("div.strong.ok-text", `✓ Photos téléchargées par le ${who} le ${fmtDateTime(s.downloaded)}`)
       : some ? h("div.strong", `Le ${who} a téléchargé ${plural(some, "photo")} sur ${g.count} pour l'instant.`)
-      : s.opened ? h("div.strong", `Le ${who} a ouvert l'album le ${fmtDateTime(s.opened)}, sans rien télécharger pour l'instant.`)
+      : s.opened ? h("div.strong", `Le ${who} a ouvert l'album le ${fmtDateTime(s.opened)}, ${g.locked ? "pour regarder ses photos" : "sans rien télécharger pour l'instant"}.`)
         : h("div.strong", `Pas encore ouvert par le ${who}.`),
     ...(s.keep && g.until ? [h("div.warn-text", over ? `Le ${who} demande à nouveau ses photos. Si vous êtes d'accord, cliquez sur « Remettre le téléchargement… ».` : `Le ${who} demande plus de temps pour télécharger. Si vous êtes d'accord, cliquez sur « 2 semaines de plus ».`)] : []),
     ...(s.keep && g.expires ? [h("div.warn-text", `Le ${who} demande à garder son album en ligne après le ${fmtDate(g.expires)}. Si vous êtes d'accord, cliquez sur « Garder pour toujours ».`)] : []));
