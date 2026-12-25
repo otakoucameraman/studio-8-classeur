@@ -414,7 +414,7 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
     <button id="bUndo" title="Annuler (Cmd/Ctrl + Z)" disabled>↶<span class="tx"> Annuler</span></button>
     <button id="bRedo" title="Rétablir (Cmd/Ctrl + Maj + Z)" disabled>↷<span class="tx"> Rétablir</span></button>
     <button id="bReset" title="Remet tous les réglages à zéro (annulable avec Cmd/Ctrl + Z)">⟲<span class="tx"> Réinitialiser tout</span></button>
-    <button id="bCopy" title="Copie tous les réglages de cette photo (Cmd/Ctrl + Maj + C)">⧉ Copier</button>
+    <button id="bCopy" title="Copie tous les réglages de cette photo (Cmd/Ctrl + Maj + C), à coller aussi dans le plugin DaVinci Resolve">⧉ Copier</button>
     <button id="bPaste" title="Colle les réglages copiés sur cette photo — et sur les photos cochées dans la bibliothèque (Cmd/Ctrl + Maj + V)" disabled>⧉ Coller</button>
     <button id="bInstall" class="pri" hidden></button>
     <button id="bUpd" class="pri" hidden title="Une version plus récente de Studio 8 est disponible : vos réglages sont enregistrés, puis la page se recharge.">⟳ Mettre à jour</button>
@@ -4341,7 +4341,7 @@ function bindIO(){
   const fo=$('#fOpen'),fb=$('#fBatch'),fl=$('#fLook'),fr=$('#fRef');
   $('#bUndo').onclick=()=>histGo(-1);$('#bRedo').onclick=()=>histGo(1);histPush();
   let clip=null;try{clip=JSON.parse(localStorage.getItem('s8v.clip')||'null');}catch(e){}
-  window.copySet=i=>{if(typeof i==='number'&&i!==catI&&cat[i]){clip=clone(cat[i].state||DEF);}else{if(!cur){toast('Ouvrez d\'abord une photo.');return;}clip=clone(mtReal());}try{localStorage.setItem('s8v.clip',JSON.stringify(clip));}catch(e){}$('#bPaste').disabled=false;toast(MT.on?'Étalonnage copié. Sélectionnez un autre clip puis collez (Cmd/Ctrl + V).':'Réglages copiés. Ouvrez une autre photo puis cliquez sur Coller.',true);};
+  window.copySet=i=>{if(typeof i==='number'&&i!==catI&&cat[i]){clip=clone(cat[i].state||DEF);}else{if(!cur){toast('Ouvrez d\'abord une photo.');return;}clip=clone(mtReal());}try{localStorage.setItem('s8v.clip',JSON.stringify(clip));}catch(e){}try{navigator.clipboard.writeText(JSON.stringify({app:'studio-8-vision',version:1,state:clip})).catch(()=>{});}catch(e){}/* « Coller un look » du plugin Resolve le lit */$('#bPaste').disabled=false;toast(MT.on?'Étalonnage copié. Sélectionnez un autre clip puis collez (Cmd/Ctrl + V).':'Réglages copiés. Ouvrez une autre photo puis cliquez sur Coller.',true);};
   window.pasteSet=i=>{if(!clip){toast('Rien à coller : copiez d\'abord les réglages d\'une photo.');return;}if(typeof i==='number'&&i!==catI&&cat[i]){cat[i].state=keepOwn(sanitize(clone(clip)),cat[i].state||DEF);renderCat();toast('Réglages collés sur « '+cat[i].name+' ».',true);return;}if(!cur){toast('Ouvrez d\'abord une photo.');return;}
     let n=0;if(!MT.on)cat.forEach((c,i)=>{if(c.sel&&i!==catI){c.state=keepOwn(sanitize(clone(clip)),c.state||DEF);n++;}}); // en Montage, coller ne touche que le clip (pas les éléments cochés de la bibliothèque)
     if(MT.on)mtFxSel(-1);state=keepOwn(sanitize(clone(clip)),state);if(brush.mod)setBrush(null);syncUI();changed();if(n)keepSoon();

@@ -38,6 +38,11 @@
 6. **[2026-12-25] Export vidéo sous WKWebView : pas de « Safari » dans l'identité de la page, `setTimeout` presque arrêté quand la fenêtre est cachée, et l'encodeur d'Apple baisse son débit s'il est nourri plus vite que le temps réel**
    Do instead: reconnaître Apple par `AppleWebKit` sans Chrome ; attendre avec `MessageChannel` ; corriger le débit par `configure` à une image clé ; mesurer fenêtre visible.
 
+7. **[2026-12-25] wine plante (« free(): invalid pointer ») avec l'environnement de la session**
+   Do instead: le lancer par `env -i PATH=… HOME=… DISPLAY=… /usr/lib/wine/wine64` ; Xvfb + llvmpipe donnent OpenGL 4.5, assez pour essayer le plugin.
+8. **[2026-12-25] `ps | grep | xargs kill` tue mon propre shell**
+   Do instead: garder le numéro du programme au lancement et n'arrêter que lui.
+
 ## Domain Behavior Guardrails
 1. **[2026-12-23] Aucune clé, aucun jeton, aucune donnée personnelle dans le dépôt (il est public)**
    Do instead: clés uniquement dans les réglages de l'application ; relire chaque fichier ajouté avant commit.
@@ -58,8 +63,8 @@
    Do instead: confier les tâches routinières (relectures, inventaires, corrections cadrées) à des assistants moins coûteux ; garder le modèle principal pour la science des couleurs et les décisions.
 3. **[2026-12-23] Tous les outils de Studio 8 doivent être revus et améliorés, sans exception**
    Do instead: suivre la liste des 16 outils + masques, un par un, avec capture avant/après.
-4. **[2026-12-23] Le but final de l'émulation de film : un plugin Resolve et Premiere Pro**
-   Do instead: garder le calcul de Looks portable (pas de dépendance à l'interface) ; ne pas commencer le plugin avant la fin du logiciel.
+4. **[2026-12-25] Plugin DaVinci Resolve commencé à la demande de l'utilisateur, Windows d'abord (`plugin-resolve/`)**
+   Do instead: le moteur vient de Looks sans copie ; après un changement de Looks, refabriquer avec `construire.sh`, puis comparer (`essais/`). Menus : `ordre.json`, ajouts à la fin seulement. Mac et Premiere Pro ensuite.
 5. **[2026-12-23] Prévenir dès qu'une version est en ligne**
    Do instead: surveiller le build en arrière-plan et l'annoncer en une phrase.
 6. **[2026-12-24] Pas d'application dans l'application : Looks parle à tous les onglets**
