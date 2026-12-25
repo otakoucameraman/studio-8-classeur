@@ -50,10 +50,11 @@ body.xlock #bar,body.xlock #strip,body.xlock #panel{pointer-events:none;opacity:
 #mt{flex:none;border-top:1px solid var(--line);background:var(--bg2);padding:6px 8px 7px;user-select:none;-webkit-user-select:none}#mt[hidden]{display:none}
 .mtb{display:flex;flex-wrap:wrap;gap:5px;align-items:center;scrollbar-width:none;padding-bottom:6px}.mtb::-webkit-scrollbar{display:none}.mtb>*{flex:none;white-space:nowrap}
 .mtb button{border-radius:8px;padding:6px 9px}.mtb button[hidden]{display:none}.mtb .dng:hover{color:var(--bad);border-color:var(--bad)}.mtb .msp{flex:1 1 0;min-width:4px}
+body.fxed :is(#mCut,#mIn,#mOut,#mL,#mR,#mDel){border-color:#7f96ff;color:#dfe5ff;background:rgba(120,150,255,.22)}
 #mTime{font-variant-numeric:tabular-nums;color:var(--tx2);font-size:12px;margin:0 4px;min-width:96px}#mMsg{color:var(--acc2);font-size:12px}#mMsg:empty{display:none}
 #mScroll{position:relative;overflow-x:auto;overflow-y:hidden;border-radius:8px;background:#0e0e0e;scrollbar-width:thin;scrollbar-color:#444 transparent;overscroll-behavior-x:contain}
 #mInner{position:relative;min-width:100%}
-#mRuler{position:relative;height:22px;cursor:ew-resize;touch-action:none;border-bottom:1px solid #2a2a2e;background:#151517;overflow:hidden}
+#mRuler{position:relative;height:28px;cursor:ew-resize;touch-action:none;border-bottom:1px solid #2a2a2e;background:#151517;overflow:hidden}
 #mRuler span{position:absolute;top:0;bottom:0;padding:4px 0 0 4px;font-size:10px;color:var(--tx3);border-left:1px solid #3a3a3e;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums}
 #mTrack{position:relative;height:64px;margin:2px 0}
 #mTrack.vide{display:flex}#mTrack.vide::before{content:"Ligne de montage vide — touchez « ＋ Vidéo »";margin:auto;color:var(--tx3);font-size:12px}
@@ -69,11 +70,12 @@ body.xlock #bar,body.xlock #strip,body.xlock #panel{pointer-events:none;opacity:
 .fx{position:absolute;height:20px;min-width:16px;border-radius:5px;background:rgba(120,150,255,.3);border:1.5px solid #7f96ff;color:#dfe5ff;font-size:10px;line-height:17px;white-space:nowrap;overflow:hidden;cursor:grab;touch-action:none;-webkit-touch-callout:none}
 .fx span{display:block;padding:0 9px;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .fx.cur{background:rgba(120,150,255,.65);border-color:#fff;color:#fff}.fx.off{opacity:.45;border-style:dashed}.fx.mv{cursor:grabbing;z-index:2}
-.fx .hl,.fx .hr{position:absolute;top:0;bottom:0;width:9px;cursor:ew-resize;touch-action:none}.fx .hl{left:0}.fx .hr{right:0}
+.fx .hl,.fx .hr{position:absolute;top:0;bottom:0;width:9px;cursor:ew-resize;touch-action:none;z-index:2}.fx .hl{left:0}.fx .hr{right:0}
 .fx .hl::after,.fx .hr::after{content:"";position:absolute;top:4px;bottom:4px;width:2px;border-radius:1px;background:#dfe5ff;opacity:.8}.fx .hl::after{left:2px}.fx .hr::after{right:2px}
 #mHead{position:absolute;top:0;bottom:0;left:0;width:0;z-index:4;pointer-events:none}
+#mGrab{position:absolute;top:0;bottom:0;left:0;width:14px;margin-left:-7px;z-index:1;cursor:ew-resize;touch-action:none}
 #mHead::before{content:"";position:absolute;left:-1px;top:0;bottom:0;width:2px;background:#ff5a4d;box-shadow:0 0 3px rgba(0,0,0,.9)}
-#mHead i{position:absolute;top:0;left:-7px;width:14px;height:15px;background:#ff5a4d;border-radius:3px 3px 8px 8px;box-shadow:0 1px 3px rgba(0,0,0,.7)}
+#mHead i{position:absolute;top:0;left:-8px;width:16px;height:20px;background:#ff5a4d;border-radius:3px 3px 8px 8px;box-shadow:0 1px 3px rgba(0,0,0,.7)}
 #mHint{color:var(--tx3);font-size:11.5px;padding-top:5px}#mHint:empty{display:none}#mHint.warn{color:#eaa795;font-size:12.5px}
 body.mt .hmP,body:not(.mt) .hmV{display:none}body.mt #zRef,body.mt #bDemo,body.mt #zPh .num{display:none}
 .drop{outline:2px dashed var(--acc)!important;outline-offset:-3px}
@@ -454,7 +456,7 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
     <div id="busy"><div class="b"><div class="t" id="busyT">Traitement…</div><progress id="busyP" max="1" value="0"></progress></div></div>
   </div>
   <div id="mt" hidden><div class="mtb"><button id="mAdd" class="pri" title="Ajouter des vidéos au montage">＋ Vidéo</button><button id="mPlay" title="Lecture / pause (barre d'espace)">▶</button><button id="mMute" title="Son (M)">🔊</button><span id="mTime">0:00.0 / 0:00.0</span><button id="mCut" title="Coupe le clip en deux à la tête de lecture (C)">✂ Couper</button><button id="mIn" title="Le clip (ou le calque sélectionné) commence à la tête de lecture (I)">⇤ Début ici</button><button id="mOut" title="Le clip (ou le calque sélectionné) finit à la tête de lecture (O)">Fin ici ⇥</button><button id="mFxAdd" title="Pose un effet sur une durée choisie, comme un calque">✦ Effet</button><button id="mL" title="Déplacer le clip plus tôt">◀</button><button id="mR" title="Déplacer le clip plus tard">▶</button><button id="mDel" class="dng" title="Retirer le clip ou le calque sélectionné (Suppr)">Retirer</button><button id="mMore" title="Toutes les actions (comme le clic droit)">⋯</button><span class="msp"></span><button id="mZo" title="Dézoomer la ligne de montage (−)">−</button><button id="mZi" title="Zoomer la ligne de montage (+)">＋</button><span id="mMsg"></span><button id="mStop" hidden>Arrêter</button><button id="mSave" class="pri" hidden>Enregistrer la vidéo</button></div>
-    <div id="mScroll"><div id="mInner"><div id="mRuler"></div><div id="mTrack"></div><div id="mFx"></div><div id="mHead"><i></i></div></div></div><div id="mHint"></div></div>
+    <div id="mScroll"><div id="mInner"><div id="mRuler"></div><div id="mTrack"></div><div id="mFx"></div><div id="mGrab" title="Glissez pour vous déplacer dans le montage"></div><div id="mHead"><i></i></div></div></div><div id="mHint"></div></div>
   </div>
   <div id="strip"><div class="sbar"><div class="lh"><b id="binT">Bibliothèque</b><span id="catN"></span></div><div class="g2"><button id="cAdd" class="add" title="Ajouter des photos"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 15l5-4.5 4 3.5 3-2.5 6 5"/><circle cx="16" cy="9.5" r="1.3"/></svg><span id="cAddT">Photos</span></button><button id="cDir" class="add2" title="Ajoute toutes les photos d'un dossier et retient ce dossier : l'export pourra y renvoyer chaque photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.2h8.5A1.5 1.5 0 0 1 21 9.7v7.8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/><path d="M12 11.5v4M10 13.5h4"/></svg><span>Dossier</span></button></div><button id="cRoot" class="lnk" title="Le dossier qui contient toutes vos photos (par exemple Images, ou votre disque photo). L'application y retrouve seule le dossier d'origine de chaque photo pour l'export.">Dossier racine…</button><div id="binH"></div><div id="pvBar" hidden><i></i><span></span></div><div class="g2 sm"><button id="cAll" title="Cocher toutes les photos"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.3l2.8 2.7L16 9.5"/></svg><span>Tout</span></button><button id="cNone" title="Décocher toutes les photos"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg><span>Aucune</span></button></div><div class="acts" id="cActs"><div class="at" id="cSelN">Photos cochées</div><button id="cApply" title="Copie les réglages de la photo affichée sur les photos cochées"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17.5l9.5-9.5 2.5 2.5L6.5 20H4z"/><path d="M15 6l1.5-1.5 3 3L18 9M18 14v4M16 16h4"/></svg><span>Appliquer ce look</span></button><button id="cExport" title="Exporter les photos cochées"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>Exporter</span></button><button id="cDel" class="dng" title="Retirer les photos cochées de la bibliothèque (les fichiers ne sont pas supprimés)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10.5 10.5v5M13.5 10.5v5"/></svg><span>Retirer</span></button></div></div><div id="thumbs"></div></div>
   </div>
@@ -554,7 +556,7 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
       <tr><td>J · K · L</td><td>Arrière · arrêt · avant ; appuyer encore pour aller plus vite (×2, ×4, ×8)</td></tr>
       <tr><td>← →</td><td>Image précédente · suivante (avec Maj : 1 seconde)</td></tr>
       <tr><td>↑ ↓ · Début · Fin</td><td>Coupe précédente · suivante · début · fin du montage</td></tr>
-      <tr><td>C ou Cmd/Ctrl + B</td><td>Couper à la tête de lecture</td></tr><tr><td>I · O (ou Q · W)</td><td>Début ici · fin ici (clip ou calque sélectionné)</td></tr>
+      <tr><td>C ou Cmd/Ctrl + B</td><td>Couper à la tête de lecture (le calque sélectionné, sinon le clip)</td></tr><tr><td>I · O (ou Q · W)</td><td>Début ici · fin ici (clip ou calque sélectionné)</td></tr>
       <tr><td>Suppr</td><td>Retirer le clip ou le calque sélectionné</td></tr><tr><td>+ · − · 0 (ou Maj + Z)</td><td>Zoomer · dézoomer · voir tout le montage</td></tr>
       <tr><td>M</td><td>Couper / remettre le son</td></tr></table></div>
     <p>Souris : glissez dans la règle graduée pour vous déplacer, tirez les bords d'un clip ou d'un calque pour régler sa durée, glissez-le pour le déplacer. Clic droit : toutes les actions.</p>
@@ -2960,7 +2962,7 @@ function vidUI(){const c=cur;if(!c||!c.video)return;const v=c.video,d=v.duration
 const VQ={lvl:0,n:0,t0:0,m0:0,bad:0,told:false,ref:0,chk:0,off:false,sig:''},VQK=[1,.75,.5];
 const vqSig=c=>c.video.videoWidth+'×'+c.video.videoHeight+':'+nodeStates(mtReal()).map(n=>Object.keys(n).filter(k=>n[k]&&n[k].on).join()).join('|'); // ce qui pèse sur la cadence : la taille de la vidéo et les modules actifs
 function vqFull(c){if(!c||!c.video||(c.vk||1)===1)return;const [w,h]=vidPvSize(c.video);vidSize(c,w,h);if(vidDecode())c.vNew=true;invalidate();} // retour à la pleine finesse (export, zoom)
-function vqApply(c){if(!c||!c.video||REC||c!==cur)return;const v=c.video,[w0,h0]=vidPvSize(v),k=!v.paused&&view.mode==='fit'?VQK[VQ.lvl]:1,w=Math.max(2,Math.round(w0*k/2)*2),h=Math.max(2,Math.round(h0*k/2)*2);
+function vqApply(c){if(!c||!c.video||REC||c!==cur)return;const v=c.video,[w0,h0]=vidPvSize(v),k=(!v.paused||MT.scrub)&&view.mode==='fit'?VQK[VQ.lvl]:1,w=Math.max(2,Math.round(w0*k/2)*2),h=Math.max(2,Math.round(h0*k/2)*2);
   if(c.W===w&&c.H===h)return;vidSize(c,w,h);c.vk=w/w0;if(vidDecode())c.vNew=true;invalidate();}
 function vqWatch(c,now,md){const v=c.video;if(v.paused||REC||v.seeking||v.playbackRate!==1||view.mode!=='fit'||document.hidden){VQ.t0=0;VQ.bad=0;return;}
   if(!VQ.t0){VQ.t0=now;VQ.m0=md.mediaTime;VQ.n=0;return;}VQ.n++;if(now-VQ.t0<1500)return;
@@ -3002,9 +3004,9 @@ async function openVideo(file,name,ok,tag){ // rend l'image mise en place, ou fa
   $('#drop').style.display='none';for(const b of ['#bExport','#bBefore','#bSplit','#bZoom'])$(b).disabled=false;
   $('#vbar').hidden=false;$('#vSave').hidden=true;$('#vMsg').textContent='';
   const on=(n,f)=>{v.addEventListener(n,f);img._ls.push([n,f]);}; // écouteurs retirés quand l'image est libérée : l'élément vidéo resservira
-  on('seeked',()=>{if(REC&&REC.hq)return;if(cur===img&&vidDecode()){img.vNew=true;invalidate();}vidUI();if(MT.on&&mtWant!=null&&cur===img&&!MT.busy){const w=mtWant;mtWant=null;mtSeek(w);}});
+  on('seeked',()=>{if(REC&&REC.hq)return;if(cur===img&&vidDecode()){img.vNew=true;invalidate();}vidUI();if(cur===img){if(img.vWant!=null){const t=img.vWant;img.vWant=null;v.currentTime=t;}mtSeeked();}});
   for(const n of ['play','pause','volumechange'])on(n,vidUI);
-  on('play',()=>{const r=shut.dir>0?shut.spd:1;if(v.playbackRate!==r)try{v.playbackRate=r;}catch(e){}if(VQ.lvl&&cur===img)vqApply(img);});
+  on('play',()=>{if(!MT.busy)MT.at=null;const r=shut.dir>0?shut.spd:1;if(v.playbackRate!==r)try{v.playbackRate=r;}catch(e){}if(VQ.lvl&&cur===img)vqApply(img);});
   on('pause',()=>{if(cur===img&&(img.vk||1)!==1)vqApply(img);});
   if(COARSE)on('play',()=>{clearTimeout(img._wd);if(v.readyState<2&&!REC)img._wd=setTimeout(()=>{if(img.video===v&&cur===img&&!v.paused&&v.readyState<2&&!REC)vidStuck(img);},9000);});
   busyStep(' — préparation de l\'image');vidLoop(img);let pr=0;await Promise.race([v.play().then(()=>{pr=1;},()=>{pr=-1;}),pause(2500)]); // sur tablette, la mise en lecture peut rester sans réponse (lecture automatique refusée ou différée) : on n'attend pas indéfiniment
@@ -3363,7 +3365,7 @@ async function exportVideo(sink){
   try{const w=await sink.put(blob,nm,seq?null:originOf(catI>=0?cat[catI]:null));await sink.done();toast('Export terminé : '+w+' '+sink.where+'.',true);}catch(e){toast(e.message||String(e));}
 }
 /* ---------- Montage : une suite de clips (morceaux de vidéos), chacun avec son propre étalonnage ---------- */
-const MT={on:false,segs:[],fx:[],fs:-1,hold:null,k:-1,busy:false,uid:1,muted:false,zoom:1,hist:[],hi:-1,drag:false,err:''};
+const MT={on:false,segs:[],fx:[],fs:-1,hold:null,k:-1,busy:false,uid:1,muted:false,zoom:1,hist:[],hi:-1,drag:false,err:'',at:null,scrub:false,rough:false};
 const FXMODS=[['base','Réglages de base'],['prism','Prisme'],['flick','Flicker'],['lens','Objectif'],['diff','Diffusion'],['glow','Glow'],['hal','Halation'],['film','Pellicule'],['grain','Grain'],['fin','Finitions'],['col','Étalonnage couleur'],['dmg','Usure du film'],['net','Netteté / clarté']];
 const FXN=Object.fromEntries(FXMODS),FXROW=(()=>{try{return matchMedia('(pointer:coarse)').matches?30:24;}catch(e){return 24;}})();let mtT=0,mtWant=null;
 const fmtT2=t=>{t=Math.max(0,t||0);const m=Math.floor(t/60),x=t-m*60;return m+':'+(x<9.95?'0':'')+x.toFixed(1);};
@@ -3385,9 +3387,9 @@ function mtMuteGo(v){if(v.muted||!cur||cur.video!==v)return; // le navigateur re
     const un=e=>{if(!e.isTrusted)return;for(const n of ['click','keydown','touchend'])window.removeEventListener(n,un,true);mtMuteGo.on=false;if(MT.on&&!REC&&cur&&cur.video)cur.video.muted=MT.muted;};
     for(const n of ['click','keydown','touchend'])window.addEventListener(n,un,true);}).catch(()=>{});}
 function mtRemove(i){if(REC||MT.busy||!MT.segs[i])return; // retire un clip, même si sa vidéo ne s'ouvre plus
-  mtFxSel(-1);
-  if(i===MT.k){MT.segs.splice(i,1);const k=Math.min(i,MT.segs.length-1);MT.k=-1;mtSave();if(k>=0)mtLoad(k,null,false,true);else{mtRender();renderCat();mtHistPush();}}
-  else{mtKeep();MT.segs.splice(i,1);if(MT.k>i)MT.k--;mtSave();mtRender();renderCat();mtHistPush();}}
+  mtFxSel(-1);const rip=mtRipple();
+  if(i===MT.k){MT.segs.splice(i,1);rip();const k=Math.min(i,MT.segs.length-1);MT.k=-1;mtSave();if(k>=0)mtLoad(k,null,false,true);else{mtRender();renderCat();mtHistPush();}}
+  else{mtKeep();MT.segs.splice(i,1);rip();if(MT.k>i)MT.k--;mtSave();mtRender();renderCat();mtHistPush();}}
 function mtKeep(){if(MT.on&&MT.k>=0&&MT.segs[MT.k])MT.segs[MT.k].state=clone(mtReal());}
 function mtSave(){mtKeep();try{localStorage.setItem(pjKey('s8v.mt'),JSON.stringify({segs:MT.segs,fx:MT.fx}));}catch(e){}}
 function mtSaveSoon(){clearTimeout(mtT);mtT=setTimeout(mtSave,600);}
@@ -3399,9 +3401,10 @@ const mtPPS=()=>$('#mInner').getBoundingClientRect().width/Math.max(.01,mtTotal(
 const mtTAt=x=>{const r=$('#mInner').getBoundingClientRect();return Math.min(1,Math.max(0,(x-r.left)/Math.max(1,r.width)))*mtTotal();};
 /* Calques d'effet : un module (prisme, flicker, usure…) appliqué seulement entre deux instants du montage, avec un court fondu */
 function mtFx(st){if(!MT.on||!MT.fx.length||!cur||!cur.video||MT.k<0)return st;const t=mtGlobal();let o=null;
-  for(const f of MT.fx){if(t<f.t0||t>f.t1||f.p.on===false)continue;if(!o)o=Object.assign({},st);const fade=Math.max(0,Math.min(1,(t-f.t0)/.25,(f.t1-t)/.25));o[f.mod]=Object.assign({},DEF[f.mod],f.p,{on:true,g:(typeof f.p.g==='number'?f.p.g:1)*fade});}
+  for(const f of MT.fx){if(t<f.t0||t>f.t1||f.p.on===false)continue;if(!o)o=Object.assign({},st);const near=(T,k)=>MT.fx.some(x=>x!==f&&x.mod===f.mod&&x.p.on!==false&&Math.abs(x[k]-T)<.02),fade=Math.max(0,Math.min(1,near(f.t0,'t1')?1:(t-f.t0)/.25,near(f.t1,'t0')?1:(f.t1-t)/.25));o[f.mod]=Object.assign({},DEF[f.mod],f.p,{on:true,g:(typeof f.p.g==='number'?f.p.g:1)*fade});}
   return o||st;}
-function mtBan(){const b=$('#fxBan');if(!b)return;const f=MT.on&&MT.fs>=0?MT.fx[MT.fs]:null;b.hidden=!f;document.body.classList.toggle('fxed',!!f);if(f)$('#fxBanT').textContent='Calque « '+FXN[f.mod]+' » · '+fmtT2(f.t0)+' → '+fmtT2(f.t1)+'. Les réglages « '+FXN[f.mod]+' » affichés ne valent que pour ce calque.';}
+function mtBan(){const b=$('#fxBan');if(!b)return;const f=MT.on&&MT.fs>=0?MT.fx[MT.fs]:null;b.hidden=!f;document.body.classList.toggle('fxed',!!f);
+  const w=f?'calque':'clip';$('#mCut').title='Coupe le '+w+' en deux à la tête de lecture (C)';$('#mL').title='Déplacer le '+w+' plus tôt';$('#mR').title='Déplacer le '+w+' plus tard';if(f)$('#fxBanT').textContent='Calque « '+FXN[f.mod]+' » · '+fmtT2(f.t0)+' → '+fmtT2(f.t1)+'. Les réglages « '+FXN[f.mod]+' » affichés ne valent que pour ce calque.';}
 /* Sélectionner un calque ouvre ses réglages à droite ; ce qu'on y change ne vaut que pour lui */
 function mtFxSel(i,stay){if(i===MT.fs)return;
   if(MT.fs>=0&&MT.hold){const f=MT.fx[MT.fs];if(f)f.p=clone(state[f.mod]);state[MT.hold.mod]=MT.hold.v;}
@@ -3415,12 +3418,27 @@ function mtFxNew(mod,t0){if(!MT.on||!MT.segs.length||MT.k<0){toast('Ajoutez d\'a
   const p=clone(state[mod]||DEF[mod]),was=!!(state[mod]&&state[mod].on);p.on=true;if(!(p.g>0))p.g=1;if(was)state[mod].on=false;
   MT.fx.push({mod,t0,t1:Math.min(tot,t0+Math.min(10,Math.max(2,tot/3))),p});mtFxSel(MT.fx.length-1);changed();
   toast('Calque « '+FXN[mod]+' » posé'+(was?' (retiré du reste du clip)':'')+'. Tirez ses bords pour sa durée, glissez-le pour le déplacer ; ses réglages sont ouverts.',true);}
-/* Tête de lecture : aller à l'instant T du montage (secondes) */
-function mtSeek(T){if(!MT.segs.length)return;T=Math.min(Math.max(0,T),mtTotal()-.02);if(MT.busy){mtWant=T;return;}
+const mtNow=()=>MT.at!=null?MT.at:mtGlobal(); // là où est la tête de lecture, même si l'image n'est pas encore arrivée
+const mtSrc=()=>{const g=MT.segs[MT.k];return MT.at!=null?Math.min(g.b,Math.max(g.a,g.a+MT.at-mtStart(MT.k))):cur.video.currentTime;}; // le même instant, dans la vidéo du clip
+/* Aimant : le bord d'un calque s'accroche à la tête de lecture, aux coupes et aux autres calques */
+function mtSnap(T,f){const c=[0,mtNow()];let a=0,b=T,d=7/mtPPS();for(const g of MT.segs)c.push(a+=g.b-g.a);for(const x of MT.fx)if(x!==f)c.push(x.t0,x.t1);for(const q of c){const e=Math.abs(q-T);if(e<d){d=e;b=q;}}return b;}
+/* Les calques suivent leurs clips. À appeler avant de changer les clips ; rend la fonction à appeler juste après.
+   Clips remis dans un autre ordre (move) : seul un calque posé sur un seul clip le suit. */
+function mtRipple(move){const was=[...MT.segs],E=.02;
+  const at=(T,end)=>{let q=0;for(let i=0;i<was.length;i++){const g=was[i],l=g.b-g.a;if(T<q+l+(end?E:-E)||i===was.length-1)return {g,i,x:g.a+T-q,edge:Math.abs(end?T-q-l:T-q)<E};q+=l;}};
+  const L=was.length?MT.fx.map(f=>[f,at(f.t0,false),at(f.t1,true)]):[];
+  const pos=(q,end)=>{const g=q.g,k=MT.segs.indexOf(g);if(k>=0)return mtStart(k)+(q.edge?(end?g.b:g.a):Math.min(g.b,Math.max(g.a,q.x)))-g.a;
+    for(let i=q.i;i>=0&&i<was.length;i+=end?-1:1){const j=MT.segs.indexOf(was[i]);if(j>=0)return mtStart(j)+(end?was[i].b-was[i].a:0);}return end?0:mtTotal();};
+  return ()=>{const out=new Set();for(const [f,A,B] of L){if(move&&A.g!==B.g)continue;const a=pos(A,false),b=pos(B,true);if(b-a<.1)out.add(f);else{f.t0=a;f.t1=b;}}if(out.size)MT.fx=MT.fx.filter(f=>!out.has(f));};}
+/* Tête de lecture : aller à l'instant T du montage (secondes). Elle se place tout de suite (MT.at) ; l'image la rejoint dès qu'elle est prête.
+   Pendant un glissement, grand saut = image clé la plus proche (rapide), puis l'image exacte dès que la main ralentit ou lâche. */
+function mtSeek(T,exact){if(!MT.segs.length)return;T=Math.min(Math.max(0,T),mtTotal()-.02);MT.at=T;mtHead();if(MT.busy){mtWant=T;return;}
   let k=0,acc=0;for(;k<MT.segs.length-1;k++){const d=MT.segs[k].b-MT.segs[k].a;if(T<acc+d)break;acc+=d;}
   const g=MT.segs[k],t=Math.min(g.b-.02,Math.max(g.a,g.a+T-acc));
   if(k!==MT.k||!cur||!cur.video||cur.cid!==g.cid){mtWant=null;mtLoad(k,t,false,true);return;}
-  const v=cur.video;if(v.seeking){mtWant=T;return;}mtWant=null;if(Math.abs(v.currentTime-t)>.004)v.currentTime=t;mtHead();}
+  const v=cur.video;if(v.seeking){mtWant=T;return;}mtWant=null;const d=Math.abs(v.currentTime-t);MT.rough=!exact&&MT.scrub&&!!v.fastSeek&&d>.5;if(MT.rough)v.fastSeek(t);else if(d>.004)v.currentTime=t;else mtLand();}
+function mtLand(){MT.at=null;MT.rough=false;mtHead();if(!MT.scrub&&cur&&cur.video&&cur.video.paused)vqApply(cur);} /* l'image est là */
+function mtSeeked(){if(!MT.on||MT.busy)return;if(mtWant!=null){const w=mtWant;mtWant=null;mtSeek(w);}else if(MT.rough&&MT.at!=null)mtSeek(MT.at,true);else if(MT.at!=null)mtLand();}
 /* Annuler / rétablir dans le montage : chaque état complet (clips, coupes, calques, étalonnages) est gardé */
 function mtHistPush(){if(MT.busy||REC||MT.drag||MT.nohist)return;mtKeep();const s=JSON.stringify({segs:MT.segs,fx:MT.fx}),h=MT.hist[MT.hi];if(h&&h.s===s){h.k=MT.k;return;}
   MT.hist=MT.hist.slice(0,MT.hi+1);MT.hist.push({s,k:MT.k});if(MT.hist.length>80)MT.hist.shift();MT.hi=MT.hist.length-1;updHist();}
@@ -3457,23 +3475,24 @@ function mtFxDrag(d,f,hl,hr){let s=null;
   const down=mode=>e=>{e.stopPropagation();if(e.button||REC)return;try{d.setPointerCapture(e.pointerId);}catch(x){}s={x:e.clientX,t0:f.t0,t1:f.t1,pps:mtPPS(),mode,mv:false};};
   hl.addEventListener('pointerdown',down(-1));hr.addEventListener('pointerdown',down(1));d.addEventListener('pointerdown',down(0));
   d.addEventListener('pointermove',e=>{if(!s)return;const dx=e.clientX-s.x;if(!s.mv&&Math.abs(dx)<4)return;s.mv=true;MT.drag=true;d.classList.add('mv');const dt=dx/s.pps,tot=mtTotal(),len=s.t1-s.t0;
-    if(s.mode<0)f.t0=Math.min(s.t1-.2,Math.max(0,s.t0+dt));else if(s.mode>0)f.t1=Math.max(s.t0+.2,Math.min(tot,s.t1+dt));else{f.t0=Math.min(tot-len,Math.max(0,s.t0+dt));f.t1=f.t0+len;}
+    if(s.mode<0)f.t0=Math.min(s.t1-.2,Math.max(0,mtSnap(s.t0+dt,f)));else if(s.mode>0)f.t1=Math.max(s.t0+.2,Math.min(tot,mtSnap(s.t1+dt,f)));else{const a=s.t0+dt,b=a+len,da=mtSnap(a,f)-a,db=mtSnap(b,f)-b;f.t0=Math.min(tot-len,Math.max(0,a+(da&&(!db||Math.abs(da)<=Math.abs(db))?da:db)));f.t1=f.t0+len;}
     d.style.left=(100*f.t0/tot)+'%';d.style.width=(100*(f.t1-f.t0)/tot)+'%';$('#mTime').textContent=FXN[f.mod]+' · '+fmtT2(f.t0)+' → '+fmtT2(f.t1);dirty=true;invalidate();});
   const up=e=>{if(!s)return;const was=s;s=null;MT.drag=false;d.classList.remove('mv');
-    if(was.mv){changed();mtFxRender();mtHead();}else if(e.type==='pointerup'){const i=MT.fx.indexOf(f);mtFxSel(i===MT.fs?-1:i);}};
+    if(was.mv){changed();mtFxRender();mtHead();}else if(e.type==='pointerup'){const T=Math.min(f.t1-.02,Math.max(f.t0,mtTAt(e.clientX)));if(cur&&cur.video)cur.video.pause();mtFxSel(MT.fx.indexOf(f),true);mtSeek(T);}}; // comme sur un clip : le calque est choisi et la tête de lecture vient sous la souris
   d.addEventListener('pointerup',up);d.addEventListener('pointercancel',up);}
 /* Clips : cliquer = sélectionner ; tirer un bord = raccourcir ou rallonger ; glisser le clip = changer sa place */
 function mtClipDrag(d,g,hl,hr){
   const trim=(h,side)=>{let s=null;
     h.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();if(e.button||REC||MT.busy)return;try{h.setPointerCapture(e.pointerId);}catch(x){}
-      s={x:e.clientX,a:g.a,b:g.b,pps:mtPPS(),w:d.offsetWidth,l:d.offsetLeft};MT.drag=true;d.classList.add('trim');mtFxSel(-1);if(cur&&cur.video)cur.video.pause();
+      s={x:e.clientX,a:g.a,b:g.b,pps:mtPPS(),w:d.offsetWidth,l:d.offsetLeft};MT.drag=true;d.classList.add('trim');mtFxSel(-1);s.rip=mtRipple();if(cur&&cur.video)cur.video.pause();
       const k=MT.segs.indexOf(g);if(k!==MT.k)mtLoad(k,side<0?g.a:g.b-.03,false,true);});
     h.addEventListener('pointermove',e=>{if(!s)return;const dt=(e.clientX-s.x)/s.pps,v=cur&&cur.video,mine=v&&cur.cid===g.cid&&MT.segs[MT.k]===g,max=g.d||(mine&&v.duration>0&&isFinite(v.duration)?v.duration:s.b);
       if(side<0){g.a=Math.min(s.b-.1,Math.max(0,s.a+dt));d.style.left=(s.l+(g.a-s.a)*s.pps)+'px';d.style.width=Math.max(8,s.w-(g.a-s.a)*s.pps)+'px';}
       else{g.b=Math.max(s.a+.1,Math.min(max,s.b+dt));d.style.width=Math.max(8,s.w+(g.b-s.b)*s.pps)+'px';}
       if(mine&&!v.seeking&&!MT.busy)v.currentTime=side<0?g.a:Math.max(g.a,g.b-.03);
       $('#mTime').textContent=(side<0?'Début ':'Fin ')+fmtT2(side<0?g.a:g.b)+' · durée '+fmtT2(g.b-g.a);});
-    const end=()=>{if(!s)return;const mv=g.a!==s.a||g.b!==s.b;s=null;MT.drag=false;d.classList.remove('trim');if(mv)changed();mtRender();};
+    const end=()=>{if(!s)return;const mv=g.a!==s.a||g.b!==s.b,rip=s.rip;s=null;MT.drag=false;d.classList.remove('trim');if(mv){rip();changed();}mtRender();
+      const k=MT.segs.indexOf(g);if(mv&&k>=0)mtSeek(mtStart(k)+(side<0?0:g.b-g.a-.03));};
     h.addEventListener('pointerup',end);h.addEventListener('pointercancel',end);};
   trim(hl,-1);trim(hr,1);
   let b=null,lp=0;
@@ -3486,7 +3505,7 @@ function mtClipDrag(d,g,hl,hr){
     if(!was.on){if(e.type!=='pointerup')return;const r=d.getBoundingClientRect(),f=Math.min(.98,Math.max(0,(e.clientX-r.left)/r.width));mtFxSel(-1);if(cur&&cur.video)cur.video.pause();
       if(k===MT.k&&cur&&cur.video&&cur.cid===g.cid)mtSeek(mtStart(k)+f*(g.b-g.a));else mtLoad(k,g.a+f*(g.b-g.a),false);return;}
     let j=0;[...$('#mTrack').children].forEach((c,i)=>{if(i===k)return;const r=c.getBoundingClientRect();if(e.clientX>r.left+r.width/2)j++;});
-    if(j!==k&&e.type==='pointerup'){mtKeep();const cg=MT.segs[MT.k];MT.segs.splice(k,1);MT.segs.splice(j,0,g);MT.k=MT.segs.indexOf(cg);changed();}
+    if(j!==k&&e.type==='pointerup'){mtFxSel(-1);mtKeep();const cg=MT.segs[MT.k],rip=mtRipple(true);MT.segs.splice(k,1);MT.segs.splice(j,0,g);MT.k=MT.segs.indexOf(cg);rip();changed();}
     mtRender();};
   d.addEventListener('pointerup',up);d.addEventListener('pointercancel',up);
   d.addEventListener('touchmove',e=>{if(b&&b.on)e.preventDefault();},{passive:false});
@@ -3500,9 +3519,9 @@ function mtRender(){const tr=$('#mTrack'),tot=Math.max(.01,mtTotal());tr.textCon
     if(it){const cv=el('canvas');d.append(cv);requestAnimationFrame(()=>waveDraw(cv,it.wave,g.a,g.b));if(it.wave===undefined)waveOf(it).then(w=>{if(w&&MT.on&&!MT.drag)mtRender();});}
     const hl=el('i','hl'),hr=el('i','hr');d.append(hl,hr);mtClipDrag(d,g,hl,hr);tr.append(d);t0+=dur;});
   tr.classList.toggle('vide',!MT.segs.length);$('#mRuler').style.display=MT.segs.length?'':'none';mtRuler();mtFxRender();$('#mMute').textContent=MT.muted?'🔇':'🔊';
-  $('#mHint').classList.toggle('warn',!!MT.err);$('#mHint').textContent=MT.err?'Dernier essai — '+MT.err:MT.segs.length?'':'1. « ＋ Vidéo » pour ajouter vos vidéos (ou touchez une vidéo dans les médias).  2. Glissez dans la règle graduée pour vous déplacer ; tirez les bords d\'un clip pour le raccourcir.  3. Glissez une pastille d\'effet sur la ligne pour le poser en calque sur une durée.';mtHead();}
+  $('#mHint').classList.toggle('warn',!!MT.err);$('#mHint').textContent=MT.err?'Dernier essai — '+MT.err:MT.segs.length?'':'1. « ＋ Vidéo » pour ajouter vos vidéos (ou touchez une vidéo dans les médias).  2. Glissez la ligne rouge ou la règle graduée pour vous déplacer ; tirez les bords d\'un clip pour le raccourcir.  3. Glissez une pastille d\'effet sur la ligne pour le poser en calque sur une durée.';mtHead();}
 function mtHead(){const h=$('#mHead'),g=MT.segs[MT.k];if(!h)return;if(!g||!cur||!cur.video){h.style.display='none';return;}
-  const T=mtGlobal(),tot=Math.max(.01,mtTotal());h.style.display='';h.style.left=(100*T/tot)+'%';
+  const T=mtNow(),tot=Math.max(.01,mtTotal());h.style.display='';h.style.left=$('#mGrab').style.left=(100*T/tot)+'%';
   if(!MT.drag)$('#mTime').textContent=fmtT2(T)+' / '+fmtT2(tot);$('#mPlay').textContent=cur.video.paused?'▶':'❚❚';
   if(MT.zoom>1&&!cur.video.paused){const sc=$('#mScroll'),x=T/tot*$('#mInner').offsetWidth;if(x<sc.scrollLeft+10||x>sc.scrollLeft+sc.clientWidth-30)sc.scrollLeft=Math.max(0,x-sc.clientWidth*.15);}}
 function mtZoom(f){const sc=$('#mScroll'),T=MT.k>=0?mtGlobal():0,tot=Math.max(.01,mtTotal());MT.zoom=f?Math.min(40,Math.max(1,MT.zoom*f)):1;mtRender();sc.scrollLeft=Math.max(0,T/tot*$('#mInner').offsetWidth-sc.clientWidth/2);}
@@ -3515,7 +3534,7 @@ async function mtLoad(k,t,play,quiet){const g=MT.segs[k];if(!g||MT.busy)return;M
     if(Math.abs(v.currentTime-tt)>.03)await new Promise(r=>{const to=setTimeout(r,3000);v.addEventListener('seeked',()=>{clearTimeout(to);r();},{once:true});v.currentTime=tt;});
     if(fo&&MT.fx.includes(fo))mtFxSel(MT.fx.indexOf(fo),true);
     mtKo.delete(g);if(!MT.drag)mtRender();renderCat();if(play)v.play().catch(e=>{if(e&&e.name==='NotAllowedError')mtMuteGo(v);});
-  }catch(e){console.error(e);mtKo.add(g);toast(e.message||String(e));if(MT.on&&!MT.drag)mtRender();}finally{MT.busy=false;if(!quiet)busy(null);mtHistPush();if(mtWant!=null){const w=mtWant;mtWant=null;mtSeek(w);}
+  }catch(e){console.error(e);mtKo.add(g);toast(e.message||String(e));if(MT.on&&!MT.drag)mtRender();}finally{MT.busy=false;if(!quiet)busy(null);mtHistPush();if(mtWant!=null){const w=mtWant;mtWant=null;mtSeek(w);}else if(MT.at!=null)mtLand();
     if(MT.after){const f=MT.after;MT.after=null;if(MT.busy)MT.after=f;else setTimeout(f,0);}}}
 function mtTick(){if(!MT.on||MT.busy||REC||MT.k<0||!cur||!cur.video)return;const g=MT.segs[MT.k],v=cur.video;if(!g)return;
   if(!v.paused||v.ended){if(v.currentTime>=g.b-.03||v.ended){if(MT.k+1<MT.segs.length)mtLoad(MT.k+1,null,true,true);else v.pause();}else if(v.currentTime<g.a-.08)v.currentTime=g.a;}
@@ -3543,7 +3562,7 @@ async function mtAdd1(it,at){
     cur.video.pause();cur.cid=it.id;it.noMt=false;
     if(!here()){cur.cid=null;toast('« '+it.name+' » n\'indique pas sa durée : elle ne peut pas être montée telle quelle. Exportez-la d\'abord en MP4.');mtBack();return false;}}
   const dur=cur.video.duration;if(at==null||at<0||at>MT.segs.length)at=MT.segs.length;
-  MT.segs.splice(at,0,{id:MT.uid++,cid:it.id,a:0,b:dur,d:dur,state:sanitize(it.state)});if(MT.k>=at)MT.k++;
+  const rip=mtRipple();MT.segs.splice(at,0,{id:MT.uid++,cid:it.id,a:0,b:dur,d:dur,state:sanitize(it.state)});rip();if(MT.k>=at)MT.k++;
   cur.cid=it.id;mtSave();await mtLoad(at,null,false);mtRender();renderCat();
   if(!(MT.k===at&&cur&&cur.video&&cur.cid===it.id))return false;
   if(!it.thumb&&cur.video.readyState>=2){try{const u=vidThumbNow(cur.video);if(u){it.thumb=u;it.noThumb=false;renderCat();}}catch(e){}}
@@ -3561,14 +3580,14 @@ function mtSet(on){if(on===MT.on)return;if(REC)return;
 function mtMenu(e,what,arg){if(REC)return;const it=[];
   if(what==='clip'){const k=MT.segs.indexOf(arg);if(k<0)return;
     if(k!==MT.k||!cur||!cur.video||cur.cid!==arg.cid)it.push(['La vidéo de ce clip est introuvable ou illisible',()=>{},true],null,['Retirer ce clip du montage',()=>mtRemove(k),false,1]); // on peut au moins le retirer
-    else it.push(['Couper ici  (C)',()=>$('#mCut').click()],['Commencer le clip ici  (I)',()=>$('#mIn').click()],['Finir le clip ici  (O)',()=>$('#mOut').click()],null,
-      ['Dupliquer le clip',()=>{mtKeep();const g=MT.segs[MT.k];MT.segs.splice(MT.k+1,0,{id:MT.uid++,cid:g.cid,a:g.a,b:g.b,d:g.d||0,state:clone(g.state)});mtSave();mtLoad(MT.k+1,null,false);}],
-      ['Déplacer plus tôt',()=>$('#mL').click(),k<=0],['Déplacer plus tard',()=>$('#mR').click(),k>=MT.segs.length-1],null,
+    else it.push(['Couper le clip ici  (C)',()=>{mtFxSel(-1);$('#mCut').click();}],['Commencer le clip ici  (I)',()=>{mtFxSel(-1);$('#mIn').click();}],['Finir le clip ici  (O)',()=>{mtFxSel(-1);$('#mOut').click();}],null,
+      ['Dupliquer le clip',()=>{mtFxSel(-1);mtKeep();const g=MT.segs[MT.k],rip=mtRipple();MT.segs.splice(MT.k+1,0,{id:MT.uid++,cid:g.cid,a:g.a,b:g.b,d:g.d||0,state:clone(g.state)});rip();mtSave();mtLoad(MT.k+1,null,false);}],
+      ['Déplacer plus tôt',()=>{mtFxSel(-1);$('#mL').click();},k<=0],['Déplacer plus tard',()=>{mtFxSel(-1);$('#mR').click();},k>=MT.segs.length-1],null,
       ['Copier l\'étalonnage',()=>copySet()],['Coller l\'étalonnage',()=>pasteSet()],['Appliquer cet étalonnage à tous les clips',()=>$('#nAll').click(),MT.segs.length<2],null,
       ['Retirer du montage  (Suppr)',()=>{mtFxSel(-1);$('#mDel').click();},false,1]);}
   else if(what==='fx'){const f=arg,i=MT.fx.indexOf(f);if(i<0)return;
-    it.push(['Régler ce calque',()=>mtFxSel(i),i===MT.fs],['Le faire commencer ici  (I)',()=>{mtFxSel(i,true);$('#mIn').click();}],['Le faire finir ici  (O)',()=>{mtFxSel(i,true);$('#mOut').click();}],
-      ['Étendre à tout le montage',()=>{f.t0=0;f.t1=mtTotal();changed();mtFxRender();}],['Dupliquer le calque',()=>{mtFxSel(-1);MT.fx.push({mod:f.mod,t0:f.t0,t1:f.t1,p:clone(f.p)});changed();mtFxRender();}],
+    it.push(['Régler ce calque',()=>mtFxSel(i),i===MT.fs],['Couper le calque ici  (C)',()=>{mtFxSel(i,true);$('#mCut').click();},mtNow()<f.t0+.2||mtNow()>f.t1-.2],['Le faire commencer ici  (I)',()=>{mtFxSel(i,true);$('#mIn').click();}],['Le faire finir ici  (O)',()=>{mtFxSel(i,true);$('#mOut').click();}],
+      ['Étendre à tout le montage',()=>{f.t0=0;f.t1=mtTotal();changed();mtFxRender();}],['Dupliquer le calque',()=>{mtFxSel(-1);{const l=f.t1-f.t0,a=f.t1+.2<mtTotal()?f.t1:f.t0;MT.fx.push({mod:f.mod,t0:a,t1:Math.min(mtTotal(),a+l),p:clone(f.p)});}changed();mtFxRender();}],
       [f.p.on===false?'Réactiver':'Désactiver',()=>{if(MT.fs===i)mtFxSel(-1);f.p.on=f.p.on===false;changed();mtFxRender();}],null,
       ['Retirer le calque  (Suppr)',()=>{mtFxSel(-1);const j=MT.fx.indexOf(f);if(j>=0)MT.fx.splice(j,1);changed();mtFxRender();},false,1]);}
   else{const T=arg;it.push(['Ajouter des vidéos…',()=>pickPhotos()],null,...FXMODS.map(m=>['Calque « '+m[1]+' » à partir d\'ici',()=>mtFxNew(m[0],T),!MT.segs.length]),null,
@@ -3584,20 +3603,30 @@ function mtInit(){
     window.ctxShow({preventDefault(){},clientX:r.left,clientY:r.bottom+4},[...left.slice(0,8).map(c=>['Ajouter « '+c.name+' »',()=>mtAdd(cat.indexOf(c))]),null,['Autre vidéo, depuis l\'appareil…',()=>pickPhotos()]]);};
   $('#mMute').onclick=()=>{MT.muted=!MT.muted;if(cur&&cur.video)cur.video.muted=MT.muted;$('#mMute').textContent=MT.muted?'🔇':'🔊';};
   $('#mPlay').onclick=()=>{const v=cur&&cur.video;if(!v||MT.k<0)return;if(v.paused){const g=MT.segs[MT.k];if(v.currentTime>=g.b-.05){if(MT.k+1<MT.segs.length){mtLoad(MT.k+1,null,true,true);return;}mtLoad(0,null,true,true);return;}v.play().catch(()=>{});}else v.pause();};
-  $('#mCut').onclick=()=>{const g=MT.segs[MT.k],v=cur&&cur.video;if(!g||!v)return;const t=v.currentTime;if(t<g.a+.1||t>g.b-.1){toast('Placez la tête de lecture à l\'intérieur du clip, pas tout au début ni tout à la fin, puis coupez.');return;}
+  $('#mCut').onclick=()=>{const g=MT.segs[MT.k],v=cur&&cur.video;if(!g||!v)return;
+    if(MT.fs>=0){const i=MT.fs,f=MT.fx[i],T=mtNow();if(T<f.t0+.2||T>f.t1-.2){toast('Placez la ligne rouge à l\'intérieur du calque, pas tout au début ni tout à la fin, puis coupez.');return;}
+      mtFxSel(-1);MT.fx.splice(i+1,0,{mod:f.mod,t0:T,t1:f.t1,p:clone(f.p)});f.t1=T;mtFxSel(i+1,true);changed();toast('Calque « '+FXN[f.mod]+' » coupé en deux. La vidéo n\'est pas coupée.',true);return;}
+    const t=mtSrc();if(t<g.a+.1||t>g.b-.1){toast('Placez la tête de lecture à l\'intérieur du clip, pas tout au début ni tout à la fin, puis coupez.');return;}
     mtFxSel(-1);mtKeep();MT.segs.splice(MT.k+1,0,{id:MT.uid++,cid:g.cid,a:t,b:g.b,d:g.d||0,state:clone(state)});g.b=t;mtSave();mtLoad(MT.k+1,null,false,true);toast('Clip coupé en deux. Chaque morceau garde son propre étalonnage.',true);};
-  $('#mFxAdd').onclick=e=>window.ctxShow(e,FXMODS.map(m=>['Calque « '+m[1]+' »',()=>mtFxNew(m[0],mtGlobal())]));
-  $('#mIn').onclick=()=>{const g=MT.segs[MT.k],v=cur&&cur.video;if(!g||!v)return;if(MT.fs>=0){const f=MT.fx[MT.fs],t=mtGlobal();if(t>f.t1-.2){toast('Le début du calque doit rester avant sa fin.');return;}f.t0=t;changed();mtFxRender();return;}if(v.currentTime>g.b-.1){toast('Le début doit rester avant la fin du clip.');return;}g.a=Math.max(0,v.currentTime);changed();mtRender();};
-  $('#mOut').onclick=()=>{const g=MT.segs[MT.k],v=cur&&cur.video;if(!g||!v)return;if(MT.fs>=0){const f=MT.fx[MT.fs],t=mtGlobal();if(t<f.t0+.2){toast('La fin du calque doit rester après son début.');return;}f.t1=t;changed();mtFxRender();return;}if(v.currentTime<g.a+.1){toast('La fin doit rester après le début du clip.');return;}g.b=v.currentTime;changed();mtRender();};
-  const mv=d=>{const k=MT.k,j=k+d;if(k<0||j<0||j>=MT.segs.length)return;mtKeep();const x=MT.segs[k];MT.segs[k]=MT.segs[j];MT.segs[j]=x;MT.k=j;changed();mtRender();};
+  $('#mFxAdd').onclick=e=>window.ctxShow(e,FXMODS.map(m=>['Calque « '+m[1]+' »',()=>mtFxNew(m[0],mtNow())]));
+  $('#mIn').onclick=()=>{const g=MT.segs[MT.k],v=cur&&cur.video;if(!g||!v)return;if(MT.fs>=0){const f=MT.fx[MT.fs],t=mtNow();if(t>f.t1-.2){toast('Le début du calque doit rester avant sa fin.');return;}f.t0=t;changed();mtFxRender();return;}const t=mtSrc();if(t>g.b-.1){toast('Le début doit rester avant la fin du clip.');return;}const rip=mtRipple();g.a=Math.max(0,t);rip();changed();mtRender();mtSeek(mtStart(MT.k));};
+  $('#mOut').onclick=()=>{const g=MT.segs[MT.k],v=cur&&cur.video;if(!g||!v)return;if(MT.fs>=0){const f=MT.fx[MT.fs],t=mtNow();if(t<f.t0+.2){toast('La fin du calque doit rester après son début.');return;}f.t1=t;changed();mtFxRender();return;}const t=mtSrc();if(t<g.a+.1){toast('La fin doit rester après le début du clip.');return;}const rip=mtRipple();g.b=t;rip();changed();mtRender();mtSeek(mtStart(MT.k)+g.b-g.a-.03);};
+  const mv=d=>{if(MT.fs>=0){const f=MT.fx[MT.fs],l=f.t1-f.t0;f.t0=Math.min(mtTotal()-l,Math.max(0,f.t0+d*.2));f.t1=f.t0+l;changed();mtFxRender();return;}
+    const k=MT.k,j=k+d;if(k<0||j<0||j>=MT.segs.length)return;mtKeep();const x=MT.segs[k],rip=mtRipple(true);MT.segs[k]=MT.segs[j];MT.segs[j]=x;MT.k=j;rip();changed();mtRender();};
   $('#mL').onclick=()=>mv(-1);$('#mR').onclick=()=>mv(1);
   $('#mDel').onclick=()=>{if(MT.fs>=0){const i=MT.fs;mtFxSel(-1);MT.fx.splice(i,1);changed();mtFxRender();return;}if(MT.k<0)return;mtRemove(MT.k);};
   $('#mStop').onclick=()=>{if(REC){REC.cancel=true;if(REC.stop)REC.stop();}};
   $('#mZi').onclick=()=>mtZoom(1.6);$('#mZo').onclick=()=>mtZoom(1/1.6);$('#fxBanX').onclick=()=>mtFxSel(-1);
   $('#mMore').onclick=e=>{if(MT.fs>=0)mtMenu(e,'fx',MT.fx[MT.fs]);else if(MT.k>=0&&MT.segs[MT.k])mtMenu(e,'clip',MT.segs[MT.k]);else mtMenu(e,'bg',0);};
-  {const r=$('#mRuler');let on=false; // règle graduée : cliquer ou glisser déplace la tête de lecture
-    r.addEventListener('pointerdown',e=>{if(e.button||!MT.segs.length||REC)return;on=true;try{r.setPointerCapture(e.pointerId);}catch(x){}if(cur&&cur.video)cur.video.pause();mtSeek(mtTAt(e.clientX));});
-    r.addEventListener('pointermove',e=>{if(on)mtSeek(mtTAt(e.clientX));});for(const n of ['pointerup','pointercancel'])r.addEventListener(n,()=>{on=false;});}
+  { /* règle graduée ou ligne rouge : cliquer ou glisser déplace la tête de lecture */
+    const box=$('#mScroll'),gb=$('#mGrab');let on=false,off=0;
+    const end=()=>{if(!on)return;on=MT.scrub=false;if(MT.at==null&&cur&&cur.video)vqApply(cur);};
+    for(const r of [$('#mRuler'),gb]){
+      r.addEventListener('pointerdown',e=>{if(e.button||!MT.segs.length||REC)return;e.preventDefault();on=MT.scrub=true;try{r.setPointerCapture(e.pointerId);}catch(x){}if(cur&&cur.video)cur.video.pause();
+        const h=gb.getBoundingClientRect();off=r===gb?h.left+h.width/2-e.clientX:0;if(r!==gb)mtSeek(mtTAt(e.clientX));});
+      r.addEventListener('pointermove',e=>{if(!on)return;if(MT.zoom>1){const q=box.getBoundingClientRect();if(e.clientX>q.right-24)box.scrollLeft+=14;else if(e.clientX<q.left+24)box.scrollLeft-=14;}mtSeek(mtTAt(e.clientX+off));});
+      for(const n of ['pointerup','pointercancel','lostpointercapture'])r.addEventListener(n,end);}
+    gb.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();gb.style.display='none';const u=document.elementFromPoint(e.clientX,e.clientY);gb.style.display='';if(u)u.dispatchEvent(new MouseEvent('contextmenu',e));});}
   const sc=$('#mScroll');
   sc.addEventListener('contextmenu',e=>{if(e.target.closest('.sg,.fx'))return;mtMenu(e,'bg',mtTAt(e.clientX));});
   sc.addEventListener('wheel',e=>{if(!MT.segs.length)return;if(e.ctrlKey||e.metaKey){e.preventDefault();mtZoom(e.deltaY<0?1.25:.8);}else if(MT.zoom>1&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){e.preventDefault();sc.scrollLeft+=e.deltaY;}},{passive:false});
@@ -4011,7 +4040,7 @@ function bindView(){
     if(shut.dir)shutStop();v.pause();
     if(!c.fps&&!c.fd){await Promise.race([probeFps(c),pause(1500)]);if(cur!==c)return;} // vidéo tout juste ouverte, cadence pas encore mesurée : on l'attend un instant plutôt que d'avancer d'un pas faux
     const fd=frameDur(),i=Math.floor(v.currentTime/fd+.001);v.currentTime=Math.min(Math.max(0,(i+n+.5)*fd),Math.max(0,(v.duration||1e9)-.02));};
-  const stepT=(dt,keep)=>{const v=cur&&cur.video;if(!v)return;if(!keep&&shut.dir)shutStop();v.pause();if(MT.on&&MT.segs.length&&MT.k>=0)mtSeek(mtGlobal()+dt);else v.currentTime=Math.min(Math.max(0,v.currentTime+dt),Math.max(0,(v.duration||1e9)-.02));};
+  const stepT=(dt,keep)=>{const v=cur&&cur.video;if(!v)return;if(!keep&&shut.dir)shutStop();v.pause();if(MT.on&&MT.segs.length&&MT.k>=0)mtSeek(mtNow()+dt);else v.currentTime=Math.min(Math.max(0,v.currentTime+dt),Math.max(0,(v.duration||1e9)-.02));};
   window.addEventListener('keydown',e=>{const t=e.target,tg=t&&t.tagName,mod=e.metaKey||e.ctrlKey,k=e.key.length===1?e.key.toLowerCase():e.key;
     if(typing(t)){if(e.key==='Escape')t.blur();return;}
     if(document.querySelector('dialog[open]'))return;
@@ -4053,7 +4082,7 @@ function bindView(){
       if(e.key==='End'){e.preventDefault();shutStop();v.pause();if(MT.on&&MT.segs.length)mtSeek(mtTotal());else v.currentTime=Math.max(0,(v.duration||0)-.05);return;}
     }
     if(MT.on){
-      if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();if(!MT.segs.length||MT.k<0||!v)return;const T=mtGlobal(),s0=mtStart(MT.k);v.pause();
+      if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();if(!MT.segs.length||MT.k<0||!v)return;const T=mtNow(),s0=mtStart(MT.k);v.pause();
         if(e.key==='ArrowUp')mtSeek(T>s0+.15||MT.k===0?s0:mtStart(MT.k-1));else mtSeek(MT.k+1<MT.segs.length?mtStart(MT.k+1):mtTotal());return;}
       if(k==='c'){$('#mCut').click();return;}
       if(k==='i'||k==='q'){$('#mIn').click();return;}
@@ -4228,7 +4257,7 @@ function bindIO(){
   $('#vPlay').onclick=()=>{const v=cur&&cur.video;if(v){if(v.paused)v.play().catch(()=>{});else v.pause();}};
   $('#vMute').onclick=()=>{const v=cur&&cur.video;if(v){v.muted=!v.muted;MT.muted=v.muted;vidUI();}};
   $('#vStop').onclick=()=>{if(REC){REC.cancel=true;if(REC.stop)REC.stop();}};
-  {const sk=$('#vSeek');sk.addEventListener('input',()=>{const v=cur&&cur.video;vidUI.drag=true;if(v&&v.duration)v.currentTime=+sk.value*v.duration;});sk.addEventListener('change',()=>{vidUI.drag=false;});}
+  {const sk=$('#vSeek');sk.addEventListener('input',()=>{const v=cur&&cur.video;vidUI.drag=true;if(v&&v.duration){const t=+sk.value*v.duration;if(v.seeking)cur.vWant=t;else v.currentTime=t;}});sk.addEventListener('change',()=>{vidUI.drag=false;});}
   if(COARSE)fo.accept='image/*,video/*';
   {const g=$('#grip'),m=$('#main');let on=false;try{const v=localStorage.getItem('s8v.vh');if(v)m.style.setProperty('--vh',v);}catch(e){}
     g.addEventListener('pointerdown',e=>{on=true;g.setPointerCapture(e.pointerId);});
@@ -4262,7 +4291,7 @@ function bindIO(){
   /* Écran tactile (iPad, iPhone) : un appui long ouvre le menu d'actions, comme le clic droit à la souris */
   {let lp=null,eat=0;const stop=()=>{if(lp){clearTimeout(lp.t);lp=null;}};
     window.addEventListener('pointerdown',e=>{stop();if((e.pointerType!=='touch'&&e.pointerType!=='pen')||!e.isPrimary||!e.isTrusted||REC)return;const tg=e.target;
-      if(!tg||!tg.closest||typing(tg)||tg.closest('input,select,textarea,dialog,#ctx,.hl,.hr,#mRuler,#grip,#curtain,#bBefore,#vbar,#pSave')||(tg===canvas&&(brush.mod||pickWB||pickZone)))return;
+      if(!tg||!tg.closest||typing(tg)||tg.closest('input,select,textarea,dialog,#ctx,.hl,.hr,#mRuler,#mGrab,#grip,#curtain,#bBefore,#vbar,#pSave')||(tg===canvas&&(brush.mod||pickWB||pickZone)))return;
       lp={x:e.clientX,y:e.clientY,tg,id:e.pointerId,t:setTimeout(()=>{const q=lp;lp=null;if(!q||REC)return;if(!q.tg.isConnected)q.tg=document.elementFromPoint(q.x,q.y);if(!q.tg)return;
         const o={bubbles:true,cancelable:true,clientX:q.x,clientY:q.y,view:window};
         try{q.tg.dispatchEvent(new PointerEvent('pointercancel',Object.assign({pointerId:q.id,pointerType:'touch',isPrimary:true},o)));}catch(x){} // un glisser entamé par cet appui est abandonné
