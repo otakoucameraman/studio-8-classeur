@@ -7,7 +7,7 @@
 //   g/<id>/img/<nom>.jpg   photos en petite qualité, avec filigrane (préparées par Planche)
 //   g/<id>/selection.json  { picked: [...], validated, updated, comment, opened, got: [...], downloaded }
 //   g/<id>/full/<nom>.jpg  album de livraison : photos en haute définition, sans filigrane
-//   g/<id>/lock/<nom>.jpg  album à solder : la même photo, réduite et signée ; c'est la seule que le client reçoit
+//   g/<id>/lock/<nom>.jpg  album à solder : la même photo, réduite (et signée, au choix) ; c'est la seule que le client reçoit
 //
 // Un album de livraison (/a/<code>) est une galerie dont le manifeste porte kind: "album" :
 // rien à choisir, le client regarde et télécharge. Après la date `until`, les fichiers en haute définition
@@ -35,6 +35,8 @@ import { zipSize, zipStream } from "./zip.js";
 const FONTS = { droit: BODONI, italique: BODONI_I, cormorant: CORMORANT, "cormorant-italique": CORMORANT_ITALIQUE, garamond: GARAMOND, "garamond-italique": GARAMOND_ITALIQUE, gloock: GLOOCK, italiana: ITALIANA, pinyon: PINYON, jost: JOST, "jost-italique": JOST_ITALIQUE, dmsans: DMSANS, syne: SYNE, fredoka: FREDOKA, bigshoulders: BIGSHOULDERS };
 
 const ID = /^[A-Za-z0-9]{10,40}$/;
+/** Lien de paiement du studio : rien d'autre que Wave ne peut être proposé au client. */
+const WAVE_LINK = /^https:\/\/([a-z0-9-]+\.)*wave\.com\/\S*$/i;
 const NAME = /^[^/\\]{1,180}\.jpg$/;
 const MAX_IMG = 25 * 1024 * 1024; // une photo en ligne fait quelques centaines de Ko
 
@@ -71,6 +73,34 @@ async function manifest(env, id) {
 
 /** Les photos en haute définition sont-elles encore à télécharger ? */
 const hd = (m) => !m.locked && !m.cleared && (!m.until || Date.now() < m.until);
+
+const saveManifest = (env, id, m) => env.BUCKET.put(`g/${id}/manifest.json`, JSON.stringify(m), { httpMetadata: { contentType: "application/json" } });
+
+// ---------- solde payé par Wave ----------
+// WAVE_KEY : clé « Checkout » du compte Wave Business, posée avec « wrangler secret put ». Sans elle, la page montre le lien et
+// le numéro du studio, et c'est lui qui débloque. Le retour du client sur la page ne prouve rien : seule la réponse de Wave compte.
+const wave = async (env, path, body) => {
+  const r = await fetch((env.WAVE_API || "https://api.wave.com") + "/v1/checkout/sessions" + path, {
+    method: body ? "POST" : "GET", headers: { authorization: "Bearer " + env.WAVE_KEY, "content-type": "application/json" }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(8000),
+  }).catch(() => null);
+  return r?.ok ? r.json().catch(() => null) : null;
+};
+/** Fin du dernier jour de téléchargement (0 = sans limite), comme dans online.rs. */
+const lastMoment = (days) => (days > 0 ? (Math.floor(Date.now() / 86_400_000) + days + 1) * 86_400_000 - 1 : 0);
+/** Demande à Wave où en sont les paiements de cet album ; soldé, il s'ouvre. Rend la fiche à jour et les paiements encore ouverts. */
+async function settle(env, id, m, s) {
+  if (!m.locked || !m.due || !env.WAVE_KEY || !s.pay?.length) return { m, open: [] };
+  const told = await Promise.all(s.pay.map((p) => wave(env, "/" + p)));
+  // Un paiement dont on ne sait rien, ou que Wave traite encore : surtout ne pas en proposer un second.
+  const wait = told.some((x) => !x || (x.checkout_status === "complete" && x.payment_status === "processing"));
+  const all = told.filter((x) => x && x.client_reference === id && x.currency === "XOF");
+  const got = all.filter((x) => x.payment_status === "succeeded" && !x.when_refunded).reduce((n, x) => n + (+x.amount || 0), 0);
+  if (got < m.due) return { m, got, wait, open: all.filter((x) => x.checkout_status === "open") };
+  const now = (await readJson(env, `g/${id}/manifest.json`)) || m; // modifié par le studio pendant la question à Wave
+  if (now.locked) await saveManifest(env, id, Object.assign(now, { locked: false, until: lastMoment(now.days) }));
+  await change(env, id, ({ pay, claimed, ...x }) => ({ ...x, paid: Date.now(), paidSum: got }));
+  return { m: now, open: [] };
+}
 
 async function pinOk(m, pin) {
   return !m.pinHash || (pin && sameText(await sha256(m.salt + ":" + pin), m.pinHash));
@@ -132,7 +162,7 @@ async function admin(req, env, parts) {
   // /api/admin/ping
   if (parts[0] === "ping") return json({ ok: true, album: 5 });
   // Place prise sur le stockage gratuit.
-  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE });
+  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY });
   // /api/admin/g/<id>/...
   const [g, id, what, name] = parts;
   if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
@@ -185,7 +215,13 @@ async function admin(req, env, parts) {
       out.theme = ["noel", "mariage", "anniversaire", "naissance"].includes(m.theme) ? m.theme : "";
       out.design = drawing(m.design);
       // Une application d'avant cette nouveauté ne dit rien du verrou : un album verrouillé le reste.
-      out.locked = m.locked === undefined ? !!old?.locked : !!m.locked;
+      const k = m.locked === undefined && old ? old : m;
+      out.locked = !!k.locked;
+      out.signed = !!k.signed;
+      out.due = Math.max(0, Math.min(1e9, Math.round(+k.due || 0)));
+      out.days = Math.max(0, Math.min(3650, k.days | 0));
+      out.wave = WAVE_LINK.test(k.wave || "") ? String(k.wave).slice(0, 300) : "";
+      out.phone = String(k.phone || "").replace(/[^\d+ .-]/g, "").slice(0, 30);
       if (out.locked) out.until = 0; // le temps de télécharger compte à partir du solde
     }
     if (m.pin === undefined && old) out.pinHash = old.pinHash; // PIN inchangé
@@ -208,8 +244,11 @@ async function admin(req, env, parts) {
   if (what === "selection" && req.method === "GET") {
     const m = await readJson(env, base + "manifest.json");
     if (!m) return json({ error: "galerie introuvable" }, 404);
-    const s = (await readJson(env, base + "selection.json")) || { picked: [], validated: false, updated: 0, comment: "" };
-    return json({ ...s, opened: s.opened || 0 });
+    const read = async () => (await readJson(env, base + "selection.json")) || { picked: [], validated: false, updated: 0, comment: "" };
+    let s = await read();
+    const now = (await settle(env, id, m, s)).m;
+    if (m.locked && !now.locked) s = await read();
+    return json({ ...s, opened: s.opened || 0, ...(m.kind === "album" ? { locked: !!now.locked, until: now.until || 0 } : {}) });
   }
   // Durée d'un album déjà en ligne (expires), ou de son téléchargement (until) : 0 = pour toujours.
   // Les photos ne sont pas renvoyées.
@@ -228,6 +267,7 @@ async function admin(req, env, parts) {
     if (!m || m.kind !== "album") return json({ error: "album introuvable" }, 404);
     if (!b || !(b.until === 0 || b.until > Date.now())) return json({ error: "date invalide" }, 400);
     await env.BUCKET.put(base + "manifest.json", JSON.stringify({ ...m, locked: false, until: +b.until }), { httpMetadata: { contentType: "application/json" } });
+    await change(env, id, ({ pay, claimed, ...x }) => (pay || claimed ? x : null));
     return json({ ok: true });
   }
   if (what === "reopen" && req.method === "POST") {
@@ -247,7 +287,7 @@ async function client(req, env, parts, url) {
   // /api/g/<id>/selection  -> enregistre la sélection
   const [g, id, what] = parts;
   if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
-  const m = await manifest(env, id);
+  let m = await manifest(env, id);
   if (!m) return json({ error: "Cette galerie n'existe pas ou a expiré." }, 404);
   const pin = req.headers.get("x-pin") || url.searchParams.get("p") || "";
   if (!(await pinOk(m, pin))) return json({ pin: true, error: pin ? "Code incorrect" : "Code demandé" }, 401);
@@ -255,12 +295,34 @@ async function client(req, env, parts, url) {
   if (!what && req.method === "GET") {
     // « Voir comme le client » depuis Planche (?apercu) ne compte pas comme une ouverture par le client.
     if (!s.opened && !url.searchParams.has("apercu")) await change(env, id, (s) => (s.opened ? null : { ...s, opened: Date.now() }));
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, photos: m.photos, expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, keep: !!s.keep });
+    const now = await settle(env, id, m, s);
+    m = now.m;
+    const bill = m.locked ? { signed: !!m.signed, due: Math.max(0, (m.due || 0) - (now.got || 0)), wave: m.wave || "", phone: m.phone || "", auto: !!(env.WAVE_KEY && m.due), paying: !!s.pay?.length, claimed: !!s.claimed } : {};
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, photos: m.photos, expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, ...bill, keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   // Le client demande plus de temps (album ou téléchargement) : le studio le voit dans l'application.
   if (what === "keep" && req.method === "POST" && m.kind === "album") {
     if ((m.expires || m.until) && !s.keep && !url.searchParams.has("apercu")) await change(env, id, (s) => (s.keep ? null : { ...s, keep: Date.now() }));
+    return json({ ok: true });
+  }
+  // Payer le reste : une page Wave au montant exact. Un paiement déjà ouvert est repris, pour ne jamais payer deux fois.
+  if (what === "pay" && req.method === "POST" && m.kind === "album") {
+    if (!m.locked) return json({ paid: true });
+    if (!env.WAVE_KEY || !m.due) return json({ error: "paiement indisponible" }, 404);
+    const now = await settle(env, id, m, s);
+    if (!now.m.locked) return json({ paid: true });
+    if (now.wait) return json({ error: "paiement en cours de vérification", wait: true }, 409);
+    const left = m.due - (now.got || 0), same = now.open.find((x) => +x.amount === left && Date.parse(x.when_expires) > Date.now() + 300_000);
+    const back = `${url.origin}/a/${id}`;
+    const x = same || (await wave(env, "", { amount: String(left), currency: "XOF", client_reference: id, success_url: back, error_url: back }));
+    if (!x?.id || !WAVE_LINK.test(x.wave_launch_url || "")) return json({ error: "Wave ne répond pas" }, 502);
+    if (!same) await change(env, id, (s) => ({ ...s, pay: [...(s.pay || []), x.id].slice(-20) }));
+    return json({ url: x.wave_launch_url });
+  }
+  // « J'ai payé » : le studio est prévenu et vérifie lui-même. Cela n'ouvre rien.
+  if (what === "paid" && req.method === "POST" && m.kind === "album") {
+    if (m.locked && !s.claimed && !url.searchParams.has("apercu")) await change(env, id, (s) => (s.claimed ? null : { ...s, claimed: Date.now() }));
     return json({ ok: true });
   }
   if (what === "selection" && req.method === "POST") {

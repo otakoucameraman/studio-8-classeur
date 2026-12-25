@@ -9,7 +9,7 @@ const FONTS = import.meta.glob<string>("../cloud/fonts/*.woff2", { eager: true, 
 const FILE: Record<string, string> = { droit: "bodoni", italique: "bodoni-italique" };
 const PAGE = page.replace(/\/font\/([\w-]+)\.woff2/g, (_, f: string) => new URL(FONTS[`../cloud/fonts/${FILE[f] ?? f}.woff2`], location.href).href);
 
-export interface Album { client: string; date: string; studio: string; message: string; thanks: string; theme: string; days: number; locked: boolean }
+export interface Album { client: string; date: string; studio: string; message: string; thanks: string; theme: string; days: number; locked: boolean; signed: boolean; due: number; wave: string; phone: string }
 export interface Look {
   photos: Entry[];
   album: () => Album;
@@ -33,7 +33,7 @@ async function show(box: HTMLElement, w: number, tall: number, zoom: number, o: 
   const a = o.album(), key = Math.random().toString(36).slice(2);
   const photos = o.photos.map((e, i) => { const [pw, ph] = sizes.get(e.path) ?? [3, 2]; return { n: String(i), w: pw, h: ph, s: e.size, c: 0 }; });
   const data = { key, img: Object.fromEntries(o.photos.map((e, i) => [String(i), fileUrl("preview", e.path, e.mtime)])),
-    album: { kind: "album", title: a.client, client: a.client, date: a.date, studio: a.studio, message: a.message, thanks: a.thanks, theme: a.theme, design: design && structuredClone(design), photos, expires: 0, until: a.days && !a.locked ? Date.now() + a.days * 86_400_000 : 0, hd: !a.locked, locked: a.locked, keep: false } };
+    album: { kind: "album", title: a.client, client: a.client, date: a.date, studio: a.studio, message: a.message, thanks: a.thanks, theme: a.theme, design: design && structuredClone(design), photos, expires: 0, until: a.days && !a.locked ? Date.now() + a.days * 86_400_000 : 0, hd: !a.locked, locked: a.locked, signed: a.signed, due: a.locked ? a.due : 0, wave: a.wave, phone: a.phone, keep: false } };
   const f = h("iframe", { title: w < 600 ? "Aperçu sur téléphone" : "Aperçu sur ordinateur", style: `width:${w}px;height:${tall}px;transform:scale(${zoom})` }) as HTMLIFrameElement;
   f.srcdoc = PAGE.replace("<head>", () => `<head><script>window.S8=${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`);
   const seen = new Promise<Defect[]>((done) => {
@@ -85,7 +85,7 @@ export function preview(o: Look) {
     }
   };
   m.body.append(h("div.art-stage", pc, tel), idea, state, ...(o.claude ? [h("div.row.art-ask", h("div.grow", wish), ask, again)] : []),
-    h("p.small.muted", "C'est la vraie page : faites défiler dans les deux écrans. Rien n'est encore en ligne.", o.album().locked ? " Le client verra en plus votre filigrane sur chaque photo." : ""));
+    h("p.small.muted", "C'est la vraie page : faites défiler dans les deux écrans. Rien n'est encore en ligne.", o.album().signed ? " Le client verra en plus votre filigrane sur chaque photo." : ""));
   m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Retour"), send);
   if (o.claude && !design) { void paint(null); void draw(""); } else void paint(design).then(ready);
 }

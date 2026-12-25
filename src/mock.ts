@@ -468,9 +468,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return { gallery, uploaded: total, failed: [] };
     }
     case "album_publish": {
-      const r = args.req as { files: string[]; project: string; pin: string; days: number; lock: unknown }, total = r.files.length;
+      const r = args.req as { files: string[]; project: string; pin: string; days: number; locked: boolean }, total = r.files.length;
       for (let i = 1; i <= total; i++) { emit("copy-progress", { done: i, total, name: `Awa_${i}.jpg`, job: args.job }); await new Promise((ok) => setTimeout(ok, 40)); }
-      const album = { id: "A1bumDem0Pq7xY" + freeAlbums.size, url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xY" + freeAlbums.size, published: now, count: total, pin: r.pin, expires: 0, until: r.days && !r.lock ? now + r.days * DAY : 0, locked: !!r.lock, days: r.days, files: Object.fromEntries(r.files.map((f) => [f.split("/").pop()!, f])), cover: r.files[0].split("/").pop(), appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, design: (args.req as { design: Design | null }).design, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
+      const album = { id: "A1bumDem0Pq7xY" + freeAlbums.size, url: "https://planche-selection.studio8.workers.dev/a/A1bumDem0Pq7xY" + freeAlbums.size, published: now, count: total, pin: r.pin, expires: 0, until: r.days && !r.locked ? now + r.days * DAY : 0, locked: !!r.locked, days: r.days, due: (args.req as { due: number }).due, files: Object.fromEntries(r.files.map((f) => [f.split("/").pop()!, f])), cover: r.files[0].split("/").pop(), appliedAt: null, appliedCount: 0, theme: (args.req as { theme: string }).theme, design: (args.req as { design: Design | null }).design, message: (args.req as { message: string }).message, thanks: (args.req as { thanks: string }).thanks };
       const p = projects.find((x) => x.path === r.project) as Record<string, unknown> | undefined;
       if (p) p.album = album;
       const f = freeAlbums.get(r.project); if (f) { f.album = album; f.client = (args.req as { client: string }).client; }

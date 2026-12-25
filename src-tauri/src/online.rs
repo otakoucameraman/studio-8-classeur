@@ -63,10 +63,12 @@ pub struct Gallery {
     pub cover: String,
     /// Album : fin du téléchargement en haute définition (0 = sans fin) ; l'album reste visible ensuite.
     pub until: u64,
-    /// Album à solder : le client regarde (photos signées), sans pouvoir télécharger.
+    /// Album à solder : le client regarde (photos réduites), sans pouvoir télécharger.
     pub locked: bool,
     /// Jours de téléchargement, comptés à partir du solde (0 = sans limite).
     pub days: u32,
+    /// Reste à payer, en FCFA (0 = non dit au client).
+    pub due: u64,
 }
 
 /// Ce que le client dit d'une photo.
@@ -92,6 +94,12 @@ pub struct Selection {
     pub downloaded: Option<u64>,
     /// Le client demande à garder son album en ligne après la date.
     pub keep: Option<u64>,
+    /// Album à solder : toujours verrouillé ? `claimed` : le client dit avoir payé ; `paid` : Wave le confirme, l'album s'est ouvert seul.
+    pub locked: Option<bool>,
+    pub until: u64,
+    pub claimed: Option<u64>,
+    pub paid: Option<u64>,
+    pub paid_sum: u64,
 }
 
 /// Album de livraison : la première photo est la couverture.
@@ -116,15 +124,27 @@ pub struct AlbumReq {
     pub theme: String,
     #[serde(default)]
     pub design: Option<crate::album_art::Design>,
-    /// Pas encore soldé : le client ne voit que des photos réduites portant ce filigrane.
+    /// Pas encore soldé : le client ne reçoit que des photos réduites, avec ce filigrane si le studio en veut un.
     #[serde(default)]
-    pub lock: Option<crate::export::Watermark>,
+    pub locked: bool,
+    #[serde(default)]
+    pub mark: Option<crate::export::Watermark>,
+    /// Reste à payer (FCFA), lien Wave et numéro du studio, montrés au client.
+    #[serde(default)]
+    pub due: u64,
+    #[serde(default)]
+    pub wave: String,
+    #[serde(default)]
+    pub phone: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 pub struct Usage {
     pub used: u64,
     pub free: u64,
+    /// Le serveur sait demander à Wave si le client a payé.
+    #[serde(default)]
+    pub wave: bool,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -392,6 +412,9 @@ fn is_jpg(p: &Path) -> bool {
 /// Plus gros fichier accepté par la page en ligne (MAX_FULL dans cloud/worker.js).
 const MAX_SENT: u64 = 95 * 1024 * 1024;
 
+/// Grand côté des photos d'un album à solder, sans filigrane.
+const LOCKED_EDGE: u32 = 1000;
+
 /// Au-delà, l'archive « Tout télécharger » serait illisible (cloud/zip.js).
 const MAX_ALBUM: u64 = 4_000_000_000;
 
@@ -503,7 +526,7 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
         return Err("la page en ligne du studio n'est pas encore à jour pour les dessins de Claude : choisissez « Simple » en attendant".into());
     }
     // Une page plus ancienne ne connaît pas le verrou : elle donnerait les photos.
-    if req.lock.is_some() && ping["album"].as_u64().unwrap_or(0) < 5 {
+    if req.locked && ping["album"].as_u64().unwrap_or(0) < 5 {
         return Err("la page en ligne du studio n'est pas encore à jour pour les albums à solder".into());
     }
     let mut g = proj.album.clone().unwrap_or_default();
@@ -570,11 +593,12 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
                         put(format!("{here}/img/{}", urlencode(&name)), None, web)?;
                         put(format!("{here}/full/{}", urlencode(&name)), Some(crc), big)?;
                     }
-                    if let Some(wm) = &req.lock {
-                        let (signed, _, _) = render_jpeg(src, Some(1280), 76, Some(wm))?;
-                        let k = Kept { size: signed.len() as u64, crc: crc32fast::hash(&signed) as i64 };
+                    if req.locked {
+                        // Sans filigrane, seule la petite taille protège : assez pour regarder, trop peu pour imprimer.
+                        let (small, _, _) = render_jpeg(src, Some(if req.mark.is_some() { 1280 } else { LOCKED_EDGE }), 76, req.mark.as_ref())?;
+                        let k = Kept { size: small.len() as u64, crc: crc32fast::hash(&small) as i64 };
                         if have.locks.get(&name) != Some(&k) {
-                            put(format!("{here}/lock/{}", urlencode(&name)), Some(k.crc as u32), signed)?;
+                            put(format!("{here}/lock/{}", urlencode(&name)), Some(k.crc as u32), small)?;
                         }
                     }
                     Ok(serde_json::json!({ "n": name, "w": w, "h": h, "s": size, "c": crc }))
@@ -596,10 +620,10 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     }
     let photos = photos.into_inner().unwrap();
     // Jusqu'à la fin du dernier jour : la date dite au client compte en entier.
-    let until = if req.lock.is_some() { 0 } else { last_moment(req.days) };
+    let until = if req.locked { 0 } else { last_moment(req.days) };
     let m = serde_json::json!({
         "kind": "album", "title": if proj.media == FREE { &req.client } else { &proj.name }, "client": req.client, "date": req.date, "studio": req.studio,
-        "message": req.message, "thanks": req.thanks, "theme": req.theme, "design": req.design, "photos": photos, "until": until, "locked": req.lock.is_some(), "pin": req.pin.trim(),
+        "message": req.message, "thanks": req.thanks, "theme": req.theme, "design": req.design, "photos": photos, "until": until, "locked": req.locked, "signed": req.mark.is_some(), "due": req.due, "days": req.days, "wave": req.wave.trim(), "phone": req.phone.trim(), "pin": req.pin.trim(),
     });
     check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
     g.url = format!("{base}/a/{}", g.id);
@@ -612,7 +636,7 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     g.cover = online(0);
     g.files = plan.iter().enumerate().map(|(i, (_, p))| (online(i), rel(&root, p))).collect();
     (g.expires, g.until) = (0, until);
-    (g.locked, g.days) = (req.lock.is_some(), req.days);
+    (g.locked, g.days, g.due) = (req.locked, req.days, req.due);
     g.pin = req.pin.trim().to_string();
     proj = projects::load(&root).unwrap_or(proj);
     proj.album = Some(g.clone());
@@ -647,10 +671,19 @@ fn album_of(project: &str) -> Result<(PathBuf, projects::Project, Gallery), Stri
     Ok((root, p, g))
 }
 
-/// Ouvert, téléchargé.
+/// Ouvert, téléchargé, payé. Un album que le paiement a ouvert tout seul est noté comme tel ici aussi.
 pub fn album_state(cfg: &Cfg, project: &str) -> Result<Selection, String> {
-    let (base, (_, _, g)) = (cfg.base()?, album_of(project)?);
-    check(http()?.get(format!("{base}/api/admin/g/{}/selection", g.id)).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())
+    let (base, (root, _, g)) = (cfg.base()?, album_of(project)?);
+    let s: Selection = check(http()?.get(format!("{base}/api/admin/g/{}/selection", g.id)).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())?;
+    if g.locked && s.locked == Some(false) {
+        if let Some(mut p) = projects::load(&root) {
+            if let Some(a) = p.album.as_mut().filter(|a| a.id == g.id) {
+                (a.locked, a.until) = (false, s.until);
+                projects::save(&root, &p)?;
+            }
+        }
+    }
+    Ok(s)
 }
 
 /// Garde l'album (ou, avec `until`, son téléchargement) jusqu'à cette date (0 = pour toujours), sans renvoyer les photos.
@@ -1387,7 +1420,7 @@ mod live {
         let _ = fs::remove_dir_all(&t);
     }
 
-    /// Album à solder : le client voit des photos signées et réduites, rien d'autre ne sort ; une fois débloqué, le même lien donne tout.
+    /// Album à solder : le client voit des photos réduites (signées ou non), rien d'autre ne sort ; une fois débloqué, le même lien donne tout.
     #[test]
     #[ignore]
     fn album_locked_until_paid() {
@@ -1399,7 +1432,8 @@ mod live {
         projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
         let path = t.to_string_lossy().into_owned();
         let wm = crate::export::Watermark { text: "© Studio 8".into(), logo: None, font: None, color: None, position: "tile".into(), opacity: 0.5, scale: 0.3 };
-        let req = |lock: bool| AlbumReq { project: path.clone(), files: files.clone(), client: "Awa".into(), date: String::new(), studio: "Studio 8".into(), design: None, lock: lock.then(|| wm.clone()), message: String::new(), thanks: String::new(), pin: String::new(), days: 14, max_go: 0, theme: String::new() };
+        let make = |locked: bool, mark: bool| AlbumReq { project: path.clone(), files: files.clone(), client: "Awa".into(), date: String::new(), studio: "Studio 8".into(), design: None, locked, mark: mark.then(|| wm.clone()), due: 25_000, wave: "https://pay.wave.com/m/M_ci_essai/c/ci/".into(), phone: "07 00 00 00 00".into(), message: String::new(), thanks: String::new(), pin: String::new(), days: 14, max_go: 0, theme: String::new() };
+        let req = |locked: bool| make(locked, locked);
         let c = http().unwrap();
         let get = |u: String| c.get(format!("{}{u}", cfg.url)).send().unwrap();
         let g = publish_album(None, &cfg, req(true)).unwrap();
@@ -1433,7 +1467,12 @@ mod live {
         assert_eq!(get(full.clone()).bytes().unwrap(), fs::read(&files[1]).unwrap());
         assert_eq!(get(zip.clone()).status(), 200);
         assert_eq!(image::load_from_memory(&get(img.clone()).bytes().unwrap()).unwrap().width(), 2200);
-        // Reverrouillé, puis rouvert par « Modifier cet album ».
+        // Reverrouillé sans filigrane : petite photo propre, toujours rien à télécharger.
+        publish_album(None, &cfg, make(true, false)).unwrap();
+        let i = image::load_from_memory(&get(img.clone()).bytes().unwrap()).unwrap().to_rgb8();
+        assert!(i.width() == LOCKED_EDGE && i.pixels().all(|p| p.0[0] < 110));
+        assert!(get(full.clone()).status() == 404 && get(zip.clone()).status() == 404);
+        // Reverrouillé avec filigrane, puis rouvert par « Modifier cet album ».
         publish_album(None, &cfg, req(true)).unwrap();
         shut();
         publish_album(None, &cfg, req(false)).unwrap();
@@ -1457,7 +1496,7 @@ mod live {
         };
         projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
         let path = t.to_string_lossy().into_owned();
-        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), design: None, lock: None, message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), days: 14, max_go: 0, theme: "noel".into() };
+        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), design: None, locked: false, mark: None, due: 0, wave: String::new(), phone: String::new(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), days: 14, max_go: 0, theme: "noel".into() };
         let g = publish_album(None, &cfg, req(&files, "2468")).unwrap();
         assert_eq!((g.count as usize, g.files.len()), (files.len(), files.len()));
         let c = http().unwrap();

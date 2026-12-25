@@ -192,7 +192,7 @@ async function load() {
   try { if (pin) sessionStorage.setItem("pin-" + id, pin); } catch {}
   G = j; if (G.hd === undefined) G.hd = true; if (G.locked) guard(); await dress();
 }
-/** Photos pas encore soldées. Aucune page web ne peut interdire une capture d'écran : ce qui protège, c'est le filigrane dans l'image. Ceci gêne seulement les gestes simples. */
+/** Photos pas encore soldées. Aucune page web ne peut interdire une capture d'écran : ce qui protège, c'est que l'image reçue est petite (et signée, si le studio le veut). Ceci gêne seulement les gestes simples. */
 function guard() {
   const root = document.documentElement, veil = (on) => root.classList.toggle("veil", on);
   root.classList.add("locked");
@@ -200,10 +200,10 @@ function guard() {
   addEventListener("blur", () => veil(true)); addEventListener("focus", () => veil(false)); addEventListener("pointerdown", () => veil(false)); // certains téléphones ne disent pas que la page est revenue
   addEventListener("keydown", (e) => { if (e.key === "PrintScreen" || (e.metaKey && e.shiftKey)) { veil(true); setTimeout(() => veil(false), 2500); } });
   // Le client revient après avoir payé : la page s'ouvre toute seule si le studio a débloqué.
-  document.addEventListener("visibilitychange", async () => {
-    veil(document.hidden); if (document.hidden) return;
-    try { const j = await (await fetch(`/api/g/${id}${preview ? "?apercu" : ""}`, { headers: pin ? { "x-pin": pin } : {} })).json(); if (j.photos && !j.locked) location.reload(); } catch {}
-  });
+  const look = async () => { try { const j = await (await fetch(`/api/g/${id}${preview ? "?apercu" : ""}`, { headers: pin ? { "x-pin": pin } : {} })).json(); if (j.photos && !j.locked) location.reload(); } catch {} };
+  document.addEventListener("visibilitychange", () => { veil(document.hidden); if (!document.hidden) look(); });
+  // De retour de Wave : le paiement met parfois quelques secondes à être confirmé.
+  if (G.paying) for (let i = 1; i <= 10; i++) setTimeout(() => document.hidden || look(), i * 6000);
 }
 /** Le dessin fait par Claude pour ce client. S'il cache le nom, une photo ou le bouton sur cet écran, la page reprend son dessin simple. */
 let broken = null;
@@ -353,7 +353,7 @@ function show() {
       el("div", { className: "im" }, el("img", { src: web(first), width: first.w, height: first.h, alt: "", fetchPriority: "high" })), drawn ? motif() : null,
       el("div", { className: "tx" }, el("div", { className: "studio" }, G.studio),
         el("div", {}, el("h1", { className: Math.max(...name.split(/\s+/).map((x) => x.length)) > 9 || name.length > 16 ? "long" : name.length < 6 ? "short" : "" }, name),
-          el("div", { className: "foot" }, el("span", {}, G.date || day(Date.now())), G.hd ? el("a", { className: "b go", href: "#photos-hd", onclick: (e) => { e.preventDefault(); $("photos-hd").scrollIntoView(); } }, "Télécharger mes photos") : null)))),
+          el("div", { className: "foot" }, el("span", {}, G.date || day(Date.now())), G.hd || G.due ? el("a", { className: "b go", href: "#photos-hd", onclick: (e) => { e.preventDefault(); $("photos-hd").scrollIntoView(); } }, G.hd ? "Télécharger mes photos" : "Débloquer mes photos") : null)))),
     G.message ? el("section", { className: "open" }, el("p", {}, G.message), motif()) : el("div", { style: "height:var(--air)" }),
     rows.length ? el("section", { className: "plates", "aria-label": "Vos photos" }, ...rows.map(([c, l, t]) => el("div", { className: c }, ...l.map(plate), t ? el("p", { className: "say" }, t) : null))) : null,
     el("section", { className: "thanks" }, el("div", { className: "in" }, el("h2", {}, "Merci"), el("div", {}, el("p", {}, G.thanks), el("div", { className: "studio" }, G.studio))), drawn ? motif() : null),
@@ -368,7 +368,8 @@ function show() {
         el("div", { className: "th" }, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s))))))),
       ] : G.locked ? [
       el("h2", {}, ph.length > 1 ? "Vos photos vous attendent" : "Votre photo vous attend"),
-      el("p", { className: "sub" }, `${many(ph.length)} en haute définition, sans filigrane. Le téléchargement s'ouvre ici, avec ce même lien, dès que votre solde est réglé auprès du studio.`),
+      el("p", { className: "sub" }, `${many(ph.length)} en haute définition. ${G.signed ? "Le filigrane disparaît et le téléchargement s'ouvre" : "Le téléchargement s'ouvre"} ici, avec ce même lien, dès que votre solde est réglé.`),
+      ...bill(),
       ] : [el("h2", {}, "Le téléchargement est terminé"), el("p", { className: "sub" }, `Il était possible jusqu'au ${day(G.until)}. Votre album, lui, reste visible ici.`)]).filter(Boolean),
       G.expires || G.until ? keepBox() : null,
       el("footer", { className: "end" }, el("span", {}, G.studio), el("span", {}, G.locked ? "" : G.expires ? `Album en ligne jusqu'au ${day(G.expires)}.` : "Album en ligne sans limite de durée."))));
@@ -376,6 +377,29 @@ function show() {
   $("rail").replaceChildren(...ph.map((p, k) => el("div", {}, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "Photo " + (k + 1) }))));
 }
 
+/** Ce qu'il reste à payer, et comment. */
+function bill() {
+  const note = el("p", { className: "note", role: "status" }), ask = (what) => fetch(`/api/g/${id}/${what}${preview ? "?apercu" : ""}`, { method: "POST", headers: pin ? { "x-pin": pin } : {} });
+  // Lien marchand Wave : le montant y est ajouté, le client n'a plus qu'à confirmer.
+  const link = G.wave && (G.due && /\/m\//.test(G.wave) && !G.wave.includes("?") ? G.wave.replace(/\/?$/, "/") + "?amount=" + G.due : G.wave);
+  const pay = G.auto || link ? el("button", { className: "big", onclick: async () => {
+    if (demo) return; if (!G.auto) return void (location.href = link);
+    pay.disabled = true; note.textContent = "Ouverture de Wave…";
+    try { const r = await ask("pay"), j = await r.json(); if (j.paid) return location.reload(); if (j.wait) { note.textContent = "Un paiement est en cours de vérification. Patientez une minute avant de recommencer."; pay.disabled = false; return; } if (!j.url) throw 0; location.href = j.url; }
+    catch { note.textContent = link || G.phone ? "Wave ne répond pas." : "Wave ne répond pas. Réessayez dans un instant."; if (link) { G.auto = false; pay.textContent = "Payer avec le lien Wave du studio"; } }
+    pay.disabled = false;
+  } }, "Payer avec Wave") : null;
+  const said = "C'est noté. Le studio vérifie votre paiement, puis débloque vos photos sur ce même lien.";
+  const done = pay || G.phone ? el("button", { className: "txt", onclick: async () => {
+    if (demo) return; done.disabled = true;
+    try { if (!(await ask("paid")).ok) throw 0; done.remove(); note.textContent = said; } catch { done.disabled = false; note.textContent = "Le message n'est pas parti. Vérifiez votre connexion, puis réessayez."; }
+  } }, "J'ai payé") : null;
+  if (G.claimed) { done?.remove(); note.textContent = said; }
+  else if (G.auto && G.paying) note.textContent = "Si vous venez de payer, vos photos s'ouvrent toutes seules dans quelques instants.";
+  return [G.due ? el("p", { className: "until" }, `Reste à payer : ${G.due.toLocaleString("fr-FR")} FCFA`) : null,
+    pay || G.phone ? el("div", { className: "acts" }, pay, G.claimed ? null : done) : null,
+    G.phone ? el("p", { className: "sub", style: "margin:22px 0 0" }, pay ? "Ou envoyez-le au " : "À envoyer au ", el("strong", { style: "white-space:nowrap" }, G.phone), ".") : null, note];
+}
 /** Plus de temps pour l'album ou son téléchargement : une demande au studio, qui décide. */
 function keepBox() {
   const t = el("p", { role: "status" }), b = el("button", { className: G.hd ? "txt" : "big" }, !G.hd ? "Demander à nouveau mes photos" : G.until ? "Demander plus de temps" : "Demander à le garder en ligne");

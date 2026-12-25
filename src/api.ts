@@ -95,13 +95,15 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   notes?: Record<string, Remark>;
   /** Album de livraison : occasion et textes choisis. */
   theme?: string; message?: string; thanks?: string; cover?: string; until?: number; design?: Design | null;
-  /** Album à solder : le client regarde (photos signées), sans pouvoir télécharger ; `days` : jours de téléchargement à partir du solde. */
-  locked?: boolean; days?: number }
+  /** Album à solder : le client regarde (photos réduites), sans pouvoir télécharger ; `days` : jours de téléchargement à partir du solde. */
+  locked?: boolean; days?: number; /** Reste à payer, en FCFA. */ due?: number }
 /** Album dessiné par Claude : du style, des traits et l'ordre des photos (numéros à partir de 1, la couverture). */
 export interface Design { concept: string; message: string; thanks: string; motif: string[]; rows: { style: string; photos: number[]; say: string }[]; css: string }
 /** Ce que le client dit d'une photo dans sa galerie. */
 export interface Remark { love: boolean; text: string }
 export interface Selection { picked: string[]; notes?: Record<string, Remark>; validated: boolean; updated: number; comment: string; opened: number; validatedAt: number | null; downloaded?: number | null; keep?: number | null;
+  /** Album à solder : `claimed`, le client dit avoir payé ; `paid`, Wave le confirme et l'album s'est ouvert seul. */
+  locked?: boolean | null; until?: number; claimed?: number | null; paid?: number | null; paidSum?: number;
   /** Album : photos téléchargées en entier (noms en ligne) ; `downloaded` : quand toutes l'ont été. */
   got?: string[] }
 export interface OnlineCfg { url: string; token: string }
@@ -286,7 +288,7 @@ export const api = {
   /** Le client a soldé : le même lien s'ouvre au téléchargement. */
   albumUnlock: (cfg: OnlineCfg, project: string) => call<Gallery>("album_unlock", { cfg, project }),
   albumRemove: (cfg: OnlineCfg, project: string) => call<void>("album_remove", { cfg, project }),
-  onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number }>("online_usage", { cfg }),
+  onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number; wave?: boolean }>("online_usage", { cfg }),
   albumDesign: (key: string, ask: Record<string, unknown>) => call<{ design: Design; usd: number }>("album_design", { key, ask }),
   aiPlaces: (key: string, covers: string[]) => call<{ places: { index: number; name: string }[] }>("ai_places", { key, covers }),
   openDiskAccessSettings: () => call<void>("open_disk_access_settings"),
