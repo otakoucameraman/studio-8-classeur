@@ -136,7 +136,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const wmOn = h("input", { type: "checkbox", checked: o.lockWm, onchange: () => { o.lockWm = wmOn.checked; saveSettings(); paintLock(); } }) as HTMLInputElement;
   // Ce que le client doit encore, et où il le paie : affichés sur sa page.
   const due = h("input", { type: "text", inputMode: "numeric", value: g?.due ? fcfa(g.due) : "", placeholder: "Ex. 25 000", onblur: () => { due.value = owed() ? fcfa(owed()) : ""; } }) as HTMLInputElement, owed = () => +due.value.replace(/\D/g, "") || 0;
-  const wave = h("input", { type: "url", value: o.wave, placeholder: "https://pay.wave.com/m/…", spellcheck: false, oninput: () => { waveHint.textContent = waveOk() ? "" : "Ce n'est pas un lien Wave : il commence par https://pay.wave.com/"; } }) as HTMLInputElement, waveHint = h("span.small.warn"), waveOk = () => !wave.value.trim() || /^https:\/\/([a-z0-9-]+\.)*wave\.com\/\S*$/i.test(wave.value.trim());
+  const wave = h("input", { type: "text", value: o.wave, placeholder: "https://pay.wave.com/m/…", spellcheck: false, oninput: () => { waveHint.textContent = waveOk() ? "" : "Ce n'est pas un lien Wave : il commence par https://pay.wave.com/"; } }) as HTMLInputElement, waveHint = h("span.small.warn"), waveOk = () => !wave.value.trim() || /^https:\/\/([a-z0-9-]+\.)*wave\.com\/\S*$/i.test(wave.value.trim());
   const payPhone = h("input", { type: "tel", value: o.payPhone, placeholder: "Ex. 07 08 09 10 11" }) as HTMLInputElement, autoHint = h("p.small.muted");
   const payReady = () => {
     if (!locked) return true;
