@@ -51,6 +51,9 @@ body.xlock #bar,body.xlock #strip,body.xlock #panel{pointer-events:none;opacity:
 .mtb{display:flex;flex-wrap:wrap;gap:5px;align-items:center;scrollbar-width:none;padding-bottom:6px}.mtb::-webkit-scrollbar{display:none}.mtb>*{flex:none;white-space:nowrap}
 .mtb button{border-radius:8px;padding:6px 9px}.mtb button[hidden]{display:none}.mtb .dng:hover{color:var(--bad);border-color:var(--bad)}.mtb .msp{flex:1 1 0;min-width:4px}
 body.fxed :is(#mCut,#mIn,#mOut,#mL,#mR,#mDel){border-color:#7f96ff;color:#dfe5ff;background:rgba(120,150,255,.22)}
+#xPf{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px}#xPf button{display:grid;gap:1px;padding:7px 8px;text-align:left;font-size:12px;line-height:1.25}#xPf small{color:var(--tx3);font-size:11px}#xPf .on{border-color:var(--acc);background:rgba(242,179,61,.14)}
+#pfBox{display:flex;gap:14px;margin-top:10px;align-items:flex-start}#pfV{position:relative;flex:none;line-height:0}#pfV canvas{border-radius:6px;background:#000}#pfV i{position:absolute;left:0;right:0;background:rgba(255,70,70,.2);display:none}#pfV .a{top:0;height:14%;border-bottom:1px dashed #ff9d9d;border-radius:6px 6px 0 0}#pfV .b{bottom:0;height:35%;border-top:1px dashed #ff9d9d;border-radius:0 0 6px 6px}#pfV.zone i{display:block}
+#pfT{min-width:0;flex:1}#pfT p{margin:2px 0 8px}#pfFit{margin-bottom:8px}#pfFit .seg{flex-wrap:wrap}#pfPx{display:flex;gap:8px;align-items:center;margin-top:6px}#pfPx input{flex:1}#pfA{margin:0;padding-left:16px;display:grid;gap:5px;font-size:12px;line-height:1.4;color:var(--tx2)}#pfA b{color:var(--tx)}
 #mTime{font-variant-numeric:tabular-nums;color:var(--tx2);font-size:12px;margin:0 4px;min-width:96px}#mMsg{color:var(--acc2);font-size:12px}#mMsg:empty{display:none}
 #mScroll{position:relative;overflow-x:auto;overflow-y:hidden;border-radius:8px;background:#0e0e0e;scrollbar-width:thin;scrollbar-color:#444 transparent;overscroll-behavior-x:contain}
 #mInner{position:relative;min-width:100%}
@@ -506,7 +509,11 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
     <div><div class="lb">Format</div><div class="seg"><button id="fT" class="on">TIFF 16 bits</button><button id="fJ">JPEG</button></div></div>
     <div class="c" id="qRow" style="display:none"><div class="l"><span>Qualité JPEG</span><output id="qOut">95</output></div><input type="range" id="q" min="60" max="100" step="1" value="95"></div>
     <div id="szRow"><div class="lb">Taille (JPEG)</div><select id="xSize"><option value="0">Taille d'origine</option><option value="4000">Bord long 4000 px (impression)</option><option value="2560">Bord long 2560 px (écran)</option><option value="2048">Bord long 2048 px (réseaux sociaux)</option><option value="1080">Bord long 1080 px (aperçu client)</option></select></div>
-    <div id="vmRow" style="display:none"><div class="lb">Méthode</div><div class="seg" id="xVm"><button data-v="off">Image par image (qualité maximale)</button><button data-v="rt">Temps réel (rapide)</button></div></div>
+    <div id="pfRow" style="display:none"><div class="lb">Pour où ?</div><div id="xPf"></div>
+      <div id="pfBox"><div id="pfV"><canvas id="pfC"></canvas><i class="a"></i><i class="b"></i></div><div id="pfT"><b id="pfN"></b><p id="pfI"></p>
+        <div id="pfFit"><div class="seg" id="xFit"><button data-v="fill">Remplir (recadré)</button><button data-v="blur">Image entière, fond flou</button><button data-v="black">Bandes noires</button></div><label id="pfPx"><span>Cadrage</span><input type="range" id="xPx" min="0" max="100" step="1" aria-label="Position du cadrage"></label></div>
+        <ul id="pfA"></ul></div></div></div>
+    <div id="vmRow" style="display:none"><div class="lb">Méthode</div><div class="seg" id="xVm"><button data-v="off">Image par image (conseillé)</button><button data-v="rt">Temps réel (secours)</button></div></div>
     <div id="vsRow" style="display:none"><div class="lb">Taille de la vidéo</div><select id="xVs"><option value="0">Taille d'origine</option><option value="3840">4K — bord long 3840 px</option><option value="2560">1440p — bord long 2560 px</option><option value="1920">Full HD — bord long 1920 px</option><option value="1280">HD — bord long 1280 px</option></select></div>
     <div id="vqRow" style="display:none"><div class="lb">Qualité de la vidéo</div><select id="xVq"><option value="0">Standard (fichier léger)</option><option value="1">Haute</option><option value="2">Maximale (fichier lourd)</option></select></div>
     <div><div class="lb">Nom du fichier</div><div class="rw"><span>nom d'origine +</span><input type="text" id="xSuf" maxlength="40" aria-label="Suffixe ajouté au nom"></div><p id="xEx"></p></div>
@@ -3037,12 +3044,25 @@ async function vidAacAll(){const its=MT.on&&MT.segs.length?MT.segs.map(g=>cat.fi
   for(const it of its){if(!it)return false;const a=await aacTrack(it);if(!a)return false;}return true;} // le son de toutes les vidéos peut être recopié tel quel
 /* Méthode d'export : image par image si possible ; mais si l'appareil ne sait pas y réencoder le son (Safari sur iPhone et iPad, notamment),
    la vidéo partirait muette : l'export passe alors en temps réel, qui garde le son */
-async function vidMethod(){if(!(XS.vm==='off'&&hqOK()))return false;
+async function vidMethod(){const P=xpf();if(!hqOK()||(P===PF.libre&&XS.vm!=='off'))return false;
   if(!(await hqAudioCfg())&&vidHasAudio()&&!(await vidAacAll())&&window.MediaRecorder&&canvas.captureStream){
-    toast('Pour garder le son, cet appareil exporte la vidéo en temps réel : laissez l\'application à l\'écran jusqu\'à la fin.',true);return false;}
+    toast('Pour garder le son, cet appareil exporte la vidéo en temps réel'+(P.w?', sans la recadrer':'')+' : laissez l\'application à l\'écran jusqu\'à la fin.',true);return false;}
   return true;}
 const vidPvSize=v=>{const k=Math.min(1,1920/Math.max(v.videoWidth,v.videoHeight));return [Math.max(2,Math.round(v.videoWidth*k/2)*2),Math.max(2,Math.round(v.videoHeight*k/2)*2)];}; // aperçu : Full HD au plus
-const hqSize=(nw,nh)=>{const nl=Math.max(nw,nh),L=Math.min(XS.vsz>0?XS.vsz:nl,nl,3840);return [Math.max(16,Math.round(nw*L/nl/2)*2),Math.max(16,Math.round(nh*L/nl/2)*2)];};
+/* Destinations toutes prêtes. Règles lues sur les pages d'aide d'Instagram, de TikTok, de YouTube et de WhatsApp (décembre 2026).
+   w, h : image finale (recadrée) ; L : bord long maximal ; br : débit en Mb/s jusqu'à 30 images/s, puis au-delà ; z : haut et bas cachés par les boutons */
+const PF_IG='Dans Instagram, activez une fois <b>Qualité du média › Importer en qualité maximale</b> (menu de votre profil). Sans ça, Instagram abîme la vidéo.',PF_TEL='Pour passer la vidéo sur le téléphone : AirDrop, ou WhatsApp en <b>Document</b>. Envoyée comme une vidéo normale, WhatsApp la réduit.',PF_Z='Zones rouges : le nom, la légende et les boutons passent dessus. Gardez-y ni visage, ni texte.';
+const PF={
+  libre:{n:'Réglages libres',d:'Taille d\'origine',t:['Rien n\'est recadré : vous choisissez la taille et la qualité plus bas.']},
+  reel:{n:'Instagram Reel',d:'et story · 9:16',s:'_Reel',w:1080,h:1920,br:[14,20],z:1,t:[PF_IG,PF_Z,'Instagram demande au moins 30 images par seconde et 720 pixels.',PF_TEL]},
+  post:{n:'Instagram post',d:'Portrait · 4:5',s:'_Post',w:1080,h:1350,br:[12,18],t:[PF_IG,'Le 4:5 prend plus de place dans le fil que le carré ou l\'horizontal.','Dans la grille du profil, l\'image est montrée en 3:4 : gardez le sujet au centre.',PF_TEL]},
+  tiktok:{n:'TikTok',d:'9:16',s:'_TikTok',w:1080,h:1920,br:[14,20],z:1,t:['Avant de publier : <b>Plus d\'options</b>, puis activez l\'envoi en <b>haute qualité</b>.',PF_Z,'TikTok accepte de 23 à 60 images par seconde. Tout le monde peut publier jusqu\'à 3 minutes, certains comptes jusqu\'à 10.',PF_TEL]},
+  short:{n:'YouTube Short',d:'9:16',s:'_Short',w:1080,h:1920,br:[14,20],z:1,t:['Une vidéo verticale de 3 minutes ou moins devient un Short.',PF_Z,'Publiez depuis l\'ordinateur (YouTube Studio) : le fichier part tel quel.']},
+  yt:{n:'YouTube',d:'Jusqu\'à la 4K',s:'_YouTube',L:3840,yt:1,t:['Filmé en 4K ? Exportez en 4K : YouTube garde bien mieux les détails.','Juste après l\'envoi, YouTube montre une version floue. La HD puis la 4K arrivent plus tard : attendez avant de partager le lien.','Gardez la cadence du tournage (24, 25, 30, 50 ou 60) : c\'est ce que YouTube demande.']},
+  wa:{n:'WhatsApp',d:'Fichier léger · 720p',s:'_WhatsApp',L:1280,br:[4,6],t:['Fichier léger, vite reçu, même avec peu de réseau.','Pour livrer la pleine qualité, exportez avec « Client », puis envoyez en <b>Document</b> : jusqu\'à 2 Go.']},
+  client:{n:'Client',d:'Qualité maximale',s:'_HD',L:3840,vq:2,t:['La version à garder : taille d\'origine, très peu compressée. Le fichier est lourd.','Elle se lit sur Mac, PC, téléphone et télévision.']}};
+const xpf=()=>PF[XS.pf]||PF.libre,ytBr=(l,hi)=>(l>3000?[45,68]:l>2200?[18,26]:l>1500?[12,18]:[6,9])[hi];
+const hqSize=(nw,nh)=>{const P=xpf(),nl=Math.max(nw,nh);if(P.w)return [P.w,P.h];const L=Math.min(P.L||(XS.vsz>0?XS.vsz:nl),nl,3840);return [Math.max(16,Math.round(nw*L/nl/2)*2),Math.max(16,Math.round(nh*L/nl/2)*2)];};
 function vidSize(img,W,H){img.vk=1;if(img.W===W&&img.H===H)return;freeSet(img.pv);img.W=W;img.H=H;img.pv=Object.assign(mkSet(W,H,null),{k:1});img.pv.src=rt(img.pv,'vsrc',W,H).tex;glCheck('vidéo '+W+'×'+H);}
 const snapFps=f=>{let b=0,bd=1;for(const x of [23.976,24,25,29.97,30,47.952,48,50,59.94,60,100,119.88,120]){const d=Math.abs(f-x)/x;if(d<bd){bd=d;b=x;}}return bd<.012?b:Math.round(f*1000)/1000;};
 function probeFps(img,calm){ // cadence réelle de la vidéo : on lit une cinquantaine d'images à part et on mesure l'écart entre elles
@@ -3065,7 +3085,7 @@ function probeFps(img,calm){ // cadence réelle de la vidéo : on lit une cinqua
 async function hqPlan(W,H,fps){ // encodeur disponible pour cette taille : H.264 d'abord (lisible partout), VP9 sinon
   const mbs=Math.ceil(W/16)*Math.ceil(H/16),rate=mbs*fps,lv=[['28',8192,245760],['2A',8704,522240],['32',22080,589824],['33',36864,983040],['34',36864,2073600]];
   let i0=lv.findIndex(l=>mbs<=l[1]&&rate<=l[2]);if(i0<0)i0=lv.length-1;
-  const br=Math.round(Math.min(15e7,Math.max(2e6,W*H*fps*[.09,.16,.26][XS.vq]||W*H*fps*.16)));
+  const P=xpf(),hi=fps>33?1:0,br=Math.round(Math.min(15e7,P.yt?ytBr(Math.max(W,H),hi)*1e6:P.br?P.br[hi]*1e6:Math.max(2e6,W*H*fps*([.09,.16,.26][P.vq??XS.vq]||.16))));
   for(const pf of ['6400','4D40','42E0'])for(let i=i0;i<lv.length;i++){const cfg={codec:'avc1.'+pf+lv[i][0],width:W,height:H,bitrate:br,framerate:fps,avc:{format:'avc'}};
     try{if((await VideoEncoder.isConfigSupported(cfg)).supported)return {cfg,mux:'avc',label:'H.264'};}catch(e){}}
   for(const c of ['vp09.00.51.08','vp09.00.41.08']){const cfg={codec:c,width:W,height:H,bitrate:br,framerate:fps};
@@ -3269,20 +3289,28 @@ function vidReader(T,from){ // images dans l'ordre à partir de l'instant « fro
 async function vidSame(c,T,t,fps){let F=null;const o=mkRT(96,54,true),cam=VCAMS[0],shot=()=>{vidUp(c);pass(PR.vdec,o,{uTex:c.vtex,uCv:cam[2],uM:cam[4],uRoll:0,uVGain:1});const b=new Uint8Array(96*54*4);gl.readPixels(0,0,96,54,gl.RGBA,gl.UNSIGNED_BYTE,b);return b;};
   try{await hqSeek(c.video,t,fps);const a=shot();F=vidReader(T,t);XF=await F.frame(t);const b=shot();let d=0;for(let i=0;i<a.length;i++)d+=Math.abs(a[i]-b[i]);d/=96*54*3;if(d>1.5)console.warn('lecture suivie : écart '+d.toFixed(2));return d<=1.5;}
   catch(e){console.warn('lecture suivie',e);return false;}finally{XF=null;if(F)F.close();freeRT(o);}}
+/* Le fichier fini est rouvert et relu avant d'être annoncé : bonne taille, bonne durée, dernière image lisible. Rend un avertissement, ou rien. */
+async function vidProof(blob,w,h,dur){const v=document.createElement('video'),u=URL.createObjectURL(blob);v.muted=true;v.preload='auto';v.playsInline=true;
+  const ev=n=>new Promise((r,j)=>{const t=setTimeout(()=>r(false),8000);v['on'+n]=()=>{clearTimeout(t);r(true);};v.onerror=()=>{clearTimeout(t);j(1);};});
+  try{const a=ev('loadeddata');v.src=u;if(!(await a))return '';if(v.videoWidth!==w||v.videoHeight!==h||Math.abs(v.duration-dur)>.5)return 'Attention : la vidéo relue ne fait pas la taille ou la durée prévue, regardez-la avant de l\'envoyer.';
+    const b=ev('seeked');v.currentTime=Math.max(0,v.duration-.1);await b;return '';}
+  catch(e){return 'Attention : cet appareil n\'arrive pas à relire le fichier, regardez-le avant de l\'envoyer.';}
+  finally{v.onerror=null;v.removeAttribute('src');v.load();URL.revokeObjectURL(u);}}
 async function exportVideoHQ(sink){
   $('#dlg').close();if(MT.on)mtFxSel(-1);const seq=MT.on&&MT.segs.length>0;if(seq)mtKeep();
   const name0=seq?'montage':baseName(cur.name),msg=$(seq?'#mMsg':'#vMsg'),bStop=$(seq?'#mStop':'#vStop'),bSave=$(seq?'#mSave':'#vSave'),hide=seq?['#mAdd','#mPlay','#mCut','#mIn','#mOut','#mL','#mR','#mDel','#mFxAdd','#mMore','#mZo','#mZi']:['#vPlay','#vSeek','#vMute'];
-  let ok=false,failed=false,blob=null,note='',venc=null,aenc=null,X=null,err=null,info='',F=null;const PB=[],TK=new Map();
+  let ok=false,failed=false,blob=null,note='',venc=null,aenc=null,X=null,err=null,info='',F=null;const PB=[],TK=new Map();let EWH=[0,0,0];
   try{
     if(cur&&cur.video){cur.video.pause();vqFull(cur);}view.split=false;view.before=false;if(brush.mod)$('#brX').click();updateViewUI();
     if(!seq&&dirty)frame(); // un réglage pas encore affiché : il est d'abord appliqué sur l'image à l'écran
     REC={c:cur,cancel:false,hq:true};lockUI();bStop.hidden=false;bSave.hidden=true;hide.forEach(h=>$(h).hidden=true);msg.textContent='Préparation de l\'export…';
     if(seq){await mtCheckAll();await mtLoadX(0);}
-    const v0=cur.video,fps=(await probeFps(cur,true))||30,[EW,EH]=hqSize(v0.videoWidth,v0.videoHeight),plan=await hqPlan(EW,EH,fps);
+    const v0=cur.video,fps0=(await probeFps(cur,true))||30,fps=xpf()!==PF.libre&&fps0>60.5?fps0/Math.ceil(fps0/60.5):fps0,[EW,EH]=hqSize(v0.videoWidth,v0.videoHeight),plan=await hqPlan(EW,EH,fps);
     if(!plan)throw new Error('cet appareil ne sait pas encoder une vidéo de '+EW+'×'+EH+' px. Choisissez une taille plus petite, ou la méthode « Temps réel ».');
     const segs=seq?MT.segs.map(g=>({a:g.a,b:g.b,it:cat.find(c=>c.id===g.cid)})):[{a:0,b:v0.duration,it:catI>=0?cat[catI]:null}];
     for(const g of segs)g.n=Math.max(1,Math.round((g.b-g.a)*fps));
     const N=segs.reduce((a,g)=>a+g.n,0),total=N/fps,gop=Math.max(1,Math.round(fps));
+    EWH=[EW,EH,total];
     // son : décodé d'avance, puis ré-encodé au fil des images
     const BIG=' Le son n\'a pas été repris : fichier trop volumineux pour cette méthode (« Temps réel » le garde).',ERR=' Le son n\'a pas pu être lu dans le fichier d\'origine (« Temps réel » le garde).';
     let acfg=null,audio=false,apass=null; // pass : son d'origine recopié tel quel
@@ -3306,12 +3334,13 @@ async function exportVideoHQ(sink){
       audio:audio?(apass?{codec:'aac',numberOfChannels:apass.ch,sampleRate:apass.sr}:{codec:acfg.codec==='opus'?'opus':'aac',numberOfChannels:2,sampleRate:48000}):undefined,
       fastStart:{expectedVideoChunks:N+16,expectedAudioChunks:audio?Math.ceil(total*(apass?apass.sr/1024:acfg.codec==='opus'?50:46.875)*1.03)+256:0},firstTimestampBehavior:'offset'});
     const CS={primaries:'bt709',transfer:'iec61966-2-1',matrix:'bt709',fullRange:false}; // couleurs : celles de l'écran (sRVB), rangées en BT.709
-    venc=new VideoEncoder({output:(c,m)=>{try{muxer.addVideoChunk(c,m&&m.decoderConfig?{decoderConfig:Object.assign({},m.decoderConfig,{colorSpace:CS})}:m);}catch(e){err=err||e;}},error:e=>{err=err||e;}});
+    let oB=0,oN=0,b0=0,n0=0,mul=1; // octets et images déjà encodés
+    venc=new VideoEncoder({output:(c,m)=>{oB+=c.byteLength;oN++;try{muxer.addVideoChunk(c,m&&m.decoderConfig?{decoderConfig:Object.assign({},m.decoderConfig,{colorSpace:CS})}:m);}catch(e){err=err||e;}},error:e=>{err=err||e;}});
     venc.configure(plan.cfg);
     if(audio&&!apass){aenc=new AudioEncoder({output:(c,m)=>{try{muxer.addAudioChunk(c,m);}catch(e){err=err||e;}},error:e=>{err=err||e;}});aenc.configure(acfg);}
     // cibles : image finale 8 bits, puis ses plans Y, U, V rangés pour une seule lecture
     const CW8=Math.ceil(EW/8),TW=2*CW8,TH=EH+EH/2,st=TW*4,cw=EW/2,chh=EH/2;
-    X={rt:mkRT(EW,EH,true),pk:mkRT(TW,TH,true),w:EW,h:EH,buf:new Uint8Array(st*TH),yuv:new Uint8Array(EW*EH*3/2)};glCheck('export '+EW+'×'+EH);XR=X;
+    X={fit:xpf().w?XS.fit:'black',px:XS.px/100,rt:mkRT(EW,EH,true),pk:mkRT(TW,TH,true),w:EW,h:EH,buf:new Uint8Array(st*TH),yuv:new Uint8Array(EW*EH*3/2)};glCheck('export '+EW+'×'+EH);XR=X;
     for(let i=0;i<3;i++){const b=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,b);gl.bufferData(gl.PIXEL_PACK_BUFFER,st*TH,gl.STREAM_READ);PB.push({b,on:false});}gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
     const turn=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();r();};c.port2.postMessage(0);});
     const enc=async q=>{ // image calculée il y a deux tours : la carte graphique a eu le temps de la finir, on la relit sans l'arrêter
@@ -3321,6 +3350,8 @@ async function exportVideoHQ(sink){
       if(st===EW)Y.set(B.subarray(0,uo));else for(let r=0;r<EH;r++)Y.set(B.subarray(r*st,r*st+EW),r*EW);
       for(let r=0;r<chh;r++){const o=(EH+r)*st;Y.set(B.subarray(o,o+cw),uo+r*cw);Y.set(B.subarray(o+CW8*4,o+CW8*4+cw),vo+r*cw);}
       const vf=new VideoFrame(Y,{format:'I420',codedWidth:EW,codedHeight:EH,timestamp:Math.round(q.gi*1e6/fps),duration:Math.round(1e6/fps),colorSpace:CS});
+      if(APPLE_WEB&&q.gi&&q.gi%gop===0&&oN>n0+gop/2){ // l'encodeur d'Apple règle son débit sur l'horloge : nourri plus vite que le temps réel, il livre jusqu'à deux fois moins que demandé. On compare et on corrige à chaque seconde de film.
+        const got=(oB-b0)*8*fps/(oN-n0),all=oB*8*fps/oN,want=plan.cfg.bitrate;mul=all>want*1.1?Math.max(.8,mul*.75):Math.min(3,Math.max(1,mul*Math.min(1.7,Math.max(.6,want/got))**.8));b0=oB;n0=oN;venc.configure(Object.assign({},plan.cfg,{bitrate:Math.round(Math.min(24e7,want*mul))}));}
       venc.encode(vf,{keyFrame:q.gi%gop===0});vf.close();};
     let aDone=0;
     let pFirst=true;
@@ -3340,7 +3371,7 @@ async function exportVideoHQ(sink){
     for(let k=0;k<segs.length&&!REC.cancel;k++){const g=segs[k];
       if(seq&&k>0)await mtLoadX(k);
       const v=cur.video;v.pause();v.loop=false;REC.fit=seq;
-      {const z=Math.min(EW/v.videoWidth,EH/v.videoHeight,1);vidSize(cur,Math.max(2,Math.round(v.videoWidth*z/2)*2),Math.max(2,Math.round(v.videoHeight*z/2)*2));} // le clip est calculé à la taille du fichier
+      {const z=Math.min(1,(X.fit==='fill'?Math.max:Math.min)(EW/v.videoWidth,EH/v.videoHeight));vidSize(cur,Math.max(2,Math.round(v.videoWidth*z/2)*2),Math.max(2,Math.round(v.videoHeight*z/2)*2));} // le clip est calculé à la taille du fichier
       g.ab=null;if(audio&&!apass){const ab=await hqAudioOf(g.it);if(ab==='big')note=BIG;else if(ab==='err')note=ERR;else g.ab=ab;}
       if(!TK.has(g.it)){msg.textContent='Préparation de l\'export…';let T=await vidTrack(g.it);if(T&&!(await vidSame(cur,T,Math.min((g.a+g.b)/2,(v.duration||1e9)-.001),fps)))T=null;TK.set(g.it,T);}
       if(TK.get(g.it))F=vidReader(TK.get(g.it),g.a+.5/fps);
@@ -3364,11 +3395,12 @@ async function exportVideoHQ(sink){
       blob=new Blob(parts.map(p=>p.b),{type:'video/mp4'});ok=true;info=EW+'×'+EH+' px, '+String(fps).replace('.',',')+' images/s'+(plan.mux==='vp9'?', codec VP9 (lisible dans Chrome et VLC ; H.264 indisponible sur cet appareil)':'');}
   }catch(e){console.error(e);failed=true;toast('Export image par image impossible : '+(/M.moire GPU|OUT_OF_MEMORY/i.test(e.message||'')?'mémoire graphique insuffisante pour cette taille. Choisissez une taille plus petite.':(e.message||e)));}
   finally{XR=XF=XT=null;if(F)F.close();for(const q of PB){if(q.on)gl.deleteSync(q.s);gl.deleteBuffer(q.b);}try{if(venc&&venc.state!=='closed')venc.close();}catch(e){}try{if(aenc&&aenc.state!=='closed')aenc.close();}catch(e){}
-    if(X){freeRT(X.rt);freeRT(X.pk);}AUC.clear();
+    if(X){freeRT(X.rt);freeRT(X.pk);xBgFree(X);}AUC.clear();
     try{if(cur&&cur.video){const [w,h]=vidPvSize(cur.video);vidSize(cur,w,h);cur.video.loop=!seq;cur.video.muted=MT.muted;vidDecode();cur.vNew=true;}}catch(e){console.error(e);}
     REC=null;lockUI();bStop.hidden=true;hide.forEach(h=>$(h).hidden=false);msg.textContent='';resize();invalidate();vidUI();}
   if(!ok||!blob){if(!failed)toast('Export arrêté.',true);return;}
-  const nm=name0+(safeName(XS.suf)||'_S8V')+'.mp4',file=new File([blob],nm,{type:'video/mp4'});
+  const chk=await vidProof(blob,EWH[0],EWH[1],EWH[2]);if(chk)note+=' '+chk;
+  const nm=name0+(safeName(XS.suf)||'_S8V')+(xpf().s||'')+'.mp4',file=new File([blob],nm,{type:'video/mp4'});info+=', '+(blob.size>=1e9?(blob.size/1e9).toFixed(2).replace('.',',')+' Go':Math.max(1,Math.round(blob.size/1e6))+' Mo');
   if(shareCan([file])){
     bSave.hidden=false;bSave.onclick=async()=>{if(shareBusy())return;const r=await shareTry([file],true);if(r==='ok'){toast('C\'est fait.',true);return;}if(r!=='fail')return;try{await sink.put(blob,nm,null);await sink.done();}catch(x){toast(x.message||String(x));}};
     toast('Vidéo prête ('+info+'). Touchez « Enregistrer la vidéo ».'+note,true);return;}
@@ -3987,11 +4019,22 @@ function frame(){
     const calm=XR&&XR.quiet;
     if(!calm)draw(set,S,null,[0,0,cw,ch],Object.assign({uA:[1/r.dw,-1/r.dh],uB:[-r.x/r.dw,1+gy/r.dh],uBypass:view.before?1:0,uMSelA:msel[0],uMSelB:msel[1],uZShow:state.zone.on&&window.modPage&&modPage()==='zone'?1:0,uSplit:sx,uLockG:cur.lockG,uGrainRes:Math.max(r.dw,r.dh),uDither:1},EMB()?{uBg:[.0745,.0745,.0824]}:null,cur.video?{uSeed:11+fclk(cur)%4096}:null,REC?{uZShow:0,uSplit:-1,uBypass:0,uMSelA:[0,0,0,0],uMSelB:[0,0,0,0]}:null));
     if(!calm)mkOverlay(r,cw,ch,gy);if(cur.mkOK)mkNeed(cur,L);
-    if(XR){const z=Math.min(XR.w/cur.W,XR.h/cur.H),dw=cur.W*z,dh=cur.H*z,x=Math.round((XR.w-dw)/2),y=Math.round((XR.h-dh)/2); // export : même image, à la taille du fichier, sans les repères d'écran
-      draw(set,S,XR.rt,null,Object.assign({uA:[1/dw,1/dh],uB:[-x/dw,-y/dh],uLockG:cur.lockG,uGrainRes:Math.max(dw,dh),uDither:1,uBg:[0,0,0]},cur.video?{uSeed:11+fclk(cur)%4096}:null));}
+    if(XR){const cov=XR.fit==='fill',z=(cov?Math.max:Math.min)(XR.w/cur.W,XR.h/cur.H),dw=cur.W*z,dh=cur.H*z,k=cov?XR.px:.5,x=Math.round((XR.w-dw)*k),y=Math.round((XR.h-dh)*k),sd=cur.video?{uSeed:11+fclk(cur)%4096}:null,blur=XR.fit==='blur'&&(x>1||y>1); // export : même image, à la taille du fichier, sans les repères d'écran
+      if(blur)xBlur(set,S,sd);
+      draw(set,S,XR.rt,blur?[Math.max(0,x),Math.max(0,y),Math.min(XR.w,Math.round(dw)),Math.min(XR.h,Math.round(dh))]:null,Object.assign({uA:[1/dw,1/dh],uB:[-x/dw,-y/dh],uLockG:cur.lockG,uGrainRes:Math.max(dw,dh),uDither:1,uBg:[0,0,0]},sd));}
     if(!calm){hud(r);mkHandles();if(window.s8seen)window.s8seen(r);}
   }catch(e){console.error(e);if(REC&&REC.hq)REC.err=e;else toast(e.message||String(e));}
 }
+/* Fond flou d'une image qui ne remplit pas le cadre : la même image, agrandie, floutée et assombrie */
+function xBlur(set,S,sd){const w=Math.max(8,Math.round(XR.w/12)),h=Math.max(8,Math.round(XR.h/12)),B=XR.bg||(XR.bg=[mkRT(w,h,true),mkRT(w,h,true)]),z=Math.max(w/cur.W,h/cur.H),dw=cur.W*z,dh=cur.H*z;
+  draw(set,S,B[0],null,Object.assign({uA:[1/dw,1/dh],uB:[-(w-dw)/2/dw,-(h-dh)/2/dh],uLockG:cur.lockG,uGrainRes:Math.max(dw,dh),uGrainOn:0,uDmOn:0,uBg:[0,0,0]},sd));
+  for(let i=0;i<2;i++){pass(PR.gauss,B[1],{uTex:B[0].tex,uDir:[1/w,0],uSigma:5});pass(PR.gauss,B[0],{uTex:B[1].tex,uDir:[0,1/h],uSigma:5});}
+  pass(PR.mix,XR.rt,{uT0:B[0].tex,uT1:null,uT2:null,uW0:[.6,.6,.6],uW1:[0,0,0],uW2:[0,0,0]});}
+const xBgFree=X=>{for(const t of X.bg||[])freeRT(t);X.bg=null;};
+/* Aperçu de la fenêtre d'export : l'image affichée, composée exactement comme dans le fichier */
+function xPrev(){const c=$('#pfC'),P=xpf();if(REC||!cur||!cur.video||!$('#dlg').open)return;const [ew,eh]=hqSize(cur.video.videoWidth,cur.video.videoHeight),H=eh>ew?250:Math.round(220*eh/ew),W=Math.round(H*ew/eh),w=W*2,h=H*2;
+  const X={w,h,fit:P.w?XS.fit:'black',px:XS.px/100,rt:mkRT(w,h,true),quiet:true};XR=X;try{frame();gl.bindFramebuffer(gl.FRAMEBUFFER,X.rt.fbo);const b=new Uint8ClampedArray(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,b);for(let i=3;i<b.length;i+=4)b[i]=255;c.width=w;c.height=h;c.style.cssText='width:'+W+'px;height:'+H+'px';c.getContext('2d').putImageData(new ImageData(b,w,h),0,0);}
+  finally{XR=null;gl.bindFramebuffer(gl.FRAMEBUFFER,null);freeRT(X.rt);xBgFree(X);}}
 function hud(r){
   const sp=SPACES[cur.space],m=cur.lockM||{};
   const vk=cur.vk||1,h=`${cur.name} · ${Math.round(cur.W/vk)}×${Math.round(cur.H/vk)} · ${cur.fmt} ${cur.bits} bits · ${sp.n} · ${Math.round(r.z*vk*100)} %`,l=state.lock?(m.a?`Luminosité de la photo gardée (gamma ${(cur.lockGA||cur.lockG).toFixed(2)}).`:'La luminosité de votre photo est gardée.'):'Désactivé : l\'exposition peut bouger.';
@@ -4170,7 +4213,7 @@ function bindView(){
 /* ---------- Export, lot, looks ---------- */
 let expFmt='tiff';
 const baseName=n=>n.replace(/\.[^.]+$/,'');
-const XS={what:'cur',fmt:'tiff',q:95,size:0,suf:'_S8V',dest:'dl',src:false,sub:false,subN:'Studio 8',vm:'off',vsz:0,vq:1};let dirH=null;
+const XS={what:'cur',fmt:'tiff',q:95,size:0,suf:'_S8V',dest:'dl',src:false,sub:false,subN:'Studio 8',vm:'off',vsz:0,vq:1,pf:'libre',fit:'fill',px:50};let dirH=null;
 try{const o=JSON.parse(localStorage.getItem('s8v.exp')||'{}');for(const k in XS)if(typeof o[k]===typeof XS[k])XS[k]=o[k];expFmt=XS.fmt==='jpeg'?'jpeg':'tiff';}catch(e){}
 const safeName=s=>s.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_');
 const outName=img=>baseName(img.name)+safeName(XS.suf)+(expFmt==='tiff'?'.tif':'.jpg');
@@ -4378,20 +4421,25 @@ function bindIO(){
     $('#xWhat').parentElement.style.display=MT.on?'none':'';$('#fT').parentElement.parentElement.style.display=vid?'none':'';$('#bBatch').style.display=vid||MT.on?'none':'';
     $('#dlg').querySelector('h3').textContent=seq?'Exporter le montage':vid?'Exporter la vidéo':'Exporter';
     {const isV=!!(cur&&cur.video);$('#xWhat').firstElementChild.textContent=isV?'Vidéo affichée':'Photo affichée';$('#xWhat').previousElementSibling.textContent=isV?'Quoi exporter':'Quelles photos';}
-    for(const r of ['#vmRow','#vsRow','#vqRow'])$(r).style.display='none';
+    for(const r of ['#vmRow','#vsRow','#vqRow','#pfRow'])$(r).style.display='none';
     for(const b of $('#xDest').children)if(b.dataset.v==='zip')b.hidden=vid;$('#xDest').parentElement.style.display=vid&&!canDir&&!DESK?'none':'';
     if(!vid)return;$('#qRow').style.display='none';$('#szRow').style.display='none';
     if(XS.dest==='dl'||XS.dest==='zip'){for(const b of $('#xDest').children)b.classList.toggle('on',b.dataset.v==='dl');$('#xDestHint').textContent='À la fin de l\'export, la vidéo est proposée à l\'enregistrement.';}
     const dur=seq?mtTotal():(cur.video.duration>0&&isFinite(cur.video.duration)?cur.video.duration:0);
-    const hq=hqOK(),off=hq&&XS.vm==='off',nw=cur.video.videoWidth||cur.W,nh=cur.video.videoHeight||cur.H,nl=Math.max(nw,nh);
-    $('#vmRow').style.display=hq?'':'none';$('#vsRow').style.display=$('#vqRow').style.display=off?'':'none';
+    const P=xpf(),free=P===PF.libre,hq=hqOK(),off=hq&&(XS.vm==='off'||!free),nw=cur.video.videoWidth||cur.W,nh=cur.video.videoHeight||cur.H,nl=Math.max(nw,nh);
+    $('#vmRow').style.display=hq&&free?'':'none';$('#vsRow').style.display=$('#vqRow').style.display=off&&free?'':'none';
+    if(hq){$('#pfRow').style.display='';const box=$('#xPf');if(!box.firstChild)for(const k in PF){const b=el('button',null,PF[k].n+'<small>'+PF[k].d+'</small>');b.dataset.v=k;box.append(b);}
+      for(const b of box.children)b.classList.toggle('on',PF[b.dataset.v]===P);for(const b of $('#xFit').children)b.classList.toggle('on',b.dataset.v===XS.fit);
+      const [w,h]=hqSize(nw,nh),cut=P.w&&Math.abs(w/h-nw/nh)>.02;$('#pfFit').style.display=cut?'':'none';$('#pfPx').style.display=XS.fit==='fill'?'':'none';$('#xPx').value=XS.px;$('#pfV').classList.toggle('zone',!!P.z);
+      const f=Math.min(cur.fps||30,60),mb=P.yt?ytBr(Math.max(w,h),f>33?1:0):P.br?P.br[f>33?1:0]:Math.min(150,w*h*f*([.09,.16,.26][P.vq??XS.vq]||.16)/1e6),sz=(mb+.2)*dur/8;
+      $('#pfN').textContent=P.n;$('#pfI').textContent=off?w+' × '+h+' px · '+fmtT2(dur)+' · environ '+(sz>=1000?(sz/1000).toFixed(1).replace('.',',')+' Go':Math.max(1,Math.round(sz))+' Mo'):'Enregistrement en temps réel';$('#pfA').innerHTML=P.t.map(x=>'<li>'+x+'</li>').join('');xPrev();}
     for(const b of $('#xVm').children)b.classList.toggle('on',b.dataset.v===XS.vm);
     for(const o of $('#xVs').options){const v=+o.value;o.hidden=o.disabled=v>0&&v>=nl;if(!v)o.textContent='Taille d\'origine ('+(nl>3840?'ramenée à la 4K':nw+'×'+nh+(nl>=3840?', 4K':''))+')';}
     $('#xVs').value=String(XS.vsz>0&&XS.vsz<nl?XS.vsz:0);$('#xVq').value=String(XS.vq);
     const [ew,eh]=hqSize(nw,nh);
     let ext='.mp4';if(!off)try{if(!['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1','video/mp4'].some(t=>MediaRecorder.isTypeSupported(t)))ext='.webm';}catch(e){}
-    $('#xEx').textContent='Exemple : '+(seq?'montage':baseName(cur.name))+(safeName(XS.suf)||'_S8V')+ext;
-    $('#dlgInfo').textContent=off?ew+'×'+eh+' px'+(cur.fps?' · '+String(cur.fps).replace('.',',')+' images/s':'')+' · durée '+fmtT2(dur)+' · image, effets et son, en MP4. Chaque image est calculée puis encodée une à une : aucune image perdue, cadence d\'origine, taille jusqu\'à la 4K. C\'est plus lent que la lecture (comptez plusieurs fois la durée de la vidéo). Gardez l\'application au premier plan jusqu\'à la fin.'+(window.AudioEncoder?'':' Sur cet appareil, cette méthode n\'enregistre pas le son : « Temps réel » le garde.')
+    $('#xEx').textContent='Exemple : '+(seq?'montage':baseName(cur.name))+(safeName(XS.suf)||'_S8V')+(off&&P.s||'')+ext;
+    $('#dlgInfo').textContent=off&&!free?'Le temps restant s\'affiche pendant l\'export ; le fichier est relu à la fin pour vérifier qu\'il est bon. Gardez l\'application à l\'écran.':off?ew+'×'+eh+' px'+(cur.fps?' · '+String(cur.fps).replace('.',',')+' images/s':'')+' · durée '+fmtT2(dur)+' · image, effets et son, en MP4. Chaque image est calculée puis encodée une à une : aucune image perdue. Le temps restant s\'affiche pendant l\'export, et le fichier est relu à la fin pour vérifier qu\'il est bon. Gardez l\'application à l\'écran.'+(window.AudioEncoder?'':' Sur cet appareil, cette méthode n\'enregistre pas le son : « Temps réel » le garde.')
       :(cur?cur.W+'×'+cur.H+' px · ':'')+'durée '+fmtT2(dur)+' · image, effets et son. L\'enregistrement se fait pendant la lecture : il dure le temps de la vidéo, en Full HD au maximum, et peut perdre des images si l\'appareil peine. Gardez l\'application au premier plan jusqu\'à la fin.';
     $('#bDo').textContent=seq?'Exporter le montage':'Exporter la vidéo';};
   const xSync=()=>{
@@ -4412,6 +4460,7 @@ function bindIO(){
   $('#xWhat').onclick=e=>{const b=e.target.closest('button');if(b){XS.what=b.dataset.v;xSync();}};
   $('#xDest').onclick=e=>{const b=e.target.closest('button');if(b){XS.src=b.dataset.v==='src';XS.dest=XS.src?'orig':b.dataset.v;xSync();}};
   $('#xSize').onchange=e=>{XS.size=+e.target.value;xSync();};$('#xVm').onclick=e=>{const b=e.target.closest('button');if(b){XS.vm=b.dataset.v;xSync();}};$('#xVs').onchange=e=>{XS.vsz=+e.target.value;xSync();};$('#xVq').onchange=e=>{XS.vq=+e.target.value;xSync();};$('#xSuf').oninput=e=>{XS.suf=e.target.value;xSync();};
+  $('#xPf').onclick=e=>{const b=e.target.closest('button');if(b){XS.pf=b.dataset.v;xSync();}};$('#xFit').onclick=e=>{const b=e.target.closest('button');if(b){XS.fit=b.dataset.v;xSync();}};$('#xPx').oninput=e=>{XS.px=+e.target.value;try{localStorage.setItem('s8v.exp',JSON.stringify(XS));}catch(x){}xPrev();};
   $('#xSub').onchange=e=>{XS.sub=e.target.checked;xSync();};$('#xSubN').oninput=e=>{XS.subN=e.target.value;xSync();};
   $('#cDir').onclick=async()=>{
     if(DESK&&DESKMAC){try{const d=await deskChooseFolder('Choisissez le dossier de photos à ajouter');if(!d)return;
@@ -4429,7 +4478,7 @@ function bindIO(){
   $('#bDemo').onclick=()=>{saveCur();catI=-1;setImage(demoImage());renderCat();};
   const dlg=$('#dlg'),setFmt=f=>{expFmt=f;xSync();$('#fT').classList.toggle('on',f==='tiff');$('#fJ').classList.toggle('on',f==='jpeg');$('#qRow').style.display=f==='jpeg'?'':'none';
     $('#dlgInfo').textContent=cur?`${cur.W}×${cur.H} px · ${f==='tiff'?'TIFF 16 bits non compressé, environ '+Math.round(cur.W*cur.H*6/1048576)+' Mo':'JPEG 8 bits'} · profil ${SPACES[cur.space].n}${cur.icc?' (ICC d\'origine recopié)':''}${GLX.float?'':' · GPU sans rendu flottant : précision 8 bits'}`:'';xVid();};
-  $('#bExport').onclick=()=>{if(MT.on)XS.what='cur';setFmt(expFmt);dlg.showModal();};
+  $('#bExport').onclick=()=>{if(MT.on)XS.what='cur';setFmt(expFmt);dlg.showModal();xPrev();};
   $('#fT').onclick=()=>setFmt('tiff');$('#fJ').onclick=()=>setFmt('jpeg');$('#q').oninput=e=>{XS.q=+e.target.value;$('#qOut').textContent=e.target.value;try{localStorage.setItem('s8v.exp',JSON.stringify(XS));}catch(x){}};
   $('#bClose').onclick=()=>dlg.close();$('#bDo').onclick=doExport;$('#bBatch').onclick=()=>fb.click();
   fb.onchange=()=>{let f=[...fb.files];fb.value='';const nv=f.filter(isVid).length;if(nv){f=f.filter(x=>!isVid(x));toast(nv+' vidéo(s) laissée(s) de côté : une vidéo s\'exporte une par une, en l\'ouvrant puis « Exporter ».');}if(f.length)runBatch(f);};
