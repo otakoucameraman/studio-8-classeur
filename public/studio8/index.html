@@ -3254,12 +3254,13 @@ async function vidTrack(it){try{
 }catch(e){console.warn('lecture suivie',e);return null;}}
 function vidReader(T,from){ // images dans l'ordre à partir de l'instant « from » ; frame(t) rend celle qui couvre t
   let i=0,fr=[],bad=null,end=false,dead=false,busyP=false,wake=null,blk=null,nxt=null;for(let j=0;j<T.n;j++)if(T.key[j]&&T.pts[j]<=from+1e-4)i=j;
+  const p0=T.pts[i]; // les images qui suivent la première clé mais s'affichent avant elle dépendent du groupe précédent : elles sont passées
   const ping=()=>{if(wake){const w=wake;wake=null;w();}},fail=e=>{bad=bad||e;ping();},ts=f=>f.timestamp/1e6-1e-5;
   const dec=new VideoDecoder({output:f=>{if(dead)f.close();else{fr.push(f);ping();}},error:fail});dec.configure(T.cfg);dec.addEventListener('dequeue',()=>pump());
   const read=a=>{let b=a,e=T.off[a]+T.size[a];while(b+1<T.n&&T.off[b+1]>=e&&T.off[b+1]-e<1<<20&&T.off[b+1]+T.size[b+1]-T.off[a]<12<<20){b++;e=T.off[b]+T.size[b];}const p=T.R.rd(T.off[a],e-T.off[a]);p.catch(()=>{});return {a,b,p};}; // une dizaine de Mo à la fois, la suite est lue d'avance
   async function pump(){if(busyP||dead||bad)return;busyP=true;
-    try{while(!dead&&i<T.n&&dec.decodeQueueSize<4&&fr.length<4){if(!blk||i>blk.b){blk=nxt&&nxt.a===i?nxt:read(i);nxt=blk.b+1<T.n?read(blk.b+1):null;}
-        const u=await blk.p;if(dead)break;const o=T.off[i]-T.off[blk.a];dec.decode(new EncodedVideoChunk({type:T.key[i]?'key':'delta',timestamp:Math.round(T.pts[i]*1e6),data:u.subarray(o,o+T.size[i])}));i++;
+    try{while(!dead&&i<T.n&&dec.decodeQueueSize<4&&fr.length<4){const skip=T.pts[i]<p0-1e-6;if(!blk||i>blk.b){blk=nxt&&nxt.a===i?nxt:read(i);nxt=blk.b+1<T.n?read(blk.b+1):null;}
+        const u=await blk.p;if(dead)break;const o=T.off[i]-T.off[blk.a];if(!skip)dec.decode(new EncodedVideoChunk({type:T.key[i]?'key':'delta',timestamp:Math.round(T.pts[i]*1e6),data:u.subarray(o,o+T.size[i])}));i++;
         if(i===T.n)dec.flush().then(()=>{end=true;ping();},fail);}}catch(e){fail(e);}busyP=false;}
   return {async frame(t){for(let k=0;;){while(fr.length>1&&ts(fr[1])<=t)fr.shift().close();pump();if(bad)throw bad;if(fr.length>1||(end&&fr.length))return fr[0];if(end||k>9)throw new Error('image absente');
       let to;const w=new Promise(r=>{wake=()=>r(0);to=setTimeout(()=>r(1),1000);});k=await w?k+1:0;clearTimeout(to);}},
