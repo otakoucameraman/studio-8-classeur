@@ -2958,7 +2958,7 @@ function vidUp(c){const v=XF||c.video,vw=XF?v.displayWidth:v.videoWidth,vh=XF?v.
     if(c._dx){c._dx.drawImage(v,0,0,c.W,c.H);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cv);return;}}
   if(c._dc){c._dc.width=c._dc.height=1;c._dc=null;c._dx=null;}
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);}
-function vidDecode(){const c=cur;if(!c||!c.video||c.video.readyState<2)return false;
+function vidDecode(){const c=cur;if(!c||!c.video||(!XF&&c.video.readyState<2))return false;
   vidUp(c);
   const cam=state.vid.on?VCAM_BY[state.vid.cam]||VCAMS[0]:VCAMS[0];
   pass(PR.vdec,c.pv.rts.get('vsrc'),{uTex:c.vtex,uCv:cam[2],uM:cam[4],uRoll:state.vid.roll,uVGain:Math.pow(2,state.vid.ev)});return true;}
@@ -3062,6 +3062,8 @@ const PF={
   wa:{n:'WhatsApp',d:'Fichier léger · 720p',s:'_WhatsApp',L:1280,br:[4,6],t:['Fichier léger, vite reçu, même avec peu de réseau.','Pour livrer la pleine qualité, exportez avec « Client », puis envoyez en <b>Document</b> : jusqu\'à 2 Go.']},
   client:{n:'Client',d:'Qualité maximale',s:'_HD',L:3840,vq:2,t:['La version à garder : taille d\'origine, très peu compressée. Le fichier est lourd.','Elle se lit sur Mac, PC, téléphone et télévision.']}};
 const xpf=()=>PF[XS.pf]||PF.libre,ytBr=(l,hi)=>(l>3000?[45,68]:l>2200?[18,26]:l>1500?[12,18]:[6,9])[hi];
+/* Le cadre coupe-t-il quelque chose ? Dans un montage, on ne sait pas : les plans peuvent avoir des formats différents. */
+const xCut=()=>{const P=xpf(),v=cur&&cur.video;return !!P.w&&((MT.on&&MT.segs.length>0)||!v||Math.abs(P.w/P.h-v.videoWidth/v.videoHeight)>.02);},xFit=()=>xpf().w?(xCut()?XS.fit:'fill'):'black';
 const hqSize=(nw,nh)=>{const P=xpf(),nl=Math.max(nw,nh);if(P.w)return [P.w,P.h];const L=Math.min(P.L||(XS.vsz>0?XS.vsz:nl),nl,3840);return [Math.max(16,Math.round(nw*L/nl/2)*2),Math.max(16,Math.round(nh*L/nl/2)*2)];};
 function vidSize(img,W,H){img.vk=1;if(img.W===W&&img.H===H)return;freeSet(img.pv);img.W=W;img.H=H;img.pv=Object.assign(mkSet(W,H,null),{k:1});img.pv.src=rt(img.pv,'vsrc',W,H).tex;glCheck('vidéo '+W+'×'+H);}
 const snapFps=f=>{let b=0,bd=1;for(const x of [23.976,24,25,29.97,30,47.952,48,50,59.94,60,100,119.88,120]){const d=Math.abs(f-x)/x;if(d<bd){bd=d;b=x;}}return bd<.012?b:Math.round(f*1000)/1000;};
@@ -3091,7 +3093,7 @@ async function hqPlan(W,H,fps){ // encodeur disponible pour cette taille : H.264
   for(const c of ['vp09.00.51.08','vp09.00.41.08']){const cfg={codec:c,width:W,height:H,bitrate:br,framerate:fps};
     try{if((await VideoEncoder.isConfigSupported(cfg)).supported)return {cfg,mux:'vp9',label:'VP9'};}catch(e){}}
   return null;}
-const APPLE_WEB=IOS||(/Safari/.test(navigator.userAgent)&&!/Chrome|Chromium|CriOS|Android|Edg/.test(navigator.userAgent));
+const APPLE_WEB=IOS||(/AppleWebKit/.test(navigator.userAgent)&&!/Chrome|Chromium|CriOS|Android|Edg/.test(navigator.userAgent));
 async function hqAudioCfg(){if(!window.AudioEncoder||!window.AudioData)return null;
   for(const c of [{codec:'mp4a.40.2',sampleRate:48000,numberOfChannels:2,bitrate:192000},{codec:'opus',sampleRate:48000,numberOfChannels:2,bitrate:160000}]){
     if(c.codec==='opus'&&APPLE_WEB)continue; // son Opus dans un MP4 : Photos le refuse et l'iPhone ne le lit pas
@@ -3267,11 +3269,12 @@ async function vidTrack(it){try{
   else return null;
   const Q=stTab(m,one,sb),k=av||hv,cfg={codec,description:m.slice(k.a,k.b),codedWidth:(m[e+32]<<8)|m[e+33],codedHeight:(m[e+34]<<8)|m[e+35]};if(!Q||!Q.n||!(await VideoDecoder.isConfigSupported(cfg)).supported)return null;
   const th=one(tk,'tkhd'),mx=th.a+(m[th.a]===1?52:40),flat=U4(m,mx)===0x10000&&U4(m,mx+4)===0&&U4(m,mx+12)===0&&U4(m,mx+16)===0x10000,cl=box.find(k=>k.ty==='colr'),tf=cl&&cl.b-cl.a>=8?(m[cl.a+6]<<8)|m[cl.a+7]:1; // image droite, courbe ordinaire (ni PQ ni HLG)
+  if(!flat)return null; // vidéo tournée : le décodeur la rendrait couchée
   let sh=0;const ed=one(one(tk,'edts'),'elst');if(ed){const v1=m[ed.a]===1,n=U4(m,ed.a+4),w=v1?20:12;let real=0;for(let i=0;i<n;i++){const o=ed.a+8+i*w,du=v1?U8(m,o):U4(m,o),neg=U4(m,o+(v1?8:4))===0xffffffff;if(neg&&!real)sh+=du/mts;else if(!neg&&!real++)sh-=(v1?U8(m,o+8):U4(m,o+4))/ts;else return null;}} // début décalé dans le fichier
   const ct=one(sb,'ctts'),ss=one(sb,'stss'),pts=new Float64Array(Q.n),key=new Uint8Array(Q.n).fill(ss?0:1);let i=0;
   if(ct)for(let j=0,n=U4(m,ct.a+4);j<n;j++)for(let c=U4(m,ct.a+8+j*8),x=U4(m,ct.a+12+j*8)|0;c>0&&i<Q.n;c--,i++)pts[i]=x;
   for(let j=0;j<Q.n;j++)pts[j]=(pts[j]+Q.t[j])/ts+sh;if(ss)for(let j=0,n=U4(m,ss.a+4);j<n;j++)key[U4(m,ss.a+8+j*4)-1]=1;
-  return Object.assign({R,cfg,pts,key,safe:flat&&tf!==16&&tf!==18},Q);
+  return Object.assign({R,cfg,pts,key,safe:tf!==16&&tf!==18},Q);
 }catch(e){console.warn('lecture suivie',e);return null;}}
 function vidReader(T,from){ // images dans l'ordre à partir de l'instant « from » ; frame(t) rend celle qui couvre t
   let i=0,fr=[],bad=null,end=false,dead=false,busyP=false,wake=null,blk=null,nxt=null;for(let j=0;j<T.n;j++)if(T.key[j]&&T.pts[j]<=from+1e-4)i=j;
@@ -3288,8 +3291,8 @@ function vidReader(T,from){ // images dans l'ordre à partir de l'instant « fro
     close(){dead=true;for(const f of fr)f.close();fr=[];try{dec.close();}catch(e){}}};}
 /* Avant de s'y fier : une image du milieu, lue des deux façons, doit être la même (couleurs, sens, instant) */
 async function vidSame(c,T,t,fps){let F=null;const o=mkRT(96,54,true),cam=VCAMS[0],shot=()=>{vidUp(c);pass(PR.vdec,o,{uTex:c.vtex,uCv:cam[2],uM:cam[4],uRoll:0,uVGain:1});const b=new Uint8Array(96*54*4);gl.readPixels(0,0,96,54,gl.RGBA,gl.UNSIGNED_BYTE,b);return b;};
-  try{if(!document.hidden)await hqSeek(c.video,t,fps);const a=shot();F=vidReader(T,t);XF=await F.frame(t);const b=shot();let d=0;for(let i=0;i<a.length;i++)d+=Math.abs(a[i]-b[i]);d/=96*54*3;if(d<=1.5)return true;
-    if(document.hidden&&T.safe&&XF.displayWidth===c.video.videoWidth)return true; // fenêtre cachée : la vidéo affichée ne se met plus à jour, la comparaison ne dit rien
+  try{if(!document.hidden)await hqSeek(c.video,t,fps);const a=shot();F=vidReader(T,t);XF=await F.frame(t);if(Math.abs(XF.displayWidth/XF.displayHeight/(c.video.videoWidth/c.video.videoHeight)-1)>.01)return false;const b=shot();let d=0,m=0;for(let i=0;i<a.length;i++)if(i%4<3){d+=Math.abs(a[i]-b[i]);m+=a[i];}d/=96*54*3;if(d<=1.5&&(T.safe||m>96*54*3*8))return true; // image trop sombre : elle ne prouve rien pour une vidéo HDR
+    if(document.hidden&&T.safe)return true; // fenêtre cachée : la vidéo affichée ne se met plus à jour, la comparaison ne dit rien
     console.warn('lecture suivie : écart '+d.toFixed(2));return false;}
   catch(e){console.warn('lecture suivie',e);return false;}finally{XF=null;if(F)F.close();freeRT(o);}}
 /* Le fichier fini est rouvert et relu avant d'être annoncé : bonne taille, bonne durée, dernière image lisible. Rend un avertissement, ou rien. */
@@ -3343,7 +3346,7 @@ async function exportVideoHQ(sink){
     if(audio&&!apass){aenc=new AudioEncoder({output:(c,m)=>{try{muxer.addAudioChunk(c,m);}catch(e){err=err||e;}},error:e=>{err=err||e;}});aenc.configure(acfg);}
     // cibles : image finale 8 bits, puis ses plans Y, U, V rangés pour une seule lecture
     const CW8=Math.ceil(EW/8),TW=2*CW8,TH=EH+EH/2,st=TW*4,cw=EW/2,chh=EH/2;
-    X={fit:xpf().w?XS.fit:'black',px:XS.px/100,rt:mkRT(EW,EH,true),pk:mkRT(TW,TH,true),w:EW,h:EH,buf:new Uint8Array(st*TH),yuv:new Uint8Array(EW*EH*3/2)};glCheck('export '+EW+'×'+EH);XR=X;
+    X={fit:xFit(),px:XS.px/100,rt:mkRT(EW,EH,true),pk:mkRT(TW,TH,true),w:EW,h:EH,buf:new Uint8Array(st*TH),yuv:new Uint8Array(EW*EH*3/2)};glCheck('export '+EW+'×'+EH);XR=X;
     for(let i=0;i<3;i++){const b=gl.createBuffer();gl.bindBuffer(gl.PIXEL_PACK_BUFFER,b);gl.bufferData(gl.PIXEL_PACK_BUFFER,st*TH,gl.STREAM_READ);PB.push({b,on:false});}gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
     const turn=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();r();};c.port2.postMessage(0);});
     const enc=async q=>{ // image calculée il y a deux tours : la carte graphique a eu le temps de la finir, on la relit sans l'arrêter
@@ -4036,7 +4039,7 @@ function xBlur(set,S,sd){const w=Math.max(8,Math.round(XR.w/12)),h=Math.max(8,Ma
 const xBgFree=X=>{for(const t of X.bg||[])freeRT(t);X.bg=null;};
 /* Aperçu de la fenêtre d'export : l'image affichée, composée exactement comme dans le fichier */
 function xPrev(){const c=$('#pfC'),P=xpf();if(REC||!cur||!cur.video||!$('#dlg').open)return;const [ew,eh]=hqSize(cur.video.videoWidth,cur.video.videoHeight),H=eh>ew?250:Math.round(220*eh/ew),W=Math.round(H*ew/eh),w=W*2,h=H*2;
-  const X={w,h,fit:P.w?XS.fit:'black',px:XS.px/100,rt:mkRT(w,h,true),quiet:true};XR=X;try{frame();gl.bindFramebuffer(gl.FRAMEBUFFER,X.rt.fbo);const b=new Uint8ClampedArray(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,b);for(let i=3;i<b.length;i+=4)b[i]=255;c.width=w;c.height=h;c.style.cssText='width:'+W+'px;height:'+H+'px';c.getContext('2d').putImageData(new ImageData(b,w,h),0,0);}
+  const X={w,h,fit:xFit(),px:XS.px/100,rt:mkRT(w,h,true),quiet:true};XR=X;try{frame();gl.bindFramebuffer(gl.FRAMEBUFFER,X.rt.fbo);const b=new Uint8ClampedArray(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,b);for(let i=3;i<b.length;i+=4)b[i]=255;c.width=w;c.height=h;c.style.cssText='width:'+W+'px;height:'+H+'px';c.getContext('2d').putImageData(new ImageData(b,w,h),0,0);}
   finally{XR=null;gl.bindFramebuffer(gl.FRAMEBUFFER,null);freeRT(X.rt);xBgFree(X);}}
 function hud(r){
   const sp=SPACES[cur.space],m=cur.lockM||{};
@@ -4433,7 +4436,7 @@ function bindIO(){
     $('#vmRow').style.display=hq&&free?'':'none';$('#vsRow').style.display=$('#vqRow').style.display=off&&free?'':'none';
     if(hq){$('#pfRow').style.display='';const box=$('#xPf');if(!box.firstChild)for(const k in PF){const b=el('button',null,PF[k].n+'<small>'+PF[k].d+'</small>');b.dataset.v=k;box.append(b);}
       for(const b of box.children)b.classList.toggle('on',PF[b.dataset.v]===P);for(const b of $('#xFit').children)b.classList.toggle('on',b.dataset.v===XS.fit);
-      const [w,h]=hqSize(nw,nh),cut=P.w&&Math.abs(w/h-nw/nh)>.02;$('#pfFit').style.display=cut?'':'none';$('#pfPx').style.display=XS.fit==='fill'?'':'none';$('#xPx').value=XS.px;$('#pfV').classList.toggle('zone',!!P.z);
+      const [w,h]=hqSize(nw,nh),cut=xCut();$('#pfFit').style.display=cut?'':'none';$('#pfPx').style.display=XS.fit==='fill'?'':'none';$('#xPx').value=XS.px;$('#pfV').classList.toggle('zone',!!P.z);
       const f=Math.min(cur.fps||30,60),mb=P.yt?ytBr(Math.max(w,h),f>33?1:0):P.br?P.br[f>33?1:0]:Math.min(150,w*h*f*([.09,.16,.26][P.vq??XS.vq]||.16)/1e6),sz=(mb+.2)*dur/8;
       $('#pfN').textContent=P.n;$('#pfI').textContent=off?w+' × '+h+' px · '+fmtT2(dur)+' · environ '+(sz>=1000?(sz/1000).toFixed(1).replace('.',',')+' Go':Math.max(1,Math.round(sz))+' Mo'):'Enregistrement en temps réel';$('#pfA').innerHTML=P.t.map(x=>'<li>'+x+'</li>').join('');xPrev();}
     for(const b of $('#xVm').children)b.classList.toggle('on',b.dataset.v===XS.vm);

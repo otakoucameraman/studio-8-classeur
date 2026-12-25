@@ -69,7 +69,7 @@ export function openLookExport(o: { n: number; photo: string; home: string; proj
   const auto = h("button.small", { title: "Le cadrage suit les visages, photo par photo", onclick: () => { pos = null; pick(); draw(); } }, "Auto (visages)");
   const cut = h("div.field", h("span", "Cadrage"), h("div.seg-row", ...fits), h("div.seg-row.at", auto, at)), tips = h("ul.tips"), manual = h("div.grid2", h("label.field", h("span", "Taille"), size), h("label.field", h("span", "Qualité JPEG ", val), q));
   const pick = () => {
-    const d = dest(); cells.forEach((c, i) => c.classList.toggle("on", TO[i] === d)); fits.forEach((b, i) => b.classList.toggle("on", ["fill", "blur", "white", "black"][i] === st.fit)); auto.classList.toggle("on", pos === null);
+    const d = dest(); cells.forEach((c, i) => c.classList.toggle("on", TO[i] === d)); fits.forEach((b, i) => b.classList.toggle("on", ["fill", "blur", "white", "black"][i] === st.fit)); auto.classList.toggle("on", pos === null); if (pos === null) at.value = "50";
     cut.style.display = d.w ? "" : "none"; (cut.lastElementChild as HTMLElement).style.display = st.fit === "fill" ? "" : "none"; manual.style.display = d.id === "libre" ? "" : "none";
     tips.replaceChildren(...d.tips.map((t) => h("li", t))); tips.style.display = d.tips.length ? "" : "none";
   };
