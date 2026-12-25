@@ -237,6 +237,12 @@ dl.exif dt { color: var(--fg3); } dl.exif dd { margin: 0; overflow-wrap: anywher
 .look-exp { grid-template-columns: 1.7fr 1fr; } .look-exp .wm-preview { aspect-ratio: auto; height: min(62vh, 640px); }
 .wm-box.off { opacity: .35; pointer-events: none; }
 .export-form .field { margin: 8px 0; }
+.dests { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 5px; }
+.dests button { display: grid; gap: 1px; padding: 6px 8px; text-align: left; font-size: 12px; line-height: 1.25; }
+.dests small { color: var(--fg3); font-size: 11px; }
+.dests .on, .seg-row .on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg3)); }
+.seg-row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; } .seg-row.at input { flex: 1; min-width: 80px; }
+.look-exp .tips { margin: 8px 0 0; padding-left: 18px; color: var(--fg2); font-size: 12.5px; line-height: 1.45; }
 .val { color: var(--accent); font-weight: 600; }
 
 /* claude review */

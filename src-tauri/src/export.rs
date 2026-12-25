@@ -394,20 +394,75 @@ fn finish(src: &Path, rgb: RgbImage, quality: u8, wm: Option<&Watermark>, faces:
 }
 
 /// Une photo rendue par Looks (JPEG), réduite et signée. Rien à faire : les mêmes octets, prises de vue comprises.
-pub fn finish_look(bytes: &[u8], max_edge: Option<u32>, quality: u8, wm: Option<&Watermark>) -> Result<Vec<u8>, String> {
+/// Cadre d'une destination (Instagram, story…) : taille finale, et ce qu'on fait de l'image qui n'a pas ces proportions.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Frame {
+    pub w: u32,
+    pub h: u32,
+    /// « fill » (recadrée), « blur » (entière sur fond flou), « white » ou « black » (entière avec marges).
+    pub fit: String,
+    /// Position du cadrage, de 0 à 1 ; absente : centrée sur les visages.
+    pub pos: Option<f32>,
+}
+
+fn frame(img: RgbImage, f: &Frame) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let (fw, fh) = (f.w.clamp(16, 8192), f.h.clamp(16, 8192));
+    // Au moins aussi large que haut, comparé au cadre : c'est la largeur qui dépasse.
+    let wide = w as u64 * fh as u64 >= h as u64 * fw as u64;
+    if f.fit == "fill" {
+        let (cw, ch) = if wide {
+            (((h as f64 * fw as f64 / fh as f64).round() as u32).clamp(1, w), h)
+        } else {
+            (w, ((w as f64 * fh as f64 / fw as f64).round() as u32).clamp(1, h))
+        };
+        let (free, len, side) = if wide { (w - cw, cw, 0) } else { (h - ch, ch, 1) };
+        let at = match f.pos {
+            Some(p) => free as f32 * p.clamp(0.0, 1.0),
+            // Visages au milieu en largeur, un peu au-dessus du milieu en hauteur.
+            None if free > 0 => {
+                let z = faces(&img);
+                match (z.iter().map(|z| z[side]).min(), z.iter().map(|z| z[side + 2]).max()) {
+                    (Some(a), Some(b)) => (a + b) as f32 / 2.0 - len as f32 * if wide { 0.5 } else { 0.42 },
+                    _ => free as f32 / 2.0,
+                }
+            }
+            None => 0.0,
+        };
+        let at = at.round().clamp(0.0, free as f32) as u32;
+        let cut = if free == 0 { img } else { imageops::crop_imm(&img, if wide { at } else { 0 }, if wide { 0 } else { at }, cw, ch).to_image() };
+        return if cw > fw { resize_to(cut, fw, fh) } else { cut };
+    }
+    let k = (fw as f64 / w as f64).min(fh as f64 / h as f64);
+    let (tw, th) = (((w as f64 * k).round() as u32).clamp(1, fw), ((h as f64 * k).round() as u32).clamp(1, fh));
+    let mut out = if f.fit == "blur" {
+        // La même image, agrandie, floutée et assombrie.
+        let small = frame(resize_to(img.clone(), (w / 8).max(1), (h / 8).max(1)), &Frame { w: (fw / 16).max(16), h: (fh / 16).max(16), fit: "fill".into(), pos: Some(0.5) });
+        let mut b = resize_to(imageops::blur(&small, 3.5), fw, fh);
+        b.iter_mut().for_each(|v| *v = (*v as f32 * 0.6) as u8);
+        b
+    } else {
+        RgbImage::from_pixel(fw, fh, image::Rgb([if f.fit == "white" { 255 } else { 0 }; 3]))
+    };
+    imageops::replace(&mut out, &resize_to(img, tw, th), ((fw - tw) / 2) as i64, ((fh - th) / 2) as i64);
+    out
+}
+
+pub fn finish_look(bytes: &[u8], fr: Option<&Frame>, max_edge: Option<u32>, quality: u8, wm: Option<&Watermark>) -> Result<Vec<u8>, String> {
     use image::ImageDecoder;
     if let Some(logo) = wm.and_then(|w| w.logo.as_ref()).filter(|l| !l.is_empty()) {
         image::open(logo).map_err(|e| format!("logo du filigrane illisible ({logo}) : {e}"))?;
     }
     let mut d = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let (w, h) = d.dimensions();
-    if wm.is_none() && max_edge.is_none_or(|e| w.max(h) <= e) {
+    if wm.is_none() && fr.is_none() && max_edge.is_none_or(|e| w.max(h) <= e) {
         return Ok(bytes.to_vec());
     }
     let (icc, exif) = (d.icc_profile().ok().flatten(), d.exif_metadata().ok().flatten());
     let img = DynamicImage::from_decoder(d).map_err(|e| e.to_string())?.into_rgb8();
-    let img = match max_edge {
-        Some(e) if w.max(h) > e => fast_resize(img, e),
+    let img = match (fr, max_edge) {
+        (Some(f), _) => frame(img, f),
+        (_, Some(e)) if w.max(h) > e => fast_resize(img, e),
         _ => img,
     };
     let faces = if wm.is_some() { faces(&img) } else { Vec::new() };
@@ -435,7 +490,10 @@ fn encode(mut rgb: RgbImage, quality: u8, wm: Option<&Watermark>, faces: &[Zone]
 fn fast_resize(img: RgbImage, edge: u32) -> RgbImage {
     let (w, h) = img.dimensions();
     let k = edge as f32 / w.max(h) as f32;
-    let (tw, th) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
+    resize_to(img, ((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1))
+}
+
+fn resize_to(img: RgbImage, tw: u32, th: u32) -> RgbImage {
     let mut dst = RgbImage::new(tw, th);
     let opts = fast_image_resize::ResizeOptions::new()
         .resize_alg(fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Lanczos3));
@@ -552,17 +610,39 @@ mod tests {
         let mut e = JpegEncoder::new_with_quality(&mut src, 100);
         image::ImageEncoder::set_icc_profile(&mut e, vec![7; 300]).unwrap();
         e.encode_image(&RgbImage::from_pixel(1200, 800, image::Rgb([60; 3]))).unwrap();
-        assert_eq!(finish_look(&src, None, 90, None).unwrap(), src);
-        assert_eq!(finish_look(&src, Some(2000), 90, None).unwrap(), src);
+        assert_eq!(finish_look(&src, None, None, 90, None).unwrap(), src);
+        assert_eq!(finish_look(&src, None, Some(2000), 90, None).unwrap(), src);
         let wm = Watermark { text: "© Aïda".into(), logo: None, font: Some("absente".into()), color: Some("#ff0000".into()), position: "top-left".into(), opacity: 1.0, scale: 0.4 };
-        let out = finish_look(&src, Some(600), 95, Some(&wm)).unwrap();
+        let out = finish_look(&src, None, Some(600), 95, Some(&wm)).unwrap();
         let mut d = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&out)).unwrap();
         assert_eq!(image::ImageDecoder::icc_profile(&mut d).unwrap().unwrap(), vec![7; 300]);
         let img = image::load_from_memory(&out).unwrap().to_rgb8();
         assert_eq!(img.dimensions(), (600, 400));
         let red: Vec<_> = img.enumerate_pixels().filter(|(_, _, p)| p.0[0] > 200 && p.0[1] < 90).collect();
         assert!(red.len() > 100 && red.iter().all(|(x, y, _)| *x < 300 && *y < 200), "rouge, en haut à gauche");
-        assert!(finish_look(&src, None, 90, Some(&Watermark { logo: Some("/absent.png".into()), ..wm })).is_err());
+        assert!(finish_look(&src, None, None, 90, Some(&Watermark { logo: Some("/absent.png".into()), ..wm })).is_err());
+    }
+
+    /// Destinations : la taille annoncée au pixel près, le bon morceau gardé, l'image entière avec des marges.
+    #[test]
+    fn a_frame_has_the_exact_size() {
+        // Rouge de plus en plus fort de gauche à droite, vert de haut en bas.
+        let img = |w: u32, h: u32| RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 0]));
+        let fr = |w, h, fit: &str, pos| Frame { w, h, fit: fit.into(), pos };
+        for (w, h) in [(750, 500), (500, 750), (600, 600), (1000, 550)] {
+            for (fw, fh) in [(270, 338), (270, 360), (270, 270), (270, 480), (270, 142)] {
+                for fit in ["fill", "blur", "white", "black"] {
+                    assert_eq!(frame(img(w, h), &fr(fw, fh, fit, Some(0.5))).dimensions(), (fw, fh), "{w}x{h} {fit}");
+                }
+            }
+        }
+        let (a, b) = (frame(img(750, 500), &fr(270, 338, "fill", Some(0.0))), frame(img(750, 500), &fr(270, 338, "fill", Some(1.0))));
+        assert!(a.get_pixel(1, 150).0[0] < 4 && b.get_pixel(268, 150).0[0] > 250, "tout à gauche, tout à droite");
+        assert!(frame(img(500, 750), &fr(270, 142, "fill", Some(1.0))).get_pixel(120, 140).0[1] > 250, "tout en bas");
+        let m = frame(img(750, 500), &fr(270, 270, "white", None));
+        assert_eq!(m.get_pixel(120, 20).0, [255; 3]);
+        assert!(m.get_pixel(268, 135).0[0] > 240 && m.get_pixel(268, 135).0[2] < 30, "rien n'est coupé");
+        assert_eq!(frame(img(600, 400), &fr(1080, 1080, "fill", Some(0.5))).dimensions(), (400, 400), "jamais agrandie");
     }
 
     /// Toutes les polices proposées écrivent vraiment, chacune à sa façon.

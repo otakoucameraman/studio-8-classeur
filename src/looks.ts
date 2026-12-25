@@ -40,8 +40,10 @@ export const looksCopy = (source: string, replace: [string, number] | null) => c
 export const looksTurned = (path: string) => call("looks_turned", { path }) as Promise<number>;
 /** Modèle de reconnaissance des masques (téléchargé une fois, vérifié, gardé sur l'ordinateur). En démonstration : `/__ia/<nom>`. */
 export const looksModel = async (name: string) => new Uint8Array(isTauri ? ((await call("looks_model", { name })) as ArrayBuffer) : await (await fetch(`/__ia/${name}`)).arrayBuffer());
-/** Réduit et signe le JPEG rendu par Looks. Avec `dir` et `name`, il y est rangé sans rien remplacer (voir `looksPut`). */
-export const looksFinish = (jpeg: Uint8Array, opts: { dir?: string; name?: string; maxEdge: number | null; quality: number; watermark: unknown }) =>
+/** Cadre d'une destination ; `pos` absent : centré sur les visages. */
+export interface Frame { w: number; h: number; fit: "fill" | "blur" | "white" | "black"; pos: number | null }
+/** Cadre, réduit et signe le JPEG rendu par Looks. Avec `dir` et `name`, il y est rangé sans rien remplacer (voir `looksPut`). */
+export const looksFinish = (jpeg: Uint8Array, opts: { dir?: string; name?: string; frame?: Frame | null; maxEdge: number | null; quality: number; watermark: unknown }) =>
   call("looks_finish", jpeg, { headers: { opts: encodeURIComponent(JSON.stringify(opts)) } }) as Promise<ArrayBuffer>;
 /** Le même, enregistré ; rend le chemin du fichier. */
 export const looksPut = async (...a: Parameters<typeof looksFinish>) => new TextDecoder().decode(await looksFinish(...a));

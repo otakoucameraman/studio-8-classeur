@@ -409,7 +409,7 @@ export interface Settings {
   /** Reconnaître les personnes et les décors à chaque dossier ouvert et à l'import. */
   recognize: boolean;
   /** « Exporter… » dans Looks. */
-  lookExport: { place: "mois" | "seance" | "origine" | "autre"; maxEdge: number | null; quality: number; wm: boolean; mark: { position: string; opacity: number; scale: number } };
+  lookExport: { place: "mois" | "seance" | "origine" | "autre"; to: string; fit: "fill" | "blur" | "white" | "black"; maxEdge: number | null; quality: number; wm: boolean; mark: { position: string; opacity: number; scale: number } };
   tether: { mode: "camera" | "folder"; watch: string; backup: string; keepOnCard: boolean };
   /** Plan de travail du mode connecté : vue, place de la bande, taille des vignettes (bande et grille). */
   shootView: { view: "photo" | "grille" | "comparer"; strip: "auto" | "bas" | "droite" | "gauche" | "cachee"; th: number; grid: number;
@@ -487,7 +487,7 @@ export const DEFAULTS: Settings = {
   recognize: false,
   organizeModel: "fable",
   watermark: { text: "© Mon Studio", logo: null, position: "center", opacity: 0.35, scale: 0.45 },
-  lookExport: { place: "mois", maxEdge: null, quality: 95, wm: false, mark: { position: "bottom-right", opacity: 0.7, scale: 0.2 } },
+  lookExport: { place: "mois", to: "libre", fit: "fill", maxEdge: null, quality: 95, wm: false, mark: { position: "bottom-right", opacity: 0.7, scale: 0.2 } },
   tether: { mode: "camera", watch: "", backup: "", keepOnCard: true },
   shootView: { view: "photo", strip: "auto", th: 80, grid: 150, scope: "histo", corner: "hd", clip: false, fake: false, peak: false, loupe: false, lines: "", ratio: 0, turn: 0, timer: "" },
   team: { dir: "", name: "", people: [] },

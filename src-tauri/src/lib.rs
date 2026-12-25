@@ -935,6 +935,7 @@ async fn looks_finish(request: tauri::ipc::Request<'_>) -> R<tauri::ipc::Respons
         #[serde(default)]
         name: String,
         max_edge: Option<u32>,
+        frame: Option<export::Frame>,
         quality: u8,
         watermark: Option<export::Watermark>,
     }
@@ -943,7 +944,7 @@ async fn looks_finish(request: tauri::ipc::Request<'_>) -> R<tauri::ipc::Respons
     let o: Opts = serde_json::from_str(&percent_encoding::percent_decode_str(head).decode_utf8_lossy()).map_err(|e| e.to_string())?;
     let b = b.clone();
     blocking(move || {
-        let out = export::finish_look(&b, o.max_edge, o.quality, o.watermark.as_ref())?;
+        let out = export::finish_look(&b, o.frame.as_ref(), o.max_edge, o.quality, o.watermark.as_ref())?;
         let Some(dir) = o.dir else { return Ok(tauri::ipc::Response::new(out)) };
         let _use = diskorg::use_guard(&[&dir])?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("Création du dossier impossible : {e}"))?;
