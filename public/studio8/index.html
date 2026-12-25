@@ -3266,11 +3266,12 @@ async function vidTrack(it){try{
     codec=[ty,['','A','B','C'][b>>6]+(b&31),(q>>>0).toString(16).toUpperCase(),(b&32?'H':'L')+m[h+12],...c.map(x=>x.toString(16).toUpperCase())].join('.');}
   else return null;
   const Q=stTab(m,one,sb),k=av||hv,cfg={codec,description:m.slice(k.a,k.b),codedWidth:(m[e+32]<<8)|m[e+33],codedHeight:(m[e+34]<<8)|m[e+35]};if(!Q||!Q.n||!(await VideoDecoder.isConfigSupported(cfg)).supported)return null;
+  const th=one(tk,'tkhd'),mx=th.a+(m[th.a]===1?52:40),flat=U4(m,mx)===0x10000&&U4(m,mx+4)===0&&U4(m,mx+12)===0&&U4(m,mx+16)===0x10000,cl=box.find(k=>k.ty==='colr'),tf=cl&&cl.b-cl.a>=8?(m[cl.a+6]<<8)|m[cl.a+7]:1; // image droite, courbe ordinaire (ni PQ ni HLG)
   let sh=0;const ed=one(one(tk,'edts'),'elst');if(ed){const v1=m[ed.a]===1,n=U4(m,ed.a+4),w=v1?20:12;let real=0;for(let i=0;i<n;i++){const o=ed.a+8+i*w,du=v1?U8(m,o):U4(m,o),neg=U4(m,o+(v1?8:4))===0xffffffff;if(neg&&!real)sh+=du/mts;else if(!neg&&!real++)sh-=(v1?U8(m,o+8):U4(m,o+4))/ts;else return null;}} // début décalé dans le fichier
   const ct=one(sb,'ctts'),ss=one(sb,'stss'),pts=new Float64Array(Q.n),key=new Uint8Array(Q.n).fill(ss?0:1);let i=0;
   if(ct)for(let j=0,n=U4(m,ct.a+4);j<n;j++)for(let c=U4(m,ct.a+8+j*8),x=U4(m,ct.a+12+j*8)|0;c>0&&i<Q.n;c--,i++)pts[i]=x;
   for(let j=0;j<Q.n;j++)pts[j]=(pts[j]+Q.t[j])/ts+sh;if(ss)for(let j=0,n=U4(m,ss.a+4);j<n;j++)key[U4(m,ss.a+8+j*4)-1]=1;
-  return Object.assign({R,cfg,pts,key},Q);
+  return Object.assign({R,cfg,pts,key,safe:flat&&tf!==16&&tf!==18},Q);
 }catch(e){console.warn('lecture suivie',e);return null;}}
 function vidReader(T,from){ // images dans l'ordre à partir de l'instant « from » ; frame(t) rend celle qui couvre t
   let i=0,fr=[],bad=null,end=false,dead=false,busyP=false,wake=null,blk=null,nxt=null;for(let j=0;j<T.n;j++)if(T.key[j]&&T.pts[j]<=from+1e-4)i=j;
@@ -3287,7 +3288,9 @@ function vidReader(T,from){ // images dans l'ordre à partir de l'instant « fro
     close(){dead=true;for(const f of fr)f.close();fr=[];try{dec.close();}catch(e){}}};}
 /* Avant de s'y fier : une image du milieu, lue des deux façons, doit être la même (couleurs, sens, instant) */
 async function vidSame(c,T,t,fps){let F=null;const o=mkRT(96,54,true),cam=VCAMS[0],shot=()=>{vidUp(c);pass(PR.vdec,o,{uTex:c.vtex,uCv:cam[2],uM:cam[4],uRoll:0,uVGain:1});const b=new Uint8Array(96*54*4);gl.readPixels(0,0,96,54,gl.RGBA,gl.UNSIGNED_BYTE,b);return b;};
-  try{await hqSeek(c.video,t,fps);const a=shot();F=vidReader(T,t);XF=await F.frame(t);const b=shot();let d=0;for(let i=0;i<a.length;i++)d+=Math.abs(a[i]-b[i]);d/=96*54*3;if(d>1.5)console.warn('lecture suivie : écart '+d.toFixed(2));return d<=1.5;}
+  try{if(!document.hidden)await hqSeek(c.video,t,fps);const a=shot();F=vidReader(T,t);XF=await F.frame(t);const b=shot();let d=0;for(let i=0;i<a.length;i++)d+=Math.abs(a[i]-b[i]);d/=96*54*3;if(d<=1.5)return true;
+    if(document.hidden&&T.safe&&XF.displayWidth===c.video.videoWidth)return true; // fenêtre cachée : la vidéo affichée ne se met plus à jour, la comparaison ne dit rien
+    console.warn('lecture suivie : écart '+d.toFixed(2));return false;}
   catch(e){console.warn('lecture suivie',e);return false;}finally{XF=null;if(F)F.close();freeRT(o);}}
 /* Le fichier fini est rouvert et relu avant d'être annoncé : bonne taille, bonne durée, dernière image lisible. Rend un avertissement, ou rien. */
 async function vidProof(blob,w,h,dur){const v=document.createElement('video'),u=URL.createObjectURL(blob);v.muted=true;v.preload='auto';v.playsInline=true;
