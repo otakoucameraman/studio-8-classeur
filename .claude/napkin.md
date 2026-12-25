@@ -35,6 +35,8 @@
    Do instead: lire `selectedOptions[0].textContent`.
 5. **[2026-12-24] Sous WebKit, une boucle par pixel dans une fonction `async` n'est pas accélérée (19 s au lieu de 3 s pour 24 Mpx)**
    Do instead: mettre la boucle dans une petite fonction ordinaire appelée par la fonction `async`.
+6. **[2026-12-25] Export vidéo sous WKWebView : pas de « Safari » dans l'identité de la page, `setTimeout` presque arrêté quand la fenêtre est cachée, et l'encodeur d'Apple baisse son débit s'il est nourri plus vite que le temps réel**
+   Do instead: reconnaître Apple par `AppleWebKit` sans Chrome ; attendre avec `MessageChannel` ; corriger le débit par `configure` à une image clé ; mesurer fenêtre visible.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-23] Aucune clé, aucun jeton, aucune donnée personnelle dans le dépôt (il est public)**
