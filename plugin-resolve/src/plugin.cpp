@@ -8,10 +8,13 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <mutex>
+#include <set>
 #include "ofxImageEffect.h"
 #include "ofxParam.h"
 #include "ofxMessage.h"
 #include "moteur.h"
+#include "fenetre.h"
 #include "reglages.h"
 #define ID_PLUGIN "com.sixtine.studio8.looks"
 namespace{
@@ -40,6 +43,7 @@ OfxStatus reglages(OfxImageEffectHandle e){
     else{def(kOfxParamTypeDouble,r.nom,r.label,r.aide);pr->propSetDouble(p,kOfxParamPropDefault,0,r.def[0]);for(const char*k:{kOfxParamPropMin,kOfxParamPropDisplayMin})pr->propSetDouble(p,k,0,r.min);for(const char*k:{kOfxParamPropMax,kOfxParamPropDisplayMax})pr->propSetDouble(p,k,0,r.max);
       pr->propSetDouble(p,kOfxParamPropIncrement,0,r.pas);pr->propSetInt(p,kOfxParamPropDigits,0,r.pas>=1?0:r.pas>=.1?1:2);}};
   groupe("Looks",true);
+  def(kOfxParamTypePushButton,"fenetre","Ouvrir Looks","La vraie interface de Looks, avec l'image de ce plan. Réglez, puis « Appliquer dans Resolve ».");
   def(kOfxParamTypeChoice,"look","Look prêt","Choisissez un look : tous les réglages en dessous se placent tout seuls, et restent modifiables.");pr->propSetString(p,kOfxParamPropChoiceOption,0,"Choisir…");for(int i=0;i<NLOOKS;i++)pr->propSetString(p,kOfxParamPropChoiceOption,i+1,LOOKS_N[i]);pr->propSetInt(p,kOfxParamPropDefault,0,0);pr->propSetInt(p,kOfxParamPropAnimates,0,0);
   for(const auto&r:REGLAGES)if(grp==r.grp)un(r);
   def(kOfxParamTypePushButton,"ouvrir","Ouvrir un look enregistré…","Un look enregistré depuis l'onglet Looks de Sixtine Studio 8 (fichier .json).");
@@ -71,7 +75,9 @@ OfxStatus change(OfxImageEffectHandle e,OfxPropertySetHandle in){
   std::string nom=c,err,b;auto av=valeurs(s,t),v=av;bool ok=false,nouveau=true;
   if(nom=="look"){int i=0;pa->paramGetValue(s->look,&i);if(i<1)return kOfxStatOK;ok=moteur::look(i-1,v,err);}
   else if(nom=="zero")ok=moteur::neutre(v,err);
-  else if(nom=="ouvrir"||nom=="coller"){std::string txt;if(nom=="ouvrir"){if(!choisir(txt))return kOfxStatOK;}else txt=pressePapiers();
+  else if(nom=="ouvrir"||nom=="coller"||nom=="fenetre"){std::string txt;if(nom=="ouvrir"){if(!choisir(txt))return kOfxStatOK;}else if(nom=="coller")txt=pressePapiers();
+    else{std::vector<float> px,lin;int W,H;if(!fenetre::source(v,px,W,H)){dire("Affichez d'abord ce plan dans Resolve, puis cliquez de nouveau sur « Ouvrir Looks ».");return kOfxStatOK;}
+      std::string j;lin.resize(px.size());Image im={px.data(),(ptrdiff_t)W*16,lin.data(),W,H,0,24};if(moteur::ecrire(v,blob(s),j)&&moteur::source(v,im,err))txt=fenetre::ouvrir(j,lin,W,H,err);if(txt.empty()){if(!err.empty())dire(err);return kOfxStatOK;}}
     if(nom=="coller"&&txt.empty())err="Rien à coller : copiez d'abord un look.";else{ok=moteur::lire(txt,v,b,err);if(ok&&err!="Look appliqué.")dire(err);}}
   else if(nom=="copier"){std::string txt;if(moteur::ecrire(v,blob(s),txt)&&versPresse(txt))return kOfxStatOK;err="La copie a échoué.";}
   else{nouveau=false;ok=nom=="lens_preset"?moteur::objectif(v,err):true;}
@@ -87,20 +93,23 @@ OfxStatus rendre(OfxImageEffectHandle e,OfxPropertySetHandle in){
   OfxImageClipHandle cs,cd;OfxPropertySetHandle cp;if(fx->clipGetHandle(e,kOfxImageEffectSimpleSourceClipName,&cs,&cp)!=kOfxStatOK||fx->clipGetHandle(e,kOfxImageEffectOutputClipName,&cd,nullptr)!=kOfxStatOK)return kOfxStatFailed;
   pr->propGetDouble(cp,kOfxImageEffectPropFrameRate,0,&fps);if(!(fps>1&&fps<1000))fps=24;
   Img S,D;if(!S.prendre(cs,t)||!D.prendre(cd,t))return fx->abort(e)?kOfxStatOK:kOfxStatFailed;
-  int W=S.b[2]-S.b[0],H=S.b[3]-S.b[1];if(W<1||H<1)return kOfxStatFailed;
+  int W=S.b[2]-S.b[0],H=S.b[3]-S.b[1];if(W<1||H<1)return kOfxStatFailed;auto v=valeurs(s,t);fenetre::garder((const float*)S.d,S.row,W,H,v);
   static thread_local std::vector<float> tampon;bool direct=D.row==W*16&&!memcmp(S.b,D.b,sizeof S.b);if(!direct)tampon.resize((size_t)W*H*4);
-  Image im={(const float*)S.d,S.row,direct?(float*)D.d:tampon.data(),W,H,t/fps,fps};std::string err;auto v=valeurs(s,t);
+  Image im={(const float*)S.d,S.row,direct?(float*)D.d:tampon.data(),W,H,t/fps,fps};std::string err;
   if(!moteur::image(v,blob(s),im,err)){if(ms)ms->setPersistentMessage(e,kOfxMessageError,"",("Sixtine Studio 8 : "+err).c_str());moteur::journal("rendu : "+err);return kOfxStatFailed;}
   if(ms)ms->clearPersistentMessage(e);
   if(!direct){int x0=std::max({w[0],D.b[0],S.b[0]}),x1=std::min({w[2],D.b[2],S.b[2]});for(int y=std::max(w[1],D.b[1]);y<std::min(w[3],D.b[3]);y++){char*l=D.d+(ptrdiff_t)(y-D.b[1])*D.row;if(y<S.b[1]||y>=S.b[3]||x1<=x0){memset(l,0,(size_t)(D.b[2]-D.b[0])*16);continue;}memcpy(l+(x0-D.b[0])*16,tampon.data()+((size_t)(y-S.b[1])*W+(x0-S.b[0]))*4,(size_t)(x1-x0)*16);}}
   return kOfxStatOK;}
 
-OfxStatus principal(const char*a,const void*hd,OfxPropertySetHandle in,OfxPropertySetHandle out){OfxImageEffectHandle e=(OfxImageEffectHandle)hd;try{
-  if(!strcmp(a,kOfxActionLoad)){pr=(const OfxPropertySuiteV1*)hote->fetchSuite(hote->host,kOfxPropertySuite,1);fx=(const OfxImageEffectSuiteV1*)hote->fetchSuite(hote->host,kOfxImageEffectSuite,1);pa=(const OfxParameterSuiteV1*)hote->fetchSuite(hote->host,kOfxParameterSuite,1);ms=(const OfxMessageSuiteV2*)hote->fetchSuite(hote->host,kOfxMessageSuite,2);return pr&&fx&&pa?kOfxStatOK:kOfxStatErrMissingHostFeature;}
+/* Le journal dit jusqu'où Resolve est allé : chaque étape une seule fois */
+void etape(const char*a){static std::mutex m;static std::set<std::string> vu;std::lock_guard<std::mutex> k(m);if(vu.insert(a).second)moteur::journal(std::string("étape : ")+a);}
+OfxStatus principal(const char*a,const void*hd,OfxPropertySetHandle in,OfxPropertySetHandle out){OfxImageEffectHandle e=(OfxImageEffectHandle)hd;try{etape(a);
+  if(!strcmp(a,kOfxActionLoad)){pr=(const OfxPropertySuiteV1*)hote->fetchSuite(hote->host,kOfxPropertySuite,1);fx=(const OfxImageEffectSuiteV1*)hote->fetchSuite(hote->host,kOfxImageEffectSuite,1);pa=(const OfxParameterSuiteV1*)hote->fetchSuite(hote->host,kOfxParameterSuite,1);ms=(const OfxMessageSuiteV2*)hote->fetchSuite(hote->host,kOfxMessageSuite,2);if(pr){char*n=nullptr;pr->propGetString(hote->host,kOfxPropName,0,&n);int v[3]={0,0,0};for(int i=0;i<3;i++)pr->propGetInt(hote->host,kOfxPropVersion,i,v+i);moteur::journal(std::string("Looks 1.1 dans ")+(n?n:"?")+" "+std::to_string(v[0])+"."+std::to_string(v[1])+"."+std::to_string(v[2]));}
+    return pr&&fx&&pa?kOfxStatOK:kOfxStatErrMissingHostFeature;}
   if(!strcmp(a,kOfxActionUnload)){moteur::fermer();return kOfxStatOK;}
   if(!strcmp(a,kOfxActionDescribe))return decrire(e);
   if(!strcmp(a,kOfxImageEffectActionDescribeInContext))return reglages(e);
-  if(!strcmp(a,kOfxActionCreateInstance)){auto*s=new Inst;OfxParamSetHandle ps;fx->getParamSet(e,&ps);for(int i=0;i<NREG;i++)s->h[i]=poignee(ps,REGLAGES[i].nom);s->look=poignee(ps,"look");s->blob=poignee(ps,"look_json");OfxPropertySetHandle p;fx->getPropertySet(e,&p);pr->propSetPointer(p,kOfxPropInstanceData,0,s);griser(s,valeurs(s,0));return kOfxStatOK;}
+  if(!strcmp(a,kOfxActionCreateInstance)){auto*s=new Inst;OfxParamSetHandle ps;fx->getParamSet(e,&ps);for(int i=0;i<NREG;i++)s->h[i]=poignee(ps,REGLAGES[i].nom);s->look=poignee(ps,"look");s->blob=poignee(ps,"look_json");OfxPropertySetHandle p;fx->getPropertySet(e,&p);pr->propSetPointer(p,kOfxPropInstanceData,0,s);return kOfxStatOK;}
   if(!strcmp(a,kOfxActionDestroyInstance)){delete inst(e);return kOfxStatOK;}
   if(!strcmp(a,kOfxActionInstanceChanged))return change(e,in);
   if(!strcmp(a,kOfxImageEffectActionGetClipPreferences)){pr->propSetInt(out,kOfxImageEffectFrameVarying,0,1);return kOfxStatOK;}
@@ -108,7 +117,7 @@ OfxStatus principal(const char*a,const void*hd,OfxPropertySetHandle in,OfxProper
   }catch(const std::bad_alloc&){return kOfxStatErrMemory;}catch(...){return kOfxStatErrUnknown;}
   return kOfxStatReplyDefault;}
 void poserHote(OfxHost*h){hote=h;}
-OfxPlugin plug={kOfxImageEffectPluginApi,1,ID_PLUGIN,1,0,poserHote,principal};
+OfxPlugin plug={kOfxImageEffectPluginApi,1,ID_PLUGIN,1,1,poserHote,principal};
 }
 OfxExport int OfxGetNumberOfPlugins(void){return 1;}
 OfxExport OfxPlugin*OfxGetPlugin(int i){return i==0?&plug:nullptr;}

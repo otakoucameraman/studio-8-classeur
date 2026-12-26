@@ -46,7 +46,8 @@ let n=0;for(const p of P){p.o=n;n+=p.t==='color'?3:1;}
 const looks=ranger('looks',L.LOOKS.map(l=>[l.n,l.n])).map(l=>l[0]);
 fs.writeFileSync(fOrdre,JSON.stringify(ordre,null,0).replace(/\],/g,'],\n')+'\n');
 
-const js=base+'\nconst PARAMS='+JSON.stringify(P.map(({grp,l,aide,opts,...r})=>r))+',LOOKN='+JSON.stringify(looks)+';\n'+fs.readFileSync(path.join(ici,'src/pont.js'),'utf8');
+const lire=f=>fs.readFileSync(path.join(ici,f),'utf8'),commun=lire('src/commun.js');
+const js=base+'\nconst PARAMS='+JSON.stringify(P.map(({grp,l,aide,opts,...r})=>r))+',LOOKN='+JSON.stringify(looks)+';\n'+commun+fs.readFileSync(path.join(ici,'src/pont.js'),'utf8');
 new vm.Script(js);fs.mkdirSync(sortie,{recursive:true});fs.writeFileSync(path.join(sortie,'moteur.js'),js);
 const q=s=>JSON.stringify(String(s)),oct=Buffer.from(js,'utf8'),hex=v=>[1,3,5].map(i=>parseInt(v.substr(i,2),16)/255);
 let out='// Fabriqué par construire.mjs : ne pas modifier.\n#pragma once\nstruct Reglage{const char*nom,*grp,*label,*aide;char t;int o;double def[3],min,max,pas;const char*opts;};\nstatic const Reglage REGLAGES[]={\n';
@@ -54,4 +55,10 @@ for(const p of P){const d=p.t==='color'?hex(p.def):[p.def,0,0];out+=` {${q(p.nom
 out+=`};\nstatic const int NREG=${P.length},NVAL=${n};\nstatic const char* const LOOKS_N[]={${looks.map(q).join()}};\nstatic const int NLOOKS=${looks.length};\n`;
 fs.writeFileSync(path.join(sortie,'reglages.h'),out);
 fs.writeFileSync(path.join(sortie,'moteur_js.h'),'#pragma once\nstatic const unsigned char MOTEUR_JS[]={'+[...oct].join()+',0};\nstatic const unsigned MOTEUR_JS_N='+oct.length+';\n');
+/* La fenêtre : la page de Looks telle quelle, habillée comme dans l'application, plus src/page.js */
+const habit=/const SKIN = `([^`]*)`/.exec(lire('../src/looks.ts'));if(!habit)throw new Error("habillage de Looks introuvable");
+const fin='</body>',k=html.lastIndexOf(fin);if(k<0)throw new Error('fin de page introuvable');
+const page=html.slice(0,k)+`<style>${habit[1]}${lire('src/page.css')}</style>\n<script>${commun}${lire('src/page.js')}</script>\n`+html.slice(k),po=Buffer.from(page,'utf8');
+new vm.Script(commun+lire('src/page.js'));fs.writeFileSync(path.join(sortie,'page.html'),page);
+fs.writeFileSync(path.join(sortie,'page_html.h'),'#pragma once\nstatic const unsigned char PAGE_HTML[]={'+[...po].join()+',0};\nstatic const unsigned PAGE_HTML_N='+po.length+';\n');
 console.log(`${P.length} réglages, ${looks.length} looks, moteur ${(oct.length/1024).toFixed(0)} Ko`);

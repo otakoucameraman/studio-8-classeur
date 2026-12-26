@@ -5,6 +5,7 @@
 struct Image{const float*src;ptrdiff_t srcRow;float*dst;int w,h;double temps,fps;}; // rangées de bas en haut, RVBA flottant, dst serré
 namespace moteur{
   bool image(const std::vector<double>&v,const std::string&blob,const Image&im,std::string&err);
+  bool source(const std::vector<double>&v,const Image&im,std::string&err); // l'image du plan, caméra décodée, linéaire, sans look
   // look, neutre, lire, objectif : remplit v ; « blob » reçoit le look complet (nœuds compris)
   bool look(int i,std::vector<double>&v,std::string&err);
   bool neutre(std::vector<double>&v,std::string&err);

@@ -144,12 +144,15 @@ bool appel(const char*nom,std::vector<double>*v,int posV,std::vector<JSValue> a,
 JSValue T(const std::string&s){return JS_NewStringLen(cx,s.data(),s.size());}
 }
 namespace moteur{
-void journal(const std::string&s){wchar_t d[MAX_PATH+40];DWORD n=GetTempPathW(MAX_PATH,d);if(!n)return;wcscpy(d+n,L"studio8-resolve.txt");static bool neuf=true;FILE*f=_wfopen(d,neuf?L"w":L"a");neuf=false;if(f){fputs((s+"\n").c_str(),f);fclose(f);}}
-bool image(const std::vector<double>&v,const std::string&b,const Image&i,std::string&err){bool ok=false;faire([&]{
+void journal(const std::string&s){wchar_t d[MAX_PATH+40];DWORD n=GetTempPathW(MAX_PATH,d);if(!n)return;wcscpy(d+n,L"studio8-resolve.txt");WIN32_FILE_ATTRIBUTE_DATA q;bool gros=GetFileAttributesExW(d,GetFileExInfoStandard,&q)&&q.nFileSizeLow>200000;FILE*f=_wfopen(d,gros?L"w":L"a");if(f){SYSTEMTIME h;GetLocalTime(&h);fprintf(f,"%02d/%02d %02d:%02d:%02d  %s\n",h.wDay,h.wMonth,h.wHour,h.wMinute,h.wSecond,s.c_str());fclose(f);}}
+static bool calcul(const char*nom,const std::vector<double>&v,const std::string*b,const Image&i,std::string&err){bool ok=false;faire([&]{
   if(!demarrerJS(err))return;
   if(!glc&&panneGL.empty()){panneGL=demarrerGL();if(panneGL.empty())appel("init",nullptr,0,{},nullptr,panneGL);if(!panneGL.empty())journal(panneGL);}
   if(!panneGL.empty()){err=panneGL;return;}
-  while(glGetError()){}im=&i;auto w=v;ok=appel("image",&w,0,{T(b),JS_NewInt32(cx,i.w),JS_NewInt32(cx,i.h),JS_NewFloat64(cx,i.temps),JS_NewFloat64(cx,i.fps)},nullptr,err);im=nullptr;JS_RunGC(rt);});return ok;}
+  while(glGetError()){}im=&i;auto w=v;std::vector<JSValue> a;if(b)a={T(*b)};a.push_back(JS_NewInt32(cx,i.w));a.push_back(JS_NewInt32(cx,i.h));if(b){a.push_back(JS_NewFloat64(cx,i.temps));a.push_back(JS_NewFloat64(cx,i.fps));}
+  DWORD t0=GetTickCount();ok=appel(nom,&w,0,a,nullptr,err);im=nullptr;JS_RunGC(rt);static bool vu=false;if(ok&&!vu){vu=true;journal("première image "+std::to_string(i.w)+"x"+std::to_string(i.h)+" : "+std::to_string(GetTickCount()-t0)+" ms");}});return ok;}
+bool image(const std::vector<double>&v,const std::string&b,const Image&i,std::string&err){return calcul("image",v,&b,i,err);}
+bool source(const std::vector<double>&v,const Image&i,std::string&err){return calcul("source",v,nullptr,i,err);}
 static bool simple(const char*n,std::vector<double>&v,int pos,int arg,std::string&err){bool ok=false;faire([&]{if(!demarrerJS(err))return;std::vector<JSValue> a;if(pos)a.push_back(JS_NewInt32(cx,arg));ok=appel(n,&v,pos,a,nullptr,err);});return ok;}
 bool look(int i,std::vector<double>&v,std::string&err){return simple("look",v,1,i,err);}
 bool neutre(std::vector<double>&v,std::string&err){return simple("neutre",v,0,0,err);}

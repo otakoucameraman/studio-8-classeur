@@ -4,6 +4,10 @@ Le moteur de Looks (`public/studio8/index.html`), tel quel, dans un plugin OpenF
 des réglages, QuickJS l'exécute, OpenGL 3.3 calcule l'image. Un changement dans Looks arrive donc ici en refabriquant, sans rien recopier.
 
 - Fabriquer : `bash plugin-resolve/construire.sh <dossier de travail>` (node, mingw-w64, makensis) → `Sixtine-Studio-8-Resolve-Windows.exe`.
+- « Ouvrir Looks » : `src/fenetre.cpp` sert la page de Looks (plus `src/page.js` et `src/page.css`) sur 127.0.0.1, à une adresse secrète, et l'ouvre dans Edge ou Chrome sans barre d'adresse. L'image est la dernière que Resolve a fait calculer.
+- `src/commun.js` : mesure de l'exposition, la même dans la fenêtre et dans le rendu.
+- `src/verifier.cpp` : essai hors de Resolve, lancé à l'installation et depuis le menu Démarrer ; il pose un rapport sur le Bureau en cas de panne.
+- Rien ne doit toucher à l'inspecteur dans `OfxActionCreateInstance` : Resolve crée une copie de l'effet par rendu.
 - `ordre.json` : ordre des menus. Resolve enregistre un numéro : ne jamais réordonner ni retirer, les nouveautés vont à la fin.
 - `src/pellicule.h` : `argLut` de Looks en C++ (vitesse). S'il change dans Looks, le changer ici.
 - Essais : `essais/hote.cpp` (petit hôte, sous wine), `essais/looks.cjs` + `essais/ecart.py` (écart avec Looks), `essais/etats.mjs` (looks et copier-coller).
