@@ -12,7 +12,6 @@ namespace moteur{
   bool lire(const std::string&texte,std::vector<double>&v,std::string&blob,std::string&message);
   bool ecrire(const std::vector<double>&v,const std::string&blob,std::string&texte);
   bool objectif(std::vector<double>&v,std::string&err);
-  bool actifs(const std::vector<double>&v,std::vector<char>&a);
   void fermer();
   void journal(const std::string&s);
 }

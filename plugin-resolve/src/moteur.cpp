@@ -159,6 +159,5 @@ bool neutre(std::vector<double>&v,std::string&err){return simple("neutre",v,0,0,
 bool objectif(std::vector<double>&v,std::string&err){return simple("objectif",v,0,0,err);}
 bool lire(const std::string&t,std::vector<double>&v,std::string&b,std::string&m){bool ok=false;faire([&]{if(!demarrerJS(m))return;ok=appel("lire",&v,1,{T(t)},[&](A r){JSValue x=G(cx,r,"b");b=S(cx,x);JS_FreeValue(cx,x);x=G(cx,r,"m");m=S(cx,x);JS_FreeValue(cx,x);},m);});return ok;}
 bool ecrire(const std::vector<double>&v,const std::string&b,std::string&t){bool ok=false;auto w=v;faire([&]{if(!demarrerJS(t))return;ok=appel("ecrire",&w,0,{T(b)},[&](A r){t=S(cx,r);},t);});return ok;}
-bool actifs(const std::vector<double>&v,std::vector<char>&a){bool ok=false;auto w=v;std::string e;faire([&]{if(!demarrerJS(e))return;ok=appel("actifs",&w,0,{},[&](A r){auto q=nums(cx,r);a.assign(q.begin(),q.end());},e);});return ok;}
 void fermer(){EnterCriticalSection(&cs);if(fil){fin=true;SetEvent(evF);WaitForSingleObject(fil,5000);CloseHandle(fil);CloseHandle(evF);CloseHandle(evR);fil=nullptr;panneGL.clear();}LeaveCriticalSection(&cs);}
 }

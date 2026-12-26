@@ -8,6 +8,7 @@ des réglages, QuickJS l'exécute, OpenGL 3.3 calcule l'image. Un changement dan
 - `src/commun.js` : mesure de l'exposition, la même dans la fenêtre et dans le rendu.
 - `src/verifier.cpp` : essai hors de Resolve, lancé à l'installation et depuis le menu Démarrer ; il pose un rapport sur le Bureau en cas de panne.
 - Rien ne doit toucher à l'inspecteur dans `OfxActionCreateInstance` : Resolve crée une copie de l'effet par rendu.
+- Panneau de Resolve : un dossier par outil, un par titre de l'outil, plus un menu par marque d'objectif et par famille de pellicule (`CATALOGUES`). Toucher un réglage allume son outil.
 - `ordre.json` : ordre des menus. Resolve enregistre un numéro : ne jamais réordonner ni retirer, les nouveautés vont à la fin.
 - `src/pellicule.h` : `argLut` de Looks en C++ (vitesse). S'il change dans Looks, le changer ici.
 - Essais : `essais/hote.cpp` (petit hôte, sous wine), `essais/looks.cjs` + `essais/ecart.py` (écart avec Looks), `essais/etats.mjs` (looks et copier-coller).

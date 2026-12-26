@@ -1,4 +1,6 @@
 #bProj,#bOpen,#bExport,#bShow,#bBack,#strip,#drop,#grip,#nMask,#mkBox,#mkNew,#nAll,#tiles .tile[data-id=ref],#tiles .tile[data-id=vid]{display:none!important}
+/* une vidéo dans Resolve : Flicker reste proposé */
+#tiles .tile[data-id=flick]{display:flex!important}
 #left{flex-direction:column!important}
 #resFin{display:flex;gap:6px;margin-left:10px}
 #resNon,#resOui{font-size:13px!important;padding:6px 14px!important}

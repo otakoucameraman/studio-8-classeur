@@ -64,7 +64,7 @@
 3. **[2026-12-23] Tous les outils de Studio 8 doivent être revus et améliorés, sans exception**
    Do instead: suivre la liste des 16 outils + masques, un par un, avec capture avant/après.
 4. **[2026-12-25] Plugin DaVinci Resolve commencé à la demande de l'utilisateur, Windows d'abord (`plugin-resolve/`)**
-   Do instead: le moteur vient de Looks sans copie ; après un changement de Looks, refabriquer avec `construire.sh`, puis comparer (`essais/`). Menus : `ordre.json`, ajouts à la fin seulement. Mac et Premiere Pro ensuite.
+   Do instead: le moteur vient de Looks sans copie ; après un changement de Looks, refabriquer avec `construire.sh`, puis comparer (`essais/`). Menus : `ordre.json`, ajouts à la fin seulement. L'inspecteur de Resolve doit réagir comme Looks : toucher un réglage allume l'outil, jamais de réglage grisé, titres de Looks = dossiers. Mac et Premiere Pro ensuite.
 5. **[2026-12-23] Prévenir dès qu'une version est en ligne**
    Do instead: surveiller le build en arrière-plan et l'annoncer en une phrase.
 6. **[2026-12-24] Pas d'application dans l'application : Looks parle à tous les onglets**

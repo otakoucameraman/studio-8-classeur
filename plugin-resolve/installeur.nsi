@@ -12,7 +12,7 @@ SetCompressor /SOLID lzma
 !define MUI_WELCOMEPAGE_TITLE "Sixtine Studio 8 pour DaVinci Resolve"
 !define MUI_WELCOMEPAGE_TEXT "Vos looks, dans Resolve : pellicules, halation, grain, objectifs et couleurs.$\r$\n$\r$\nFermez DaVinci Resolve avant de continuer."
 !define MUI_FINISHPAGE_TITLE "C'est installé"
-!define MUI_FINISHPAGE_TEXT "Ouvrez DaVinci Resolve, page Étalonnage (Color).$\r$\n$\r$\nDans Effets (en haut à droite), cherchez « Looks », glissez-le sur un node, puis cliquez sur « Ouvrir Looks ».$\r$\n$\r$\nSi ça ne marche pas : menu Démarrer > « Vérifier le plugin Looks », puis envoyez le rapport posé sur le Bureau."
+!define MUI_FINISHPAGE_TEXT "Ouvrez DaVinci Resolve, page Étalonnage (Color).$\r$\n$\r$\nDans Effets (en haut à droite), cherchez « Looks » (rubrique Sixtine Studio 8), glissez-le sur un node, puis cliquez sur « Ouvrir Looks ». L'ancien effet « Studio 8 » a moins de réglages : ne le prenez pas.$\r$\n$\r$\nSi ça ne marche pas : menu Démarrer > « Vérifier le plugin Looks », puis envoyez le rapport posé sur le Bureau."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH

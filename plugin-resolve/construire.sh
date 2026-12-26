@@ -17,4 +17,4 @@ ls -la SixtineStudio8.ofx
 x86_64-w64-mingw32-g++ $O -std=c++17 -static -s -Iofx/include "$I/essais/hote.cpp" -o Essai.exe
 x86_64-w64-mingw32-g++ $O -std=c++17 -static -s -municode -mwindows "$I/src/verifier.cpp" -o Verifier.exe -lversion -lole32 -lshell32 -ladvapi32
 { echo "Sixtine Studio 8 pour DaVinci Resolve utilise :";echo;echo "=== QuickJS-ng ===";cat qjs/LICENSE;echo;echo "=== OpenFX (en-têtes) ===";cat ofx/LICENSE* 2>/dev/null;} >LICENCES.txt
-cd "$I" && makensis -V2 "-DDOSSIER=$T" -DVERSION=1.1 -INPUTCHARSET UTF8 installeur.nsi && ls -la "$T"/*Windows.exe
+cd "$I" && makensis -V2 "-DDOSSIER=$T" -DVERSION=1.2 -INPUTCHARSET UTF8 installeur.nsi && ls -la "$T"/*Windows.exe

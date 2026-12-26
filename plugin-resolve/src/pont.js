@@ -22,8 +22,6 @@ const S8={sets:new Map(),
     return {b:st.chain||st.film.stock?JSON.stringify(st):'',m:m.length?'Look appliqué, sans '+m.join(' ni ')+'.':'Look appliqué.'};},
   ecrire(v,b){return JSON.stringify({app:'studio-8-vision',version:1,state:S8.etat(v,b).st});},
   objectif(v){const p=PARAMS.find(p=>p.nom==='lens_preset'),id=p.ids[v[p.o]];if(id&&id!=='perso'){const st=S8.etat(v,'').st;Object.assign(st.lens,lensV(id));S8.vals(st,v);}return '';},
-  actifs(v){state=S8.etat(v,'').st;const r=new Float64Array(PARAMS.length).fill(1);
-    PARAMS.forEach((p,i)=>{if(!p.m)return;const M=MODS.find(m=>m.id===p.m),c=M.c.find(c=>c.k===p.k);if(p.m!=='vid'&&p.k!=='on'&&!state[p.m].on)r[i]=0;else if(c&&c.show&&p.m!=='col'&&!c.show())r[i]=0;});return r;},
   source(v,W,H){const d=PARAMS.find(p=>p.k==='dose'),q=PARAMS.find(p=>p.k==='sortie');v[d.o]=0;v[q.o]=q.ids.indexOf('lin');return S8.image(v,'',W,H,0,24);},
   image(v,b,W,H,t,fps){const {st,x}=S8.etat(v,b);let L=nodeStates(st);const nm=noMask(L);if(nm)L=nm.map(i=>L[i]);for(const n of L)if(n.ref)n.ref.on=false;
     const cle=W+'x'+H;let s=S8.sets.get(cle);S8.sets.delete(cle);if(!s){while(S8.sets.size>1){const [k,o]=S8.sets.entries().next().value;gl.deleteTexture(o.ent);o.src=null;freeSet(o);S8.sets.delete(k);}
