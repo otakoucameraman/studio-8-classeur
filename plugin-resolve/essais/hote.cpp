@@ -55,10 +55,11 @@ int main(int c,char**v){SetConsoleOutputCP(CP_UTF8);
   PS.propSetPointer=sP;PS.propSetString=sS;PS.propSetDouble=sD;PS.propSetInt=sI;PS.propGetPointer=gP;PS.propGetString=gS;PS.propGetDouble=gD;PS.propGetInt=gI;PS.propGetIntN=gIN;
   PA.paramDefine=parDef;PA.paramGetHandle=parGet;PA.paramGetPropertySet=parPr;PA.paramGetValue=parV;PA.paramGetValueAtTime=parVT;PA.paramSetValue=parSet;PA.paramEditBegin=edB;PA.paramEditEnd=edE;
   FX.getPropertySet=fxP;FX.getParamSet=fxS;FX.clipDefine=clD;FX.clipGetHandle=clH;FX.clipGetImage=clI;FX.clipReleaseImage=clR;FX.abort=ab;
-  HMODULE m=LoadLibraryA(v[1]);if(!m){printf("chargement impossible %lu\n",GetLastError());return 2;}
-  auto nb=(int(*)())(void*)GetProcAddress(m,"OfxGetNumberOfPlugins");auto gp=(OfxPlugin*(*)(int))(void*)GetProcAddress(m,"OfxGetPlugin");if(!nb||!gp||nb()!=1){puts("points d'entrée absents");return 2;}
-  OfxPlugin*pl=gp(0);OfxHost h={(OfxPropertySetHandle)new Props,suite};pl->setHost(&h);auto act=[&](const char*a,Props*i,Props*o){int r=pl->mainEntry(a,&ef,(OfxPropertySetHandle)i,(OfxPropertySetHandle)o);if(r&&r!=kOfxStatReplyDefault){printf("ECHEC %s : %d\n",a,r);exit(5);}};
-  Props in,out;sS((OfxPropertySetHandle)&in,kOfxImageEffectPropContext,0,kOfxImageEffectContextFilter);act(kOfxActionLoad,0,0);act(kOfxActionDescribe,0,0);act(kOfxImageEffectActionDescribeInContext,&in,0);
+  string ch=v[1];int num=0;{size_t k=ch.rfind('#');if(k!=string::npos){num=atoi(ch.c_str()+k+1);ch.resize(k);}} // plugin.ofx#3 : le quatrième effet du fichier
+  HMODULE m=LoadLibraryA(ch.c_str());if(!m){printf("chargement impossible %lu\n",GetLastError());return 2;}
+  auto nb=(int(*)())(void*)GetProcAddress(m,"OfxGetNumberOfPlugins");auto gp=(OfxPlugin*(*)(int))(void*)GetProcAddress(m,"OfxGetPlugin");if(!nb||!gp||nb()<=num){puts("points d'entrée absents");return 2;}
+  OfxPlugin*pl=gp(num);OfxHost h={(OfxPropertySetHandle)new Props,suite};pl->setHost(&h);auto act=[&](const char*a,Props*i,Props*o){int r=pl->mainEntry(a,&ef,(OfxPropertySetHandle)i,(OfxPropertySetHandle)o);if(r&&r!=kOfxStatReplyDefault){printf("ECHEC %s : %d\n",a,r);exit(5);}};
+  printf("effet : %s\n",pl->pluginIdentifier);Props in,out;sS((OfxPropertySetHandle)&in,kOfxImageEffectPropContext,0,kOfxImageEffectContextFilter);act(kOfxActionLoad,0,0);act(kOfxActionDescribe,0,0);act(kOfxImageEffectActionDescribeInContext,&in,0);
   for(Par*p:ef.pars){auto&d=p->pr.d[kOfxParamPropDefault];for(int i=0;i<3&&i<(int)d.size();i++)p->v[i]=d[i];if(p->pr.s.count(kOfxParamPropParent))trouver(p->pr.s[kOfxParamPropParent][0]);}
   act(kOfxActionCreateInstance,0,0);
   W=atoi(v[2]);H=atoi(v[3]);vector<float> A((size_t)W*H*4),B((size_t)W*H*4);if(FILE*f=fopen(v[4],"rb")){if(fread(A.data(),16,(size_t)W*H,f)!=(size_t)W*H)puts("entrée trop courte");fclose(f);}

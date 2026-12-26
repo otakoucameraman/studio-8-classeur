@@ -5,3 +5,4 @@
 #resFin{display:flex;gap:6px;margin-left:10px}
 #resNon,#resOui{font-size:13px!important;padding:6px 14px!important}
 #resBye{position:fixed;inset:0;z-index:999;display:grid;place-items:center;background:#18181a;color:#e8e8ea;font-size:18px}
+.seul #nodes,.seul .mact,.seul #panel .top .r{display:none!important}

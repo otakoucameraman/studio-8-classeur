@@ -13,7 +13,10 @@ window.s8emb=true;
     const look=await(await prendre('look')).json(),b=await(await prendre('image')).arrayBuffer(),[W,H]=new Uint32Array(b,0,2);
     const cr=chainRun;MES.run=cr;chainRun=function(im,S,L,fit,neuf){if(fit){im.nfit=mesureGris(L).map(q=>({g:q.g,bm:q.bm,refU:null,key:''}));fit=false;}return cr(im,S,L,fit,neuf);};
     setImage({W,H,data:new Uint16Array(b,8),space:'srgb',icc:null,dpi:72,bits:16,fmt:'DaVinci Resolve',note:'',name:'Image du plan'});
+    const seul=look.famille; // une famille posée seule : la fenêtre ne montre qu'elle
+    if(seul){const n=TSHORT[seul]||seul,z=['lens','diff','grain'].includes(seul)?',[data-id=zone]':'';document.title=n+' · DaVinci Resolve';document.body.classList.add('seul');const c=document.createElement('style');c.textContent=`body.seul #tiles .tile:not([data-id=${seul}]${z}){display:none!important}`;document.head.append(c);}
     state=sanitize(look.state);histMute=true;syncUI();changed();histMute=false;hist=[];hi=-1;histPush();
+    if(seul)modOpen(seul);
     oui.disabled=false;
     oui.onclick=async()=>{oui.disabled=true;try{await prendre('look',{method:'POST',body:JSON.stringify({app:'studio-8-vision',version:1,state})});fermer('Look appliqué dans Resolve. Vous pouvez fermer cette fenêtre.');}catch(e){oui.disabled=false;toast(e.message);}};
   }catch(e){console.error(e);dire(e.message||String(e));}
