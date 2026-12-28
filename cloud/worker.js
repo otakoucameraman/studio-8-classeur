@@ -43,6 +43,15 @@ const MAX_IMG = 25 * 1024 * 1024; // une photo en ligne fait quelques centaines 
 const MAX_FULL = 95 * 1024 * 1024; // limite d'un envoi chez Cloudflare (100 Mo) avec une marge
 const FREE = 10 * 1024 ** 3; // stockage R2 gratuit
 
+// Envoi d'un album depuis un téléphone : la page Studio 8 (navigateur) appelle /api/admin depuis une autre adresse.
+// Le navigateur n'y est autorisé que par ces en-têtes ; la clé du studio reste exigée à chaque appel, et aucun cookie n'entre en jeu.
+const ADMIN_CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, PUT, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type, x-crc", "access-control-max-age": "86400" };
+const open = (r) => {
+  const h = new Headers(r.headers);
+  for (const [k, v] of Object.entries(ADMIN_CORS)) h.set(k, v);
+  return new Response(r.body, { status: r.status, headers: h });
+};
+
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra } });
 
@@ -433,8 +442,10 @@ export default {
     } catch {
       return json({ error: "adresse invalide" }, 400);
     }
+    const isAdmin = parts[0] === "api" && parts[1] === "admin";
+    if (isAdmin && req.method === "OPTIONS") return new Response(null, { status: 204, headers: ADMIN_CORS });
     try {
-      if (parts[0] === "api" && parts[1] === "admin") return await admin(req, env, parts.slice(2));
+      if (isAdmin) return open(await admin(req, env, parts.slice(2)));
       if (parts[0] === "api") return await client(req, env, parts.slice(1), url);
       if (parts[0] === "img" && parts.length === 3) return await image(req, env, parts[1], parts[2], url);
       if (parts[0] === "g" && ID.test(parts[1] || "")) {
@@ -449,7 +460,8 @@ export default {
       }
       return new Response("Planche · sélection client", { headers: { "content-type": "text/plain; charset=utf-8" } });
     } catch (e) {
-      return json({ error: "Erreur du serveur : " + (e && e.message) }, 500);
+      const r = json({ error: "Erreur du serveur : " + (e && e.message) }, 500);
+      return isAdmin ? open(r) : r;
     }
   },
   // Ménage : supprime les galeries expirées et les envois abandonnés, et la haute définition des albums dont le téléchargement est fini.
