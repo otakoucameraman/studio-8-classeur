@@ -49,7 +49,10 @@ jobs:
       - name: Numéro de version
         shell: bash
         run: |
-          node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.version='0.1.${{ github.run_number }}';require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
+          # + 1 : une 0.1.62 a déjà été installée à la main, la suivante doit porter un numéro plus grand.
+          echo "VERSION_APP=0.1.$((${{ github.run_number }} + 1))" | tee -a "$GITHUB_ENV" > version.txt
+          export $(cat version.txt) && rm version.txt
+          node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.version=process.env.VERSION_APP;require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
 
       # Sans clé de signature, on fabrique quand même l'installeur (sans
       # fichiers de mise à jour automatique) au lieu d'échouer.
@@ -77,8 +80,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ steps.key.outputs.ok == 'yes' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
-          tagName: v0.1.${{ github.run_number }}
-          releaseName: Sixtine Studio 8 0.1.${{ github.run_number }}
+          tagName: v${{ env.VERSION_APP }}
+          releaseName: Sixtine Studio 8 ${{ env.VERSION_APP }}
           releaseBody: "Mac Apple (M1…M4) : fichier aarch64.dmg · Mac Intel : x64.dmg · Windows : x64-setup.exe. Les versions déjà installées se mettent à jour toutes seules."
           # Brouillon tant que Mac et Windows ne sont pas tous prêts : une version à moitié
           # publiée ferait échouer la mise à jour sur les ordinateurs qui n'ont pas encore leur fichier.
@@ -93,4 +96,4 @@ jobs:
       - name: Publier la version (toutes les plateformes sont prêtes)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "v0.1.${{ github.run_number }}" -R "${{ github.repository }}" --draft=false --latest
+        run: gh release edit "v0.1.$((${{ github.run_number }} + 1))" -R "${{ github.repository }}" --draft=false --latest
