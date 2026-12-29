@@ -1,8 +1,21 @@
 // Archive ZIP fabriquée au fil de l'eau, sans compression (un JPEG ne se comprime plus). L'application
 // donne la taille et la somme de contrôle de chaque photo : le serveur n'a rien à calculer.
-// shortcut: moins de 4 Go au total ; au-delà il faudrait le format ZIP64.
+// Un gros album part en plusieurs archives : aucune n'approche les 4 Go du format ZIP, ni le nombre de fichiers
+// que le serveur peut ouvrir pour une seule demande, et une coupure ne fait pas tout recommencer.
 const enc = new TextEncoder();
 const LOCAL = 30, CENTRAL = 46, END = 22;
+
+/** Les archives d'un album, dans l'ordre des photos : 2 Go et 300 photos au plus chacune. */
+export function zipParts(files, bytes = 2e9, count = 300) {
+  const out = [];
+  let n = 0;
+  for (const f of files) {
+    if (!out.length || out[out.length - 1].length >= count || n + f.s > bytes) { out.push([]); n = 0; }
+    out[out.length - 1].push(f);
+    n += f.s;
+  }
+  return out;
+}
 
 export const zipSize = (files) => files.reduce((n, f) => n + LOCAL + CENTRAL + 2 * enc.encode(f.n).length + f.s, END);
 

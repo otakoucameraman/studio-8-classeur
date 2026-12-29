@@ -132,6 +132,9 @@ fn clean(mut d: Design, n: usize) -> Result<Design, String> {
     Ok(d)
 }
 
+/// Photos montrées à Claude : assez pour trouver l'idée de l'album, au-delà ce serait long et cher.
+const SHOWN: usize = 60;
+
 fn brief(a: &Ask) -> String {
     let or = |s: &str, d: &str| if s.trim().is_empty() { d.to_string() } else { s.trim().to_string() };
     let mut t = format!(
@@ -152,6 +155,9 @@ fn brief(a: &Ask) -> String {
             t += &format!("- {d}\n");
         }
     }
+    if a.photos.len() > SHOWN {
+        return t + &format!("L'album compte {} photos. Voici les {SHOWN} premières ; la première est la couverture. Compose les rangées avec celles-ci seulement : la page range les autres à la suite, dans le même style.", a.photos.len());
+    }
     t + &format!("Voici les {} photos ; la première est la couverture.", a.photos.len())
 }
 
@@ -160,7 +166,7 @@ pub async fn draw(key: &str, a: Ask) -> Result<Drawn, String> {
         return Err("ajoutez votre clé Claude dans Réglages → Claude".into());
     }
     let mut content = vec![BetaContentBlockParam::text(brief(&a))];
-    for (i, p) in a.photos.iter().enumerate().take(60) {
+    for (i, p) in a.photos.iter().enumerate().take(SHOWN) {
         let (bytes, _) = crate::render::render(crate::render::Kind::Thumb, Path::new(p)).map_err(|e| format!("photo illisible : {e}"))?;
         let turned = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
         let shape = turned.map_or("", |(w, h)| if w >= h { "large" } else { "en hauteur" });
@@ -185,7 +191,7 @@ pub async fn draw(key: &str, a: Ask) -> Result<Drawn, String> {
     let (i, o) = models::price_per_mtok(models::OPUS);
     let usd = (m.usage.input_tokens as f64 * i + m.usage.output_tokens as f64 * o) / 1e6;
     let d = m.parse_output::<Design>().map_err(|e| format!("réponse de Claude inutilisable : {e}"))?;
-    Ok(Drawn { design: clean(d, a.photos.len())?, usd })
+    Ok(Drawn { design: clean(d, a.photos.len().min(SHOWN))?, usd })
 }
 
 #[cfg(test)]
@@ -222,6 +228,7 @@ mod tests {
         let t = brief(&Ask { client: "Awa".into(), wish: "plus coloré".into(), past: vec!["Noir et or".into()], photos: vec!["a".into()], ..Default::default() });
         assert!(t.contains("Awa") && t.contains("plus coloré") && t.contains("Noir et or") && !t.contains("dessin actuel"));
         let t = brief(&Ask { previous: Some(Design::default()), defects: vec!["le nom sort de l'écran".into()], ..Default::default() });
+        assert!(brief(&Ask { photos: vec!["a".into(); 400], ..Default::default() }).contains("400 photos. Voici les 60 premières"));
         assert!(t.contains("corrige seulement") && t.contains("le nom sort"));
     }
 }

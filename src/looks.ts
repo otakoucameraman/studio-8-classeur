@@ -2,7 +2,7 @@
 // La page vient de scripts/sync-studio8.mjs (public/studio8/index.html).
 import { fileUrl, isTauri, pickFolder, reveal } from "./api";
 import type { Ask } from "./masques";
-import { followPath, h, isSelectAll } from "./ui";
+import { followPath, h, isSelectAll, settings } from "./ui";
 
 type Raw = (cmd: string, args?: unknown, opts?: { headers: Record<string, string> }) => Promise<unknown>;
 type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void; s8Ask?: (on: boolean) => void; s8Ready?: (p: string) => Promise<void>; s8Masque?: (a: Ask) => Promise<Uint8Array> };
@@ -208,6 +208,7 @@ export class Looks {
     const inApp = isTauri || !!window.__s8call;
     w.claude = { use: async (n: string) => (n === "desktop" && inApp ? desktop : null) };
     if (!inApp) return;
+    Object.defineProperty(w, "s8Key", { get: () => settings.claudeKey, configurable: true }); // titres animés proposés par Claude : la clé des Réglages
     // Masques intelligents : la zone demandée est calculée dans l'application, jamais en ligne.
     w.s8Masque = async (a) => (await import("./masques")).zone(a);
     w.s8Media = (p) => { const u = isTauri ? fileUrl("media", p) : "/__media" + encodeURI(p); this.urls.set(u, p); return u; };

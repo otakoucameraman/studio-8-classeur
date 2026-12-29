@@ -14,7 +14,7 @@
 3. **[2026-12-23] La CI ne lance pas les tests Rust**
    Do instead: lancer `cargo test --lib` dans `src-tauri` (et `npx tsc --noEmit`, `npm run build`) avant chaque commit qui touche le moteur.
 4. **[2026-12-23] `public/studio8/index.html` est modifié ici (478 Ko, un seul fichier)**
-   Do instead: l'éditer par remplacement exact vérifié (une seule occurrence) ; ne jamais relancer `scripts/sync-studio8.mjs` sans `--ecraser` voulu.
+   Do instead: l'éditer par remplacement exact vérifié (une seule occurrence) ; ne jamais relancer `scripts/sync-studio8.mjs` sans `--ecraser` voulu. Nouvelle version de l'application web `studio-8-vision-app` (autre conversation, dernière reprise : v56) : fusion à trois avec `git merge-file` (base = dernière version reprise), jamais un remplacement ; son masque IA et son album client sont laissés de côté, on a les nôtres.
 5. **[2026-12-23] Un rendu ne se juge pas sur le code**
    Do instead: rendre l'image de démonstration avant/après à 100 % et regarder les captures avant de dire qu'un outil est amélioré.
 6. **[2026-12-23] Le job macos-latest peut être annulé faute de machine**

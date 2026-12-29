@@ -345,7 +345,8 @@ function plate(k) {
 function show() {
   const ph = G.photos, first = ph[0], total = ph.reduce((n, p) => n + p.s, 0), name = G.client || G.title;
   const phone = matchMedia("(hover:none)").matches && canShare();
-  const zip = () => { save(`/zip/${id}/${encodeURIComponent(`Photos ${name}`.replace(/[\\/:*?"<>|]/g, " ").trim())}.zip${q()}`, ""); note.textContent = "Le téléchargement a commencé. Selon votre connexion, il peut prendre quelques minutes."; };
+  // Un gros album part en plusieurs fichiers, un bouton chacun.
+  const parts = G.zips?.length > 1 ? G.zips : null, zip = (n) => { save(`/zip/${id}/${encodeURIComponent(`Photos ${name}${parts ? " " + n : ""}`.replace(/[\\/:*?"<>|]/g, " ").trim())}.zip${q(parts ? "n=" + n : "")}`, ""); note.textContent = "Le téléchargement a commencé. Selon votre connexion, il peut prendre quelques minutes."; };
   const note = el("p", { className: "note", role: "status" });
   const drawn = !!G.design, rows = groups();
   $("album").replaceChildren(
@@ -361,8 +362,9 @@ function show() {
       el("h2", {}, ph.length > 1 ? "Vos photos en haute définition" : "Votre photo en haute définition"),
       el("p", { className: "sub" }, `${many(ph.length)}, ${size(total)}. Qualité d'origine, prêtes à imprimer.`),
       G.until ? el("p", { className: "until" }, `À télécharger jusqu'au ${day(G.until)}. Après cette date, votre album reste visible ici, mais les photos ne peuvent plus être téléchargées.`) : null,
-      el("div", { className: "acts" }, ...(phone ? [shareButton(note), el("button", { className: "txt", onclick: zip }, "Recevoir un seul fichier (.zip)")]
-        : [el("button", { className: "big", onclick: ph.length > 1 ? zip : () => save(full(first), first.n) }, ph.length > 1 ? "Tout télécharger" : "Télécharger")])),
+      el("div", { className: "acts" }, ...(phone ? [shareButton(note), ...(parts ? [] : [el("button", { className: "txt", onclick: () => zip(1) }, "Recevoir un seul fichier (.zip)")])]
+        : parts ? parts.map((c, i) => { const from = parts.slice(0, i).reduce((n, x) => n + x, 0); return el("button", { className: "big", onclick: () => zip(i + 1) }, `Photos ${from + 1} à ${from + c} (${size(ph.slice(from, from + c).reduce((n, p) => n + p.s, 0))})`); })
+        : [el("button", { className: "big", onclick: ph.length > 1 ? () => zip(1) : () => save(full(first), first.n) }, ph.length > 1 ? "Tout télécharger" : "Télécharger")])),
       note,
       el("ul", { className: "sheet" }, ...ph.map((p, k) => el("li", {}, el("button", { "aria-label": `Télécharger la photo ${k + 1}`, onclick: () => save(full(p), p.n) },
         el("div", { className: "th" }, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s))))))),

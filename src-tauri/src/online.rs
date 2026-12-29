@@ -415,8 +415,8 @@ const MAX_SENT: u64 = 95 * 1024 * 1024;
 /// Grand côté des photos d'un album à solder, sans filigrane.
 const LOCKED_EDGE: u32 = 1000;
 
-/// Au-delà, l'archive « Tout télécharger » serait illisible (cloud/zip.js).
-const MAX_ALBUM: u64 = 4_000_000_000;
+/// Au-delà, il faut une page en ligne qui partage l'album en plusieurs archives (cloud/zip.js).
+const ONE_ZIP: (usize, u64) = (900, 4_000_000_000);
 
 /// Place que prendra une photo en ligne : un TIFF ou un RAW part en JPEG, bien plus léger que son fichier.
 fn sent_size(p: &Path) -> u64 {
@@ -546,8 +546,8 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     let have: Have = check(client.get(format!("{here}/have")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())?;
     // Jamais au-delà de ce que le studio a choisi (10 Go gratuits au départ).
     let weight: u64 = plan.iter().map(|(_, p)| sent_size(p)).sum();
-    if weight > MAX_ALBUM {
-        return Err("cet album est trop lourd (plus de 4 Go) : faites-en deux".into());
+    if (plan.len() > ONE_ZIP.0 || weight > ONE_ZIP.1) && ping["album"].as_u64().unwrap_or(0) < 6 {
+        return Err("la page en ligne du studio n'est pas encore à jour pour un album aussi gros".into());
     }
     let u = usage(cfg)?;
     let mine: u64 = have.files.values().map(|k| k.size).sum();

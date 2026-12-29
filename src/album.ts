@@ -8,10 +8,6 @@ import { roomField } from "./settings-view";
 import { cfg, onlineReady, sendWhatsApp, setupHelp } from "./online";
 import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportFolder, isExportsPlace, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
-/** Au-delà, l'album devient lourd à envoyer et à regarder : un mariage entier se livre autrement. */
-const MAX = 60;
-/** 4 Go au plus : au-delà, l'archive « Tout télécharger » serait illisible (même calcul dans online.rs). */
-const MAX_BYTES = 4e9, sent = (e: Entry) => Math.min(e.size, /\.jpe?g$/i.test(e.name) ? 95 * 1024 * 1024 : 30e6);
 const isPhoto = (e: Entry) => e.kind !== "video";
 
 /** Le projet d'un dossier ; les retouches sont rangées à part, on cherche alors à quel projet elles sont. */
@@ -161,13 +157,11 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
       h("button.alb-i", { title: "Mettre en couverture", onclick: () => { cover = e.path; paint(); } }, h("img", { src: fileUrl("thumb", e.path, e.mtime), loading: "lazy" })),
       e.path === cover ? h("span.alb-c", "Couverture") : null,
       h("button.alb-x", { title: "Retirer de l'album", onclick: () => { list = list.filter((x) => x !== e); paint(); } }, "✕"))));
-    const raw = list.filter((e) => e.kind === "raw").length, heavy = list.reduce((n, e) => n + sent(e), 0) > MAX_BYTES;
+    const raw = list.filter((e) => e.kind === "raw").length;
     count.textContent = list.length ? `${plural(list.length, "photo")} · ${fmtSize(list.reduce((n, e) => n + e.size, 0))}` : "Aucune photo ici";
-    warn.textContent = list.length > MAX ? `Un album contient ${MAX} photos au plus. Retirez-en, ou choisissez-les d'abord dans Trier.`
-      : heavy ? "Cet album est trop lourd (plus de 4 Go). Retirez des photos, ou faites deux albums."
-      : raw ? `${plural(raw, "photo")} en RAW : vos retouches ne sont pas dessus. Choisissez plutôt le dossier des photos retouchées.`
+    warn.textContent = raw ? `${plural(raw, "photo")} en RAW : vos retouches ne sont pas dessus. Choisissez plutôt le dossier des photos retouchées.`
       : !list.length ? "Cliquez sur « Changer de dossier… » et choisissez celui où vous avez exporté vos photos, n'importe où sur l'ordinateur." : "";
-    go.disabled = !list.length || list.length > MAX || heavy;
+    go.disabled = !list.length;
   };
   const load = async (d: string) => {
     list = (await api.listFolder(d, false).catch(() => [] as Entry[])).filter((e) => isPhoto(e) && e.rating >= 0);

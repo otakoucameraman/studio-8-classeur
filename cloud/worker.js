@@ -30,7 +30,7 @@ import DMSANS from "./fonts/dmsans.woff2";
 import SYNE from "./fonts/syne.woff2";
 import FREDOKA from "./fonts/fredoka.woff2";
 import BIGSHOULDERS from "./fonts/bigshoulders.woff2";
-import { zipSize, zipStream } from "./zip.js";
+import { zipParts, zipSize, zipStream } from "./zip.js";
 
 const FONTS = { droit: BODONI, italique: BODONI_I, cormorant: CORMORANT, "cormorant-italique": CORMORANT_ITALIQUE, garamond: GARAMOND, "garamond-italique": GARAMOND_ITALIQUE, gloock: GLOOCK, italiana: ITALIANA, pinyon: PINYON, jost: JOST, "jost-italique": JOST_ITALIQUE, dmsans: DMSANS, syne: SYNE, fredoka: FREDOKA, bigshoulders: BIGSHOULDERS };
 
@@ -160,7 +160,7 @@ async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 5 });
+  if (parts[0] === "ping") return json({ ok: true, album: 6 });
   // Place prise sur le stockage gratuit.
   if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY });
   // /api/admin/g/<id>/...
@@ -298,7 +298,7 @@ async function client(req, env, parts, url) {
     const now = await settle(env, id, m, s);
     m = now.m;
     const bill = m.locked ? { signed: !!m.signed, due: Math.max(0, (m.due || 0) - (now.got || 0)), wave: m.wave || "", phone: m.phone || "", auto: !!(env.WAVE_KEY && m.due), paying: !!s.pay?.length, claimed: !!s.claimed } : {};
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, photos: m.photos, expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, ...bill, keep: !!s.keep });
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, photos: m.photos, zips: zipParts(m.photos).map((l) => l.length), expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, ...bill, keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   // Le client demande plus de temps (album ou téléchargement) : le studio le voit dans l'application.
@@ -378,7 +378,7 @@ const markDownloaded = (env, id, m, names) => change(env, id, (s) => {
 
 const attached = (name) => `attachment; filename="${name.normalize("NFD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 
-/** /full/<id>/<nom>.jpg : une photo ; /zip/<id>/<nom>.zip : tout l'album. */
+/** /full/<id>/<nom>.jpg : une photo ; /zip/<id>/<nom>.zip : tout l'album, ou sa partie « n » (?n=2) quand il est gros. */
 async function download(req, env, ctx, what, id, name, url) {
   // « Voir comme le client » (?apercu) ne compte pas comme un téléchargement. Appelé une fois tout envoyé.
   const seen = (names) => (url.searchParams.has("apercu") ? null : markDownloaded(env, id, m, names));
@@ -399,10 +399,12 @@ async function download(req, env, ctx, what, id, name, url) {
     ctx.waitUntil(o.body.pipeTo(writable).then(() => (to === h.size - 1 ? seen([name]) : null)).catch(() => {}));
     return new Response(readable, { status: part ? 206 : 200, headers: { ...headers, "content-type": "image/jpeg", "accept-ranges": "bytes", etag: h.httpEtag, ...(part ? { "content-range": `bytes ${from}-${to}/${h.size}` } : {}), "content-disposition": attached(name) } });
   }
-  if (!m.photos.length) return no();
-  const { readable, writable } = new FixedLengthStream(zipSize(m.photos));
-  ctx.waitUntil(zipStream(m.photos, m.created, async (p) => (await env.BUCKET.get(`g/${id}/full/${p.n}`))?.body, writable)
-    .then(() => seen(m.photos.map((p) => p.n)), (e) => writable.abort(e).catch(() => {})));
+  // Une page ouverte avant cette nouveauté ne dit pas quelle partie elle veut : elle reçoit la première.
+  const list = zipParts(m.photos)[(url.searchParams.get("n") || 1) - 1];
+  if (!list) return no();
+  const { readable, writable } = new FixedLengthStream(zipSize(list));
+  ctx.waitUntil(zipStream(list, m.created, async (p) => (await env.BUCKET.get(`g/${id}/full/${p.n}`))?.body, writable)
+    .then(() => seen(list.map((p) => p.n)), (e) => writable.abort(e).catch(() => {})));
   return new Response(readable, { headers: { ...headers, "content-type": "application/zip", "content-disposition": attached(name) } });
 }
 
