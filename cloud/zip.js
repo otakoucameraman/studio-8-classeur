@@ -1,6 +1,6 @@
 // Archive ZIP fabriquée au fil de l'eau, sans compression (un JPEG ne se comprime plus). L'application
 // donne la taille et la somme de contrôle de chaque photo : le serveur n'a rien à calculer.
-// shortcut: moins de 4 Go au total ; au-delà il faudrait le format ZIP64.
+// shortcut: moins de 4 Go par archive (sans ZIP64) : la page découpe un grand album en plusieurs archives.
 const enc = new TextEncoder();
 const LOCAL = 30, CENTRAL = 46, END = 22;
 

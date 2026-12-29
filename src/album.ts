@@ -8,10 +8,11 @@ import { roomField } from "./settings-view";
 import { cfg, onlineReady, sendWhatsApp, setupHelp } from "./online";
 import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportFolder, isExportsPlace, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
-/** Au-delà, l'album devient lourd à envoyer et à regarder : un mariage entier se livre autrement. */
-const MAX = 60;
-/** 4 Go au plus : au-delà, l'archive « Tout télécharger » serait illisible (même calcul dans online.rs). */
-const MAX_BYTES = 4e9, sent = (e: Entry) => Math.min(e.size, /\.jpe?g$/i.test(e.name) ? 95 * 1024 * 1024 : 30e6);
+/** Pas de limite au nombre de photos : un mariage entier part en un seul album. Au-delà de ces seuils, on prévient
+ *  seulement que l'envoi sera long ; la page du client découpe alors le téléchargement en plusieurs fichiers. */
+const BIG = 150, BIG_BYTES = 2e9, sent = (e: Entry) => Math.min(e.size, /\.jpe?g$/i.test(e.name) ? 95 * 1024 * 1024 : 30e6);
+/** Claude ne regarde que les premières photos (même nombre dans album_art.rs) ; la page range les suivantes. */
+const SEEN = 60;
 const isPhoto = (e: Entry) => e.kind !== "video";
 
 /** Le projet d'un dossier ; les retouches sont rangées à part, on cherche alors à quel projet elles sont. */
@@ -96,7 +97,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const o = settings.online, who = personLabel(p.category).toLowerCase();
   const m = modal(edit ? `Modifier l'album · ${p.client || p.name}` : `Nouvel album pour le ${who} · ${p.name}`, { wide: true, onClose: () => live.stop() });
   let list: Entry[] = [], cover = "";
-  const grid = h("div.alb-grid"), count = h("div.strong", "Recherche des photos…"), room = h("div.small.muted"), warn = h("div.small.warn-text");
+  const grid = h("div.alb-grid"), count = h("div.strong", "Recherche des photos…"), room = h("div.small.muted"), warn = h("div.small.warn-text"), long = h("div.small.muted");
   const input = (value: string, placeholder = "") => h("input", { type: "text", value, placeholder, spellcheck: false }) as HTMLInputElement;
   const area = (value: string, rows: number) => h("textarea", { rows }, value) as HTMLTextAreaElement;
   const [short, day] = nameAndDate(p.name, dir);
@@ -111,7 +112,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const paintArt = () => {
     artSeg.replaceChildren(...([[true, "Par Claude"], [false, "Simple"]] as const).map(([v, t]) => h("button" + (byClaude === v ? ".on" : ""), { onclick: () => {
       if (v && !settings.claudeKey) return toast("Ajoutez votre clé Claude dans Réglages → Claude pour qu'il dessine vos albums.", "err", 8000);
-      byClaude = o.claude = v; saveSettings(); paintArt();
+      byClaude = o.claude = v; saveSettings(); paintArt(); paint();
     } }, t)));
     artHint.textContent = byClaude ? "Claude regarde vos photos (en petit) et invente une page pour ce client : couleurs, lettres, mise en page, dessin et mots. Vous la voyez avant l'envoi." : "La même page pour tous ; les couleurs viennent de la photo de couverture.";
   };
@@ -161,13 +162,13 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
       h("button.alb-i", { title: "Mettre en couverture", onclick: () => { cover = e.path; paint(); } }, h("img", { src: fileUrl("thumb", e.path, e.mtime), loading: "lazy" })),
       e.path === cover ? h("span.alb-c", "Couverture") : null,
       h("button.alb-x", { title: "Retirer de l'album", onclick: () => { list = list.filter((x) => x !== e); paint(); } }, "✕"))));
-    const raw = list.filter((e) => e.kind === "raw").length, heavy = list.reduce((n, e) => n + sent(e), 0) > MAX_BYTES;
+    const raw = list.filter((e) => e.kind === "raw").length, weight = list.reduce((n, e) => n + sent(e), 0);
     count.textContent = list.length ? `${plural(list.length, "photo")} · ${fmtSize(list.reduce((n, e) => n + e.size, 0))}` : "Aucune photo ici";
-    warn.textContent = list.length > MAX ? `Un album contient ${MAX} photos au plus. Retirez-en, ou choisissez-les d'abord dans Trier.`
-      : heavy ? "Cet album est trop lourd (plus de 4 Go). Retirez des photos, ou faites deux albums."
-      : raw ? `${plural(raw, "photo")} en RAW : vos retouches ne sont pas dessus. Choisissez plutôt le dossier des photos retouchées.`
+    long.textContent = [list.length > BIG || weight > BIG_BYTES ? `Grand album (environ ${fmtSize(weight)} en ligne) : l'envoi peut durer plusieurs heures selon votre connexion. Laissez l'application ouverte ; s'il est coupé, relancez-le : seules les photos manquantes repartent. Le client le téléchargera en plusieurs fichiers.` : "",
+      byClaude && list.length > SEEN ? `Claude regarde les ${SEEN} premières photos pour dessiner la page ; les suivantes sont rangées à la suite, dans l'ordre.` : ""].filter(Boolean).join(" ");
+    warn.textContent = raw ? `${plural(raw, "photo")} en RAW : vos retouches ne sont pas dessus. Choisissez plutôt le dossier des photos retouchées.`
       : !list.length ? "Cliquez sur « Changer de dossier… » et choisissez celui où vous avez exporté vos photos, n'importe où sur l'ordinateur." : "";
-    go.disabled = !list.length || list.length > MAX || heavy;
+    go.disabled = !list.length;
   };
   const load = async (d: string) => {
     list = (await api.listFolder(d, false).catch(() => [] as Entry[])).filter((e) => isPhoto(e) && e.rating >= 0);
@@ -218,7 +219,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     h("div.grid2.alb",
       h("div", h("div.row", count, h("div.grow"), h("button.small", { onclick: async () => { const d = await pickFolder("Dossier des photos finies", dirOf()); if (d) void load(d); } }, "Changer de dossier…"),
         h("button.small", { onclick: async () => { const l = await pickPhotos("Photos à ajouter", dirOf()), add = (await entries(l)).filter((e) => !list.some((x) => x.path === e.path)); list = [...list, ...add]; paint(); } }, "Ajouter des photos…")),
-        warn, h("div.small.muted", "Cliquez sur une photo pour la mettre en couverture."), grid, room, roomField(() => paintRoom())),
+        warn, long, h("div.small.muted", "Cliquez sur une photo pour la mettre en couverture."), grid, room, roomField(() => paintRoom())),
       h("div",
         h("div.field", h("span", `Le ${who} a tout payé ?`), lockSeg, lockHint), lockBox,
         h("label.field", h("span", "Nom sur la couverture"), name), h("label.field", h("span", "Date"), date),

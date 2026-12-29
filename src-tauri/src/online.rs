@@ -415,8 +415,8 @@ const MAX_SENT: u64 = 95 * 1024 * 1024;
 /// Grand côté des photos d'un album à solder, sans filigrane.
 const LOCKED_EDGE: u32 = 1000;
 
-/// Au-delà, l'archive « Tout télécharger » serait illisible (cloud/zip.js).
-const MAX_ALBUM: u64 = 4_000_000_000;
+/// Au-delà, la page en ligne doit savoir découper « Tout télécharger » en plusieurs archives (cloud/album.html, depuis la version 6).
+const BIG_ALBUM: (u64, usize) = (3_900_000_000, 800);
 
 /// Place que prendra une photo en ligne : un TIFF ou un RAW part en JPEG, bien plus léger que son fichier.
 fn sent_size(p: &Path) -> u64 {
@@ -546,8 +546,8 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     let have: Have = check(client.get(format!("{here}/have")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())?;
     // Jamais au-delà de ce que le studio a choisi (10 Go gratuits au départ).
     let weight: u64 = plan.iter().map(|(_, p)| sent_size(p)).sum();
-    if weight > MAX_ALBUM {
-        return Err("cet album est trop lourd (plus de 4 Go) : faites-en deux".into());
+    if (weight > BIG_ALBUM.0 || plan.len() > BIG_ALBUM.1) && ping["album"].as_u64().unwrap_or(0) < 6 {
+        return Err("la page en ligne du studio n'est pas encore à jour pour les grands albums (plus de 4 Go)".into());
     }
     let u = usage(cfg)?;
     let mine: u64 = have.files.values().map(|k| k.size).sum();
@@ -1483,6 +1483,34 @@ mod live {
     }
 
     /// Album de livraison : les fichiers d'origine arrivent intacts, seuls ou en archive ZIP.
+    /// Un mariage entier : bien plus de 60 photos dans un seul album, téléchargé ensuite en plusieurs archives.
+    #[test]
+    #[ignore]
+    fn a_whole_wedding_fits_in_one_album() {
+        let cfg = cfg();
+        let t = std::env::temp_dir().join(format!("planche-mariage-{}", new_id().unwrap()));
+        let dir = t.join("Mariage");
+        fs::create_dir_all(&dir).unwrap();
+        let files: Vec<String> = (0..330u32).map(|i| { let p = dir.join(format!("MAR_{i:04}.jpg")); image::RgbImage::from_fn(240, 160, |x, y| image::Rgb([(i % 251) as u8, (x + i) as u8, (y * 2) as u8])).save(&p).unwrap(); p.to_string_lossy().into_owned() }).collect();
+        projects::save(&t, &projects::Project { id: "p".into(), name: "Mariage".into(), ..Default::default() }).unwrap();
+        let req = AlbumReq { project: t.to_string_lossy().into_owned(), files: files.clone(), client: "Awa & Koffi".into(), date: String::new(), studio: "Studio 8".into(), design: None, locked: false, mark: None, due: 0, wave: String::new(), phone: String::new(), message: String::new(), thanks: String::new(), theme: "mariage".into(), pin: String::new(), days: 0, max_go: 10 };
+        let g = publish_album(None, &cfg, req).unwrap();
+        assert_eq!((g.count, g.files.len()), (330, 330));
+        let c = http().unwrap();
+        let m: serde_json::Value = c.get(format!("{}/api/g/{}", cfg.url, g.id)).send().unwrap().json().unwrap();
+        assert_eq!(m["photos"].as_array().unwrap().len(), 330);
+        // La page demande les photos par tranches : la première archive commence par la couverture.
+        let zip = c.get(format!("{}/zip/{}/a.zip?de=1&a=300", cfg.url, g.id)).send().unwrap();
+        assert_eq!(zip.status(), 200);
+        let b = zip.bytes().unwrap();
+        assert_eq!(&b[..4], b"PK\x03\x04");
+        assert_eq!(u16::from_le_bytes([b[b.len() - 12], b[b.len() - 11]]), 300); // nombre de photos, à la fin de l'archive
+        let rest = c.get(format!("{}/zip/{}/a.zip?de=301&a=330", cfg.url, g.id)).send().unwrap().bytes().unwrap();
+        assert_eq!(u16::from_le_bytes([rest[rest.len() - 12], rest[rest.len() - 11]]), 30);
+        album_remove(&cfg, &t.to_string_lossy()).unwrap();
+        let _ = fs::remove_dir_all(&t);
+    }
+
     #[test]
     #[ignore]
     fn album_delivers_the_untouched_originals() {

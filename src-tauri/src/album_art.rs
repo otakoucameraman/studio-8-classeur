@@ -132,6 +132,9 @@ fn clean(mut d: Design, n: usize) -> Result<Design, String> {
     Ok(d)
 }
 
+/// Claude regarde au plus ce nombre de photos (même nombre dans src/album.ts) ; un album peut en compter bien plus.
+const SEEN: usize = 60;
+
 fn brief(a: &Ask) -> String {
     let or = |s: &str, d: &str| if s.trim().is_empty() { d.to_string() } else { s.trim().to_string() };
     let mut t = format!(
@@ -152,7 +155,11 @@ fn brief(a: &Ask) -> String {
             t += &format!("- {d}\n");
         }
     }
-    t + &format!("Voici les {} photos ; la première est la couverture.", a.photos.len())
+    if a.photos.len() > SEEN {
+        t + &format!("L'album compte {} photos. Voici les {SEEN} premières, les seules à ranger dans rows ; la première est la couverture. Les suivantes seront placées à la suite par la page, dans l'ordre.", a.photos.len())
+    } else {
+        t + &format!("Voici les {} photos ; la première est la couverture.", a.photos.len())
+    }
 }
 
 pub async fn draw(key: &str, a: Ask) -> Result<Drawn, String> {
@@ -160,7 +167,7 @@ pub async fn draw(key: &str, a: Ask) -> Result<Drawn, String> {
         return Err("ajoutez votre clé Claude dans Réglages → Claude".into());
     }
     let mut content = vec![BetaContentBlockParam::text(brief(&a))];
-    for (i, p) in a.photos.iter().enumerate().take(60) {
+    for (i, p) in a.photos.iter().enumerate().take(SEEN) {
         let (bytes, _) = crate::render::render(crate::render::Kind::Thumb, Path::new(p)).map_err(|e| format!("photo illisible : {e}"))?;
         let turned = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
         let shape = turned.map_or("", |(w, h)| if w >= h { "large" } else { "en hauteur" });
@@ -185,7 +192,7 @@ pub async fn draw(key: &str, a: Ask) -> Result<Drawn, String> {
     let (i, o) = models::price_per_mtok(models::OPUS);
     let usd = (m.usage.input_tokens as f64 * i + m.usage.output_tokens as f64 * o) / 1e6;
     let d = m.parse_output::<Design>().map_err(|e| format!("réponse de Claude inutilisable : {e}"))?;
-    Ok(Drawn { design: clean(d, a.photos.len())?, usd })
+    Ok(Drawn { design: clean(d, a.photos.len().min(SEEN))?, usd })
 }
 
 #[cfg(test)]

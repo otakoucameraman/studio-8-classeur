@@ -106,6 +106,9 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 .acts{display:flex;gap:14px 30px;flex-wrap:wrap;align-items:center}
 .big{position:relative;overflow:hidden;background:var(--ink);color:#fff;padding:18px 30px;font-weight:600;font-size:17px;min-height:60px;display:inline-flex;align-items:center;justify-content:center;text-align:center}
 .big:hover{filter:brightness(1.25)}.big:disabled{cursor:default}
+.zips{display:flex;flex-wrap:wrap;gap:12px}.zips .big{flex-direction:column;gap:2px;min-width:190px}.zips small{font-weight:400;font-size:13.5px;opacity:.75}.zips .got{opacity:.55}
+@media (max-width:640px){.zips{width:100%}.zips .big{flex:1 1 100%}}
+.dl .sub.many{margin:-14px 0 24px}
 .big i{position:absolute;left:0;bottom:0;height:4px;background:#fff;width:0;transition:width .2s}
 .txt{border-bottom:1px solid currentColor;padding-bottom:2px}
 .note{color:var(--soft);font-size:14.5px;margin:18px 0 0;max-width:44em}
@@ -329,6 +332,14 @@ function plates(l) {
   }
   return out;
 }
+/** Archives d'un grand album : [première photo, dernière, poids]. Moins de 2 Go et 150 photos chacune : au-delà, l'archive
+ *  serait illisible (4 Go), trop longue à recommencer si la connexion coupe, ou trop de travail pour le serveur en une demande. */
+function parts() {
+  const out = []; let de = 1, n = 0, s = 0;
+  G.photos.forEach((p, k) => { if (n && (n >= 150 || s + p.s > 2e9)) { out.push([de, k, s]); de = k + 1; n = 0; s = 0; } n++; s += p.s; });
+  if (n) out.push([de, G.photos.length, s]);
+  return out;
+}
 /** Les groupes choisis par Claude ; une photo qu'il aurait oubliée suit à la fin. */
 function groups() {
   const rest = G.photos.map((_, k) => k).slice(1), rows = G.design?.rows ?? [], used = new Set(rows.flatMap((r) => r.photos)), late = rest.filter((k) => !used.has(k + 1));
@@ -345,7 +356,12 @@ function plate(k) {
 function show() {
   const ph = G.photos, first = ph[0], total = ph.reduce((n, p) => n + p.s, 0), name = G.client || G.title;
   const phone = matchMedia("(hover:none)").matches && canShare();
-  const zip = () => { save(`/zip/${id}/${encodeURIComponent(`Photos ${name}`.replace(/[\\/:*?"<>|]/g, " ").trim())}.zip${q()}`, ""); note.textContent = "Le téléchargement a commencé. Selon votre connexion, il peut prendre quelques minutes."; };
+  const cuts = parts(), file = (t) => encodeURIComponent(`Photos ${name}${t}`.replace(/[\\/:*?"<>|]/g, " ").trim());
+  const zip = () => { save(`/zip/${id}/${file("")}.zip${q()}`, ""); note.textContent = "Le téléchargement a commencé. Selon votre connexion, il peut prendre quelques minutes."; };
+  // Grand album : plusieurs archives, chacune assez légère pour arriver entière.
+  const zips = () => el("div", { className: "zips" }, ...cuts.map(([de, a, s], k) => el("button", { className: "big", onclick: (e) => { save(`/zip/${id}/${file(` ${k + 1} sur ${cuts.length}`)}.zip${q(`de=${de}&a=${a}`)}`, ""); e.currentTarget.classList.add("got"); note.textContent = `Le fichier ${k + 1} sur ${cuts.length} se télécharge. Attendez qu'il soit arrivé avant de lancer le suivant.`; } },
+    el("span", {}, `Photos ${de} à ${a}`), el("small", {}, size(s)))));
+  const zipLink = () => { const b = el("button", { className: "txt", onclick: () => b.replaceWith(zips()) }, `Recevoir en ${cuts.length} fichiers (.zip)`); return b; };
   const note = el("p", { className: "note", role: "status" });
   const drawn = !!G.design, rows = groups();
   $("album").replaceChildren(
@@ -361,8 +377,9 @@ function show() {
       el("h2", {}, ph.length > 1 ? "Vos photos en haute définition" : "Votre photo en haute définition"),
       el("p", { className: "sub" }, `${many(ph.length)}, ${size(total)}. Qualité d'origine, prêtes à imprimer.`),
       G.until ? el("p", { className: "until" }, `À télécharger jusqu'au ${day(G.until)}. Après cette date, votre album reste visible ici, mais les photos ne peuvent plus être téléchargées.`) : null,
-      el("div", { className: "acts" }, ...(phone ? [shareButton(note), el("button", { className: "txt", onclick: zip }, "Recevoir un seul fichier (.zip)")]
-        : [el("button", { className: "big", onclick: ph.length > 1 ? zip : () => save(full(first), first.n) }, ph.length > 1 ? "Tout télécharger" : "Télécharger")])),
+      cuts.length > 1 && !phone ? el("p", { className: "sub many" }, `Votre album est grand : il se télécharge en ${cuts.length} fichiers, l'un après l'autre.`) : null,
+      el("div", { className: "acts" }, ...(phone ? [shareButton(note), cuts.length > 1 ? zipLink() : el("button", { className: "txt", onclick: zip }, "Recevoir un seul fichier (.zip)")]
+        : cuts.length > 1 ? [zips()] : [el("button", { className: "big", onclick: ph.length > 1 ? zip : () => save(full(first), first.n) }, ph.length > 1 ? "Tout télécharger" : "Télécharger")])),
       note,
       el("ul", { className: "sheet" }, ...ph.map((p, k) => el("li", {}, el("button", { "aria-label": `Télécharger la photo ${k + 1}`, onclick: () => save(full(p), p.n) },
         el("div", { className: "th" }, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s))))))),

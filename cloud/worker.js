@@ -40,6 +40,7 @@ const WAVE_LINK = /^https:\/\/([a-z0-9-]+\.)*wave\.com\/\S*$/i;
 const NAME = /^[^/\\]{1,180}\.jpg$/;
 const MAX_IMG = 25 * 1024 * 1024; // une photo en ligne fait quelques centaines de Ko
 
+const ZIP_MAX = 0xffffffff, ZIP_MANY = 900; // une archive : moins de 4 Go, et moins de photos que le serveur ne peut en lire en une demande
 const MAX_FULL = 95 * 1024 * 1024; // limite d'un envoi chez Cloudflare (100 Mo) avec une marge
 const FREE = 10 * 1024 ** 3; // stockage R2 gratuit
 
@@ -169,7 +170,7 @@ async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 5 });
+  if (parts[0] === "ping") return json({ ok: true, album: 6 });
   // Place prise sur le stockage gratuit.
   if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY });
   // /api/admin/g/<id>/...
@@ -387,7 +388,7 @@ const markDownloaded = (env, id, m, names) => change(env, id, (s) => {
 
 const attached = (name) => `attachment; filename="${name.normalize("NFD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 
-/** /full/<id>/<nom>.jpg : une photo ; /zip/<id>/<nom>.zip : tout l'album. */
+/** /full/<id>/<nom>.jpg : une photo ; /zip/<id>/<nom>.zip : tout l'album, ou les photos « de » à « a » d'un grand album. */
 async function download(req, env, ctx, what, id, name, url) {
   // « Voir comme le client » (?apercu) ne compte pas comme un téléchargement. Appelé une fois tout envoyé.
   const seen = (names) => (url.searchParams.has("apercu") ? null : markDownloaded(env, id, m, names));
@@ -408,10 +409,15 @@ async function download(req, env, ctx, what, id, name, url) {
     ctx.waitUntil(o.body.pipeTo(writable).then(() => (to === h.size - 1 ? seen([name]) : null)).catch(() => {}));
     return new Response(readable, { status: part ? 206 : 200, headers: { ...headers, "content-type": "image/jpeg", "accept-ranges": "bytes", etag: h.httpEtag, ...(part ? { "content-range": `bytes ${from}-${to}/${h.size}` } : {}), "content-disposition": attached(name) } });
   }
-  if (!m.photos.length) return no();
-  const { readable, writable } = new FixedLengthStream(zipSize(m.photos));
-  ctx.waitUntil(zipStream(m.photos, m.created, async (p) => (await env.BUCKET.get(`g/${id}/full/${p.n}`))?.body, writable)
-    .then(() => seen(m.photos.map((p) => p.n)), (e) => writable.abort(e).catch(() => {})));
+  // Un grand album se télécharge en plusieurs archives : la page demande les photos « de » à « a » (comptées à partir de 1).
+  const de = +(url.searchParams.get("de") || 1), a = +(url.searchParams.get("a") || m.photos.length);
+  const some = Number.isInteger(de) && Number.isInteger(a) && de >= 1 && a >= de && a <= m.photos.length ? m.photos.slice(de - 1, a) : [];
+  if (!some.length) return no();
+  // Sans ZIP64, une archive s'arrête à 4 Go ; et le serveur ne peut lire qu'un millier de photos par demande.
+  if (zipSize(some) >= ZIP_MAX || some.length > ZIP_MANY) return new Response("Archive trop grande : téléchargez l'album en plusieurs fois", { status: 413, headers });
+  const { readable, writable } = new FixedLengthStream(zipSize(some));
+  ctx.waitUntil(zipStream(some, m.created, async (p) => (await env.BUCKET.get(`g/${id}/full/${p.n}`))?.body, writable)
+    .then(() => seen(some.map((p) => p.n)), (e) => writable.abort(e).catch(() => {})));
   return new Response(readable, { headers: { ...headers, "content-type": "application/zip", "content-disposition": attached(name) } });
 }
 
