@@ -1,6 +1,14 @@
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <mutex>
+#include <condition_variable>
+#include <ctime>
+#include <sys/stat.h>
+#include "compat.h"
+#endif
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <functional>
@@ -21,8 +29,10 @@ GLF(D)
 #undef D
 namespace{
 typedef JSValueConst A;typedef JSContext*C;
-JSRuntime*rt=nullptr;C cx=nullptr;const Image*im=nullptr;HWND fen=nullptr;HGLRC glc=nullptr;std::string panneGL;
+JSRuntime*rt=nullptr;C cx=nullptr;const Image*im=nullptr;std::string panneGL;
 /* ---- fil de travail ---- */
+#ifdef _WIN32
+HWND fen=nullptr;HGLRC glc=nullptr;
 HANDLE fil=nullptr,evF=nullptr,evR=nullptr;CRITICAL_SECTION cs;struct CsInit{CsInit(){InitializeCriticalSection(&cs);}}csi;const std::function<void()>*tache=nullptr;bool fin=false;
 DWORD WINAPI boucle(void*){
   for(;;){DWORD r=MsgWaitForMultipleObjects(1,&evF,FALSE,INFINITE,QS_ALLINPUT);
@@ -32,6 +42,16 @@ DWORD WINAPI boucle(void*){
 void faire(const std::function<void()>&f){EnterCriticalSection(&cs);
   if(!fil){evF=CreateEventW(nullptr,FALSE,FALSE,nullptr);evR=CreateEventW(nullptr,FALSE,FALSE,nullptr);fin=false;fil=CreateThread(nullptr,16u<<20,boucle,nullptr,STACK_SIZE_PARAM_IS_A_RESERVATION,nullptr);}
   if(fil){tache=&f;SetEvent(evF);WaitForSingleObject(evR,INFINITE);}LeaveCriticalSection(&cs);}
+void arreter(){EnterCriticalSection(&cs);if(fil){fin=true;SetEvent(evF);WaitForSingleObject(fil,5000);CloseHandle(fil);CloseHandle(evF);CloseHandle(evR);fil=nullptr;panneGL.clear();}LeaveCriticalSection(&cs);}
+#else
+struct Relais{std::mutex un,m;std::condition_variable c;};Relais&R=*new Relais; // jamais détruit : le fil peut encore attendre quand Resolve se ferme
+bool glc=false,fin=false;pthread_t*fil=nullptr;const std::function<void()>*tache=nullptr;
+DWORD boucle(void*){
+  {std::unique_lock<std::mutex> k(R.m);for(;;){R.c.wait(k,[]{return fin||tache;});if(fin)break;auto*t=tache;k.unlock();try{(*t)();}catch(...){moteur::journal("exception C++");}k.lock();tache=nullptr;R.c.notify_all();}}
+  if(cx){JS_FreeContext(cx);JS_FreeRuntime(rt);cx=nullptr;}if(glc)mac::finContexte();glc=false;return 0;}
+void faire(const std::function<void()>&f){std::lock_guard<std::mutex> u(R.un);if(!fil){fin=false;fil=filNouveau(boucle,nullptr,16u<<20);}if(!fil)return;std::unique_lock<std::mutex> k(R.m);tache=&f;R.c.notify_all();R.c.wait(k,[]{return !tache;});}
+void arreter(){std::lock_guard<std::mutex> u(R.un);if(!fil)return;{std::lock_guard<std::mutex> k(R.m);fin=true;}R.c.notify_all();filFinir(fil);fil=nullptr;panneGL.clear();}
+#endif
 /* ---- petites aides JavaScript ---- */
 int I(C c,A v){int32_t i=0;if(JS_IsBool(v))return JS_ToBool(c,v);JS_ToInt32(c,&i,v);return i;}
 double F(C c,A v){double d=0;JS_ToFloat64(c,&d,v);return d;}
@@ -90,7 +110,7 @@ FN(gULoc){return JS_NewInt32(c,pGetUniformLocation(I(c,a[0]),S(c,a[1]).c_str()))
 FN(gLink){pLinkProgram(I(c,a[0]));NUL;}
 FN(gStorei){glPixelStorei(I(c,a[0]),I(c,a[1]));NUL;}
 FN(gRead){size_t l;void*p=(void*)octets(c,a[6],l);if(p)glReadPixels(I(c,a[0]),I(c,a[1]),I(c,a[2]),I(c,a[3]),I(c,a[4]),I(c,a[5]),p);NUL;}
-FN(gSrc){std::string s=S(c,a[1]);const std::string es="#version 300 es";if(s.rfind(es,0)==0)s="#version 330 core"+s.substr(es.size());const char*p=s.c_str();pShaderSource(I(c,a[0]),1,&p,nullptr);NUL;}
+FN(gSrc){std::string s=S(c,a[1]);const std::string es="#version 300 es";if(s.rfind(es,0)==0)s="#version 330 core"+s.substr(es.size());for(size_t i;(i=s.find("precision "))!=std::string::npos;)s.erase(i,s.find(';',i)+1-i); /* propre à WebGL */const char*p=s.c_str();pShaderSource(I(c,a[0]),1,&p,nullptr);NUL;}
 FN(gTexP){glTexParameteri(I(c,a[0]),I(c,a[1]),I(c,a[2]));NUL;}
 GLenum base(int f){return f==GL_R8?GL_RED:f==GL_RGB16F?GL_RGB:GL_RGBA;}
 FN(gStor2){int f=I(c,a[2]);glTexImage2D(GL_TEXTURE_2D,0,f,I(c,a[3]),I(c,a[4]),0,base(f),GL_FLOAT,nullptr);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,0);NUL;}
@@ -119,13 +139,19 @@ const Fn GLJS[]={{"activeTexture",gActive,1},{"attachShader",gAttach,2},{"bindAt
 #define K(n) {#n,GL_##n}
 const struct{const char*n;int v;}CST[]={K(ACTIVE_UNIFORMS),K(ARRAY_BUFFER),K(BLEND),K(BOOL),K(CLAMP_TO_EDGE),K(COLOR_ATTACHMENT0),K(COMPILE_STATUS),K(DEPTH_TEST),K(FLOAT),K(FLOAT_MAT3),K(FLOAT_VEC2),K(FLOAT_VEC3),K(FLOAT_VEC4),K(FRAGMENT_SHADER),K(FRAMEBUFFER),K(FRAMEBUFFER_COMPLETE),K(HALF_FLOAT),K(INT),K(LINEAR),K(LINK_STATUS),K(MAX_TEXTURE_SIZE),K(NEAREST),K(OUT_OF_MEMORY),K(PACK_ALIGNMENT),K(R8),K(RED),K(RGB),K(RGB16F),K(RGBA),K(RGBA16F),K(RGBA32F),K(RGBA8),K(SAMPLER_2D),K(SAMPLER_3D),K(STATIC_DRAW),K(TEXTURE0),K(TEXTURE_2D),K(TEXTURE_3D),K(TEXTURE_MAG_FILTER),K(TEXTURE_MIN_FILTER),K(TEXTURE_WRAP_R),K(TEXTURE_WRAP_S),K(TEXTURE_WRAP_T),K(TRIANGLES),K(UNPACK_ALIGNMENT),K(UNSIGNED_BYTE),K(VERTEX_SHADER)};
 std::string demarrerGL(){
+#ifdef _WIN32
   WNDCLASSW wc={};wc.style=CS_OWNDC;wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"SixtineStudio8Looks";RegisterClassW(&wc);
   fen=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,16,16,nullptr,nullptr,wc.hInstance,nullptr);if(!fen)return "fenêtre OpenGL refusée par Windows";
   HDC dc=GetDC(fen);PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof pf;pf.nVersion=1;pf.dwFlags=PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL;pf.iPixelType=PFD_TYPE_RGBA;pf.cColorBits=32;
   if(!SetPixelFormat(dc,ChoosePixelFormat(dc,&pf),&pf))return "OpenGL indisponible";HGLRC t=wglCreateContext(dc);if(!t||!wglMakeCurrent(dc,t))return "OpenGL indisponible";
   typedef HGLRC(WINAPI*CA)(HDC,HGLRC,const int*);CA ca=(CA)(void*)wglGetProcAddress("wglCreateContextAttribsARB");const int at[]={0x2091,3,0x2092,3,0x9126,1,0};
   glc=ca?ca(dc,nullptr,at):nullptr;wglMakeCurrent(nullptr,nullptr);wglDeleteContext(t);if(!glc||!wglMakeCurrent(dc,glc)){glc=nullptr;return "la carte graphique n'offre pas OpenGL 3.3 : mettez son pilote à jour";}
-#define X(T,n) p##n=(PFNGL##T##PROC)(void*)wglGetProcAddress("gl" #n);if(!p##n)return "fonction OpenGL absente : " #n;
+#define FGL(n) (void*)wglGetProcAddress(n)
+#else
+  const std::string e=mac::contexte();if(!e.empty())return e;glc=true;
+#define FGL(n) mac::fonction(n)
+#endif
+#define X(T,n) p##n=(PFNGL##T##PROC)FGL("gl" #n);if(!p##n)return "fonction OpenGL absente : " #n;
   GLF(X)
 #undef X
   GLuint va;pGenVertexArrays(1,&va);pBindVertexArray(va);moteur::journal(std::string("carte : ")+(const char*)glGetString(GL_RENDERER)+" / "+(const char*)glGetString(GL_VERSION));return "";}
@@ -144,7 +170,11 @@ bool appel(const char*nom,std::vector<double>*v,int posV,std::vector<JSValue> a,
 JSValue T(const std::string&s){return JS_NewStringLen(cx,s.data(),s.size());}
 }
 namespace moteur{
+#ifdef _WIN32
 void journal(const std::string&s){wchar_t d[MAX_PATH+40];DWORD n=GetTempPathW(MAX_PATH,d);if(!n)return;wcscpy(d+n,L"studio8-resolve.txt");WIN32_FILE_ATTRIBUTE_DATA q;bool gros=GetFileAttributesExW(d,GetFileExInfoStandard,&q)&&q.nFileSizeLow>200000;FILE*f=_wfopen(d,gros?L"w":L"a");if(f){SYSTEMTIME h;GetLocalTime(&h);fprintf(f,"%02d/%02d %02d:%02d:%02d  %s\n",h.wDay,h.wMonth,h.wHour,h.wMinute,h.wSecond,s.c_str());fclose(f);}}
+#else
+void journal(const std::string&s){const std::string d=mac::fichierJournal();struct stat q;bool gros=!stat(d.c_str(),&q)&&q.st_size>200000;FILE*f=fopen(d.c_str(),gros?"w":"a");if(f){time_t t=time(nullptr);tm h;localtime_r(&t,&h);fprintf(f,"%02d/%02d %02d:%02d:%02d  %s\n",h.tm_mday,h.tm_mon+1,h.tm_hour,h.tm_min,h.tm_sec,s.c_str());fclose(f);}}
+#endif
 static bool calcul(const char*nom,const std::vector<double>&v,const std::string*b,const Image&i,std::string&err){bool ok=false;faire([&]{
   if(!demarrerJS(err))return;
   if(!glc&&panneGL.empty()){panneGL=demarrerGL();if(panneGL.empty())appel("init",nullptr,0,{},nullptr,panneGL);if(!panneGL.empty())journal(panneGL);}
@@ -159,5 +189,5 @@ bool neutre(std::vector<double>&v,std::string&err){return simple("neutre",v,0,0,
 bool objectif(std::vector<double>&v,std::string&err){return simple("objectif",v,0,0,err);}
 bool lire(const std::string&t,std::vector<double>&v,std::string&b,std::string&m){bool ok=false;faire([&]{if(!demarrerJS(m))return;ok=appel("lire",&v,1,{T(t)},[&](A r){JSValue x=G(cx,r,"b");b=S(cx,x);JS_FreeValue(cx,x);x=G(cx,r,"m");m=S(cx,x);JS_FreeValue(cx,x);},m);});return ok;}
 bool ecrire(const std::vector<double>&v,const std::string&b,std::string&t){bool ok=false;auto w=v;faire([&]{if(!demarrerJS(t))return;ok=appel("ecrire",&w,0,{T(b)},[&](A r){t=S(cx,r);},t);});return ok;}
-void fermer(){EnterCriticalSection(&cs);if(fil){fin=true;SetEvent(evF);WaitForSingleObject(fil,5000);CloseHandle(fil);CloseHandle(evF);CloseHandle(evR);fil=nullptr;panneGL.clear();}LeaveCriticalSection(&cs);}
+void fermer(){arreter();}
 }

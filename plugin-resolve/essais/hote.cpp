@@ -1,7 +1,16 @@
 // Petit hôte OpenFX pour essayer le plugin sans Resolve.
 // hote.exe plugin.ofx L H entree.raw action...   (images RVBA flottantes, première rangée en bas)
 //   nom=valeur : place un réglage ; !nom : comme un clic ou un changement de l'utilisateur ; @sortie.raw[:temps] : rend une image ; ?nom : affiche un réglage ; liste : tout l'inspecteur
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <cstdio>
+#include <chrono>
+typedef unsigned DWORD;typedef void*HMODULE;const int CP_UTF8=0;inline void SetConsoleOutputCP(int){}inline HMODULE LoadLibraryA(const char*f){HMODULE m=dlopen(f,RTLD_NOW|RTLD_LOCAL);if(!m)puts(dlerror());return m;}
+inline unsigned long GetLastError(){return 0;}inline void*GetProcAddress(HMODULE m,const char*n){return dlsym(m,n);}inline void FreeLibrary(HMODULE m){dlclose(m);}
+inline unsigned long GetTickCount(){return (unsigned long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+#endif
 #include <map>
 #include <string>
 #include <vector>

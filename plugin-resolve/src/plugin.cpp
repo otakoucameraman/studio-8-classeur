@@ -1,8 +1,12 @@
-// Sixtine Studio 8 · Looks : plugin OpenFX pour DaVinci Resolve (Windows).
+// Sixtine Studio 8 · Looks : plugin OpenFX pour DaVinci Resolve (Windows et Mac).
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <commdlg.h>
+#else
+#include "compat.h"
+#endif
 #include <cstring>
 #include <cmath>
 #include <string>
@@ -17,13 +21,17 @@
 #include "moteur.h"
 #include "fenetre.h"
 #include "reglages.h"
-#define VERSION "1.3"
+#define VERSION "1.4"
 #define ID_PLUGIN "com.sixtine.studio8.looks"
 namespace{
 OfxHost*hote=nullptr;const OfxPropertySuiteV1*pr=nullptr;const OfxImageEffectSuiteV1*fx=nullptr;const OfxParameterSuiteV1*pa=nullptr;const OfxMessageSuiteV2*ms=nullptr;
+#ifdef _WIN32
 std::wstring large(const std::string&s){int n=MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),nullptr,0);std::wstring w(n,0);MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),&w[0],n);return w;}
 std::string etroit(const wchar_t*w){int n=WideCharToMultiByte(CP_UTF8,0,w,-1,nullptr,0,nullptr,nullptr);if(n<2)return "";std::string s(n-1,0);WideCharToMultiByte(CP_UTF8,0,w,-1,&s[0],n,nullptr,nullptr);return s;}
 void dire(const std::string&s){MessageBoxW(GetForegroundWindow(),large(s).c_str(),L"Sixtine Studio 8",MB_OK|MB_ICONINFORMATION);}
+#else
+using mac::dire;using mac::pressePapiers;using mac::versPresse;
+#endif
 void chaine(OfxPropertySetHandle p,const char*k,const char*v){pr->propSetString(p,k,0,v);}
 
 std::string module(const std::string&nom){return nom.substr(0,nom.find('_'));} // « lens_vig » -> « lens »
@@ -85,10 +93,14 @@ std::string blob(Inst*s){char*c=nullptr;pa->paramGetValue(s->blob,&c);return c?c
 /* Les menus par marque et par famille montrent toujours le choix en cours */
 void ranger(Inst*s,const std::vector<double>&v){for(int i=0;i<NCAT;i++){if(!s->cat[i])continue;const auto&c=CATALOGUES[i];int k=0,x=rang(c,(int)v[REGLAGES[c.r].o]);pa->paramGetValue(s->cat[i],&k);if(k!=x)pa->paramSetValue(s->cat[i],x);}}
 
+#ifdef _WIN32
 std::string pressePapiers(){std::string s;if(!OpenClipboard(nullptr))return s;HANDLE h=GetClipboardData(CF_UNICODETEXT);if(h){const wchar_t*w=(const wchar_t*)GlobalLock(h);if(w)s=etroit(w);GlobalUnlock(h);}CloseClipboard();return s;}
 bool versPresse(const std::string&t){std::wstring w=large(t);HWND f=GetForegroundWindow();if(!OpenClipboard(f))return false;EmptyClipboard();HGLOBAL g=GlobalAlloc(GMEM_MOVEABLE,(w.size()+1)*2);memcpy(GlobalLock(g),w.c_str(),(w.size()+1)*2);GlobalUnlock(g);bool ok=SetClipboardData(CF_UNICODETEXT,g)!=nullptr;CloseClipboard();return ok;}
-bool choisir(std::string&txt){wchar_t f[2048]=L"";OPENFILENAMEW o={};o.lStructSize=sizeof o;o.hwndOwner=GetForegroundWindow();o.lpstrFilter=L"Look Sixtine Studio 8 (*.json)\0*.json\0";o.lpstrFile=f;o.nMaxFile=2048;o.lpstrTitle=L"Ouvrir un look";o.Flags=OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR;if(!GetOpenFileNameW(&o))return false;
-  FILE*h=_wfopen(f,L"rb");if(!h){dire("Ce fichier ne s'ouvre pas.");return false;}char b[65536];size_t n;while((n=fread(b,1,sizeof b,h))>0&&txt.size()<(8u<<20))txt.append(b,n);fclose(h);if(txt.rfind("\xEF\xBB\xBF",0)==0)txt.erase(0,3);return true;}
+bool choisir(std::string&txt){wchar_t f[2048]=L"";OPENFILENAMEW o={};o.lStructSize=sizeof o;o.hwndOwner=GetForegroundWindow();o.lpstrFilter=L"Look Sixtine Studio 8 (*.json)\0*.json\0";o.lpstrFile=f;o.nMaxFile=2048;o.lpstrTitle=L"Ouvrir un look";o.Flags=OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR;if(!GetOpenFileNameW(&o))return false;FILE*h=_wfopen(f,L"rb");
+#else
+bool choisir(std::string&txt){std::string f;if(!mac::choisir(f))return false;FILE*h=fopen(f.c_str(),"rb");
+#endif
+  if(!h){dire("Ce fichier ne s'ouvre pas.");return false;}char b[65536];size_t n;while((n=fread(b,1,sizeof b,h))>0&&txt.size()<(8u<<20))txt.append(b,n);fclose(h);if(txt.rfind("\xEF\xBB\xBF",0)==0)txt.erase(0,3);return true;}
 
 OfxStatus change(OfxImageEffectHandle e,OfxPropertySetHandle in){
   char*c=nullptr;pr->propGetString(in,kOfxPropChangeReason,0,&c);if(!c||strcmp(c,kOfxChangeUserEdited))return kOfxStatReplyDefault;

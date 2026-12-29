@@ -1,9 +1,11 @@
-# Plugin DaVinci Resolve (Windows)
+# Plugin DaVinci Resolve (Windows et Mac)
 
 Le moteur de Looks (`public/studio8/index.html`), tel quel, dans un plugin OpenFX : `construire.mjs` extrait le moteur et la liste
 des réglages, QuickJS l'exécute, OpenGL 3.3 calcule l'image. Un changement dans Looks arrive donc ici en refabriquant, sans rien recopier.
 
 - Fabriquer : `bash plugin-resolve/construire.sh <dossier de travail>` (node, mingw-w64, makensis) → `Sixtine-Studio-8-Resolve-Windows.exe`.
+- Fabriquer pour Mac, depuis Linux : `ZIG="python3 -m ziglang" bash plugin-resolve/construire-mac.sh <dossier de travail>` → `Sixtine-Studio-8-Resolve-Mac-<version>.pkg` (Apple Silicon et Intel). Même code ; `src/compat.h` et `src/mac.cpp` remplacent les appels de Windows, `mac/` contient l'installeur. Le journal est dans `~/Library/Logs/studio8-resolve.txt`.
+- La partie Linux de `src/mac.cpp` ne sert qu'aux essais : elle fait tourner ici le même code que sur Mac (moteur et fenêtre), sauf les boîtes de dialogue et OpenGL d'Apple.
 - « Ouvrir Looks » : `src/fenetre.cpp` sert la page de Looks (plus `src/page.js` et `src/page.css`) sur 127.0.0.1, à une adresse secrète, et l'ouvre dans Edge ou Chrome sans barre d'adresse. L'image est la dernière que Resolve a fait calculer.
 - `src/commun.js` : mesure de l'exposition, la même dans la fenêtre et dans le rendu.
 - `src/verifier.cpp` : essai hors de Resolve, lancé à l'installation et depuis le menu Démarrer ; il pose un rapport sur le Bureau en cas de panne.

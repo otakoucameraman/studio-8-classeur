@@ -1,0 +1,9 @@
+#!/bin/bash
+# Pose le plugin là où DaVinci Resolve cherche les siens, à la place de la version précédente
+set -e
+mkdir -p /Library/OFX/Plugins
+rm -rf /Library/OFX/Plugins/SixtineStudio8.ofx.bundle
+/usr/bin/tar -xzf "$(dirname "$0")/plugin.tgz" -C /Library/OFX/Plugins
+chown -R root:wheel /Library/OFX/Plugins/SixtineStudio8.ofx.bundle
+/usr/bin/xattr -cr /Library/OFX/Plugins/SixtineStudio8.ofx.bundle 2>/dev/null || true
+exit 0
