@@ -8,6 +8,7 @@ mod drives;
 mod exifinfo;
 mod export;
 mod files;
+mod find;
 mod fsops;
 mod habits;
 mod agent;
@@ -1246,6 +1247,14 @@ pub fn run() {
             people::people_meet,
             people::people_known,
             ai_places,
+            find::find_names,
+            find::find_stop,
+            find::scene_estimate,
+            find::scene_prepare,
+            find::scene_stop,
+            find::scene_state,
+            find::scene_words,
+            find::scene_search,
             album_design,
             people::people_stop,
             people::people_name,

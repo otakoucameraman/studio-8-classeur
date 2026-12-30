@@ -60,14 +60,14 @@ pub struct Review {
     pub summary: String,
 }
 
-fn client(key: &str) -> Result<Client, String> {
+pub(crate) fn client(key: &str) -> Result<Client, String> {
     if key.trim().is_empty() {
         return Err("Ajoutez votre clé API Anthropic dans les réglages (onglet Claude).".into());
     }
     Client::new(key.trim()).map_err(|e| e.to_string())
 }
 
-fn image_block(path: &str) -> Option<BetaContentBlockParam> {
+pub(crate) fn image_block(path: &str) -> Option<BetaContentBlockParam> {
     let (bytes, _) = render::render(Kind::Thumb, Path::new(path)).ok()?;
     Some(BetaImageBlockParam::from_bytes(bytes, BetaBase64ImageSourceMediaType::Jpeg).into())
 }

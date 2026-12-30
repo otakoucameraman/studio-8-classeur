@@ -49,8 +49,8 @@ jobs:
       - name: Numéro de version
         shell: bash
         run: |
-          # + 1 : une 0.1.62 a déjà été installée à la main, la suivante doit porter un numéro plus grand.
-          echo "VERSION_APP=0.1.$((${{ github.run_number }} + 1))" | tee -a "$GITHUB_ENV" > version.txt
+          # + 2 : des 0.1.62 et 0.1.63 ont déjà été installées à la main, la suivante doit porter un numéro plus grand.
+          echo "VERSION_APP=0.1.$((${{ github.run_number }} + 2))" | tee -a "$GITHUB_ENV" > version.txt
           export $(cat version.txt) && rm version.txt
           node -e "const f='src-tauri/tauri.conf.json';const c=require('./'+f);c.version=process.env.VERSION_APP;require('fs').writeFileSync(f,JSON.stringify(c,null,2))"
 
@@ -96,4 +96,4 @@ jobs:
       - name: Publier la version (toutes les plateformes sont prêtes)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "v0.1.$((${{ github.run_number }} + 1))" -R "${{ github.repository }}" --draft=false --latest
+        run: gh release edit "v0.1.$((${{ github.run_number }} + 2))" -R "${{ github.repository }}" --draft=false --latest

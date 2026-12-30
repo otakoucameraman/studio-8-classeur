@@ -10,6 +10,7 @@ import { type LookHost, LooksPage } from "./looks-page";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
 import { afterUpdate, setBusyCheck, setTabCheck, startUpdateChecks, updateButton } from "./updates";
+import { findButton } from "./find";
 import { keepFresh, occupied } from "./fresh";
 import { askDrive, cleanUnused, legacyEmptyDirs, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
@@ -46,7 +47,7 @@ async function main() {
     h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["looks", "Looks", "Pellicules, tirages, objectifs et grain sur les photos et vidéos choisies dans Trier ou dans la Bibliothèque"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
-    h("div.grow"), drivesBox,
+    h("div.grow"), findButton(), drivesBox,
     updateButton(),
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
   document.body.append(top, views.projets, views.bibliotheque, views.trier, views.looks, views.importer, views.studio, views.equipe, views.assistant);

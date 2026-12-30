@@ -415,7 +415,25 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       missing: ["DSC_1108", "DSC_1112", "DSC_1140"], extra: ["DSC_1205", "DSC_1206"], duplicates: [["DSC_1031", ["DSC_1031", "DSC_1031-2"]]],
     };
     case "people_known": return who.persons.filter((x) => x.name).map((x) => x.name);
-    case "people_stop": return null;
+    case "people_stop": case "find_stop": case "scene_stop": return null;
+    case "find_names": {
+      const r = args as { job: number; query: string }, p = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const all = [["Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre", 1], ["Kobayashi/PHOTOS/MARIAGES/2025/Mariage Awa & Koffi", 1], ["Kobayashi/PHOTOS/PERSO/2025/Stella", 1], ["Kobayashi/VIDEOS/CLIENTS/2024/Clip Awa", 1],
+        ["Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/Awa_0001.NEF", 0], ["Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/Awa_0002.NEF", 0], ["Baladeur 1/Contrat Awa.pdf", 0]] as const;
+      const q = p(r.query).split(/\s+/).filter(Boolean);
+      const hits = all.filter(([x]) => q.every((w) => p(x).includes(w)) && q.some((w) => p(x.split("/").pop()!).includes(w))).map(([x, d]) => ({ path: "/Volumes/" + x, name: x.split("/").pop(), isDir: !!d, kind: /NEF$/.test(x) ? "raw" : null, rank: 2 }));
+      await new Promise((r) => setTimeout(r, 250)); emit("find-hits", { job: r.job, hits });
+      return { stopped: false, more: false };
+    }
+    case "scene_state": return location.search.includes("scenes") ? [{ name: "Kobayashi", count: 1240 }] : [];
+    case "scene_words": return { photos: [], moved: 0 };
+    case "scene_estimate": await new Promise((r) => setTimeout(r, 300)); return { photos: 15_872, known: 0, todo: 1_640, usd: 0.18 };
+    case "scene_prepare": await fakeProgress(String(args.job), 1640, 3000); return { described: 1632, reused: 0, refused: 8, stopped: false, error: null };
+    case "scene_search": {
+      await new Promise((r) => setTimeout(r, 700));
+      const f = (n: number, date: string, text: string, sure: boolean, off = false) => { const rel = `PHOTOS/PERSO/2025/Stella/Stella_00${n}.NEF`; return { path: off ? "" : `/Volumes/Kobayashi/${rel}`, disk: off ? "Archive 2" : "Kobayashi", rel, date, text, sure }; };
+      return { moved: 3, photos: [f(12, "2025-03-14", "Jeune femme en longue robe rouge, debout au bord de l'eau, plage au coucher du soleil.", true), f(31, "2025-03-14", "Femme en robe rouge assise sur le sable, chapeau de paille, plage.", true), f(44, "2025-07-02", "Femme en tailleur rouge devant un mur blanc, en ville.", false, true)] };
+    }
     case "people_analyze": {
       const paths = args.paths as string[];
       for (let i = 1; i <= 5; i++) { emit("people-progress", [Math.round((paths.length * i) / 5), paths.length]); await new Promise((r) => setTimeout(r, 120)); }

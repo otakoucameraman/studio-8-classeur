@@ -33,6 +33,10 @@ export interface DeliveryCheck {
 }
 export interface C1Summary { total: number; edited: number; exported: number; selected: number; selEdited: number; selExported: number }
 export interface Dir { name: string; path: string }
+/** Recherche par nom ; `rank` : 0 = exactement ce nom, 4 = une partie des mots est dans le chemin. */
+export interface FindHit { path: string; name: string; isDir: boolean; kind: Kind | null; rank: number }
+/** Photo retrouvée par sa description ; `path` vide : son disque est débranché. */
+export interface SceneFound { path: string; disk: string; rel: string; date: string; text: string; sure: boolean }
 export interface DriveCategory { key: Category; folder: string; prefix: string }
 export interface Layout {
   photos: string; videos: string; categories: DriveCategory[]; weekly: boolean;
@@ -291,6 +295,15 @@ export const api = {
   onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number; wave?: boolean }>("online_usage", { cfg }),
   albumDesign: (key: string, ask: Record<string, unknown>) => call<{ design: Design; usd: number }>("album_design", { key, ask }),
   aiPlaces: (key: string, covers: string[]) => call<{ places: { index: number; name: string }[] }>("ai_places", { key, covers }),
+  /** Les réponses arrivent par « find-hits » ; une recherche plus récente arrête la précédente. */
+  findNames: (job: number, query: string, roots: string[]) => call<{ stopped: boolean; more: boolean }>("find_names", { job, query, roots }),
+  findStop: () => call<void>("find_stop"),
+  sceneState: () => call<{ name: string; count: number }[]>("scene_state"),
+  sceneEstimate: (roots: string[]) => call<{ photos: number; known: number; todo: number; usd: number }>("scene_estimate", { roots }),
+  scenePrepare: (key: string, roots: string[], job: string) => call<{ described: number; reused: number; refused: number; stopped: boolean; error: string | null }>("scene_prepare", { key, roots, job }),
+  sceneStop: () => call<void>("scene_stop"),
+  sceneWords: (query: string) => call<{ photos: SceneFound[]; moved: number }>("scene_words", { query }),
+  sceneSearch: (key: string, query: string, today: string) => call<{ photos: SceneFound[]; moved: number }>("scene_search", { key, query, today }),
   openDiskAccessSettings: () => call<void>("open_disk_access_settings"),
   warmCache: (paths: string[], previews = true, keep = false) => call<void>("warm_cache", { paths, previews, keep }).catch(() => {}),
   archiveProject: (path: string, archive: string, job?: string) => call<Report>("archive_project", { path, archive, job }),
