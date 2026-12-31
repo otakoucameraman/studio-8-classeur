@@ -75,3 +75,7 @@
    Do instead: ne pas les remettre sans demande ; le code est dans git au commit aa7a78a. Seuls les masques intelligents sont revenus, sur demande, DANS Looks (`src/masques/`, un masque = un nœud).
 8. **[2026-12-24] Pellicules « Argentique » de Looks calculées depuis les fiches techniques (données MIT de spectral_film_lut)**
    Do instead: données refaites par `scripts/pellicules-donnees.py` (lecture seule, jamais exécuter ce projet), moteur `argLut` dans `public/studio8/index.html`, contrôle `node scripts/pellicules-verifier.cjs` ; nouvelles pellicules toujours à la FIN de STOCKS (index utilisé par les DCTL).
+9. **[2026-12-31] Plugin Photoshop natif demandé (`plugin-photoshop/`) : agir en direct sur la photo ouverte, sans aller-retour de fichier**
+   Do instead: panneau UXP fabriqué par `node plugin-photoshop/construire.mjs` à partir de Looks ; après un changement de Looks, refabriquer puis relancer `essais/`. Capture One ne permet pas l'équivalent : clic droit « Ouvrir dans Capture One » (l'utilisateur travaille en sessions).
+10. **[2026-12-31] Écran jugé « touffu et fouillis » ; deux écrans, s'inspirer de Lightroom et Capture One**
+   Do instead: toute nouvelle action va dans « Plus ▾ » ou « Affichage ▾ », jamais un bouton de plus dans la barre ; toute nouvelle vue doit suivre sur le deuxième écran (`src/ecrans.ts`).
