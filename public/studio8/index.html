@@ -1918,7 +1918,7 @@ function chainRun(img,set,L,fit,fresh){
       toneU(BU,'uBC',{g:1+b.con*.35,sh:.5,dose:b.con},xw);pass(PR.base,o,BU);set.in=o.tex;}}
     prepare(set,S);
     if(fit){const r=L[k].ref;F.refU=null;if(r&&r.on&&r.sig&&r.amt>0){F.refU=refFit(set,S,r);Object.assign(S.U,F.refU);}
-      F.m=L[k].lock?lockGamma(set,S,[k,JSON.stringify(S.st.base)+JSON.stringify(S.st.vid)],same):{g:1};F.g=F.m.g;}
+      F.m=L[k].lock?lockGamma(set,S,[k,fr+JSON.stringify(S.st.base)+JSON.stringify(S.st.vid)],same):{g:1};F.g=F.m.g;}
     if(!last){const o=rt(set,'nd'+(pv?k:k&1),W,H);
       draw(set,S,o,null,Object.assign({uA:[1/W,1/H],uB:[0,0],uOutMode:2,uLockG:F.g,uGrainRes:Math.max(W,H)},img.video?{uSeed:11+fr%4096}:null));
       if(L[k].mk)mkBlend(img,L[k].mk,inp||set.src,o,set.src);F.key=pv?key:'';inp=o.tex;}
