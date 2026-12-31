@@ -22,7 +22,7 @@
 7. **[2026-12-24] La partie Windows ne se voit qu'au moment de publier**
    Do instead: avant de proposer une version, `apt-get install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64` puis `cargo check --target x86_64-pc-windows-gnu` (3 min), et effacer ce dossier de `target` ensuite.
 8. **[2026-12-24] La page du client se publie avant l'application, et avec ses 4 fichiers**
-   Do instead: déployer `worker.js`, `album.html`, `gallery.html`, `zip.js` ensemble ; d'abord les essais `live::` contre `wrangler dev --test-scheduled` ; `fonts/` aussi. L'aperçu de l'application (`src/album-art.ts`) et la consigne de Claude (`album_art.rs`) lisent `album.html` directement : garder `window.S8`, `defects()` et les noms de classes.
+   Do instead: déployer `worker.js`, `album.html`, `gallery.html`, `zip.js` ensemble ; d'abord les essais `live::` contre `wrangler dev --test-scheduled` ; `fonts/` aussi. L'aperçu de l'application (`src/album-art.ts`) et la consigne de Claude (`album_art.rs`) lisent `album.html` directement : garder `window.S8`, `defects()`, les noms de classes, et les lignes `const CHOICE` / `const TYPE` (relues par l'application). Essais `live::` l'un après l'autre (`--test-threads=1`) : chacun lance le ménage du serveur à une date future et effacerait les photos d'un autre.
 9. **[2026-12-30] GitHub refuse l'envoi : l'installeur Windows se fabrique aussi ici (12 min)**
    Do instead: `CARGO_TARGET_DIR=<hors du dépôt> npx tauri build --target x86_64-pc-windows-gnu --bundles nsis --config '{"version":"…","bundle":{"createUpdaterArtifacts":false}}'`, avec un numéro plus petit que la prochaine version publiée pour que la mise à jour automatique passe ensuite. Pas de version Mac possible ici.
 

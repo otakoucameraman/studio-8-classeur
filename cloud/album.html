@@ -291,6 +291,8 @@ const el = (t, a = {}, ...c) => { const e = document.createElement(t); for (cons
 const q = (v) => { const l = [v, pin && "p=" + encodeURIComponent(pin), preview && "apercu"].filter(Boolean); return l.length ? "?" + l.join("&") : ""; };
 // `v` : une photo refaite sous le même nom a une autre adresse, le navigateur ne remontre pas l'ancienne.
 const web = (p) => demo ? demo.img[p.n] : `/img/${id}/${encodeURIComponent(p.n)}${q("v=" + (p.c || 0) + (G.locked ? "s" : ""))}`, full = (p) => `/full/${id}/${encodeURIComponent(p.n)}${q()}`;
+/** Aperçu dans l'application : les photos ont une autre adresse que la page ; sans cette demande, le navigateur les montre mais refuse d'en lire les couleurs. Si elle échoue, la photo s'affiche quand même et le fond reste neutre. */
+const cors = demo ? { crossOrigin: "anonymous", onerror: (e) => { const im = e.target; if (im.crossOrigin) { im.crossOrigin = null; im.src = im.src; } } } : {};
 const size = (n) => n >= 1e9 ? (n / 1e9).toFixed(1).replace(".", ",") + " Go" : n >= 1e6 ? Math.round(n / 1e6) + " Mo" : Math.max(1, Math.round(n / 1e3)) + " Ko";
 const day = (t) => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 const many = (n) => n > 1 ? n + " photos" : "1 photo";
@@ -300,7 +302,7 @@ let G = null;
 function save(url, name) { if (demo) return; const a = el("a", { href: url, download: name }); document.body.append(a); a.click(); a.remove(); }
 
 async function load() {
-  if (demo) { G = demo.album; await dress(); return document.fonts.ready.then(() => parent.postMessage({ album: demo.key, at: innerWidth, defects: broken ?? defects() }, "*")); }
+  if (demo) { G = demo.album; await dress(); await Promise.all([document.fonts.ready, $("album").querySelector("img").decode().catch(() => {})]); return setTimeout(() => parent.postMessage({ album: demo.key, at: innerWidth, defects: broken ?? defects() }, "*"), 60); }
   let r, j;
   try { r = await fetch(`/api/g/${id}${preview ? "?apercu" : ""}`, { headers: pin ? { "x-pin": pin } : {} }); j = await r.json(); }
   catch { return tell("Pas de connexion", "Vérifiez votre connexion internet, puis réessayez.", el("button", { className: "big", onclick: () => location.reload() }, "Réessayer")); }
@@ -337,21 +339,24 @@ async function dress() {
 const skin = () => { document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim(); };
 /** Ce qui ne va pas sur cet écran, avec des mots que Claude peut suivre pour corriger. */
 function defects() {
-  const out = [], W = innerWidth, say = (t, grave = false) => out.push({ t, grave }), one = (s) => $("album").querySelector(s), all = (s) => [...$("album").querySelectorAll(s)], box = (e) => e.getBoundingClientRect();
-  const seen = (e) => { const r = box(e); if (r.width < 4 || r.height < 4) return false; for (let x = e; x && x !== document.documentElement; x = x.parentElement) { const s = getComputedStyle(x); if (s.display === "none" || s.visibility === "hidden" || (+s.opacity < .15 && !x.getAnimations().length)) return false; } return true; };
+  const out = [], W = innerWidth, say = (t, grave = false) => out.push({ t, grave }), one = (s) => $("album").querySelector(s), all = (s) => [...$("album").querySelectorAll(s)], neo = $("album").classList.contains("neo");
+  // Dessin animé : la place finale d'une photo, sans son mouvement d'arrivée. Le ruban, l'éventail et la couverture sont penchés ou superposés exprès : on ne les mesure pas.
+  const box = (e) => { if (!neo || !e.matches?.(".pl")) return e.getBoundingClientRect(); let x = -scrollX, y = -scrollY; for (let o = e; o; o = o.offsetParent) { x += o.offsetLeft; y += o.offsetTop; } return new DOMRect(x, y, e.offsetWidth, e.offsetHeight); };
+  const runs = neo ? document.getAnimations().map((a) => [a, a.currentTime, a.effect.getComputedTiming().endTime]).filter(([, t, end]) => typeof t === "number" && end < 1 / 0) : []; for (const [a, , end] of runs) a.currentTime = end; // mesuré une fois l'ouverture finie
+  const seen = (e) => { const r = box(e); if (r.width < 4 || r.height < 4) return false; for (let x = e; x && x !== document.documentElement; x = x.parentElement) { const s = getComputedStyle(x); if (s.display === "none" || s.visibility === "hidden" || (+s.opacity < .15 && !x.getAnimations().length && !x.classList.contains("cache"))) return false; } return true; };
   const over = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
   const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const rgba = (c) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = c; dot.fillRect(0, 0, 1, 1); return dot.getImageData(0, 0, 1, 1).data; };
   const light = (c) => { const [r, g, b] = [0, 1, 2].map((i) => { const v = c[i] / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
-  const ground = (e) => { for (let x = e; x; x = x.parentElement) { const s = getComputedStyle(x); if (s.backgroundImage !== "none") return null; const c = rgba(s.backgroundColor); if (c[3] > 200) return c; } return [255, 255, 255, 255]; };
-  const pls = all(".pl"), rects = pls.map(box), num = pls.map((e) => +e.dataset.k), cover = one(".cover .im");
-  const words = [["Le nom du client", one("h1"), true], ["Le lien « Télécharger » de la couverture", one(".go")], ["Le mot d'ouverture", one(".open p")], ["Le titre « Merci »", one(".thanks h2")], ["Le texte du merci", one(".thanks p")], ["Le titre du téléchargement", one(".dl h2")], ["Le texte du téléchargement", one(".dl .sub")], ["La date limite", one(".until")], ["Le bouton de téléchargement", one(".big"), true], ...all(".say").map((e) => ["La phrase « " + e.textContent.slice(0, 30) + " »", e])];
+  const ground = (e) => { for (let x = e; x; x = x.parentElement) { const s = getComputedStyle(x); if (s.backgroundImage !== "none") return null; const c = rgba(s.backgroundColor); if (c[3] > 200) return c; if (neo && x === $("album")) return rgba(one(".sol").style.getPropertyValue("--fond")); } return [255, 255, 255, 255]; };
+  const pls = all(".pl"), rects = pls.map(box), num = pls.map((e) => +e.dataset.k), cover = one(".cover .im,.carte");
+  const words = [["Le nom du client", one("h1"), true], ["Le lien « Télécharger » de la couverture", one(".go")], ["Le mot d'ouverture", one(".open p,.mot p")], ["Le titre « Merci »", one(".thanks h2,.fin h2")], ["Le texte du merci", one(".thanks p,.fin p")], ["Le titre du téléchargement", one(".dl h2")], ["Le texte du téléchargement", one(".dl .sub")], ["La date limite", one(".until")], ["Le bouton de téléchargement", one(".big"), true], ...all(".say").map((e) => ["La phrase « " + e.textContent.slice(0, 30) + " »", e])];
   for (const [n, e, vital] of words) {
     if (!e) continue; if (!seen(e)) { say(n + " est invisible", !!vital); continue; }
     const g = document.createRange(); g.selectNodeContents(e); const r = box(g), w = getComputedStyle(e);
     if (r.left < -2 || r.right > W + 2) say(`${n} sort de l'écran (de ${Math.round(r.left)} à ${Math.round(r.right)} px)`, !!vital && (r.left < -30 || r.right > W + 30));
     if (parseFloat(w.fontSize) < 14) say(`${n} est écrit trop petit (${w.fontSize})`);
-    if (cover && one(".cover").contains(e) && over(r, box(cover)) > 0) continue; // sur la photo : au photographe de juger
+    if (cover && one(".cover,.hero").contains(e) && over(r, box(cover)) > 0) continue; // sur la photo : au photographe de juger
     const a = ground(e), b = rgba(w.color); if (!a) continue; const [x, y] = [light(a), light(b)].sort((p, q) => q - p), c = (x + .05) / (y + .05);
     if (c < 4) say(`${n} se lit mal (contraste ${c.toFixed(1)}, il en faut 4,5)`);
     if (!vital) rects.forEach((q, i) => { if (over(r, q) > r.width * r.height * .05) say(`${n} passe sur la photo ${num[i]}`); });
@@ -367,6 +372,7 @@ function defects() {
     if (r.height > innerHeight * 1.45) say(`${n} est plus haute que l'écran (${Math.round(r.height)} px pour ${innerHeight})`);
     for (let j = i + 1; j < rects.length; j++) if (over(r, rects[j]) > Math.min(r.width * r.height, rects[j].width * rects[j].height) * .04) say(`Les photos ${num[i]} et ${num[j]} se superposent`);
   });
+  for (const [a, t] of runs) a.currentTime = t;
   return out;
 }
 function tell(t, m, ...more) { $("gate").hidden = false; $("gate").replaceChildren(el("div", {}, el("h2", {}, t), el("p", {}, m), ...more)); }
@@ -400,7 +406,7 @@ function hues(im) {
 /** La page prend les couleurs des photos : la teinte dominante de la couverture pour les fonds, une seconde pour les dessins. */
 async function tint() {
   try {
-    const im = new Image(); im.src = web(G.photos[0]);
+    const im = el("img", { ...cors, src: web(G.photos[0]) });
     await Promise.race([im.decode(), new Promise((_, no) => setTimeout(no, 6000))]);
     const t = hues(im); if (!t) return; // noir et blanc : la page reste neutre
     const { H, K, s } = t, set = (n, h, sat, l) => document.documentElement.style.setProperty(n, `hsl(${h} ${Math.round(sat * s)}% ${l}%)`);
@@ -530,8 +536,8 @@ function flair() {
   const rnd = () => { h = (h + 0x6d2b79f5) | 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }, one = (l) => l[Math.floor(rnd() * l.length)];
   const want = G.style || {}, name = G.client || G.title || "", f = { rnd };
   for (const [k, l] of Object.entries(CHOICE)) { const r = one(l); f[k] = l.includes(want[k]) ? want[k] : r; }
-  const fonts = Object.keys(TYPE).filter((t) => t === "Fredoka" ? ["naissance", "anniversaire"].includes(G.theme) : t !== "Pinyon" || name.length < 9), r = one(fonts); f.lettres = TYPE[want.lettres] ? want.lettres : r;
-  const own = (want.motifs || []).filter((d) => /^[Mm][\d\s,.\-+eEMmLlHhVvCcSsQqTtAaZz]*$/.test(d)), l = THEME[G.theme] || Object.keys(DRAW).filter((k) => !["sapin", "flocon", "cadeau", "gateau", "bagues", "lune", "nuage"].includes(k)), bag = [...l].sort(() => rnd() - .5);
+  const fonts = Object.keys(TYPE).filter((t) => t === "Fredoka" ? ["naissance", "anniversaire"].includes(G.theme) : t !== "Pinyon" || name.length < 9), r = one(fonts); f.lettres = Object.hasOwn(TYPE, want.lettres || "") ? want.lettres : r;
+  const own = (want.motifs || []).map((m) => m.d).filter((d) => /^[Mm][\d\s,.\-+eEMmLlHhVvCcSsQqTtAaZz]*$/.test(d)), l = THEME[G.theme] || Object.keys(DRAW).filter((k) => !["sapin", "flocon", "cadeau", "gateau", "bagues", "lune", "nuage"].includes(k)), bag = [...l].sort(() => rnd() - .5);
   f.motifs = own.length > 2 ? own : bag.slice(0, G.theme ? 6 : 5).map((k) => DRAW[k]); f.pas = 56 + rnd() * 34; f.gros = .85 + rnd() * .5; return f;
 }
 const muddy = (h) => h > 48 && h < 76 ? 44 : h >= 76 && h < 100 ? 104 : h; // un kaki sale n'embellit aucune photo
@@ -547,7 +553,7 @@ function wallpaper() {
   const w = (n * c).toFixed(1); return [`url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${w}" fill="none" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round">${out.join("")}</svg>`)}")`, w + "px"];
 }
 /** Une photo qu'on peut ouvrir. */
-const card = (k, cls, extra = {}) => { const p = G.photos[k]; return el("button", { className: cls, "data-k": k + 1, style: `--r:${p.w / p.h || 1}`, "aria-label": `Voir la photo ${k + 1} en grand`, onclick: (e) => openAt(k, e.currentTarget, e), ...extra }, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, decoding: "async", alt: "Photo " + (k + 1), draggable: false })); };
+const card = (k, cls, extra = {}) => { const p = G.photos[k]; return el("button", { className: cls, "data-k": k + 1, style: `--r:${p.w / p.h || 1}`, "aria-label": `Voir la photo ${k + 1} en grand`, onclick: (e) => openAt(k, e.currentTarget, e), ...extra }, el("img", { ...cors, loading: "lazy", src: web(p), width: p.w, height: p.h, decoding: "async", alt: "Photo " + (k + 1), draggable: false })); };
 /** Des rangées de hauteurs différentes, photos entières, bord à bord. */
 function mosaic(box) {
   const W = box.clientWidth || innerWidth, H = innerHeight, tel = W < 700, floor = W / ((tel ? .84 : .92) * H), beat = tel ? [.6, 1.25, 1.3] : [2.1, 3.1, 1.6, 2.5, 3.6], out = [];

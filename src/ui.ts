@@ -418,7 +418,7 @@ export interface Settings {
   /** Tableau d'équipe : dossier partagé (Drive, Dropbox…) et nom de ce poste. */
   team: { dir: string; name: string; people: string[] };
   /** Sélection client en ligne (serveur Cloudflare du studio). */
-  online: { url: string; token: string; studio: string; maxEdge: number; days: number; watermark: boolean; mark: { position: string; opacity: number; scale: number }; /** Albums à solder : filigrane en plus de la petite taille, et ses réglages. */ lockWm: boolean; /** Lien Wave et numéro où le client paie le reste. */ wave: string; payPhone: string; lockMark: { position: string; opacity: number; scale: number }; dlDays: number; maxGo: number; thanks: string; /** L'album est dessiné par Claude. */ claude: boolean; /** Idées des derniers albums, pour que Claude change à chaque fois. */ looks: string[] };
+  online: { url: string; token: string; studio: string; maxEdge: number; days: number; watermark: boolean; mark: { position: string; opacity: number; scale: number }; /** Albums à solder : filigrane en plus de la petite taille, et ses réglages. */ lockWm: boolean; /** Lien Wave et numéro où le client paie le reste. */ wave: string; payPhone: string; lockMark: { position: string; opacity: number; scale: number }; dlDays: number; maxGo: number; thanks: string; /** L'album est dessiné par Claude. */ claude: boolean; /** Les derniers albums envoyés, pour ne jamais refaire le même (du texte : ceux d'avant le dessin animé). */ looks: (string | import("./album-art").Trace)[] };
   /** Couleur choisie pour un dossier (chemin → teinte) ; les sous-dossiers en héritent. */
   folderColors: Record<string, string>;
   /** Numéro WhatsApp du client, par dossier de projet. */

@@ -145,6 +145,9 @@ pub struct Usage {
     /// Le serveur sait demander à Wave si le client a payé.
     #[serde(default)]
     pub wave: bool,
+    /// Version de la page des albums en ligne (7 : le dessin animé, différent pour chaque client).
+    #[serde(default)]
+    pub album: u32,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -522,8 +525,10 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     if ping["album"].as_u64().unwrap_or(0) < 3 {
         return Err("la page en ligne du studio n'est pas encore à jour pour les albums".into());
     }
-    if req.design.is_some() && ping["album"].as_u64().unwrap_or(0) < 4 {
-        return Err("la page en ligne du studio n'est pas encore à jour pour les dessins de Claude : choisissez « Simple » en attendant".into());
+    // Une page plus ancienne ne connaît pas le nouveau dessin : le client voit alors l'album simple.
+    let old = req.design.as_ref().filter(|d| !d.css.is_empty()); // dessiné avant le style : sa propre feuille de style
+    if old.is_some() && ping["album"].as_u64().unwrap_or(0) < 4 {
+        return Err("la page en ligne du studio n'est pas encore à jour pour les dessins de Claude : choisissez « Sans Claude » en attendant".into());
     }
     // Une page plus ancienne ne connaît pas le verrou : elle donnerait les photos.
     if req.locked && ping["album"].as_u64().unwrap_or(0) < 5 {
@@ -623,7 +628,7 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     let until = if req.locked { 0 } else { last_moment(req.days) };
     let m = serde_json::json!({
         "kind": "album", "title": if proj.media == FREE { &req.client } else { &proj.name }, "client": req.client, "date": req.date, "studio": req.studio,
-        "message": req.message, "thanks": req.thanks, "theme": req.theme, "design": req.design, "photos": photos, "until": until, "locked": req.locked, "signed": req.mark.is_some(), "due": req.due, "days": req.days, "wave": req.wave.trim(), "phone": req.phone.trim(), "pin": req.pin.trim(),
+        "message": req.message, "thanks": req.thanks, "theme": req.theme, "design": old, "seed": req.design.as_ref().map(|d| &d.seed), "style": req.design.as_ref().filter(|_| old.is_none()).map(|d| &d.style), "photos": photos, "until": until, "locked": req.locked, "signed": req.mark.is_some(), "due": req.due, "days": req.days, "wave": req.wave.trim(), "phone": req.phone.trim(), "pin": req.pin.trim(),
     });
     check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
     g.url = format!("{base}/a/{}", g.id);
@@ -1597,6 +1602,14 @@ mod live {
         let seen: serde_json::Value = get(format!("/api/g/{}", d.id)).json().unwrap();
         assert_eq!((seen["design"]["css"].as_str(), seen["design"]["rows"][0]["photos"][0].as_u64(), seen["design"]["motif"][0].as_str()), (Some(":root{--ink:#123}"), Some(3), Some("M0 0L9 9")));
         assert_eq!(projects::load(&t).unwrap().album.unwrap().design.unwrap().rows[0].style, "x-duo");
+        // Le nouveau dessin : la graine et le style arrivent tels quels, ce qui n'est pas sûr est retiré.
+        use crate::album_art::{Design, Motif, Style};
+        let m = |d: &str| Motif { nom: "x".into(), d: d.into() };
+        let style = Style { lettres: "Gloock".into(), fond: "vif".into(), forme: "<b>".into(), coin: 22, motifs: vec![m("M2 2L20 20"), m("M1 1\"/><script>")], ..Default::default() };
+        let d = publish_album(None, &cfg, AlbumReq { design: Some(Design { seed: "graine-1".into(), style, ..Default::default() }), ..req(&files, "") }).unwrap();
+        let seen: serde_json::Value = get(format!("/api/g/{}", d.id)).json().unwrap();
+        assert_eq!((seen["seed"].as_str(), seen["design"].is_null(), &seen["style"]), (Some("graine-1"), true, &serde_json::json!({ "lettres": "Gloock", "fond": "vif", "coin": 22, "motifs": [{ "d": "M2 2L20 20" }] })));
+        assert_eq!(projects::load(&t).unwrap().album.unwrap().design.unwrap().seed, "graine-1");
         for f in ["droit", "pinyon", "big"] {
             assert_eq!(get(format!("/font/{f}.woff2")).status(), if f == "big" { 404 } else { 200 });
         }

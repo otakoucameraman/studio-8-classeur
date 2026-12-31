@@ -522,10 +522,10 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       const f = freeAlbums.get(r.project); if (f) { f.album = album; f.client = (args.req as { client: string }).client; }
       return album;
     }
-    case "album_design": { // démo : le premier dessin a un défaut (nom trop grand), le second le corrige
-      const q = args.ask as { photos: string[]; defects: string[]; wish: string }, hue = Math.floor(Math.random() * 360); await new Promise((ok) => setTimeout(ok, 900));
-      return { usd: 0.12, design: { concept: q.wish ? `Comme demandé : ${q.wish}.` : "Une affiche de cinéma, dans la couleur de la robe.", message: "Voici vos photos. Gardez-les près de vous.", thanks: "Merci pour votre confiance.\nÀ très bientôt.", motif: ["M20 280Q100 20 180 280", "M60 200H140"],
-        rows: q.photos.slice(1).map((_, i) => ({ style: i % 3 ? "inset" : "solo", photos: [i + 2], say: "" })), css: `:root{--paper:hsl(${hue} 40% 95%);--ink:hsl(${hue} 60% 16%);--soft:hsl(${hue} 20% 36%);--mark:hsl(${hue} 60% 40%);--glow:hsl(${hue} 80% 82%);--serif:Gloock,serif;--sans:Jost,sans-serif}${q.defects.length ? "" : ".open p{color:var(--paper)}"}` } };
+    case "album_design": { // démo : une réponse fixe, dont un choix inconnu et un dessin hors cadre que l'application doit remplacer
+      const q = args.ask as { wish: string; previous: Design | null }; await new Promise((ok) => setTimeout(ok, 900));
+      return { usd: 0.05, design: { concept: q.wish ? `Comme demandé : ${q.wish}.` : "Une soirée de bijoux et de fleurs, dans la couleur de la robe.", message: "Voici vos photos. Gardez-les près de vous.", thanks: "Merci pour votre confiance.\nÀ très bientôt.", seed: "", motif: [], rows: [], css: "",
+        style: { ...q.previous?.style, lettres: "Gloock", fond: /clair/.test(q.wish) ? "clair" : "vif", teinte: "photo", forme: "arche", lever: "", motifs: [["créole", "M12 3a9 9 0 1 0 .1 0M12 7a5 5 0 1 0 .1 0"], ["feuille", "M4 20C3 10 9 4 20 4C20 15 14 21 4 20M4 20L15 9"], ["éventail", "M12 20L3 9Q12 1 21 9L12 20M12 20V5M12 20L7 6M12 20L17 6"], ["perle", "M12 6a6 6 0 1 0 .1 0M9 10q1-2 3-2"], ["hors cadre", "M0 0L90 90"]].map(([nom, d]) => ({ nom, d })) } } };
     }
     case "album_state": return { picked: [], validated: false, updated: now, comment: "", opened: now - 7200_000, validatedAt: null, downloaded: now - 3600_000, keep: now - 1800_000 };
     case "album_unlock": { const a = ((projects.find((x) => x.path === args.project) ?? freeAlbums.get(args.project as string)) as { album: { days: number; until: number; locked: boolean } }).album; return Object.assign(a, { locked: false, until: a.days ? now + a.days * DAY : 0 }); }
@@ -534,7 +534,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "album_keep": { const f = freeAlbums.get(String(args.project)) ?? projects.find((x) => x.path === args.project) as Record<string, unknown>; return (f.album = { ...(f.album as object), [args.until ? "until" : "expires"]: args.date }); }
     case "album_new": { const dir = String(args.dir), at = "/app/albums/" + (freeAlbums.size + 1), f = projects.find((x) => x.path === args.project) as Record<string, unknown> | undefined; freeAlbums.set(at, { id: at, name: f?.name ?? dir.split("/").pop(), client: "", category: f?.category ?? "", media: "album", exports: dir, albumOf: f ? args.project : "", status: "", album: null }); return [at, { ...freeAlbums.get(at) }]; }
     case "albums_free": return [...freeAlbums].filter(([, p]) => p.album).reverse();
-    case "online_usage": return { used: 1.3e9, free: 10 * 1024 ** 3 };
+    case "online_usage": return { used: 1.3e9, free: 10 * 1024 ** 3, album: 7 };
     case "gallery_notes": case "gallery_mark": case "gallery_reopen": case "gallery_remove": return null;
     case "team_publish": return null;
     case "team_read": return [

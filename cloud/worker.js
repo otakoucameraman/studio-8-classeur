@@ -144,13 +144,23 @@ async function change(env, id, edit) {
 
 /** Le dessin de l'album fait par Claude : du style, des traits et l'ordre des photos, jamais de code ni d'adresse. */
 function drawing(d) {
-  if (!d || typeof d.css !== "string" || d.css.length > 40000 || /<\/|@import|url\(|@font-face|\\/i.test(d.css)) return null;
+  if (!d || typeof d.css !== "string" || !d.css || d.css.length > 40000 || /<\/|@import|url\(|@font-face|\\/i.test(d.css)) return null;
   const list = (x) => (Array.isArray(x) ? x : []);
   return {
     css: d.css,
     motif: list(d.motif).filter((p) => typeof p === "string" && p.length <= 6000 && /^\s*[Mm][\s\d,.+\-eEMmLlHhVvCcSsQqTtAaZz]*$/.test(p)).slice(0, 80),
     rows: list(d.rows).slice(0, 120).map((r) => ({ style: String(r?.style || "").replace(/[^a-z0-9 -]/g, "").slice(0, 60), photos: list(r?.photos).filter(Number.isInteger), say: String(r?.say || "").slice(0, 200) })),
   };
+}
+
+/** Le caractère d'un album animé : des mots que la page compare à ses propres listes, et des tracés sans rien d'autre. */
+function character(s) {
+  if (!s || typeof s !== "object") return null;
+  const out = {};
+  for (const k of ["lettres", "fond", "teinte", "forme", "lever", "ruban", "arrivee", "toucher", "fin", "semis"]) if (typeof s[k] === "string" && /^[A-Za-z][A-Za-z ]{1,19}$/.test(s[k])) out[k] = s[k];
+  if (Number.isInteger(s.coin) && s.coin > 0 && s.coin < 100) out.coin = s.coin;
+  out.motifs = (Array.isArray(s.motifs) ? s.motifs : []).map((m) => m?.d).filter((d) => typeof d === "string" && d.length <= 1200 && /^[Mm][\s\d,.+\-eEMmLlHhVvCcSsQqTtAaZz]*$/.test(d)).slice(0, 9).map((d) => ({ d }));
+  return out;
 }
 
 /** Le studio a répondu : la demande de temps du client est close. */
@@ -160,9 +170,9 @@ async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "";
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 6 });
+  if (parts[0] === "ping") return json({ ok: true, album: 7 });
   // Place prise sur le stockage gratuit.
-  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY });
+  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY, album: 7 });
   // /api/admin/g/<id>/...
   const [g, id, what, name] = parts;
   if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
@@ -214,6 +224,8 @@ async function admin(req, env, parts) {
       out.thanks = String(m.thanks || "").slice(0, 1200);
       out.theme = ["noel", "mariage", "anniversaire", "naissance"].includes(m.theme) ? m.theme : "";
       out.design = drawing(m.design);
+      out.style = character(m.style);
+      out.seed = /^[\w-]{1,40}$/.test(m.seed || "") ? m.seed : "";
       // Une application d'avant cette nouveauté ne dit rien du verrou : un album verrouillé le reste.
       const k = m.locked === undefined && old ? old : m;
       out.locked = !!k.locked;
@@ -298,7 +310,7 @@ async function client(req, env, parts, url) {
     const now = await settle(env, id, m, s);
     m = now.m;
     const bill = m.locked ? { signed: !!m.signed, due: Math.max(0, (m.due || 0) - (now.got || 0)), wave: m.wave || "", phone: m.phone || "", auto: !!(env.WAVE_KEY && m.due), paying: !!s.pay?.length, claimed: !!s.claimed } : {};
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, photos: m.photos, zips: zipParts(m.photos).map((l) => l.length), expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, ...bill, keep: !!s.keep });
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, style: m.style || null, seed: m.seed || "", photos: m.photos, zips: zipParts(m.photos).map((l) => l.length), expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, ...bill, keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   // Le client demande plus de temps (album ou téléchargement) : le studio le voit dans l'application.
