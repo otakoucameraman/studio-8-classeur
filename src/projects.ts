@@ -8,6 +8,7 @@ import { exportsHint, exportsLabel, openExports } from "./retouches";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
 import { delivered, openAlbum, openAlbums, readDelivered, watchAlbums } from "./album";
+import { boutonPlus } from "./menu";
 import { applyValidated, fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, defaultDeadline, defaultProjectName, fmtDate, h, modal, personLabel, personPlaceholder, plural, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
@@ -99,7 +100,25 @@ export class Projects {
     return [...m.entries()].map(([id, parts]) => ({ id, parts, main: parts.find((p) => p.media === "photo") ?? parts[0] }));
   }
 
+  /** Prévient l'accueil quand la liste change. */
+  change: () => void = () => {};
+
+  /** La seule prochaine étape d'un shooting, en mots de tous les jours : ce qu'il reste, le bouton, ce qu'il fait. */
+  etape(g: Group): { dit: string; fait: string; go: () => void } {
+    const p = g.main, photo = g.parts.find((x) => x.media !== "video"), c = photo && this.c1Cache.get(photo.path), qui = personLabel(p.category).toLowerCase();
+    const go = () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path }));
+    if (p.status === "livre") return { dit: "Photos livrées", fait: "Revoir", go };
+    if (!photo) return { dit: `${plural(p.fileCount, "vidéo")} à regarder`, fait: "Ouvrir", go };
+    const n = c?.selected ?? 0, fini = c ? Math.max(c.selExported, c.selEdited) : 0, veut = p.deliverCount ?? 0;
+    if (p.status === "a_livrer" || (n && fini >= Math.max(n, veut))) return { dit: "Les photos sont prêtes à partir", fait: `Livrer au ${qui}`, go: () => void openAlbum(p.path, [], () => this.refresh()) };
+    if (p.gallery?.id && !n && !selCache.get(p.path)?.validated) return { dit: `Le ${qui} choisit ses photos`, fait: "Voir ses choix", go: () => openGallery(p, () => this.render()) };
+    if (n && n < veut) return { dit: `${n} photos choisies sur ${veut} : il en reste ${veut - n} à choisir`, fait: "Continuer", go };
+    if (n) return { dit: `Il reste ${plural(n - fini, "photo")} à retoucher sur ${n}`, fait: "Continuer", go };
+    return { dit: `${plural(p.fileCount, "photo")} à trier${veut ? `, ${veut} à livrer` : ""}`, fait: g.parts.some(touched) ? "Continuer" : "Commencer", go };
+  }
+
   render() {
+    this.change();
     const gs = this.groups();
     const open = gs.filter((g) => g.main.status !== "livre");
     const late = open.filter((g) => (daysLeft(g.main) ?? 1) < 0);
@@ -110,15 +129,15 @@ export class Projects {
       .sort((a, b) => (daysLeft(a.main) ?? 9999) - (daysLeft(b.main) ?? 9999) || b.main.created - a.main.created);
 
     this.root.replaceChildren(h("div.proj",
-      h("div.proj-head",
+      h("div.proj-head.zone",
         h("h2", "Projets"),
         h("div.grow"),
-        h("div.seg", ...(["all", "client", "evenement", "mariage", "perso"] as const).map((f) => h("button" + (this.filter === f ? ".on" : ""), { onclick: () => { this.filter = f; this.render(); } }, f === "all" ? "Tous" : CATEGORY_LABEL[f]))),
-        h("label.check", h("input", { type: "checkbox", checked: this.showDelivered, onchange: (e: Event) => { this.showDelivered = (e.target as HTMLInputElement).checked; this.render(); } }), "Afficher les livrés"),
+        h("div.seg" + (this.filter === "all" ? ".av" : ""), { "data-g": "Montrer" }, ...(["all", "client", "evenement", "mariage", "perso"] as const).map((f) => h("button" + (this.filter === f ? ".on" : ""), { onclick: () => { this.filter = f; this.render(); } }, f === "all" ? "Tous" : CATEGORY_LABEL[f]))),
+        h("label.check" + (this.showDelivered ? "" : ".av"), h("input", { type: "checkbox", checked: this.showDelivered, onchange: (e: Event) => { this.showDelivered = (e.target as HTMLInputElement).checked; this.render(); } }), "Afficher les livrés"),
         h("button.small.primary", { title: "Créer les dossiers d'un client (photos, vidéos ou les deux), puis y ranger des fichiers déjà copiés", onclick: () => openNewClient() }, "+ Nouveau client"),
-        h("button.small", { title: "Suivre un dossier comme projet : client, mariage, événement ou shooting perso avec un modèle", onclick: () => this.newProject() }, "+ Nouveau projet"),
-        h("button.small", { title: "Envoyer un lien pour livrer les photos finies, depuis n'importe quel dossier", onclick: () => void openAlbums() }, "Livrer des photos…"),
-        h("button.icon", { title: "Actualiser", onclick: () => this.refresh() }, "↻")),
+        h("button.small.av", { "data-g": "Ajouter, livrer", title: "Suivre un dossier comme projet : client, mariage, événement ou shooting perso avec un modèle", onclick: () => this.newProject() }, "+ Nouveau projet"),
+        h("button.small.av", { title: "Envoyer un lien pour livrer les photos finies, depuis n'importe quel dossier", onclick: () => void openAlbums() }, "Livrer des photos…"),
+        h("button.icon.av", { title: "Actualiser", onclick: () => this.refresh() }, "↻"), boutonPlus(undefined, ".si")),
       h("div.kpis",
         kpi(late.length, "en retard", "late"), kpi(soon.length, "à livrer sous 3 jours", "warn"),
         kpi(untouched.length, "pas encore touchés", "idle"), kpi(open.length, "en cours", "")),
@@ -142,10 +161,11 @@ export class Projects {
     const bar = p.deadlineDays && p.status !== "livre"
       ? h("div.tl", h("div.tl-fill" + ((left ?? 1) < 0 ? ".late" : (left ?? 9) <= 2 ? ".warn" : ""), { style: `width:${Math.min(100, Math.max(3, elapsed(p) * 100))}%` }))
       : null;
-    const statusSel = h("select.small", { onchange: (e: Event) => this.setStatus(g, (e.target as HTMLSelectElement).value as Status) },
+    const statusSel = h("select.small.av", { "data-g": "Où en est ce projet", "data-nom": "Statut", onchange: (e: Event) => this.setStatus(g, (e.target as HTMLSelectElement).value as Status) },
       ...Object.entries(STATUS_LABEL).map(([v, t]) => h("option", { value: v, selected: p.status === v }, t)));
-    const archives = app.archives();
-    return h("div.prow." + p.category,
+    const archives = app.archives(), e = this.etape(g);
+    const dit = h("div.si.etape-dit", e.dit), suite = h("button.etape", { onclick: () => this.etape(g).go() }, e.fait + " →");
+    return h("div.prow.zone." + p.category,
       h("div.pcat", { title: CATEGORY_LABEL[p.category] }, CATEGORY_ICON[p.category]),
       h("div.pmain",
         h("div.pname", p.name, p.client && p.category !== "perso" && !p.name.includes(p.client) ? h("span.muted", " · " + p.client) : null),
@@ -153,28 +173,30 @@ export class Projects {
           CATEGORY_LABEL[p.category], p.category === "perso" && p.client ? h("span.model", " · Modèle : ", h("strong", p.client)) : null, " · shooting du ", p.shootDate ? fmtDate(new Date(p.shootDate + "T12:00").getTime()) : "?", " · ", p.driveName,
           " · ", g.parts.map((x) => `${x.media === "video" ? "vidéo" : "photos"} (${x.fileCount})`).join(" + ")),
         bar,
-        this.c1Badge(g),
+        this.c1Badge(g, () => { const e = this.etape(g); dit.textContent = e.dit; suite.textContent = e.fait + " →"; this.change(); }),
         galleryChip(p, selCache.get(p.path)),
+        dit,
         h("div.small" + (isTouched || p.status === "livre" ? ".muted" : ".idle-text"), isTouched ? "Dernière activité " + ago(Math.max(...g.parts.map(lastTouch))) : p.status === "livre" ? "" : "Pas encore touché depuis l'import · " + ago(p.created)),
       ),
       h("div.pside",
         pill,
         statusSel,
+        h("div.row.si", suite, boutonPlus(undefined, ".small", "Plus")),
         h("div.row",
-          h("button.small", { title: "Ouvrir pour trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path })) }, "Ouvrir"),
-          h("button.small", { title: `${personLabel(p.category)}, photos à livrer et personne qui retouche`, onclick: () => this.editFollow(g) }, "Suivi"),
-          p.media !== "video" ? h("button.small" + (p.gallery?.id ? ".on" : ""), { title: `Envoyer un lien au ${personLabel(p.category).toLowerCase()} pour choisir ses photos`, onclick: () => openGallery(p, () => this.render()) }, "En ligne") : null,
-          p.media !== "video" ? h("button.small" + (p.album?.url || delivered.has(p.path) ? ".on" : ""), { title: `Livrer les photos finies au ${personLabel(p.category).toLowerCase()} : un album en ligne, à télécharger en haute définition`, onclick: () => void openAlbum(p.path, [], () => this.refresh()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`) : null,
-          p.media !== "video" ? h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(p.path, p.name, async () => {
+          h("button.small.av", { "data-g": "Les photos", "data-nom": "Ouvrir les photos", title: "Ouvrir pour trier", onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: p.path })) }, "Ouvrir"),
+          h("button.small.av", { "data-nom": "Suivi : photos à livrer, qui retouche", title: `${personLabel(p.category)}, photos à livrer et personne qui retouche`, onclick: () => this.editFollow(g) }, "Suivi"),
+          p.media !== "video" ? h("button.small.av" + (p.gallery?.id ? ".on" : ""), { "data-g": "Le " + personLabel(p.category).toLowerCase(), "data-nom": "Faire choisir ses photos en ligne", title: `Envoyer un lien au ${personLabel(p.category).toLowerCase()} pour choisir ses photos`, onclick: () => openGallery(p, () => this.render()) }, "En ligne") : null,
+          p.media !== "video" ? h("button.small.av" + (p.album?.url || delivered.has(p.path) ? ".on" : ""), { title: `Livrer les photos finies au ${personLabel(p.category).toLowerCase()} : un album en ligne, à télécharger en haute définition`, onclick: () => void openAlbum(p.path, [], () => this.refresh()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`) : null,
+          p.media !== "video" ? h("button.small.av", { "data-nom": "Vérifier la livraison", title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(p.path, p.name, async () => {
             await api.updateProject(p.path, { status: "livre", deliveredAt: Date.now() }).then(() => toast("Projet marqué livré", "ok"), (e) => toast("Échec : " + e, "err"));
             this.refresh();
           }) }, "Livraison") : null,
-          ...g.parts.map((x) => h("button.small", { title: exportsHint(x), onclick: () => void openExports(x.path, x) }, exportsLabel(x))),
-          h("button.small", { title: "Changer le délai (express, délai supplémentaire…), compté depuis le jour du shooting", onclick: () => this.editDeadline(g) }, "Délai"),
-          h("button.small", { title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, async (patch) => { const ok = await this.save(g, patch); if (ok) { delete settings.notified[g.id]; saveSettings(); } return ok; }) }, "Type…"),
-          h("button.small", { title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => { if (await untrackProject(g.parts.map((x) => x.path), p)) this.refresh(); } }, "Ne plus suivre"),
-          h("button.small", { title: "Afficher dans le Finder / l'Explorateur", onclick: () => reveal(p.path) }, "⧉"),
-          p.status === "livre" && archives.length ? h("button.small", { title: "Copier ce projet sur le disque d'archive", onclick: () => this.archive(g) }, p.archivedAt ? "Archivé ✓" : "Archiver") : null)),
+          ...g.parts.map((x) => h("button.small.av", { title: exportsHint(x), onclick: () => void openExports(x.path, x) }, exportsLabel(x))),
+          h("button.small.av", { "data-g": "Le projet", "data-nom": "Changer le délai", title: "Changer le délai (express, délai supplémentaire…), compté depuis le jour du shooting", onclick: () => this.editDeadline(g) }, "Délai"),
+          h("button.small.av", { "data-nom": "Changer le type (client, mariage, perso…)", title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, async (patch) => { const ok = await this.save(g, patch); if (ok) { delete settings.notified[g.id]; saveSettings(); } return ok; }) }, "Type…"),
+          h("button.small.av", { "data-nom": "Ne plus suivre ce projet", title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => { if (await untrackProject(g.parts.map((x) => x.path), p)) this.refresh(); } }, "Ne plus suivre"),
+          h("button.small.av", { "data-nom": "Voir le dossier sur le disque", title: "Afficher dans le Finder / l'Explorateur", onclick: () => reveal(p.path) }, "⧉"),
+          p.status === "livre" && archives.length ? h("button.small.av", { "data-nom": p.archivedAt ? "Archivé" : "Archiver sur un autre disque", title: "Copier ce projet sur le disque d'archive", onclick: () => this.archive(g) }, p.archivedAt ? "Archivé ✓" : "Archiver") : null)),
     );
   }
 
@@ -216,7 +238,7 @@ export class Projects {
 
   c1Cache = new Map<string, C1Summary | null>();
   /** Avancement de la retouche (Capture One), lu en arrière-plan. */
-  c1Badge(g: Group): HTMLElement {
+  c1Badge(g: Group, lu: () => void): HTMLElement {
     const part = g.parts.find((x) => x.media !== "video");
     const el = h("div.c1-wrap");
     const fill = (c: C1Summary | null) => {
@@ -228,7 +250,7 @@ export class Projects {
     };
     if (!part) { fill(null); return el; }
     if (this.c1Cache.has(part.path)) fill(this.c1Cache.get(part.path)!);
-    else { fill(null); api.c1Summary(part.path).then((c) => { this.c1Cache.set(part.path, c); fill(c); }, () => this.c1Cache.set(part.path, null)); }
+    else { fill(null); api.c1Summary(part.path).then((c) => { this.c1Cache.set(part.path, c); fill(c); lu(); }, () => this.c1Cache.set(part.path, null)); }
     return el;
   }
 

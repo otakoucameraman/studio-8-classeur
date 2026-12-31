@@ -53,14 +53,28 @@ export function basculer(onglet: string) {
 
 /** Les rubriques d'un panneau se replient d'un clic sur leur titre ; l'état est gardé. À rappeler quand le panneau est refait. */
 export function plier(boite: HTMLElement, onglet: string) {
-  const f = settings.fenetres;
+  const simple = () => settings.affichage === "simple", plies = () => simple() ? settings.plisSimple : settings.fenetres.plies;
   boite.querySelectorAll<HTMLElement>(":scope > .side-sec").forEach((s) => {
     const t = s.querySelector<HTMLElement>(":scope > h3"); if (!t) return;
-    const id = onglet + "." + t.firstChild?.textContent, oui = () => s.classList.toggle("ferme", f.plies.includes(id));
+    const id = onglet + "." + t.firstChild?.textContent, oui = () => s.classList.toggle("ferme", plies().includes(id));
+    s.addEventListener("affichage", oui);
     t.classList.add("pli"); t.title ||= "Cliquer pour replier ou déplier"; oui();
-    t.onclick = (e) => { if ((e.target as Element).closest("button")) return; f.plies = f.plies.includes(id) ? f.plies.filter((x) => x !== id) : [...f.plies, id]; saveSettings(); oui(); };
+    t.onclick = (e) => { if ((e.target as Element).closest("button")) return; const l = plies(), n = l.includes(id) ? l.filter((x) => x !== id) : [...l, id]; if (simple()) settings.plisSimple = n; else settings.fenetres.plies = n; saveSettings(); oui(); };
   });
 }
+
+// ---------- affichage simple ou complet ----------
+
+/** « simple » : l'essentiel, le reste dans « Plus d'options » (menu.ts). « complet » : tous les boutons à l'écran. */
+export function affichage(v = settings.affichage) {
+  if (v !== settings.affichage) { settings.affichage = v; saveSettings(); }
+  document.body.classList.toggle("simple", v === "simple");
+  document.querySelectorAll(".side-sec").forEach((s) => s.dispatchEvent(new Event("affichage")));
+  window.dispatchEvent(new Event("planche:affichage")); window.dispatchEvent(new Event("resize"));
+}
+export const autreAffichage = (): MenuItem => settings.affichage === "simple"
+  ? { label: "Affichage complet (tous les boutons)", action: () => affichage("complet") }
+  : { label: "Affichage simple (l'essentiel)", action: () => affichage("simple") };
 
 // ---------- dispositions ----------
 
@@ -76,6 +90,7 @@ const ids = (...cotes: string[]) => [...tous.keys()].filter((i) => cotes.include
 function menu(ev: MouseEvent) {
   const f = settings.fenetres, r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
   const items: MenuItem[] = [
+    autreAffichage(), "-",
     { label: ecran.ouvert ? "Fermer le deuxième écran" : "Ouvrir le deuxième écran", key: "Ctrl/Cmd+Maj+2", action: () => void (ecran.ouvert ? ecran.fermer() : ecran.ouvrir()) }, "-",
     { label: "Tout afficher", action: () => appliquer({ caches: [] }) },
     { label: "Grande image", action: () => { appliquer({ caches: ids("g", "d", "m") }); vueTrier("image"); } },
@@ -91,7 +106,7 @@ function menu(ev: MouseEvent) {
   ];
   contextMenu(new MouseEvent("click", { clientX: r.left, clientY: r.bottom + 4 }), items);
 }
-export const boutonFenetres = () => h("button.icon.fen-btn", { title: "Fenêtres : panneaux, dispositions, deuxième écran", onclick: menu }, icon("fenetres"), h("span", "Fenêtres"));
+export const boutonFenetres = () => h("button.icon.fen-btn.av", { "data-nom": "Fenêtres et deuxième écran…", title: "Fenêtres : panneaux, dispositions, deuxième écran", onclick: menu }, icon("fenetres"), h("span", "Fenêtres"));
 
 /** Cmd/Ctrl + Maj + 2, même quand la page de Looks a le clavier. */
 export function raccourci(e: KeyboardEvent): boolean {

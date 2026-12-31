@@ -89,7 +89,7 @@ export class Browser {
   crumbs = h("div.crumbs");
   grid = h("div.grid", { tabIndex: 0 });
   sizer = h("div.sizer");
-  info = h("aside.info");
+  info = h("aside.info.zone");
   status = h("div.statusbar");
   filterBar = h("div.filters");
   empty = h("div.empty");
@@ -123,7 +123,7 @@ export class Browser {
     this.milieu.append(this.folders, this.grand, h("div.grid-area", this.grid, this.empty));
     root.append(
       this.side,
-      h("section.center", h("div.toolbar", h("div.haut", this.crumbs, this.vues), this.filterBar), this.milieu, this.status),
+      h("section.center", h("div.toolbar.zone", h("div.haut", this.crumbs, this.vues), this.filterBar), this.milieu, this.status),
       this.info,
     );
     this.buildSide();
@@ -257,10 +257,10 @@ export class Browser {
         c1 ? h("label.field", h("span", "Capture One"), c1) : null, rec));
     this.filterBar.style.display = this.folder || this.together ? "" : "none";
     this.filterBar.replaceChildren(
-      rateBar(this.f, rebuild), h("div.grp", ...dots), picked, search, more, h("div.grow"),
+      h("span.si.muted", "Montrer"), rateBar(this.f, rebuild), h("div.grp" + (this.f.get("label").size ? "" : ".av"), { "data-g": "Montrer seulement une couleur" }, ...dots), picked, search, more, h("div.grow"),
       h("div.actions",
-        h("button", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "Mettre dans Sélection"),
-        h("button", { title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
+        h("button.or", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "Mettre dans Sélection"),
+        h("button.av", { "data-g": "Envoyer", "data-nom": "Exporter en JPEG", title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
         boutonPlus(() => [
           { label: "Copier la sélection vers…", key: "Ctrl/Cmd+Maj+C", action: () => this.copyDialog(this.targets()) },
           { label: "Livrer les photos finies au client…", action: () => this.deliver() },
@@ -466,8 +466,8 @@ export class Browser {
       if (i < parts.length - 1) els.push(h("span.crumb-sep", "›"));
     });
     this.crumbs.replaceChildren(h("button.icon", { title: "Dossier parent (Retour arrière)", onclick: () => this.folder && this.open(dirname(this.folder)) }, "↑"), ...els.slice(-9),
-      h("button.icon", { title: "Actualiser (F5)", onclick: () => this.folder && this.open(this.folder) }, "↻"),
-      h("button.icon", { title: "Afficher dans le Finder / l'Explorateur", onclick: () => this.folder && reveal(this.folder) }, "⧉"));
+      h("button.icon.av", { "data-g": "Ce dossier", title: "Actualiser (F5)", onclick: () => this.folder && this.open(this.folder) }, "↻"),
+      h("button.icon.av", { "data-nom": "Voir le dossier sur le disque", title: "Afficher dans le Finder / l'Explorateur", onclick: () => this.folder && reveal(this.folder) }, "⧉"));
   }
 
   refilter(keepCursor = true) {
@@ -1305,10 +1305,10 @@ export class Browser {
       h("div.label-edit", ...COLORS.map((c) => h("button.lab" + (e.label === c ? ".on" : ""), { title: `${settings.labels[c].name} (${{ red: 6, yellow: 7, green: 8, blue: 9, purple: "V" }[c]})`, onclick: () => this.label(this.cibles(), c) }, h("span.dot." + c), settings.labels[c].name))),
       remarkCard(e.remark) ?? "",
       e.kind === "video" ? "" : h("div.side-sec", h("h3", "Prise de vue"), exif),
-      h("div.row.wrap", h("button.small", { onclick: () => reveal(e.path) }, "Afficher le fichier"), h("button.small", { onclick: () => this.openViewer(this.cur) }, "Agrandir"), canLook(e) ? h("button.small", { title: "Ouvrir dans Looks (D)", onclick: () => this.toLooks() }, "Looks") : null),
+      h("div.row.wrap", h("button.small.av", { "data-g": "Le fichier", "data-nom": "Voir le fichier sur le disque", title: "Afficher le fichier", onclick: () => reveal(e.path) }, "Afficher le fichier"), h("button.small", { onclick: () => this.openViewer(this.cur) }, "Agrandir"), canLook(e) ? h("button.small", { title: "Ouvrir dans Looks (D)", onclick: () => this.toLooks() }, "Looks") : null),
       h("div.row",
-        h("button.small", { title: "Corbeille (Suppr)", onclick: () => this.trash(this.cibles()) }, "Corbeille"),
-        h("button.small.danger", { title: "Sans corbeille, après confirmation (Maj + Suppr)", onclick: () => this.deleteForever(this.cibles()) }, "Supprimer…")),
+        h("button.small.av", { "data-g": "Enlever", "data-nom": "Mettre à la corbeille", title: "Corbeille (Suppr)", onclick: () => this.trash(this.cibles()) }, "Corbeille"),
+        h("button.small.danger.av", { "data-nom": "Supprimer pour toujours…", title: "Sans corbeille, après confirmation (Maj + Suppr)", onclick: () => this.deleteForever(this.cibles()) }, "Supprimer…"), boutonPlus(undefined, ".small.si")),
       projBox ? h("div.side-sec", h("h3", "Projet"), projBox) : "",
     );
     plier(this.info, "trier");
@@ -1362,12 +1362,12 @@ export class Browser {
 
   projectCard(path: string, p: Project): HTMLElement {
     const left = leftDays(p);
-    const status = h("select.small", { onchange: async (ev: Event) => {
+    const status = h("select.small.av", { "data-g": "Le projet", "data-nom": "Où en est-il ?", onchange: async (ev: Event) => {
       p.status = (ev.target as HTMLSelectElement).value as Project["status"];
       if (p.status === "livre") p.deliveredAt = Date.now();
       await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt ?? null }); toast("Statut : " + STATUS_LABEL[p.status], "ok"); this.renderInfo();
     } }, ...Object.entries(STATUS_LABEL).map(([v, t]) => h("option", { value: v, selected: p.status === v }, t)));
-    return h("div.card.soft",
+    return h("div.card.soft.zone",
       h("div.small.muted", "Projet " + CATEGORY_LABEL[p.category]),
       h("div.strong", p.name),
       p.status === "livre" ? h("div.pill.ok", "Livré") : left === null ? null : h("div.pill" + (left < 0 ? ".late" : left <= 2 ? ".warn" : ""), left < 0 ? `En retard de ${plural(-left, "jour")}` : left === 0 ? "À livrer aujourd'hui" : `Livraison dans ${plural(left, "jour")}`),
@@ -1375,29 +1375,29 @@ export class Browser {
       this.hasC1 ? this.c1Line() : null,
       this.followBox(path, p),
       h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
-      h("div.row.wrap", p.media !== "video" ? this.sendButton() : null, p.media !== "video" ? h("button.small" + (p.album?.url || delivered.has(path) ? ".on" : ""), { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition", onclick: () => void openAlbum(path, [], () => this.afterSend()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`) : null, h("button.small", { title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
+      h("div.row.wrap", p.media !== "video" ? this.sendButton() : null, p.media !== "video" ? h("button.small" + (p.album?.url || delivered.has(path) ? ".on" : ""), { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition", onclick: () => void openAlbum(path, [], () => this.afterSend()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`) : null, h("button.small.av", { "data-g": "Livraison", title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
         p.status = "livre"; p.deliveredAt = Date.now();
         await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt }); toast("Projet marqué livré", "ok"); this.renderInfo();
       }) }, "Vérifier la livraison")),
-      h("div.row", h("button.small", { title: exportsHint(p), onclick: () => void openExports(path, p) }, exportsLabel(p))),
+      h("div.row", h("button.small.av", { title: exportsHint(p), onclick: () => void openExports(path, p) }, exportsLabel(p))),
       h("div.small.muted", exportsHint(p)),
-      h("div.row", status, h("button.small", { title: "Changer le délai (compté depuis le jour du shooting)", onclick: () => editDeadlineDialog(p, async (patch) => {
+      h("div.row", status, h("button.small.av", { "data-nom": "Changer le délai…", title: "Changer le délai (compté depuis le jour du shooting)", onclick: () => editDeadlineDialog(p, async (patch) => {
         Object.assign(p, patch);
         await api.updateProject(path, patch).then(() => toast("Délai enregistré", "ok"), (e) => toast("Échec : " + e, "err"));
         this.renderInfo();
       }) }, "Délai…")),
       h("div.row",
-        h("button.small", { title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, async (patch) => {
+        h("button.small.av", { "data-nom": "Changer le type…", title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, async (patch) => {
           const ok = await api.updateProject(path, patch).then(() => true, (e) => { toast("Échec : " + e, "err"); return false; });
           if (ok) Object.assign(p, patch);
           this.renderInfo();
           return ok;
         }) }, "Type…"),
-        h("button.small", { title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => {
+        h("button.small.av", { title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => {
           if (!(await untrackProject([path], p))) return;
           if (this.project?.[0] === path) this.project = null;
           this.renderInfo();
-        } }, "Ne plus suivre")));
+        } }, "Ne plus suivre")), boutonPlus(undefined, ".small.si"));
   }
 
   // ---------- visionneuse ----------

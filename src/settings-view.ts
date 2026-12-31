@@ -1,4 +1,5 @@
 // Réglages et enregistrement des disques.
+import { affichage } from "./ecrans";
 import { FCFA_PER_USD } from "./diskorg";
 import { forgetAll, learned, learning, setLearning } from "./learn";
 import { appVersion, checkForUpdate } from "./updates";
@@ -174,6 +175,9 @@ function general(): HTMLElement {
   const cache = h("span.muted", "…");
   api.cacheInfo().then((b) => (cache.textContent = fmtSize(b)));
   return h("div",
+    h("div.field", h("span", "Affichage"), h("div.choices.two", ...([["simple", "Simple", "L'essentiel, en grand. Le reste est dans « Plus d'options » et « Menu »."], ["complet", "Complet", "Tous les boutons à l'écran."]] as const).map(([v, t, d]) => h("button.choice" + (settings.affichage === v ? ".on" : ""), { onclick: (e: Event) => {
+      const b = e.currentTarget as HTMLElement; b.parentElement!.querySelectorAll(".choice").forEach((x) => x.classList.toggle("on", x === b)); affichage(v);
+    } }, h("strong", t), h("span.small.muted", d))))),
     check("Avancer automatiquement après une note ou une couleur", () => settings.autoAdvance, (v) => (settings.autoAdvance = v)),
     check("Rappels de livraison (notifications)", () => settings.notify, (v) => (settings.notify = v), "Une notification par projet et par jour au maximum : retard, échéance proche, projet pas encore touché."),
     check("Lancer Sixtine Studio 8 au démarrage de l'ordinateur", () => settings.autostart, (v) => { settings.autostart = v; setAutostart(v).catch((e) => toast(String(e), "err")); }, "Conseillé pour recevoir les rappels et détecter les cartes."),

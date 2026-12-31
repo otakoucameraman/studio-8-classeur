@@ -163,7 +163,7 @@ export class Library {
 
   side = h("aside.lib-side");
   tabs = sideTabs(this.side, this.sideBody, this.panel, () => { this.renderFacets(); void this.loadC1(); });
-  bar = h("div.lib-bar");
+  bar = h("div.lib-bar.zone");
   crumbs = h("div.lib-crumbs");
   main = h("div.lib-main", { tabIndex: 0 });
   info = h("aside.lib-info");
@@ -224,15 +224,15 @@ export class Library {
 
   buildBar() {
     const back = h("button.nav", { title: "Précédent (Cmd/Ctrl + [)", onclick: () => this.back() }, "‹");
-    const fwd = h("button.nav", { title: "Suivant (Cmd/Ctrl + ])", onclick: () => this.forward() }, "›");
+    const fwd = h("button.nav.av", { "data-g": "Se déplacer", "data-nom": "Dossier suivant", title: "Suivant (Cmd/Ctrl + ])", onclick: () => this.forward() }, "›");
     const up = h("button.nav", { title: "Dossier parent (Cmd/Ctrl + ↑)", onclick: () => this.up() }, "↑");
     const modes = h("div.seg.lib-modes", ...([["icons", "▦", "Icônes (Cmd/Ctrl + 1)"], ["list", "☰", "Liste (Cmd/Ctrl + 2)"], ["columns", "▥", "Colonnes (Cmd/Ctrl + 3)"], ["film", "▭", "Pellicule (Cmd/Ctrl + 4)"]] as [Mode, string, string][])
-      .map(([m, ic, t]) => h("button" + (this.mode === m ? ".on" : ""), { title: t, "data-mode": m, onclick: () => this.setMode(m) }, ic, h("span", t.split(" (")[0]))));
+      .map(([m, ic, t]) => h("button" + (this.mode === m ? ".on" : "") + (m === "columns" || m === "film" ? ".av" : ""), { "data-g": "Présentation", title: t, "data-mode": m, onclick: () => this.setMode(m) }, ic, h("span", t.split(" (")[0]))));
     this.search = h("input.search", { type: "search", placeholder: "Rechercher : « vidéos semaine », « 5 étoiles », « rouge »…", oninput: (e: Event) => { this.query = (e.target as HTMLInputElement).value; this.apply(); } }) as HTMLInputElement;
     const deep = h("label.check", { title: "Chercher aussi dans les sous-dossiers (photos et vidéos)" }, h("input", { type: "checkbox", onchange: (e: Event) => { this.deep = (e.target as HTMLInputElement).checked; this.refresh(); } }), "Sous-dossiers");
-    const size = h("input.lib-size", { type: "range", min: 90, max: 320, value: settings.libSize || 150, title: "Taille des icônes", oninput: (e: Event) => { settings.libSize = +(e.target as HTMLInputElement).value; saveSettings(); this.root.style.setProperty("--lib-cell", settings.libSize + "px"); } });
+    const size = h("input.lib-size.av", { "data-g": "Présentation", type: "range", min: 90, max: 320, value: settings.libSize || 150, title: "Taille des icônes", oninput: (e: Event) => { settings.libSize = +(e.target as HTMLInputElement).value; saveSettings(); this.root.style.setProperty("--lib-cell", settings.libSize + "px"); } });
     this.root.style.setProperty("--lib-cell", (settings.libSize || 150) + "px");
-    const save = h("button.icon", { title: "Enregistrer cette recherche à gauche (collection intelligente)", onclick: () => this.saveSearch() }, "☆");
+    const save = h("button.icon.av", { "data-g": "Chercher", "data-nom": "Garder cette recherche", title: "Enregistrer cette recherche à gauche (collection intelligente)", onclick: () => this.saveSearch() }, "☆");
     const pairs = h("label.check", { title: "Une seule vignette pour un RAW et son JPEG (comme Capture One et Bridge)" }, h("input", { type: "checkbox", checked: settings.libPairs, onchange: (e: Event) => { settings.libPairs = (e.target as HTMLInputElement).checked; saveSettings(); this.apply(); } }), "RAW+JPEG ensemble");
     const gap = h("select.small.lib-gap", { title: "Écart maximal entre deux vues d'une même pile", style: settings.libStacks ? "" : "display:none",
       onchange: (e: Event) => { settings.libStackGap = +(e.target as HTMLSelectElement).value; saveSettings(); this.reapply(); } },
@@ -242,8 +242,8 @@ export class Library {
     this.bar.replaceChildren(
       h("div.grp", back, fwd, up), modes, this.search, save, h("div.grow"), size, h("i.saut"), this.sortBox,
       h("details.more", h("summary", { title: "Tri, sous-dossiers, RAW et JPEG ensemble, piles" }, "Affichage ▾"), h("div.pop", h("div.field", h("span", "Ranger par"), this.triBox), deep, pairs, h("div.row", stacks, gap))), h("div.grow"),
-      h("button", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
-      h("button", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "★ Mettre dans Sélection"),
+      h("button.or", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
+      h("button.av", { "data-g": "Les photos choisies", title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "★ Mettre dans Sélection"),
       h("button", { title: "Livrer les photos finies : le client reçoit un lien et télécharge en haute définition (photos choisies, ou tout le dossier)", onclick: () => { const l = this.withAll(this.targets().filter((x) => this.sel.has(x.path))), ph = l.filter(isPhoto), d = l.length === 1 && l[0].isDir ? l[0].path : this.cwd; if (ph.length) void openAlbum(dirname(ph[0].path), ph.map((x) => x.path)); else if (d) void openAlbum(d); } }, "Livrer au client"),
       boutonPlus((ev) => [
         { label: "Nouveau dossier…", key: "Ctrl/Cmd+Maj+N", action: () => this.newFolder() },
@@ -254,7 +254,7 @@ export class Library {
         { label: "✦ Trier les photos avec l'IA…", title: "Netteté, doublons, exposition, puis Claude en option. Rien n'est appliqué sans votre clic.", action: () => this.aiSort() },
         { label: "✦ Demander à Claude…", action: () => this.askClaude() },
       ]),
-      h("button.icon", { title: "Afficher / masquer l'aperçu (Cmd/Ctrl + I)", onclick: () => this.togglePanel() }, "ⓘ"),
+      h("button.icon.av", { "data-g": "Présentation", "data-nom": "Montrer ou cacher l'aperçu à droite", title: "Afficher / masquer l'aperçu (Cmd/Ctrl + I)", onclick: () => this.togglePanel() }, "ⓘ"),
     );
   }
 
@@ -813,12 +813,12 @@ export class Library {
       photos.length ? this.kwEditor(photos) : null,
       photos.length ? this.iptcBox(photos) : null,
       table,
-      h("div.pi-actions",
+      h("div.pi-actions.zone",
         it.isDir ? h("button.primary", { onclick: () => this.go(it.path) }, "Ouvrir") : isPlayable(it) ? h("button.primary", { onclick: () => this.quickLook() }, "Regarder (Espace)") : null,
         canLook(it) ? h("button", { onclick: () => this.toLooks() }, "Ouvrir dans Looks (D)") : null,
-        it.isDir ? null : h("button", { onclick: () => this.openDefault(it) }, "Ouvrir avec l'application"),
-        isPhoto(it) ? h("div.grp.pi-rot", h("button", { title: "Pivoter à gauche ([)", onclick: () => this.rotate(-1) }, "↺"), h("button", { title: "Pivoter à droite (])", onclick: () => this.rotate(1) }, "↻")) : null,
-        h("button", { onclick: () => reveal(it.path) }, navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder")),
+        it.isDir ? null : h("button.av", { onclick: () => this.openDefault(it) }, "Ouvrir avec l'application"),
+        isPhoto(it) ? h("div.grp.pi-rot.av", h("button", { title: "Pivoter à gauche ([)", onclick: () => this.rotate(-1) }, "↺"), h("button", { title: "Pivoter à droite (])", onclick: () => this.rotate(1) }, "↻")) : null,
+        h("button.av", { onclick: () => reveal(it.path) }, navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder"), boutonPlus(undefined, ".si")),
     ));
     if (it.isDir) {
       const st = await api.dirStats(it.path).catch(() => null);

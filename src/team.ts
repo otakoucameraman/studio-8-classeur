@@ -1,5 +1,6 @@
 // Onglet « Équipe » : un tableau des projets de tous les postes, partagé par un
 // simple dossier synchronisé (Google Drive, Dropbox, OneDrive…). Pas de serveur.
+import { boutonPlus } from "./menu";
 import { api, C1Summary, Category, pickFolder, ProjectEntry, Status } from "./api";
 import { dueDate, leftDays } from "./deadline";
 import { CATEGORY_ICON, CATEGORY_LABEL, ago, fmtDate, h, plural, saveSettings, settings, STATUS_LABEL, toast } from "./ui";
@@ -129,17 +130,17 @@ export class Team {
       .sort((a, b) => (leftDays(a) ?? 9999) - (leftDays(b) ?? 9999) || b.created - a.created);
     const search = h("input.search", { type: "search", placeholder: "Chercher un client, un modèle, un projet, une personne", value: q, oninput: () => this.render() });
     this.root.replaceChildren(h("div.team",
-      h("div.proj-head",
+      h("div.proj-head.zone",
         h("h2", this.local ? "Suivi des livraisons" : "Équipe"),
         h("span.muted.small", this.members.map((m) => `${m.member} (${ago(m.updated)})`).join(" · ")),
         h("div.grow"),
         search,
-        h("select", { title: "Qui", onchange: (e: Event) => { this.who = (e.target as HTMLSelectElement).value; this.render(); } },
+        h("select" + (this.who ? "" : ".av"), { "data-g": "Montrer", "data-nom": "Qui", title: "Qui", onchange: (e: Event) => { this.who = (e.target as HTMLSelectElement).value; this.render(); } },
           h("option", { value: "" }, "Tout le monde"), ...[...new Set(this.rows.map((r) => this.whoOf(r)))].sort().map((n) => h("option", { value: n, selected: this.who === n }, n))),
         h("div.seg", ...([["table", "☰ Tableau"], ["cal", "▦ Calendrier"]] as const).map(([v, t]) => h("button" + (this.mode === v ? ".on" : ""), { onclick: () => { this.mode = v; this.render(); } }, t))),
-        h("div.seg", ...([["open", "En cours"], ["all", "Tout"]] as const).map(([v, t]) => h("button" + (this.filter === v ? ".on" : ""), { onclick: () => { this.filter = v; this.render(); } }, t))),
-        h("button.icon", { title: "Actualiser", onclick: () => this.load() }, "↻"),
-        h("button.small" + (this.local ? ".primary" : ""), { title: "Dossier partagé et nom de ce poste", onclick: () => this.setup() }, this.local ? "Partager avec l'équipe…" : "Réglages équipe")),
+        h("div.seg.av", { "data-g": "Montrer" }, ...([["open", "En cours"], ["all", "Tout"]] as const).map(([v, t]) => h("button" + (this.filter === v ? ".on" : ""), { onclick: () => { this.filter = v; this.render(); } }, t))),
+        h("button.icon.av", { title: "Actualiser", onclick: () => this.load() }, "↻"),
+        h("button.small" + (this.local ? ".primary" : ""), { title: "Dossier partagé et nom de ce poste", onclick: () => this.setup() }, this.local ? "Partager avec l'équipe…" : "Réglages équipe"), boutonPlus(undefined, ".si")),
       this.local ? h("div.card.soft.small", "Ces projets sont ceux de cet ordinateur. Pour voir ceux de vos collaborateurs, cliquez sur « Partager avec l'équipe » et choisissez un dossier Google Drive ou Dropbox commun.") : null,
       this.mode === "cal" ? this.calendar(rows) : rows.length ? h("div.team-table-wrap", h("table.team-table",
         h("thead", h("tr", ...["", "Projet", "Shooting", "Livraison", "Statut", "Sélection", "Retouche", "Qui", "Disque"].map((t) => h("th", t)))),

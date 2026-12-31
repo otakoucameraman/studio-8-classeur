@@ -1368,3 +1368,36 @@ details.more:has(.pop input:checked) > summary { border-color: var(--accent); co
 .e2-notes button { background: none; border: 0; padding: 0 2px; font-size: 16px; color: var(--fg3); } .e2-notes button.on { color: var(--accent); } .e2-bas .dotbtn { padding: 4px; } .e2-bas .dotbtn.on { border-color: var(--fg2); }
 body.e2-plein .e2-haut, body.e2-plein .e2-bas { position: absolute; left: 0; right: 0; z-index: 3; transition: opacity .2s; background: rgba(24, 24, 27, .88); } body.e2-plein .e2-bas { bottom: 0; } body.e2-plein .e2-haut { top: 0; }
 body.e2-plein.calme { cursor: none; } body.e2-plein.calme .e2-haut, body.e2-plein.calme .e2-bas { opacity: 0; }
+
+/* ---------- Affichage simple ou complet ----------
+   .av = avancé : caché en simple, repris dans « Plus d'options » (menu.ts). .si = seulement en simple, .co = seulement en complet. */
+body:not(.simple) .si, body.simple .co, body.simple .av:not(nav.tabs .on, .seg .on, .update-btn.ready) { display: none !important; }
+.ctx { max-height: calc(100vh - 8px); overflow-y: auto; }
+.ctx-titre { font-size: 11.5px; color: var(--fg3); font-weight: 600; } .ctx-champ { display: flex; align-items: center; gap: 12px; width: 100%; } .ctx-champ select { max-width: 170px; }
+.as-input { background: var(--bg3); color: var(--fg); border: 1px solid var(--line2); border-radius: 8px; padding: 9px 12px; outline: none; } .as-input:focus { border-color: var(--accent); }
+
+body.simple { --fg2: #bcbcc4; --fg3: #9a9aa4; font-size: 14px; }
+body.simple button, body.simple select, body.simple input[type=search] { font-size: 14px; }
+body.simple :is(button.small, select.small, .small):not(.ctx *, .cell *) { font-size: 13px; } body.simple button.small { padding: 6px 11px; }
+body.simple h3 { font-size: 12px; } body.simple .node { padding-top: 6px; padding-bottom: 6px; } body.simple .ctx-item { padding: 9px 12px; font-size: 14px; }
+body.simple button.mini { font-size: 12px; } body.simple .dv-tool { font-size: 12px; } body.simple .statusbar .aide { visibility: hidden; }
+body.simple button.or { background: var(--grad); border: none; color: #1b1308; font-weight: 600; }
+body.simple nav.tabs { gap: 4px; } body.simple nav.tabs button { font-size: 14.5px; padding: 8px 15px; gap: 8px; } body.simple nav.tabs .ico-svg { display: inline-flex; }
+/* L'ordre du travail : copier, choisir, donner un look, envoyer. */
+body.simple .tab-accueil { order: -4; } body.simple .tab-importer { order: -3; } body.simple .tab-trier { order: -2; } body.simple .tab-looks { order: -1; }
+nav.tabs button.tab-accueil .ico-svg { color: var(--accent); }
+.menu-btn { font-size: 14.5px; padding: 8px 15px; }
+.aide-bar { flex: none; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px; background: #22201b; border-bottom: 1px solid var(--line); color: #e9dfc9; font-size: 14px; }
+.aide-bar .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .aide-bar button { padding: 4px 12px; } body.st-full .aide-bar { display: none; }
+
+.acc { max-width: 1120px; margin: 0 auto; padding: 26px 28px 30px; } .acc h2 { font-size: 22px; }
+.tuiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 16px 0 28px; }
+.tuile { display: grid; grid-template-columns: auto 1fr; column-gap: 14px; row-gap: 4px; align-content: center; text-align: left; white-space: normal; padding: 18px; min-height: 116px; border-radius: 14px; background: var(--bg2); }
+.tuile .ico-svg { grid-row: span 2; align-self: center; color: var(--accent); } .tuile .ico-svg svg { width: 38px; height: 38px; }
+.tuile b { font-size: 18px; align-self: end; } body.simple .tuile > span:last-child { font-size: 13.5px; line-height: 1.35; color: var(--fg2); }
+.tuile.or .ico-svg, body.simple .tuile.or > span:last-child { color: inherit; } .tuile:hover { border-color: var(--accent); }
+.acc-titre { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; } .acc-liste { display: grid; gap: 8px; }
+.acc-ligne { display: flex; align-items: center; gap: 14px; padding: 11px 14px; background: var(--bg2); border: 1px solid var(--line); border-radius: 11px; } .acc-ligne > button { min-width: 170px; }
+.acc-ligne .strong { font-size: 15px; } .acc-pied { margin: 20px 0 0; } .acc-pied .linkish { font-size: 13.5px; }
+.etape-dit { margin: 4px 0; font-weight: 600; } .prow .etape { min-width: 150px; }
+@media (max-width: 1400px) { body.simple .filters > .si { display: none !important; } body.simple .filters .search { width: 130px; min-width: 90px; } }
