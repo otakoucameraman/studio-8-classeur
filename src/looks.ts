@@ -3,10 +3,11 @@
 import { fileUrl, isTauri, pickFolder, reveal } from "./api";
 import { raccourci } from "./ecrans";
 import type { Ask } from "./masques";
+import type { Follow, Zones } from "./masques/suivi";
 import { followPath, h, isSelectAll, settings } from "./ui";
 
 type Raw = (cmd: string, args?: unknown, opts?: { headers: Record<string, string> }) => Promise<unknown>;
-type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void; s8Ask?: (on: boolean) => void; s8Ready?: (p: string) => Promise<void>; s8Masque?: (a: Ask) => Promise<Uint8Array> };
+type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void; s8Ask?: (on: boolean) => void; s8Ready?: (p: string) => Promise<void>; s8Masque?: (a: Ask) => Promise<Uint8Array>; s8Suivi?: (a: Follow) => Promise<Zones>; s8Teintes?: (a: Parameters<typeof import("./masques").teintes>[0]) => Promise<number[][]> };
 declare global { interface Window { __s8pont?: (w: Page) => void; __s8call?: Raw } }
 
 let core: Promise<Raw> | null = null;
@@ -215,7 +216,9 @@ export class Looks {
     if (!inApp) return;
     Object.defineProperty(w, "s8Key", { get: () => settings.claudeKey, configurable: true }); // titres animés proposés par Claude : la clé des Réglages
     // Masques intelligents : la zone demandée est calculée dans l'application, jamais en ligne.
-    w.s8Masque = async (a) => (await import("./masques")).zone(a);
+    w.s8Masque = async (a) => (await import("./masques/app")).zone(a);
+    w.s8Suivi = async (a) => (await import("./masques/app")).suivre(a); // la même chose sur une vidéo, image après image
+    w.s8Teintes = async (a) => (await import("./masques/app")).teintes(a);
     w.s8Media = (p) => { const u = isTauri ? fileUrl("media", p) : "/__media" + encodeURI(p); this.urls.set(u, p); return u; };
     // La page pose une question ou convertit une vidéo : elle doit être vue, même pendant « Ouverture… ».
     w.s8Ask = (on) => { this.root.classList.toggle("lk-ask", on); };

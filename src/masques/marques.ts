@@ -1,6 +1,6 @@
 // Barbe et tatouages, repérés par leur lumière, leur couleur et leur relief par rapport à la peau autour.
 // Aucun modèle de plus à télécharger : tout part de l'analyse des personnes (ia.ts).
-import { LIPS_OUT, boxOf, paint, type Scan } from "./ia";
+import { LIPS_OUT, boxOf, paint, toile, type Scan } from "./ia";
 import { boxBlur, guide, resizeMask, type Pt } from "./zones";
 
 const ss = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -14,7 +14,7 @@ const kept = new WeakMap<Scan, Small>();
 /** La photo en petit (1100 px) : lumière et couleur en log2, familles de zones à la même taille. */
 function small(s: Scan): Small {
   const old = kept.get(s); if (old) return old;
-  const k = Math.min(1, 1100 / Math.max(s.guide.w, s.guide.h)), c = document.createElement("canvas"), f = document.createElement("canvas"); f.width = s.guide.w; f.height = s.guide.h;
+  const k = Math.min(1, 1100 / Math.max(s.guide.w, s.guide.h)), c = toile(), f = toile(s.guide.w, s.guide.h);
   f.getContext("2d")!.putImageData(new ImageData(s.guide.data as Uint8ClampedArray<ArrayBuffer>, s.guide.w, s.guide.h), 0, 0);
   const w = (c.width = Math.round(s.guide.w * k)), h = (c.height = Math.round(s.guide.h * k)), x = c.getContext("2d", { willReadFrequently: true })!; x.imageSmoothingQuality = "high"; x.drawImage(f, 0, 0, w, h);
   const g = x.getImageData(0, 0, w, h), T = Float32Array.from({ length: 256 }, (_, i) => Math.max(0.0012, (i / 255) ** 2.2)), L = new Float32Array(w * h), R = new Float32Array(w * h), B = new Float32Array(w * h);

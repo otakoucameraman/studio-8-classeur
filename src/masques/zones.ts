@@ -80,22 +80,26 @@ export const toLab = (r: number, g: number, b: number): [number, number, number]
   return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
 };
 
+const d2 = (lab: Float32Array, i: number, c: number[]) => 0.55 * (lab[i * 3] - c[0]) ** 2 + 2.4 * ((lab[i * 3 + 1] - c[1]) ** 2 + (lab[i * 3 + 2] - c[2]) ** 2);
+/** Couleurs peintes résumées en 6 groupes au plus, avec ce qui a servi à les trouver. */
+export function tints(painted: Uint8Array, w: number, h: number, g: Guide) {
+  const n = g.w * g.h, lab = new Float32Array(n * 3), seed = resizeMask(painted, w, h, g.w, g.h), seeds: number[] = [];
+  for (let i = 0; i < n; i++) { const c = toLab(g.data[i * 4], g.data[i * 4 + 1], g.data[i * 4 + 2]); lab.set(c, i * 3); if (seed[i] > 150) seeds.push(i); }
+  const K = Math.min(6, seeds.length), C: number[][] = Array.from({ length: K }, (_, k) => { const i = seeds[Math.floor(((k + 0.5) * seeds.length) / K)] * 3; return [lab[i], lab[i + 1], lab[i + 2]]; });
+  const sub = seeds.filter((_, i) => i % Math.max(1, Math.floor(seeds.length / 4000)) === 0); let keep = C;
+  if (K) for (let it = 0; it < 6; it++) {
+    const acc = keep.map(() => [0, 0, 0, 0]);
+    for (const i of sub) { let b = 0, bd = Infinity; keep.forEach((c, k) => { const d = d2(lab, i, c); if (d < bd) { bd = d; b = k; } }); const a = acc[b]; a[0] += lab[i * 3]; a[1] += lab[i * 3 + 1]; a[2] += lab[i * 3 + 2]; a[3]++; }
+    keep = acc.filter((a) => a[3] > sub.length * 0.04).map((a) => [a[0] / a[3], a[1] / a[3], a[2] / a[3]]);
+  }
+  return { keep, lab, seeds };
+}
+
 /** Pinceau magique : part des couleurs peintes et s'étend à tout ce qui leur ressemble et qui touche.
  *  `painted` : zone peinte à la taille du masque ; `tol` 0 à 100 ; `everywhere` : aussi les zones séparées. */
 export function magic(painted: Uint8Array, w: number, h: number, g: Guide, tol: number, everywhere: boolean): Uint8Array {
-  const n = g.w * g.h, lab = new Float32Array(n * 3), seed = resizeMask(painted, w, h, g.w, g.h), seeds: number[] = [];
-  for (let i = 0; i < n; i++) { const c = toLab(g.data[i * 4], g.data[i * 4 + 1], g.data[i * 4 + 2]); lab.set(c, i * 3); if (seed[i] > 150) seeds.push(i); }
-  if (!seeds.length) return new Uint8Array(w * h);
-  // Couleurs peintes résumées en 6 groupes.
-  const K = Math.min(6, seeds.length), C: number[][] = Array.from({ length: K }, (_, k) => { const i = seeds[Math.floor(((k + 0.5) * seeds.length) / K)] * 3; return [lab[i], lab[i + 1], lab[i + 2]]; });
-  const d2 = (i: number, c: number[]) => 0.55 * (lab[i * 3] - c[0]) ** 2 + 2.4 * ((lab[i * 3 + 1] - c[1]) ** 2 + (lab[i * 3 + 2] - c[2]) ** 2);
-  const sub = seeds.filter((_, i) => i % Math.max(1, Math.floor(seeds.length / 4000)) === 0); let keep = C;
-  for (let it = 0; it < 6; it++) {
-    const acc = keep.map(() => [0, 0, 0, 0]);
-    for (const i of sub) { let b = 0, bd = Infinity; keep.forEach((c, k) => { const d = d2(i, c); if (d < bd) { bd = d; b = k; } }); const a = acc[b]; a[0] += lab[i * 3]; a[1] += lab[i * 3 + 1]; a[2] += lab[i * 3 + 2]; a[3]++; }
-    keep = acc.filter((a) => a[3] > sub.length * 0.04).map((a) => [a[0] / a[3], a[1] / a[3], a[2] / a[3]]);
-  }
-  const T = (0.02 + (tol / 100) * 0.2) ** 2, near = (i: number) => { let m = Infinity; for (const c of keep) m = Math.min(m, d2(i, c)); return m; };
+  const n = g.w * g.h, { keep, lab, seeds } = tints(painted, w, h, g); if (!seeds.length) return new Uint8Array(w * h);
+  const T = (0.02 + (tol / 100) * 0.2) ** 2, near = (i: number) => { let m = Infinity; for (const c of keep) m = Math.min(m, d2(lab, i, c)); return m; };
   const out = new Float32Array(n);
   if (everywhere) for (let i = 0; i < n; i++) out[i] = near(i) < T ? 1 : 0;
   else {

@@ -1,9 +1,9 @@
 // Masques intelligents de Looks : la page (public/studio8/index.html) demande ici, par `s8Masque`, une zone de la photo affichée.
-import { objectMask, partsMask, scanPeople, subjectMask, type Part, type Scan } from "./ia";
-import { boxBlur, combine, magic, refine, resizeMask, toLab, type Guide, type Pt } from "./zones";
+import { objectMask, partsMask, personMask, scanPeople, subjectMask, type Part, type Scan } from "./ia";
+import { boxBlur, combine, magic, refine, resizeMask, tints, toLab, type Guide, type Pt } from "./zones";
 
 export type Ask = { g: Guide; w: number; h: number } & (
-  | { op: "sujet" | "fond" | "ciel" } | { op: "pers"; pt: Part[] }
+  | { op: "sujet" | "fond" | "ciel" | "sil" } | { op: "pers"; pt: Part[] }
   | { op: "objet"; pts: Pt[] } | { op: "couleur"; painted: Uint8Array; tol: number });
 
 /** L'analyse d'une photo sert à tous ses masques ; elle disparaît avec l'image de repérage. */
@@ -12,12 +12,16 @@ function scan(g: Guide): Promise<Scan> {
   let s = scans.get(g); if (!s) { s = scanPeople(g); s.catch(() => scans.delete(g)); scans.set(g, s); } return s;
 }
 
+/** Couleurs prises sous le trait, pour une vidéo : la page retrouve elle-même tout ce qui leur ressemble dans chaque image. */
+export const teintes = (a: { painted: Uint8Array; g: Guide; w: number; h: number }): number[][] => tints(a.painted, a.w, a.h, a.g).keep;
+
 export async function zone(a: Ask): Promise<Uint8Array> {
   const { g, w, h } = a;
   if (a.op === "objet") return objectMask(g, a.pts, w, h);
   if (a.op === "couleur") return magic(a.painted, w, h, g, a.tol, false);
   const s = await scan(g);
   if (a.op === "pers") { if (s.person < 0.002 && !s.faces.length) throw new Error("Personne n'a été trouvé sur cette photo."); return partsMask(s, a.pt, w, h); }
+  if (a.op === "sil") return s.person < 0.002 ? new Uint8Array(w * h) : personMask(g, s, w, h);
   if (a.op === "ciel") return sky(g, s, w, h);
   const m = await subjectMask(g, s, w, h); return a.op === "fond" ? combine.invert(m) : m;
 }

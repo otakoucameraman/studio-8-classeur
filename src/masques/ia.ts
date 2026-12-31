@@ -1,9 +1,14 @@
 // Reconnaissance des personnes, du sujet et des objets, sur l'ordinateur (aucune photo envoyée).
 // Modèles Google MediaPipe (Apache 2.0), téléchargés une fois par people.rs.
 import type { FaceLandmarker, ImageSegmenter, InteractiveSegmenter, NormalizedLandmark } from "@mediapipe/tasks-vision";
-import { looksModel } from "../looks";
 import { combine, refine, resizeMask, type Guide, type Pt } from "./zones";
 import { beardMask, tattooMask } from "./marques";
+
+/** Une surface de dessin, dans la page comme dans un fil de calcul à part. */
+export const toile = (w = 1, h = 1): HTMLCanvasElement => { if (typeof document === "undefined") return new OffscreenCanvas(w, h) as unknown as HTMLCanvasElement; const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
+let looksModel: (name: string) => Promise<Uint8Array> = () => Promise.reject(new Error("L'outil des masques n'est pas prêt."));
+/** D'où viennent les modèles : l'application les lit sur le disque, le fil à part les lui demande. */
+export const modelsFrom = (f: typeof looksModel) => { looksModel = f; };
 
 export const PARTS = [
   ["corps", "Peau du corps"], ["visage", "Peau du visage"], ["iris", "Pupille et iris"], ["sclere", "Sclère"],
@@ -24,22 +29,40 @@ const lib = () => import("@mediapipe/tasks-vision");
 const once = <T>(f: () => Promise<T>) => { let p: Promise<T> | null = null; return () => (p ??= f().catch((e) => { p = null; throw e; })); };
 
 /** Un vrai canevas : celui « hors écran » choisi par défaut n'a pas de carte graphique dans WebKit (l'application sur Mac). */
-const surface = () => ({ canvas: document.createElement("canvas") });
-const people = once<ImageSegmenter>(async () => (await lib()).ImageSegmenter.createFromOptions(await files(), { ...surface(), baseOptions: { modelAssetBuffer: await looksModel("personnes"), delegate: "CPU" }, runningMode: "IMAGE", outputConfidenceMasks: true, outputCategoryMask: false }));
-const faces = once<FaceLandmarker>(async () => (await lib()).FaceLandmarker.createFromOptions(await files(), { ...surface(), baseOptions: { modelAssetBuffer: await looksModel("visage"), delegate: "CPU" }, runningMode: "IMAGE", numFaces: 12, minFaceDetectionConfidence: 0.4 }));
+const surface = () => ({ canvas: toile() });
+const peopleOn = async (delegate: "CPU" | "GPU") => (await lib()).ImageSegmenter.createFromOptions(await files(), { ...surface(), baseOptions: { modelAssetBuffer: await looksModel("personnes"), delegate }, runningMode: "IMAGE", outputConfidenceMasks: true, outputCategoryMask: false });
+export const people = once<ImageSegmenter>(() => peopleOn("CPU"));
+export const faces = once<FaceLandmarker>(async () => (await lib()).FaceLandmarker.createFromOptions(await files(), { ...surface(), baseOptions: { modelAssetBuffer: await looksModel("visage"), delegate: "CPU" }, runningMode: "IMAGE", numFaces: 12, minFaceDetectionConfidence: 0.4 }));
 const thing = once<InteractiveSegmenter>(async () => (await lib()).InteractiveSegmenter.createFromOptions(await files(), { ...surface(), baseOptions: { modelAssetBuffer: await looksModel("objet"), delegate: "CPU" }, outputConfidenceMasks: true, outputCategoryMask: false }));
 
-const canvasOf = (g: Guide) => { const c = document.createElement("canvas"); c.width = g.w; c.height = g.h; c.getContext("2d")!.putImageData(new ImageData(g.data as Uint8ClampedArray<ArrayBuffer>, g.w, g.h), 0, 0); return c; };
-type Box = { x: number; y: number; w: number; h: number };
-function cut(c: HTMLCanvasElement, b: Box, size: number) { const o = document.createElement("canvas"); o.width = o.height = size; const x = o.getContext("2d")!; x.imageSmoothingQuality = "high"; x.drawImage(c, b.x, b.y, b.w, b.h, 0, 0, size, size); return o; }
+export const canvasOf = (g: Guide) => { const c = toile(g.w, g.h); c.getContext("2d", { willReadFrequently: true })!.putImageData(new ImageData(g.data as Uint8ClampedArray<ArrayBuffer>, g.w, g.h), 0, 0); return c; };
+export type Box = { x: number; y: number; w: number; h: number };
+export function cut(c: HTMLCanvasElement, b: Box, size: number) { const o = toile(size, size), x = o.getContext("2d", { willReadFrequently: true })!; x.imageSmoothingQuality = "high"; x.drawImage(c, b.x, b.y, b.w, b.h, 0, 0, size, size); return o; }
 
 /** Six familles : fond, cheveux, peau du corps, peau du visage, vêtements, accessoires. */
-type Six = Float32Array[];
-function segment(s: ImageSegmenter, c: HTMLCanvasElement): { w: number; h: number; m: Six } {
+export type Six = Float32Array[];
+export function segment(s: ImageSegmenter, c: HTMLCanvasElement): { w: number; h: number; m: Six } {
   const r = s.segment(c), ms = r.confidenceMasks!, o = { w: ms[0].width, h: ms[0].height, m: ms.map((m) => m.getAsFloat32Array().slice()) }; r.close(); return o;
 }
+/** Pour une vidéo : la carte graphique si elle donne la même zone que le processeur, et plus vite ; sinon le processeur. Vérifié une fois, sur l'image du moment. */
+let quick: ImageSegmenter | null = null;
+export async function fastPeople(c: HTMLCanvasElement): Promise<ImageSegmenter> {
+  if (quick) return quick; const cpu = await people(); quick = cpu;
+  if (typeof document !== "undefined") return cpu; // jamais d'essai sur le fil de l'écran
+  let gpu: ImageSegmenter | null = null;
+  try {
+    gpu = await peopleOn("GPU"); segment(gpu, c); segment(cpu, c);
+    let t = performance.now(); const a = segment(cpu, c); const tc = performance.now() - t; t = performance.now(); const b = segment(gpu, c), tg = performance.now() - t;
+    let d = 0; for (let k = 0; k < 6; k++) for (let i = 0; i < a.m[k].length; i++) d += Math.abs(a.m[k][i] - b.m[k][i]); d /= a.m[0].length * 6;
+    console.info(`masques vidéo : processeur ${tc.toFixed(0)} ms, carte graphique ${tg.toFixed(0)} ms, écart ${d.toFixed(4)}`);
+    if (a.w === b.w && a.h === b.h && d < 0.01 && tg < tc * 0.8) { quick = gpu; gpu = null; }
+  } catch (e) { console.info("masques vidéo : processeur seul", e); }
+  gpu?.close(); return quick;
+}
+/** La carte graphique a lâché : on finit au processeur. */
+export async function slowPeople(): Promise<boolean> { const c = await people(), was = quick !== c; quick = c; return was; }
 /** Remplace la zone `b` par une analyse plus précise, fondue sur les bords. */
-function blend(out: Six, W: number, H: number, b: Box, s: { w: number; h: number; m: Six }) {
+export function blend(out: Six, W: number, H: number, b: Box, s: { w: number; h: number; m: Six }) {
   const x0 = Math.max(0, Math.round(b.x)), y0 = Math.max(0, Math.round(b.y)), x1 = Math.min(W, Math.round(b.x + b.w)), y1 = Math.min(H, Math.round(b.y + b.h));
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const u = (x + 0.5 - b.x) / b.w, v = (y + 0.5 - b.y) / b.h, edge = (a: number, lo: boolean, hi: boolean) => Math.min(lo ? 1 : a / 0.12, hi ? 1 : (1 - a) / 0.12, 1);
@@ -54,7 +77,7 @@ export interface Scan { w: number; h: number; six: Six; faces: Pt[][]; guide: Gu
 export const boxOf = (f: Pt[], w: number, h: number): Box => { const xs = f.map((p) => p[0] * w), ys = f.map((p) => p[1] * h), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; };
 
 /** Visages de l'image entière, puis de quatre quarts agrandis (photos de groupe, plans larges). */
-function findFaces(d: FaceLandmarker, c: HTMLCanvasElement): Pt[][] {
+export function findFaces(d: FaceLandmarker, c: HTMLCanvasElement): Pt[][] {
   const W = c.width, H = c.height, out: Pt[][] = [];
   const add = (l: NormalizedLandmark[], b: Box) => {
     const f = l.map((p) => [(b.x + p.x * b.w) / W, (b.y + p.y * b.h) / H] as Pt), n = boxOf(f, W, H), cx = n.x + n.w / 2, cy = n.y + n.h / 2;
@@ -91,7 +114,7 @@ export const IRIS = [[468, 469, 470, 471, 472], [473, 474, 475, 476, 477]];
 
 /** Dessine des formes blanches sur noir à la taille du masque. */
 export function paint(w: number, h: number, f: (x: CanvasRenderingContext2D, path: (pts: Pt[]) => void) => void): Uint8Array {
-  const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d", { willReadFrequently: true })!;
+  const c = toile(w, h), x = c.getContext("2d", { willReadFrequently: true })!;
   x.fillStyle = "#000"; x.fillRect(0, 0, w, h); x.fillStyle = "#fff";
   const smooth = (p: Pt[]) => { x.beginPath(); p.forEach((a, i) => { const b = p[(i + 1) % p.length], mx = ((a[0] + b[0]) / 2) * w, my = ((a[1] + b[1]) / 2) * h; if (!i) { const z = p[p.length - 1]; x.moveTo(((z[0] + a[0]) / 2) * w, ((z[1] + a[1]) / 2) * h); } x.quadraticCurveTo(a[0] * w, a[1] * h, mx, my); }); x.closePath(); x.fill(); };
   f(x, smooth);
@@ -165,11 +188,16 @@ export async function objectMask(g: Guide, pts: Pt[], w: number, h: number): Pro
   return refine(m, w, h, g, 6);
 }
 
+/** Les personnes, entières. */
+export function personMask(g: Guide, s: Scan, w: number, h: number): Uint8Array {
+  const p = new Uint8Array(s.w * s.h); for (let i = 0; i < p.length; i++) p[i] = Math.round(255 * Math.min(1, Math.max(0, (0.5 - s.six[0][i]) * 1.6 + 0.5)));
+  return refine(Uint8Array.from(resizeMask(p, s.w, s.h, w, h), Math.round), w, h, g, 8);
+}
+
 /** Sujet : les personnes et ce qu'elles tiennent ; à défaut, l'objet au centre. */
 export async function subjectMask(g: Guide, s: Scan, w: number, h: number): Promise<Uint8Array> {
   if (s.person < 0.004) return objectMask(g, [[0.42, 0.5], [0.5, 0.42], [0.58, 0.5], [0.5, 0.6]], w, h);
-  const p = new Uint8Array(s.w * s.h); for (let i = 0; i < p.length; i++) p[i] = Math.round(255 * Math.min(1, Math.max(0, (0.5 - s.six[0][i]) * 1.6 + 0.5)));
-  const big = Uint8Array.from(resizeMask(p, s.w, s.h, w, h), Math.round), person = refine(big, w, h, g, 8);
+  const person = personMask(g, s, w, h);
   // Points bien à l'intérieur des personnes : l'objet entier (casque, bouquet, sac) suit.
   const pts: Pt[] = []; for (let j = 1; j < 9; j++) for (let i = 1; i < 9; i++) { const x = Math.floor((i / 9) * s.w), y = Math.floor((j / 9) * s.h); if (s.six[0][y * s.w + x] < 0.08) pts.push([x / s.w, y / s.h]); }
   if (pts.length < 2 || s.faces.length > 1) return person;
