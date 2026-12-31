@@ -17,7 +17,8 @@ import { activeChips, Filters, Host, rateBar, renderPanel, sideTabs, sortControl
 import { sendToClient } from "./online";
 import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./stacks";
 import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools";
-import { askName, contextMenu, MenuItem } from "./menu";
+import { askName, boutonPlus, contextMenu, MenuItem } from "./menu";
+import { plier } from "./ecrans";
 import { openAssignClient, openNewClient } from "./client-dialog";
 import { guardExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, lasso, macRightClick } from "./ui";
@@ -144,6 +145,7 @@ export class Library {
   panel = h("div.fpanel");
   host: Host<Item> = { f: this.f, pool: () => this.facetPool, shot: (x) => this.shotOf(x), progress: () => this.shotProg, change: () => { void this.loadC1(); this.apply(); }, found: () => this.shown.filter((x) => !x.isDir).length };
   sortBox = h("div.sortrate");
+  triBox = h("div");
   /** Infos de prise de vue déjà lues (clé « chemin|mtime »). */
   shots = new Map<string, Shot>();
   /** EXIF déjà lu des photos qu'on vient de pivoter : il suit la nouvelle date du fichier au prochain chargement. */
@@ -238,17 +240,20 @@ export class Library {
     const stacks = h("label.check", { title: "Regrouper les rafales (photos prises à quelques secondes d'écart) en une seule vignette. G pour ouvrir ou fermer une pile." },
       h("input", { type: "checkbox", checked: settings.libStacks, onchange: (e: Event) => { settings.libStacks = (e.target as HTMLInputElement).checked; saveSettings(); gap.style.display = settings.libStacks ? "" : "none"; this.reapply(); } }), "Piles");
     this.bar.replaceChildren(
-      h("div.grp", back, fwd, up), modes, this.sortBox, this.search, save, deep, pairs, stacks, gap, h("div.grow"), size,
-      h("button", { title: "Nouveau dossier (Cmd/Ctrl + Maj + N)", onclick: () => this.newFolder() }, "＋ Dossier"),
-      h("button", { title: "Créer les dossiers d'un client (photos, vidéos ou les deux), puis y ranger des fichiers déjà copiés", onclick: () => openNewClient({ drive: app.volumes.find((v) => this.cwd && isInside(this.cwd, v.path))?.path }) }, "+ Nouveau client"),
+      h("div.grp", back, fwd, up), modes, this.search, save, h("div.grow"), size, h("i.saut"), this.sortBox,
+      h("details.more", h("summary", { title: "Tri, sous-dossiers, RAW et JPEG ensemble, piles" }, "Affichage ▾"), h("div.pop", h("div.field", h("span", "Ranger par"), this.triBox), deep, pairs, h("div.row", stacks, gap))), h("div.grow"),
       h("button", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
       h("button", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "★ Mettre dans Sélection"),
-      h("button", { title: "Planche contact PDF des photos (sélection, ou tout le dossier)", onclick: () => this.contactSheet() }, "▦ Planche"),
-      h("button", { title: "Mettre en ligne les photos sélectionnées (ou tout le dossier) : le client reçoit un lien et choisit ses préférées", onclick: () => this.sendToClient() }, "Faire choisir le client"),
       h("button", { title: "Livrer les photos finies : le client reçoit un lien et télécharge en haute définition (photos choisies, ou tout le dossier)", onclick: () => { const l = this.withAll(this.targets().filter((x) => this.sel.has(x.path))), ph = l.filter(isPhoto), d = l.length === 1 && l[0].isDir ? l[0].path : this.cwd; if (ph.length) void openAlbum(dirname(ph[0].path), ph.map((x) => x.path)); else if (d) void openAlbum(d); } }, "Livrer au client"),
-      h("button.claude", { title: "Claude regarde ce dossier et propose un rangement : arborescence, noms et couleurs. Rien n'est fait sans votre accord. À la racine d'un disque : ranger tout le disque.", onclick: (e: MouseEvent) => this.organizeMenu(e) }, "✨ Ranger avec Claude"),
-      h("button.claude", { title: "Trier les photos sélectionnées (ou tout le dossier) : netteté, doublons, exposition, puis Claude en option. Rien n'est appliqué sans votre clic.", onclick: () => this.aiSort() }, "✦ Trier avec l'IA"),
-      h("button.claude", { title: "Demander à Claude de chercher, trier ou ranger ici", onclick: () => this.askClaude() }, "✦ Claude"),
+      boutonPlus((ev) => [
+        { label: "Nouveau dossier…", key: "Ctrl/Cmd+Maj+N", action: () => this.newFolder() },
+        { label: "Nouveau client…", action: () => openNewClient({ drive: app.volumes.find((v) => this.cwd && isInside(this.cwd, v.path))?.path }) }, "-",
+        { label: "Faire choisir ses photos au client…", action: () => this.sendToClient() },
+        { label: "Planche contact en PDF…", action: () => this.contactSheet() }, "-",
+        { label: "✨ Ranger ce dossier avec Claude…", title: "Claude regarde ce dossier et propose un rangement : arborescence, noms et couleurs. Rien n'est fait sans votre accord. À la racine d'un disque : ranger tout le disque.", action: () => void this.organizeMenu(ev) },
+        { label: "✦ Trier les photos avec l'IA…", title: "Netteté, doublons, exposition, puis Claude en option. Rien n'est appliqué sans votre clic.", action: () => this.aiSort() },
+        { label: "✦ Demander à Claude…", action: () => this.askClaude() },
+      ]),
       h("button.icon", { title: "Afficher / masquer l'aperçu (Cmd/Ctrl + I)", onclick: () => this.togglePanel() }, "ⓘ"),
     );
   }
@@ -300,6 +305,7 @@ export class Library {
         ...[["★★★★★", "5 étoiles"], ["photos semaine", "Photos de la semaine"], ["vidéos", "Toutes les vidéos"], ["rouge", "À retoucher (rouge)"], ["vert", "À livrer (vert)"], ["gros", "Fichiers de plus de 1 Go"]].map(([q, t]) =>
           h("div.node", { onclick: () => this.runSearch(q) }, h("span.ico", "⌕"), h("span.grow", t)))),
     );
+    plier(this.sideBody, "bibliotheque");
   }
 
   runSearch(q: string) { this.search.value = q; this.query = q; this.apply(); }
@@ -526,7 +532,7 @@ export class Library {
     const change = () => { void this.loadC1(); this.apply(); };
     this.tabs.count(this.f.count);
     if (this.tabs.open) renderPanel(this.panel, this.host);
-    this.sortBox.replaceChildren(rateBar(this.f, change), sortControl(settings.libSort, change));
+    this.sortBox.replaceChildren(rateBar(this.f, change)); this.triBox.replaceChildren(sortControl(settings.libSort, change));
     this.facetBox.replaceChildren(...activeChips(this.f, change));
   }
 
@@ -1567,6 +1573,8 @@ class QuickLook {
     }
     if (this.loupeOn && !this.compare && !this.zoomed) this.loupe = attachLoupe(this.stage, imgs[0], fileUrl("full", this.it.path, this.it.mtime));
   }
+
+  get path() { return this.it.path; }
 
   toggleTool(t: "loupe" | "clip" | "focus") {
     if (t === "loupe") { this.loupeOn = !this.loupeOn; if (this.loupeOn && this.zoomed) { this.zoomed = false; } }

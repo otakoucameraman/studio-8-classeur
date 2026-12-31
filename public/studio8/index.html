@@ -4686,7 +4686,7 @@ function frame(){
   raf=0;if(!gl)return;
   if(!cur){gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,canvas.width,canvas.height);gl.clearColor(.047,.047,.047,1);gl.clear(gl.COLOR_BUFFER_BIT);if(XR){gl.bindFramebuffer(gl.FRAMEBUFFER,XR.rt.fbo);gl.viewport(0,0,XR.rt.w,XR.rt.h);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);}return;}
   try{
-    if(MT.on&&MT.gap){for(const t of XR?[null,XR.rt]:[null]){gl.bindFramebuffer(gl.FRAMEBUFFER,t?t.fbo:null);gl.viewport(0,0,t?t.w:canvas.width,t?t.h:canvas.height);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);}mtBlack();ttPaint(mtFrameBox());return;}
+    if(MT.on&&MT.gap){for(const t of XR?[null,XR.rt]:[null]){gl.bindFramebuffer(gl.FRAMEBUFFER,t?t.fbo:null);gl.viewport(0,0,t?t.w:canvas.width,t?t.h:canvas.height);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);}mtBlack();const b=mtFrameBox();ttPaint(b);if(b&&window.s8seen&&!(XR&&XR.quiet))window.s8seen({x:b[0],y:b[1],dw:b[2],dh:b[3]});return;}
     if(REC&&cur!==REC.c&&!MT.busy&&!MT.run){REC.cancel=true;if(REC.stop)REC.stop();}
     if(cur.video&&dirty)vidDecode();
     const L=nodeStates(mtReal());L[L.length-1]=mtFx(L[L.length-1]);

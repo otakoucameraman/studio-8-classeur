@@ -10,6 +10,7 @@ import { type LookHost, LooksPage } from "./looks-page";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
 import { afterUpdate, setBusyCheck, setTabCheck, startUpdateChecks, updateButton } from "./updates";
+import { boutonFenetres, ecran, panneau, type Regard } from "./ecrans";
 import { findButton } from "./find";
 import { keepFresh, occupied } from "./fresh";
 import { askDrive, cleanUnused, legacyEmptyDirs, openSettings, refreshVolumes } from "./settings-view";
@@ -48,7 +49,7 @@ async function main() {
       const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), findButton(), drivesBox,
-    updateButton(),
+    updateButton(), boutonFenetres(),
     h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
   document.body.append(top, views.projets, views.bibliotheque, views.trier, views.looks, views.importer, views.studio, views.equipe, views.assistant);
 
@@ -71,8 +72,30 @@ async function main() {
       point: (path) => library.point(path), back: () => show("bibliotheque"),
     },
   };
+  // Panneaux réglables, dispositions et deuxième écran (ecrans.ts).
+  panneau({ id: "trier.g", nom: "dossiers et filtres", boite: views.trier, base: 236, min: 170 });
+  panneau({ id: "trier.d", nom: "informations", boite: views.trier, base: 272, min: 200 });
+  panneau({ id: "trier.h", nom: "pellicule", boite: views.trier, base: 132, min: 78, max: 420 });
+  panneau({ id: "bibliotheque.g", nom: "dossiers", boite: views.bibliotheque, base: 230, min: 160 });
+  panneau({ id: "bibliotheque.d", nom: "aperçu", boite: views.bibliotheque, base: 300, min: 200, hors: "info-off", cacher: (oui) => library.togglePanel(!oui) });
+  panneau({ id: "looks.g", nom: "outils", boite: views.looks, base: 78, min: 78, fixe: true });
+  panneau({ id: "looks.d", nom: "réglages", boite: views.looks, base: 300, min: 260 });
+  panneau({ id: "looks.m", nom: "médias du montage", boite: views.looks, base: 200, min: 130 });
+  // Hauteur de la piste vidéo ; plus bas que 40, les pistes de son et d'effets passent dessous et la vidéo gagne leur place.
+  panneau({ id: "looks.h", nom: "ligne de montage", boite: views.looks, base: 76, min: -20, max: 320 });
   const importer = new Importer(views.importer);
   const studio = new Studio(views.studio);
+  panneau({ id: "studio.g", nom: "réglages du shooting", boite: views.studio.firstElementChild as HTMLElement, base: 360, min: 280, hors: "no-panel", cacher: (oui) => { studio.panel = !oui; studio.paintTools(); studio.layout(); } });
+  /** Ce que montre l'onglet ouvert, pour le deuxième écran ; rien de nouveau dans les autres onglets : il garde sa dernière image. */
+  const regard = (): Regard | null => {
+    const on = (t: Tab) => views[t].classList.contains("active");
+    if (on("looks")) return looks.regard();
+    if (on("studio")) return studio.regard();
+    const src = on("trier") ? "trier" as const : on("bibliotheque") ? "bibliotheque" as const : null; if (!src) return null;
+    const host = hosts[src], { list, cur, sel } = host.now(), choix = new Set(sel), big = src === "trier" ? browser.viewer?.targets()[0]?.path : library.quick?.path, one = list.find((e) => e.path === (big ?? cur)) ?? null, l = one ? [one] : [];
+    return { cur: one, sel: choix.size > 1 ? list.filter((e) => choix.has(e.path)) : l, liste: list, direct: false, montage: false, aller: (p) => host.point(p), noter: (n) => void host.rate(l, n), colorer: (c) => void host.label(l, c) };
+  };
+  ecran.brancher(regard);
   const team = new Team(views.equipe);
   const assistant = new Assistant(views.assistant, () => {
     if (lastTab === "bibliotheque") return library.context();
