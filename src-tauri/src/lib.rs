@@ -1252,6 +1252,8 @@ pub fn run() {
             people::looks_model,
             people::people_analyze,
             people::people_meet,
+            people::people_split,
+            people::people_split_stop,
             people::people_known,
             ai_places,
             find::find_names,

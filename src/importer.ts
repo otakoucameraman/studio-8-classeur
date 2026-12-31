@@ -2,6 +2,7 @@
 import { dueDate } from "./deadline";
 import { people } from "./suivi";
 import { api, basename, Category, fileUrl, ImportPlaces, isTauri, join, notify, pickFolder, reveal, People, PersonCard, ProjectEntry, SourceDouble, SourceFile, Volume } from "./api";
+import { Crew } from "./crew";
 import { faceImg, sameName, whoKnown } from "./people";
 import { runJob } from "./jobs";
 import { failedList } from "./retouches";
@@ -106,6 +107,13 @@ export class Importer {
   doublesState: "" | "cherche" | "fait" | "erreur" = "";
   skipDoubles = true;
   aiReason = "";
+  /** Plusieurs personnes sur la carte (perso et client seulement). */
+  crew = new Crew({
+    files: () => this.fresh(), adding: () => !!this.cont,
+    wanted: () => settings.recognize && !!this.source && (this.category === "perso" || this.category === "client"),
+    render: () => { if (this.root.querySelector(".imp-cols")) this.render(); },
+    typed: () => this.crewTyped(),
+  });
   /** Imports en cours (plusieurs possibles en même temps). */
   copies = 0;
   get busy() { return this.copies > 0; }
@@ -122,6 +130,7 @@ export class Importer {
   /** Ouvre l'import sur une carte ou un dossier. */
   async start(path: string) {
     this.source = path;
+    this.crew.reset();
     this.items = [];
     this.unsupported = [];
     this.loading = true;
@@ -246,12 +255,24 @@ export class Importer {
 
   /** Personne connue : son nom, et le type de son dernier shooting, se remplissent tout seuls. */
   greet() {
+    if (this.crew.how === "dossiers") return this.crewTyped();
     const who = this.mainPerson()?.name;
     if (!who || this.clientTyped) return;
     this.client = who;
     const last = this.projects.filter((p) => sameName(p.client, who)).sort((a, b) => b.created - a.created)[0];
     if (last && !this.category) { this.category = last.category; this.deadline = defaultDeadline(last.category); }
     this.autoName();
+  }
+
+  /** Le nom du projet suit les noms des personnes, tant qu'il n'a pas été écrit à la main. */
+  private crewTyped() {
+    if (!this.clientTyped && !this.cont) {
+      this.client = this.crew.how === "dossiers" ? this.crew.together() : this.mainPerson()?.name ?? "";
+      this.autoName();
+      for (const [id, v] of [["#imp-client", this.client], ["#imp-name", this.name]]) { const i = this.root.querySelector(id) as HTMLInputElement | null; if (i) i.value = v; }
+    }
+    this.paintDest?.();
+    if (this.root.querySelector("#imp-go")) this.refreshGo();
   }
 
   private paintMet: (() => void) | null = null;
@@ -301,7 +322,7 @@ export class Importer {
   /** Demande au moteur où ira la copie ; l'écran se remet à jour quand la réponse change. */
   async findPlaces(sel: Item[]) {
     const some = [sel.find((i) => i.kind !== "video"), sel.find((i) => i.kind === "video")].filter((i): i is Item => !!i).map((i) => i.path);
-    const req = this.request(some);
+    const req = this.request(some, this.crew.how === "projets" ? this.crew.plan()[0]?.name : undefined);
     const key = JSON.stringify(req);
     if (key === this.placesFor) return;
     this.placesFor = key;
@@ -312,10 +333,12 @@ export class Importer {
   }
   private paintDest: (() => void) | null = null;
 
-  request(files: string[]) {
+  /** `who` : le projet de cette personne seule (« des shootings différents »). */
+  request(files: string[], who?: string) {
+    const client = who ?? this.client.trim();
     return {
-      files, drive: this.drive, category: this.category ?? "", name: this.name.trim() || this.client.trim(), client: this.client.trim(), date: this.date, deadlineDays: this.deadline, rename: shotPattern(this.client), notes: "",
-      deliverCount: this.deliverCount, assignee: this.assignee, videoName: !this.sameShoot ? this.videoName.trim() || null : null,
+      files, drive: this.drive, category: this.category ?? "", name: who ?? (this.name.trim() || client), client, date: this.date, deadlineDays: this.deadline, rename: shotPattern(client), notes: "",
+      deliverCount: this.deliverCount, assignee: this.assignee, videoName: !this.sameShoot && this.crew.how === "ensemble" ? this.videoName.trim() || null : null,
       photoDest: this.photoDest || null, videoDest: this.videoDest || null, studioLayout: this.studioLayout,
     };
   }
@@ -327,8 +350,22 @@ export class Importer {
     return this.items.filter((i) => this.days.has(i.day) && i.minutes >= a && i.minutes <= b && !this.skipTypes.has(fileType(i.path, i.kind)));
   }
 
-  selected(): Item[] {
+  /** Sans ceux déjà copiés. */
+  fresh(): Item[] {
     return this.chosen().filter((i) => !this.skipDoubles || !this.doubles.has(i.path));
+  }
+
+  /** Sans les personnes décochées. */
+  selected(): Item[] {
+    const out = this.crew.leftOut();
+    return this.fresh().filter((i) => !out.has(i.path));
+  }
+
+  private ready(sel: Item[]): boolean {
+    if (!sel.length || !this.category || !this.destOk() || this.crew.waiting()) return false;
+    if (this.crew.how === "projets") return this.crew.named();
+    const both = sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video");
+    return !!this.client.trim() && !!this.name.trim() && (!both || this.crew.how !== "ensemble" || this.sameShoot || !!this.videoName.trim());
   }
 
   render() {
@@ -346,7 +383,10 @@ export class Importer {
     }
     const byDay = new Map<string, Item[]>();
     for (const i of this.items) (byDay.get(i.day) ?? byDay.set(i.day, []).get(i.day)!).push(i);
-    const sel = this.selected();
+    void this.crew.find();
+    const sel = this.selected(), how = this.crew.how, apart = how === "projets";
+    // Relu à chaque affichage : un nom de personne tapé change le dossier annoncé.
+    const crowd = () => (how === "ensemble" ? [] : this.crew.plan().map((p) => p.name)), called = () => (apart ? crowd()[0] ?? "" : this.name);
     const selPhotos = sel.filter((i) => i.kind !== "video").length;
     const bytes = sel.reduce((s, i) => s + i.size, 0);
 
@@ -370,10 +410,10 @@ export class Importer {
     const drive = disks.find((v) => v.path === this.drive);
     const cat = drive?.config?.layout.categories.find((c) => c.key === this.category);
     const both = selPhotos > 0 && sel.length - selPhotos > 0;
-    const vName = both && !this.sameShoot ? this.videoName.trim() : this.name.trim();
+    const vName = both && !this.sameShoot && how === "ensemble" ? this.videoName.trim() : null;
     const nVideos = sel.length - selPhotos;
     const auto = (video: boolean) => drive?.config && this.category
-      ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...shootFolderPath(this.date, video ? vName : this.name, drive.config.layout, this.category)].join(" › ")
+      ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...shootFolderPath(this.date, video ? vName ?? called() : called(), drive.config.layout, this.category)].join(" › ")
       : "";
     const destBox = h("div.dest");
     const HOW = { choisi: "", appris: "Comme la dernière fois sur ce disque", vu: "Comme vos autres dossiers sur ce disque", studio: "" };
@@ -381,7 +421,7 @@ export class Importer {
       const custom = video ? this.videoDest : this.photoDest;
       const place = video ? this.places?.video : this.places?.photo;
       // Chemin complet : c'est exactement là que la copie ira.
-      const real = place && (this.name.trim() || custom) ? [drive?.config?.name ?? "", ...place.dir.slice(this.drive.length).split(/[\\/]/)].filter(Boolean).join(" › ") : "";
+      const real = place && (called().trim() || custom) ? [drive?.config?.name ?? "", ...place.dir.slice(this.drive.length).split(/[\\/]/)].filter(Boolean).join(" › ") : "";
       const shown = real || custom || auto(video);
       return h("div",
         h("div.dest-line",
@@ -398,20 +438,20 @@ export class Importer {
       const studio = [this.places?.photo, this.places?.video].some((p) => p?.how === "studio");
       destBox.replaceChildren(h("span.muted.small", "Rangé dans (vous pouvez modifier)"),
         ...[selPhotos ? destLine(false) : null, nVideos ? destLine(true) : null].filter((x): x is HTMLElement => !!x),
+        ...(crowd().length ? [h("div.small.muted.crew-dest", apart ? `Un dossier comme celui-ci pour chaque personne : ${crowd().join(", ")}.` : `Dedans, un dossier par personne : ${crowd().join(", ")}.`)] : []),
         ...(this.places?.habit && !this.photoDest && !this.videoDest
           ? [h("button.small.dest-swap", { onclick: () => { this.studioLayout = !studio; this.render(); } }, studio ? "Ranger comme mes autres dossiers" : "Utiliser plutôt le rangement de Studio 8")] : []));
     };
     this.paintDest = paintDest;
     paintDest();
     void this.findPlaces(sel);
-    const destOk = (!selPhotos || this.photoDest || drive?.config) && (!nVideos || this.videoDest || drive?.config);
 
     const typeBtns = (["mariage", "evenement", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
       this.leave(); this.category = c; this.deadline = defaultDeadline(c); this.autoName(); this.render();
       setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
     } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", !defaultDeadline(c) ? "sans délai" : c === "perso" ? `modèles · ${defaultDeadline(c)} j` : `livraison ${defaultDeadline(c)} j`)));
     const nameHint = h("span#imp-hint.hint");
-    const paintHint = () => { nameHint.textContent = this.client.trim() ? `Les fichiers s'appelleront ${shotNames(this.client, (sel[0]?.path.split(".").pop() ?? "NEF").toUpperCase())}` : "Obligatoire : c'est le nom que porteront les photos et les vidéos."; };
+    const paintHint = () => { nameHint.textContent = how === "dossiers" ? "Le nom du projet. Les fichiers, eux, porteront le nom de chaque personne." : this.client.trim() ? `Les fichiers s'appelleront ${shotNames(this.client, (sel[0]?.path.split(".").pop() ?? "NEF").toUpperCase())}` : "Obligatoire : c'est le nom que porteront les photos et les vidéos."; };
     paintHint();
     const personField = h("div.who-field", h("label.field", h("span", `Nom du ${this.category ? personLabel(this.category).toLowerCase() : "modèle ou du client"} (obligatoire)`), h("input#imp-client", { id: "imp-client", type: "text", value: this.client, list: "who-known", placeholder: this.category ? personPlaceholder(this.category) : "Awa", oninput: (e: Event) => {
       const was = this.cont; this.leave();
@@ -420,9 +460,8 @@ export class Importer {
       if (was) { this.autoName(); return this.retype(e); }
       if (this.autoName()) { const n = this.root.querySelector("#imp-name") as HTMLInputElement | null; if (n) n.value = this.name; }
       paintHint(); this.refreshGo();
-    } }), nameHint, whoKnown()), this.metBox());
+    } }), nameHint, whoKnown()), this.crew.active() ? null : this.metBox());
 
-    const canGo = sel.length && this.category && this.client.trim() && this.name.trim() && destOk && (!both || this.sameShoot || this.videoName.trim());
     this.root.replaceChildren(h("div.imp",
       h("div.imp-head", h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"), h("h2", "Importer depuis ", h("span.accent", basename(this.source))), h("div.grow"),
         h("span.muted", plural(this.items.length, "fichier"), " sur la source")),
@@ -444,13 +483,14 @@ export class Importer {
           this.recentBox()),
         h("section.imp-col",
           h("h3", "2. C'est quoi ?"),
-          personField,
+          apart ? null : personField,
           h("div.types", ...typeBtns),
-          h("label.field", h("span", "Nom du projet (libre)"), h("div.row",
+          this.crew.box(this.metState === "erreur"),
+          apart ? null : h("label.field", h("span", "Nom du projet (libre)"), h("div.row",
             h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Shooting perso - Awa" : "Shooting studio Awa", oninput: (e: Event) => { const was = this.cont; this.leave(); this.name = (e.target as HTMLInputElement).value; this.nameAuto = !this.name.trim(); if (was) this.retype(e); else this.refreshGo(); } }),
             h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer"))),
           this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null,
-          both ? h("div.card.soft.same-shoot",
+          both && how === "ensemble" ? h("div.card.soft.same-shoot",
             h("div.strong.small", "Les photos et les vidéos, c'est le même shooting ?"),
             h("div.row",
               h("button.small" + (this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = true; this.render(); } }, "Oui, même shooting"),
@@ -472,7 +512,7 @@ export class Importer {
             drive ? rolePicker(drive, () => this.render()) : null,
             drive && !drive.config ? h("span.hint", "Dites d'abord si ce disque est un baladeur (disque de travail) ou une archive.") : null),
           sel.length ? destBox : null,
-          h("button.primary.big#imp-go", { id: "imp-go", disabled: !canGo, onclick: () => this.run() }, sel.length ? `${this.cont ? "Ajouter" : "Copier"} ${plural(sel.length, "fichier")}` : "Copier")),
+          h("button.primary.big#imp-go", { id: "imp-go", disabled: !this.ready(sel), onclick: () => this.run() }, sel.length ? `${this.cont ? "Ajouter" : "Copier"} ${plural(sel.length, "fichier")}` : "Copier")),
       )));
   }
 
@@ -511,8 +551,7 @@ export class Importer {
     clearTimeout(this.soon);
     this.soon = window.setTimeout(() => void this.findPlaces(this.selected()), 250);
     const b = this.root.querySelector("#imp-go") as HTMLButtonElement | null;
-    const sel = this.selected(), both = sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video");
-    if (b) b.disabled = !(sel.length && this.category && this.client.trim() && this.name.trim() && this.destOk() && (!both || this.sameShoot || this.videoName.trim()));
+    if (b) b.disabled = !this.ready(this.selected());
   }
 
   destOk(): boolean {
@@ -572,22 +611,25 @@ export class Importer {
 
   async run() {
     const sel = this.selected();
-    if (!this.category || !this.client.trim() || !this.name.trim() || !this.destOk()) return;
+    if (!this.ready(sel)) return;
+    const how = this.crew.how, left = this.crew.left(), fresh = this.fresh().length;
     // Tout ce dont la copie a besoin est figé ici : on peut préparer un autre import pendant ce temps.
     const c = {
       category: this.category, name: this.name.trim(), date: this.date, deadline: this.cont ? null : this.deadline, drive: this.drive,
       photoDest: this.photoDest, assignee: this.assignee, source: this.source,
-      skipped: this.chosen().length - sel.length,
+      skipped: this.chosen().length - fresh,
     };
     // JPEG dont le RAW est déjà sur le disque (pas recopié) : il prendra le numéro de ce RAW.
     const stem = (p: string) => p.replace(/\.[^.\\/]+$/, "").toLowerCase();
     const paths = new Set(sel.map((i) => i.path)), stems = new Set(sel.map((i) => stem(i.path)));
     const known = [...this.doubles.values()].filter((d) => !d.onSource && !paths.has(d.path) && stems.has(stem(d.path))).map((d) => [d.path, d.at]);
-    const req = { ...this.request([...paths]), known };
-    if (!(sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video"))) req.videoName = null;
+    if (this.crew.active()) void this.crew.remember();
+    if (how === "projets") return this.runEach(known, left, c.skipped);
+    const req = { ...this.request([...paths]), known, groups: how === "dossiers" ? this.crew.groups() : [] };
+    if (how === "dossiers" || !(sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video"))) req.videoName = null;
     // Le visage inconnu prend le nom écrit : il sera reconnu à la prochaine carte.
     const face = this.mainPerson();
-    if (face && !face.name && (this.keepFace ?? (c.category === "perso" || c.category === "client"))) void api.peopleName("p", [face.id], this.client.trim()).catch(() => {});
+    if (!this.crew.active() && face && !face.name && (this.keepFace ?? (c.category === "perso" || c.category === "client"))) void api.peopleName("p", [face.id], this.client.trim()).catch(() => {});
     this.copies++;
     const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"),
       h("p.muted", "La progression s'affiche en bas à droite. Ne débranchez pas la carte ni le disque."),
@@ -608,7 +650,7 @@ export class Importer {
       const sub = rawSubdir(usedCfg?.layout);
       const rawDir = r.rawDir || (photoDir ? (sub && !c.photoDest ? join(photoDir, sub) : photoDir) : "");
       // Les aperçus se préparent pendant qu'on lit le résultat : le tri sera fluide.
-      if (rawDir) api.listFolder(rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
+      if (rawDir) api.listFolder(rawDir, how === "dossiers").then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
       if (rep.failed.length) toast(`Import « ${c.name} » : ${plural(rep.failed.length, "fichier")} en échec`, "err", 9000);
       else toast(`Import « ${c.name} » terminé et vérifié`, "ok", 5000);
       const bad = rep.failed.length;
@@ -623,13 +665,15 @@ export class Importer {
         return;
       }
       const exportNow = async () => {
-        const list = (await api.listFolder(rawDir, false)).filter((e) => e.kind !== "video");
+        const list = (await api.listFolder(rawDir, how === "dossiers")).filter((e) => e.kind !== "video");
         openExport(list, list.map((e) => e.path), photoDir!, c.name);
       };
       box.replaceChildren(
         h("div.done-ico", bad ? { style: "background:color-mix(in srgb, var(--red) 25%, transparent);color:var(--red)" } : {}, bad ? "!" : "✓"),
         bad ? h("p.err-text", h("strong", warning + ".")) : h("h3", "Copie terminée et vérifiée"),
         c.skipped ? h("p.muted", `${plural(c.skipped, "fichier")} déjà sur vos disques ou en double sur la carte : pas ${c.skipped > 1 ? "recopiés" : "recopié"}.`) : null,
+        left ? h("p.crew-left", left) : null,
+        how === "dossiers" ? h("p.muted", `Un dossier par personne : ${req.groups.map((g) => `${g.folder} (${g.files.length})`).join(", ")}.`) : null,
         h("p", plural(rep.copied, "fichier copié", "fichiers copiés"), rep.skipped ? ` · ${rep.skipped} déjà présents` : "", " · ", fmtSize(rep.bytes)),
         bad ? failedList(rep.failed) : null,
         c.deadline ? h("p.muted", `Compte à rebours lancé : ${c.category === "perso" ? "photos au modèle" : "livraison"} le ${fmtDate(dueDate({ shootDate: c.date, created: Date.now(), deadlineDays: c.deadline })!)} (${plural(c.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,
@@ -648,5 +692,65 @@ export class Importer {
       this.copies--;
       void this.loadProjects();
     }
+  }
+
+  /** Des shootings différents : un projet par personne cochée, copiés l'un après l'autre. */
+  private async runEach(known: string[][], left: string, skipped: number) {
+    // Tout est figé avant la première copie : on peut préparer un autre import pendant ce temps.
+    (this.root.querySelector("#imp-go") as HTMLButtonElement).disabled = true;
+    const source = this.source, category = this.category!, assignee = this.assignee, cfg = app.volumes.find((v) => v.path === this.drive)?.config;
+    const todo = await Promise.all(this.crew.plan().map(async (p) => {
+      const req = { ...this.request(p.files, p.name), known };
+      // « À vérifier » : ni client, ni délai, et les noms de la carte pour s'y retrouver.
+      if (!p.id) Object.assign(req, { client: "", rename: null, deadlineDays: null, deliverCount: null });
+      // Un dossier choisi à la main qui ne range pas de séances : chacun a le sien dedans.
+      const at = req.photoDest || req.videoDest ? await api.importPlaces(req).catch(() => null) : null;
+      if (req.photoDest && at?.photo?.dir === req.photoDest) req.photoDest = join(req.photoDest, p.name);
+      if (req.videoDest && at?.video?.dir === req.videoDest) req.videoDest = join(req.videoDest, p.name);
+      return { ...p, req };
+    }));
+    this.copies++;
+    const lines = todo.map((p) => h("div.row", h("strong.grow", p.name), h("span.small.muted", plural(p.files.length, "fichier")))), rows = h("div.crew-done", ...lines);
+    const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"), h("p.muted", "Un projet par personne, l'un après l'autre. Ne débranchez pas la carte ni le disque."), rows,
+      h("button", { onclick: () => { this.source = null; this.render(); } }, "Préparer un autre import pendant la copie"));
+    this.root.querySelector(".imp-cols")?.replaceWith(box);
+    const failed: [string, string][] = [];
+    let copied = 0, bytes = 0, refused = 0;
+    for (const [i, p] of todo.entries()) {
+      const row = lines[i];
+      try {
+        const r = await runJob(`Import « ${p.name} » · ${plural(p.files.length, "fichier")}`, (job) => api.importShoot(p.req, job), (x) => plural(x.report.copied, "fichier copié", "fichiers copiés"));
+        copied += r.report.copied; bytes += r.report.bytes; failed.push(...r.report.failed);
+        noteImport(r.photoDir, r.videoDir);
+        learnAct("import", source ?? "", r.photoDir ?? r.videoDir ?? "", r.report.copied, category);
+        const dir = r.rawDir ?? r.photoDir ?? r.videoDir;
+        if (r.rawDir) api.listFolder(r.rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
+        row.lastElementChild!.textContent = `${r.report.failed.length ? "!" : "✓"} ${plural(r.report.copied, "fichier copié", "fichiers copiés")}`;
+        if (dir) row.append(h("button.small", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: dir })) }, "Trier"));
+      } catch (e) {
+        // Une personne refusée (même nom qu'un autre client…) n'empêche pas les autres.
+        refused++;
+        row.lastElementChild!.textContent = "✗ pas copié"; row.classList.add("err-text");
+        row.after(h("div.small.err-text", `${p.name} : ${e}`));
+      }
+    }
+    if (assignee && !settings.team.people.includes(assignee)) settings.team.people.push(assignee);
+    if (cfg) settings.defaultDrive = cfg.name;
+    saveSettings();
+    const bad = failed.length || refused, warning = "Tout n'a pas été copié : ne formatez pas la carte";
+    toast(bad ? warning : `${plural(todo.length, "shooting copié", "shootings copiés")} et ${todo.length > 1 ? "vérifiés" : "vérifié"}`, bad ? "err" : "ok", bad ? 9000 : 5000);
+    notify("Sixtine Studio 8", bad ? warning : `Import terminé : ${plural(copied, "fichier copié", "fichiers copiés")}`);
+    const report = [
+      bad ? h("p.err-text", h("strong", warning + ".")) : h("h3", "Copie terminée et vérifiée"),
+      left ? h("p.crew-left", left) : null,
+      skipped ? h("p.muted", `${plural(skipped, "fichier")} déjà sur vos disques ou en double sur la carte : pas ${skipped > 1 ? "recopiés" : "recopié"}.`) : null,
+      h("p", plural(copied, "fichier copié", "fichiers copiés"), " · ", fmtSize(bytes)), rows,
+      failed.length ? failedList(failed) : null,
+    ].filter((x): x is HTMLElement => !!x);
+    if (box.isConnected) box.replaceChildren(h("div.done-ico", bad ? { style: "background:color-mix(in srgb, var(--red) 25%, transparent);color:var(--red)" } : {}, bad ? "!" : "✓"), ...report,
+      h("div.row.center", h("button.primary", { onclick: () => { this.source = null; this.render(); } }, "Terminer")));
+    else if (bad) { const m = modal("Import de la carte"); m.body.append(...report); m.foot.append(h("button.primary", { onclick: () => m.close() }, "Compris")); }
+    this.copies--;
+    void this.loadProjects();
   }
 }

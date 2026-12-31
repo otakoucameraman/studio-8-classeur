@@ -220,6 +220,8 @@ function liveFrame() {
   return { data: c.toDataURL("image/jpeg", 0.7), w: 960, h: 640, light: Math.round(220 * (1 - k)) };
 }
 let mockConfirm: (() => void) | null = null;
+/** Dernière recherche des personnes d'une carte : une nouvelle arrête la précédente. */
+let splitTurn = 0;
 async function fakeProgress(job: string, total: number, ms: number) {
   for (let i = 1; i <= total; i += Math.max(1, Math.round(total / 20))) {
     await new Promise((r) => setTimeout(r, ms / 20));
@@ -457,6 +459,15 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return people(paths);
     }
     case "people_meet": await new Promise((r) => setTimeout(r, 400)); return people(args.paths as string[], location.search.includes("inconnu") ? 1 : 0);
+    // « ?plusieurs » : la carte contient trois personnes qui se suivent, et quelques photos de dos.
+    case "people_split": {
+      const files = args.files as [string, number][], many = location.search.includes("plusieurs"), turn = ++splitTurn;
+      for (let i = 1; i <= 8; i++) { emit("split-progress", [Math.round((files.length * i) / 8), files.length]); await new Promise((r) => setTimeout(r, 150)); if (turn !== splitTurn) throw "Analyse arrêtée."; }
+      const l = [who.persons[0], ...who.persons.slice(1, many ? 3 : 1)], of: Record<string, string> = {};
+      files.forEach(([p], i) => { const x = i / files.length, k = !many || x < 0.5 ? 0 : x < 0.55 ? -1 : x < 0.8 ? 1 : 2; if (l[k]) of[p] = l[k].id; });
+      return { persons: l.map((c) => ({ id: c.id, name: c.name, face: c.face, count: Object.values(of).filter((x) => x === c.id).length, cover: "" })), of, asks: many ? who.asks : [] };
+    }
+    case "people_split_stop": splitTurn++; return null;
     case "people_name": {
       const l = args.kind === "p" ? who.persons : who.places, ids = args.ids as string[], first = l.find((x) => x.id === ids[0]);
       const same = args.name ? l.find((x) => x.name?.toLowerCase() === String(args.name).toLowerCase() && !ids.includes(x.id)) : null;
@@ -549,7 +560,13 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     // Jamais 02_SELECTION, 02_MONTAGE, 03_ASSETS ni un dossier de client récent : seulement ce que l'ancienne version préparait.
     case "unused_dirs": return [(args.path as string) + "/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 4 - 22 au 28 déc", (args.path as string) + "/PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Client 1/01_RAW", (args.path as string) + "/PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/03_A_RETOUCHER", (args.path as string) + "/PHOTOS/MARIAGES/2027"];
     case "remove_unused_dirs": return (args.dirs as string[]).length;
-    case "import_shoot": await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Shooting studio Awa - 21 décembre", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
+    case "import_shoot": if (location.search.includes("plusieurs")) {
+      const r = args.req as Req & { files: string[] };
+      ((window as unknown as { __imports?: unknown[] }).__imports ??= []).push(r);
+      await fakeProgress(args.job as string, r.files.length, 300);
+      return { photoDir: clientDir(r, false).toString(), videoDir: null, report: { copied: r.files.length, skipped: 0, failed: [], dest: "", bytes: r.files.length * 3e7 } };
+    }
+      await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Shooting studio Awa - 21 décembre", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
     case "ai_suggest_import": return { category: "client", projectName: "Shooting studio Awa", reason: "Fond uni et éclairage de studio, une seule personne : séance client en studio." };
     // Tri avec l'IA : review.ts a sa propre démo ; ces réponses servent seulement si on appelle les commandes directement.
     case "quality_analyze": return (args.paths as string[]).map((path, i) => ({ path, sharpness: (i * 37) % 100, brightness: 128, highlights: 0, shadows: 0, flags: (i * 37) % 100 < 15 ? ["flou"] : [], groupId: null, groupSize: 0, duplicateOf: null, error: null }));

@@ -74,7 +74,7 @@ pub struct QualityResult {
 // ---------- mesures sur l'image ----------
 
 /// Variance du laplacien (4 voisins) sur une zone, avec énergies de gradient x / y.
-fn laplacian_var(l: &GrayImage, x0: u32, y0: u32, x1: u32, y1: u32) -> (f32, f64, f64) {
+pub(crate) fn laplacian_var(l: &GrayImage, x0: u32, y0: u32, x1: u32, y1: u32) -> (f32, f64, f64) {
     let (w, h) = l.dimensions();
     let (x0, y0) = (x0.max(1), y0.max(1));
     let (x1, y1) = (x1.min(w - 1), y1.min(h - 1));

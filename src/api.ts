@@ -66,6 +66,8 @@ export interface RescueReport { moved: number; dest: string; moves: [string, str
 export interface DriveConfig { id: string; name: string; role: "baladeur" | "archive"; layout: Layout; created: number }
 export interface Volume { name: string; path: string; config: DriveConfig | null; isCard: boolean }
 /** Une personne ou un décor reconnu. « n12 » : gardé en mémoire ; « c… » : trouvé, pas encore nommé. */
+/** Une carte répartie par personne ; un fichier absent de `of` est à vérifier. */
+export interface PeopleSplit { persons: PersonCard[]; of: Record<string, string>; asks: People["asks"] }
 export interface PersonCard { id: string; name: string | null; count: number; face: string | null; cover: string }
 export interface PersonSpot { path: string; disk: string; rel: string; count: number; cover: string; names: string[] }
 export interface PersonWhere { id: string; name: string | null; folders: PersonSpot[]; photos: number; moved: number }
@@ -279,6 +281,9 @@ export const api = {
   /** Personnes et décors, reconnus sur l'ordinateur (progression : « people-progress »). */
   peopleAnalyze: (paths: string[]) => call<People>("people_analyze", { paths }),
   peopleMeet: (paths: string[]) => call<People>("people_meet", { paths }),
+  /** Qui est sur la carte, fichier par fichier : [chemin, heure en secondes]. Suivi : « split-progress ». */
+  peopleSplit: (files: [string, number][]) => call<PeopleSplit>("people_split", { files }),
+  peopleSplitStop: () => call<void>("people_split_stop"),
   peopleKnown: () => call<string[]>("people_known"),
   peopleStop: () => call<void>("people_stop"),
   /** Nomme ou réunit des groupes ; rend l'identifiant gardé. */

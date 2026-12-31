@@ -1563,6 +1563,135 @@ fn scan_all(dir: &Path, vs: &[search::Vol], roots: &[String], stop: &(dyn Fn() -
     Ok(out)
 }
 
+// ---------- import : une carte, plusieurs personnes ----------
+
+/// Fichier d'une carte : son chemin, son heure (secondes ; prise de vue, sinon date du fichier).
+pub type OnCard = (String, Option<i64>);
+
+/// Les personnes d'une carte. Un fichier absent de `of` est « à vérifier ».
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Split {
+    /// `count` : fichiers qui lui reviennent.
+    pub persons: Vec<Card>,
+    /// Fichier → la personne à qui il revient.
+    pub of: HashMap<String, String>,
+    /// « Est-ce la même personne ? » entre deux cartes montrées.
+    pub asks: Vec<Ask>,
+}
+
+/// Une prise : le RAW et son JPEG vont toujours ensemble.
+struct Take {
+    at: Option<i64>,
+    video: bool,
+    /// Aucun visage ; une personne au point ; plusieurs, sans pouvoir choisir.
+    who: Vec<String>,
+}
+
+/// Mise au point et taille d'un visage. Le portrait gardé a toujours la même taille : ses détails se
+/// comparent d'un visage à l'autre, un grand visage flou en a moins qu'un visage plus petit et net.
+fn sharp(f: &Face) -> f32 {
+    let Ok(l) = image::load_from_memory(&f.pic).map(|i| i.to_luma8()) else { return 0.0 };
+    let (w, h) = l.dimensions();
+    let (x0, y0, x1, y1) = (w / 6, h / 6, w * 5 / 6, h * 5 / 6);
+    let (n, sum, sq) = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).fold((0f32, 0f32, 0f32), |(n, a, b), (x, y)| {
+        let v = l.get_pixel(x, y)[0] as f32;
+        (n + 1.0, a + v, b + v * v)
+    });
+    if n == 0.0 {
+        return 0.0;
+    }
+    // Rapporté au contraste : un visage peu éclairé n'est pas un visage flou.
+    let contrast = (sq / n - (sum / n).powi(2)).max(0.0) + 25.0;
+    (crate::quality::laplacian_var(&l, x0, y0, x1, y1).0 / contrast).sqrt() * (f.b[2] * f.b[3]).sqrt().sqrt()
+}
+
+/// Les personnes au point parmi (qui, netteté) : une seule si elle se détache.
+fn in_focus(mut l: Vec<(String, f32)>) -> Vec<String> {
+    l.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if l.len() > 1 && l[0].1 >= l[1].1 * 1.4 {
+        l.truncate(1);
+    }
+    l.into_iter().map(|x| x.0).collect()
+}
+
+/// À qui revient chaque prise ; None : à vérifier. Une prise sans réponse (de dos, plusieurs personnes,
+/// vidéo) suit la personne photographiée juste avant ET juste après elle, jamais une seule des deux.
+fn share(takes: &[Take], known: &HashSet<String>) -> Vec<Option<String>> {
+    let mut times: HashMap<&String, usize> = HashMap::new();
+    for t in takes.iter().filter(|t| !t.video && t.who.len() == 1) {
+        *times.entry(&t.who[0]).or_default() += 1;
+    }
+    // Un inconnu vu une seule fois : passant, ou visage mal lu.
+    let sure = |t: &Take| (!t.video && t.who.len() == 1 && (times[&t.who[0]] > 1 || known.contains(&t.who[0]))).then(|| t.who[0].clone());
+    let mut out: Vec<Option<String>> = takes.iter().map(sure).collect();
+    let mut line: Vec<usize> = (0..takes.len()).filter(|i| takes[*i].at.is_some()).collect();
+    line.sort_by_key(|i| takes[*i].at);
+    let mut found = Vec::new();
+    for (k, i) in line.iter().enumerate().filter(|(_, i)| out[**i].is_none()) {
+        let t = &takes[*i];
+        let near = |q: Option<&usize>| q.filter(|q| (takes[**q].at.unwrap() - t.at.unwrap()).abs() <= if t.video { 600 } else { 180 }).and_then(|q| out[*q].clone());
+        let (a, b) = (near(line[..k].iter().rev().find(|q| out[**q].is_some())), near(line[k + 1..].iter().find(|q| out[**q].is_some())));
+        let fits = |w: &String| t.who.is_empty() || t.who.contains(w);
+        let who = match (a, b) {
+            (Some(a), Some(b)) if a == b => Some(a).filter(fits),
+            // Vidéo entre deux personnes : son visage doit être celui de l'une des deux.
+            (a, b) if t.video && t.who.len() == 1 => [a, b].into_iter().flatten().find(|w| *w == t.who[0]),
+            _ => None,
+        };
+        found.push((*i, who));
+    }
+    for (i, who) in found {
+        out[i] = who;
+    }
+    out
+}
+
+/// Range les fichiers d'une carte par personne. Rien n'est nommé ni déplacé.
+fn split(dir: &Path, files: &[OnCard], stop: &(dyn Fn() -> bool + Sync), progress: &(dyn Fn(usize, usize) + Sync)) -> R<Split> {
+    let mut at: HashMap<(PathBuf, bool), usize> = HashMap::new();
+    let mut takes: Vec<(Vec<usize>, bool)> = Vec::new();
+    for (i, (p, _)) in files.iter().enumerate() {
+        let video = kind(p) == Some("video");
+        let stem = Path::new(p).with_extension("");
+        let k = *at.entry((PathBuf::from(stem.to_string_lossy().to_lowercase()), video)).or_insert_with(|| { takes.push((vec![], video)); takes.len() - 1 });
+        takes[k].0.push(i);
+    }
+    // Une image par prise suffit : deux fois moins de lecture en RAW + JPEG.
+    let one = |t: &(Vec<usize>, bool)| files[t.0[0]].0.clone();
+    let photos: Vec<String> = takes.iter().filter(|t| !t.1).map(one).collect();
+    let mut seen = read_all(dir, &photos, stop, progress)?;
+    let mut out = Split::default();
+    for turn in 0..2 {
+        let r = sort(dir, &seen, 0)?;
+        let owner: HashMap<String, String> = r.persons.iter().flat_map(|c| items_of(&c.id).into_iter().map(move |i| (i, c.id.clone()))).collect();
+        let here: HashMap<&str, (&String, &Seen)> = seen.iter().map(|(p, k, x)| (p.as_str(), (k, x))).collect();
+        let list: Vec<Take> = takes.par_iter().map(|t| {
+            let p = one(t);
+            let who = here.get(p.as_str()).map_or(vec![], |(k, x)| {
+                let l: Vec<(String, f32)> = x.faces.iter().enumerate().filter_map(|(j, f)| Some((owner.get(&face_id(k, j))?.clone(), if x.faces.len() > 1 { sharp(f) } else { 1.0 }))).collect();
+                // Sans visage, mais déjà attribuée (à la main, ou de dos).
+                if l.is_empty() { r.photos.get(&p).map_or(vec![], |x| x.0.clone()) } else { in_focus(l) }
+            });
+            Take { at: t.0.iter().find_map(|i| files[*i].1), video: t.1, who }
+        }).collect();
+        let known = r.persons.iter().filter(|c| c.name.is_some()).map(|c| c.id.clone()).collect();
+        let whose = share(&list, &known);
+        // Vidéos entre deux personnes : on regarde qui est dessus, puis on recommence une fois.
+        let ask: Vec<String> = takes.iter().zip(&whose).filter(|(t, w)| t.1 && w.is_none()).map(|(t, _)| one(t)).collect();
+        if turn == 0 && !ask.is_empty() && whose.iter().flatten().collect::<HashSet<_>>().len() > 1 {
+            seen.extend(read_all(dir, &ask, stop, &|_, _| {})?);
+            continue;
+        }
+        out.of = takes.iter().zip(whose).filter_map(|(t, w)| Some((t, w?))).flat_map(|(t, w)| t.0.iter().map(move |i| (files[*i].0.clone(), w.clone()))).collect();
+        out.persons = r.persons.into_iter().filter_map(|mut c| { c.count = out.of.values().filter(|w| **w == c.id).count(); (c.count > 0).then_some(c) }).collect();
+        out.persons.sort_by_key(|c| std::cmp::Reverse(c.count));
+        let shown = |id: &String| out.persons.iter().any(|c| c.id == *id);
+        out.asks = r.asks.into_iter().filter(|a| a.kind == 'p' && shown(&a.a) && shown(&a.b)).collect();
+        break;
+    }
+    Ok(out)
+}
+
 // ---------- commandes ----------
 
 fn home(app: &AppHandle) -> R<PathBuf> {
@@ -1605,6 +1734,27 @@ pub async fn people_meet(app: AppHandle, paths: Vec<String>) -> R<People> {
         let seen = read_all(&dir, &paths, &|| false, &|_, _| {})?;
         sort(&dir, &seen, paths.len() - seen.len())
     }).await
+}
+/// Le tour de la dernière demande : une nouvelle, ou « Arrêter », met fin à la précédente.
+static SPLIT: AtomicU64 = AtomicU64::new(0);
+/// Qui est sur la carte, fichier par fichier (suivi : « split-progress »). Ce qui est lu reste en mémoire.
+#[tauri::command]
+pub async fn people_split(app: AppHandle, files: Vec<OnCard>) -> R<Split> {
+    let turn = SPLIT.fetch_add(1, Ordering::SeqCst) + 1;
+    work(move || {
+        let stop = || SPLIT.load(Ordering::SeqCst) != turn;
+        let step = (files.len() / 200).max(1);
+        let progress = |d: usize, n: usize| {
+            if (d.is_multiple_of(step) || d == n) && !stop() {
+                let _ = app.emit("split-progress", (d, n));
+            }
+        };
+        split(&home(&app)?, &files, &stop, &progress)
+    }).await
+}
+#[tauri::command]
+pub fn people_split_stop() {
+    SPLIT.fetch_add(1, Ordering::SeqCst);
 }
 #[tauri::command]
 pub async fn people_known(app: AppHandle) -> R<Vec<String>> {
@@ -1786,6 +1936,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    fn take(at: i64, who: &[&str]) -> Take {
+        Take { at: Some(at), video: false, who: who.iter().map(|x| x.to_string()).collect() }
+    }
+    #[test]
+    fn every_shot_goes_to_someone_or_is_checked() {
+        let film = |at, who: &[&str]| Take { video: true, ..take(at, who) };
+        let l = [
+            take(0, &["a"]), take(60, &[]), take(120, &["a"]), take(150, &["a", "b"]), take(180, &["a"]),
+            film(400, &[]), take(600, &["a"]),
+            // Entre deux personnes : ni l'une ni l'autre, sauf si la vidéo montre laquelle.
+            take(700, &[]), film(710, &[]), film(720, &["b"]), film(730, &["z"]),
+            take(800, &["b"]), take(810, &["a", "c"]), take(820, &["b"]),
+            // De dos longtemps après, inconnu vu une seule fois, sans heure.
+            take(5000, &[]), take(9000, &["b"]), take(9010, &["once"]), take(9020, &["b"]), Take { at: None, video: false, who: vec![] },
+        ];
+        let got = share(&l, &HashSet::new());
+        let say = |x: &Option<String>| x.clone().unwrap_or("?".into());
+        assert_eq!(got.iter().map(say).collect::<Vec<_>>().join(" "), "a a a a a a a ? ? b ? b ? b ? b ? b ?");
+        // Un visage connu compte même vu une seule fois.
+        assert_eq!(share(&l, &HashSet::from(["once".to_string()]))[16].as_deref(), Some("once"));
+    }
+    /// Un damier : net, ou adouci comme un visage hors de la zone de mise au point.
+    fn portrait(blur: f32, size: f32) -> Face {
+        let img = image::GrayImage::from_fn(112, 112, |x, y| image::Luma([if (x / 7 + y / 7) % 2 == 0 { 60 } else { 190 }]));
+        let img = if blur > 0.0 { image::imageops::blur(&img, blur) } else { img };
+        let mut pic = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut pic, 82).encode_image(&img).unwrap();
+        Face { b: [0.1, 0.1, size, size], score: 0.9, v: near(1, 0, 128), pic }
+    }
+    #[test]
+    fn the_face_in_focus_wins_over_the_biggest() {
+        let who = |l: &[Face]| in_focus(l.iter().enumerate().map(|(i, f)| (i.to_string(), sharp(f))).collect());
+        assert_eq!(who(&[portrait(3.0, 0.30), portrait(0.0, 0.12)]), ["1"], "grand et flou, petit et net");
+        assert_eq!(who(&[portrait(0.0, 0.30), portrait(0.0, 0.10)]), ["0"], "nets tous les deux : le plus grand");
+        assert_eq!(who(&[portrait(0.0, 0.20), portrait(0.0, 0.19)]).len(), 2, "côte à côte : on ne choisit pas");
+    }
+    /// Une carte inventée (vrais fichiers vides, visages inventés), du tri à la somme des groupes.
+    #[test]
+    fn a_card_is_split_without_losing_a_file() {
+        let d = tmp("carte");
+        let mut files: Vec<OnCard> = Vec::new();
+        let mut put = |n: &str, at: i64, who: &[usize]| {
+            let p = d.join(n);
+            fs::write(&p, n).unwrap();
+            let x = Seen { faces: who.iter().map(|k| Face { v: near(*k, files.len(), 128), ..portrait(0.0, 0.2) }).collect(), place: near(5, files.len(), 128) };
+            db(&d).unwrap().execute("INSERT OR REPLACE INTO seen(key,v,data) VALUES(?1,?2,?3)", params![key(&p).unwrap(), VERSION, pack(&x)]).unwrap();
+            files.push((p.to_string_lossy().into_owned(), Some(at)));
+        };
+        for i in 0..4 {
+            put(&format!("A_{i}.NEF"), i * 30, &[1]);
+            put(&format!("A_{i}.JPG"), i * 30, &[1]);
+            put(&format!("B_{i}.NEF"), 1000 + i * 30, &[2]);
+        }
+        put("A_9.NEF", 45, &[]);
+        put("DUO.NEF", 500, &[1, 2]);
+        put("V_1.MOV", 50, &[1]);
+        put("V_2.MOV", 600, &[2]);
+        put("V_3.MOV", 610, &[7]);
+        let r = split(&d, &files, &|| false, &|_, _| {}).unwrap();
+        assert_eq!(r.persons.iter().map(|c| c.count).collect::<Vec<_>>(), [10, 5], "{:?}", r.of);
+        let loose: Vec<&str> = files.iter().filter(|f| !r.of.contains_key(&f.0)).map(|f| f.0.rsplit('/').next().unwrap()).collect();
+        assert_eq!(loose, ["DUO.NEF", "V_3.MOV"]);
+        assert_eq!(r.persons.iter().map(|c| c.count).sum::<usize>() + loose.len(), files.len());
+        // Nommée ici, elle garde ce nom à la carte suivante.
+        let id = name(&d, "p", &[r.persons[0].id.clone()], Some("Awa")).unwrap();
+        let r = split(&d, &files, &|| false, &|_, _| {}).unwrap();
+        assert_eq!((r.persons[0].id.clone(), r.persons[0].name.as_deref()), (id, Some("Awa")));
+        assert_eq!(split(&d, &files, &|| true, &|_, _| {}).unwrap_err(), "Analyse arrêtée.");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// Vrais fichiers (vides) sur deux « disques », visages inventés : personne n'a besoin des modèles.
     #[test]
     fn a_person_is_found_on_every_disk() {
@@ -1873,6 +2094,25 @@ mod tests {
         let y = unpack(&pack(&x)).unwrap();
         assert!(dot(&x.faces[0].v, &y.faces[0].v) > 0.999 && dot(&x.place, &y.place) > 0.999 && y.faces[0].pic.len() == 300);
         assert!(unpack(&[3, 0, 0]).is_none());
+    }
+
+    /// Durée et répartition d'une carte entière : S8_PHOTOS=dossier S8_MODELES=dossier (sa mémoire y est écrite).
+    #[test]
+    #[ignore]
+    fn real_card() {
+        let (Ok(p), Ok(m)) = (std::env::var("S8_PHOTOS"), std::env::var("S8_MODELES")) else { return };
+        let mut l: Vec<OnCard> = std::fs::read_dir(p).unwrap().flatten().map(|e| e.path().to_string_lossy().into_owned()).filter(|p| kind(p).is_some()).map(|p| { let t = exifinfo::shot(Path::new(&p)).taken.as_deref().and_then(seconds); (p, t) }).collect();
+        l.sort();
+        for turn in ["première lecture", "déjà lues"] {
+            let t = std::time::Instant::now();
+            let r = split(Path::new(&m), &l, &|| false, &|_, _| {}).unwrap();
+            println!("{turn} : {:?} pour {} fichiers ; {:?} ; à vérifier {:?}", t.elapsed(), l.len(), r.persons.iter().map(|c| c.count).collect::<Vec<_>>(), l.iter().filter(|f| !r.of.contains_key(&f.0)).map(|f| f.0.rsplit('/').next().unwrap()).collect::<Vec<_>>());
+            // S8_COUPE : numéro du premier fichier de la deuxième personne ; ceux rangés du mauvais côté.
+            if let Some(k) = std::env::var("S8_COUPE").ok().and_then(|k| k.parse::<usize>().ok()) {
+                let who = |i: usize| r.of.get(&l[i].0);
+                println!("mal rangés : {:?}", (0..l.len()).filter(|i| who(*i).is_some_and(|w| Some(w) != who(if *i < k { 0 } else { k }))).collect::<Vec<_>>());
+            }
+        }
     }
 
     /// Vraies photos : S8_PHOTOS=dossier S8_MODELES=dossier cargo test … -- --ignored --nocapture
