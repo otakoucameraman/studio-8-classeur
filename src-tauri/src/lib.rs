@@ -292,6 +292,11 @@ async fn team_read(dir: String) -> R<Vec<serde_json::Value>> {
 }
 
 #[tauri::command]
+async fn c1_open(path: String) -> R<()> {
+    blocking(move || captureone::open(&path)).await
+}
+
+#[tauri::command]
 async fn c1_status(dir: String) -> R<std::collections::HashMap<String, &'static str>> {
     blocking(move || Ok(captureone::status(&dir))).await
 }
@@ -1266,6 +1271,7 @@ pub fn run() {
             copy_files,
             trash_files,
             delete_files,
+            c1_open,
             c1_status,
             team_publish,
             team_read,

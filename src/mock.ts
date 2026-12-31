@@ -229,6 +229,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return [...dirs, ...files, ...other];
     }
     case "open_default": return null;
+    case "c1_open": return null;
     case "list_dirs": if (/^\/Volumes\/[^/]+$/.test(String(args.path))) return ["CLIENT", "LIVRAISON CLIENTS", "PHOTO RETOUCHE", "PROJÀET PERSO", "SEDJRAU", "VIDEO", "WEDDING", "7 jours"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
       if (isShoot(String(args.path))) return workDirs(String(args.path)).map((n) => ({ name: n, path: `${args.path}/${n}` }));
       return ["Capture", "Selects", "Output"].map((n) => ({ name: n, path: `${args.path}/${n}` }));

@@ -14,6 +14,46 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Capture One le plus récent parmi les noms d'un dossier (« Capture One 23 », « Capture One »).
+/// Sans numéro : c'est le nom que prennent les versions actuelles, il passe devant.
+fn newest(names: Vec<String>) -> Option<String> {
+    names.into_iter()
+        .filter(|n| n.trim_end_matches(".app").starts_with("Capture One"))
+        .max_by_key(|n| {
+            let d: String = n.chars().filter(|c| c.is_ascii_digit()).collect();
+            d.parse::<u32>().unwrap_or(u32::MAX)
+        })
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir).map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
+}
+
+/// Ouvre un dossier (ou une photo) dans Capture One.
+pub fn open(path: &str) -> Result<(), String> {
+    if !Path::new(path).exists() {
+        return Err("ce dossier n'existe plus".into());
+    }
+    let absent = || "Capture One n'est pas installé sur cet ordinateur".to_string();
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let app = [PathBuf::from("/Applications"), Path::new(&home).join("Applications")].into_iter()
+            .find_map(|d| newest(names_in(&d)).map(|n| d.join(n))).ok_or_else(absent)?;
+        let o = std::process::Command::new("open").arg("-a").arg(app).arg(path).output().map_err(|e| e.to_string())?;
+        if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let exe = ["ProgramW6432", "ProgramFiles"].iter().filter_map(std::env::var_os).map(PathBuf::from)
+            .flat_map(|d| [d.join("Capture One"), d.join("Phase One"), d])
+            .find_map(|d| newest(names_in(&d)).map(|n| d.join(n).join("CaptureOne.exe")).filter(|e| e.is_file())
+                .or_else(|| Some(d.join("CaptureOne.exe")).filter(|e| e.is_file())))
+            .ok_or_else(absent)?;
+        std::process::Command::new(exe).arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
 const ADJUST: &[&str] = &[
     "exposure", "contrast", "brightness", "saturation", "highlight", "shadow", "recovery", "clarity",
     "structure", "dehaze", "vignet", "colorbalance", "heal", "clone", "grain", "mask", "skintone",
@@ -415,6 +455,14 @@ pub fn summary(project: &str) -> Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choisit_le_capture_one_le_plus_recent() {
+        let v = |l: &[&str]| newest(l.iter().map(|x| x.to_string()).collect());
+        assert_eq!(v(&["Capture One 22.app", "Safari.app", "Capture One 23.app"]).as_deref(), Some("Capture One 23.app"));
+        assert_eq!(v(&["Capture One 23.app", "Capture One.app"]).as_deref(), Some("Capture One.app"));
+        assert_eq!(v(&["Safari.app"]), None);
+    }
 
     #[test]
     fn detects_edits_and_exports() {
