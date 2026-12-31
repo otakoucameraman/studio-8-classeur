@@ -10,7 +10,8 @@ import { type LookHost, LooksPage } from "./looks-page";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
 import { afterUpdate, setBusyCheck, setTabCheck, startUpdateChecks, updateButton } from "./updates";
-import { boutonFenetres, ecran, panneau, type Regard } from "./ecrans";
+import { Accueil } from "./accueil";
+import { affichage, boutonFenetres, ecran, panneau, type Regard } from "./ecrans";
 import { findButton } from "./find";
 import { keepFresh, occupied } from "./fresh";
 import { askDrive, cleanUnused, legacyEmptyDirs, openSettings, refreshVolumes } from "./settings-view";
@@ -18,14 +19,28 @@ import { icon } from "./icons";
 import { claudeWorking } from "./background";
 import { runningJobs } from "./jobs";
 import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, diskWindowOpen, isSystemDisk, queueDiskExam } from "./diskorg";
-import { contextMenu } from "./menu";
+import { boutonPlus, contextMenu } from "./menu";
 import { app, h, loadSettings, saveSettings, settings, toast } from "./ui";
 
-type Tab = "projets" | "bibliotheque" | "trier" | "looks" | "importer" | "studio" | "equipe" | "assistant";
+type Tab = "accueil" | "projets" | "bibliotheque" | "trier" | "looks" | "importer" | "studio" | "equipe" | "assistant";
+
+/** Une phrase par écran, en affichage simple : la première chose à savoir. */
+const AIDE: Record<Tab, string> = {
+  accueil: "Cliquez sur ce que vous voulez faire. Le bouton « Accueil » vous ramène toujours ici.",
+  importer: "Répondez aux questions, de haut en bas. Vos photos sont copiées et vérifiées ; la carte n'est pas vidée.",
+  trier: "Cliquez sur une photo, puis appuyez sur 1 à 5 pour la noter, X pour la rejeter, Espace pour la voir en grand.",
+  looks: "Touchez un effet à droite, réglez-le, puis « Enregistrer la photo ». Votre photo d'origine n'est jamais changée.",
+  projets: "Une ligne par shooting. Le bouton à droite fait la prochaine étape.",
+  bibliotheque: "Double-cliquez sur un dossier pour l'ouvrir. Espace montre la photo en grand.",
+  studio: "Branchez l'appareil avec son câble, écrivez le nom, puis « Démarrer le shooting ».",
+  equipe: "Qui fait quoi, et pour quand.",
+  assistant: "Écrivez ou dites ce que vous voulez, avec vos mots. Rien n'est supprimé sans votre accord.",
+};
+const AIDE_MONTAGE = "Ajoutez vos vidéos avec « Importer », coupez avec « Couper ici », puis « Exporter ».";
 
 async function main() {
   await loadSettings();
-  const views = { projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), looks: h("main.view"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
+  const views = { accueil: h("main.view"), projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), looks: h("main.view"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
     // En quittant Looks, l'onglet d'où viennent les photos se place sur celle qu'on y regardait.
@@ -33,6 +48,8 @@ async function main() {
     (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
     if (t !== "assistant") lastTab = t;
+    if (t === "accueil") accueil.render();
+    aider(t);
     if (t === "projets") projects.refresh();
     if (t === "bibliotheque") library.show();
     if (t === "trier" || t === "bibliotheque") source = t;
@@ -42,22 +59,35 @@ async function main() {
     if (t === "assistant") assistant.show();
     if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.repaint(); browser.scrollIntoView(browser.cur); browser.grid.focus(); }, 0);
   };
-  const drivesBox = h("div.drives");
-  const top = h("header.top",
+  const drivesBox = h("div.drives.av", { "data-g": "Voir un disque" });
+  /** Onglets rangés dans « Menu » en affichage simple, avec le nom qu'ils y prennent. */
+  const RANGES: Partial<Record<Tab, string>> = { bibliotheque: "Bibliothèque (tous mes fichiers)", studio: "Shooter branché (En connecté)", equipe: "Équipe", assistant: "Assistant Claude" };
+  const top = h("header.top.zone",
     h("div.brand", h("span.logo"), "Sixtine Studio 8"),
-    h("nav.tabs", ...([["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["looks", "Looks", "Pellicules, tirages, objectifs et grain sur les photos et vidéos choisies dans Trier ou dans la Bibliothèque"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
-      const b = h("button.tab-" + k, { onclick: () => show(k), title: tip }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
+    h("nav.tabs", ...([["accueil", "Accueil", "Que voulez-vous faire ?"], ["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["looks", "Looks", "Pellicules, tirages, objectifs et grain sur les photos et vidéos choisies dans Trier ou dans la Bibliothèque"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+      const b = h("button.tab-" + k + (k === "accueil" ? ".si" : RANGES[k] ? ".av" : ""), { onclick: () => show(k), title: tip, "data-g": "Aller à", "data-nom": RANGES[k] }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), findButton(), drivesBox,
     updateButton(), boutonFenetres(),
-    h("button.icon.settings-btn", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")));
-  document.body.append(top, views.projets, views.bibliotheque, views.trier, views.looks, views.importer, views.studio, views.equipe, views.assistant);
+    boutonPlus(() => [], ".si.menu-btn", "☰ Menu"),
+    h("button.icon.settings-btn.av", { title: "Réglages", onclick: () => openSettings() }, icon("reglages")),
+    // Jamais à l'écran : seulement une ligne du « Menu ».
+    h("button.av.si", { onclick: () => affichage("complet") }, "Affichage complet (tous les boutons)"));
+  const aide = h("span.grow");
+  const aider = (t: Tab) => { aide.textContent = t === "looks" && looks.monte ? AIDE_MONTAGE : AIDE[t]; };
+  window.addEventListener("planche:aide", () => { if (views.looks.classList.contains("active")) aider("looks"); });
+  const annuler = () => views.looks.classList.contains("active") ? looks.annuler() : void browser.undoLast().then(() => { if (library.visible) library.refresh(); });
+  document.body.append(top, h("div.aide-bar.si", h("span.ampoule", "💡"), aide, h("button", { title: "Annule la dernière chose faite (Cmd/Ctrl + Z)", onclick: annuler }, "↶ Annuler")), views.accueil, views.projets, views.bibliotheque, views.trier, views.looks, views.importer, views.studio, views.equipe, views.assistant);
 
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const library = new Library(views.bibliotheque, browser);
   let lastTab: Tab = "projets";
   const looks = new LooksPage(views.looks);
+  const accueil = new Accueil(views.accueil, projects, {
+    importer: (c) => { show("importer"); if (c && importer.idle()) importer.start(c); }, trier: () => show("trier"), looks: () => show("looks"), montage: () => { show("looks"); void looks.montage(true); }, studio: () => show("studio"), projets: () => show("projets"),
+  });
+  window.addEventListener("planche:affichage", () => { if (settings.affichage !== "simple" && views.accueil.classList.contains("active")) show("projets"); });
   // Looks travaille sur les photos de Trier ou de la Bibliothèque : le dernier des deux qu'on a regardé.
   type Source = "trier" | "bibliotheque"; let source = "trier" as Source;
   const hosts: Record<Source, LookHost> = {
@@ -237,6 +267,7 @@ async function main() {
   // Un import préparé mais pas lancé compte aussi : ses réponses seraient perdues.
   setBusyCheck(() => importer.busy || !importer.idle() || looks.busy || studio.running || runningJobs > 0 || claudeWorking());
   setTabCheck(() => (Object.keys(views) as (keyof typeof views)[]).find((k) => views[k].classList.contains("active")) ?? "projets");
+  affichage();
   startUpdateChecks();
 
   // Le dossier affiché et les projets s'actualisent tout seuls.
@@ -256,7 +287,7 @@ async function main() {
   const back = await afterUpdate().catch(() => null);
   const card = app.volumes.find((v) => v.isCard && !v.config);
   if (card) { show("importer"); importer.start(card.path); }
-  else show((back && back in views ? back : "projets") as Tab);
+  else show((back && back in views ? back : settings.affichage === "simple" ? "accueil" : "projets") as Tab);
   if (settings.lastFolder) browser.open(settings.lastFolder).catch(() => {});
   if (!isTauri) document.body.classList.add("demo");
 }

@@ -542,7 +542,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "organize_propose": return { summary: "Dossier déjà bien rangé (démo).", observations: [], tree: [], legend: [], steps: [] };
     case "organize_apply": return (args.steps as { id: number; to: string | null }[]).map((s) => ({ id: s.id, ok: true, message: "Fait (démo)", newPath: s.to ?? undefined, moves: [] }));
     // Démo : un serveur de sélection en ligne fictif est déjà réglé.
-    case "load_settings": return settings ?? { online: { url: "https://planche-selection.studio8.workers.dev", token: "demo", studio: "Studio 8", maxEdge: 1600, days: 60, watermark: true } };
+    case "load_settings": return settings ?? { ...(location.search.includes("complet") ? { affichage: "complet" } : {}), online: { url: "https://planche-selection.studio8.workers.dev", token: "demo", studio: "Studio 8", maxEdge: 1600, days: 60, watermark: true } };
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;
     case "ensure_tree": return 0;

@@ -29,7 +29,7 @@ export async function appVersion(): Promise<string> {
 
 /** Bouton de version, en haut : il dit aussi où en est la mise à jour. */
 export function updateButton(): HTMLElement {
-  button = h("button.small.update-btn", { title: "Les mises à jour se font toutes seules. Cliquez pour vérifier maintenant.", onclick: () => checkForUpdate(true) }, "⟳ Mise à jour");
+  button = h("button.small.update-btn.av", { "data-g": "L'application", "data-nom": "Vérifier les mises à jour",  title: "Les mises à jour se font toutes seules. Cliquez pour vérifier maintenant.", onclick: () => checkForUpdate(true) }, "⟳ Mise à jour");
   appVersion().then((v) => { if (!ready && !loading) button!.textContent = `⟳ v${v}`; }, () => {});
   return button;
 }

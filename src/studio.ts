@@ -2,6 +2,7 @@
 // ou depuis le logiciel de la marque (dossier surveillé). Chaque photo est rangée aussitôt dans
 // le dossier du projet et affichée en grand. Ici on ne fait que capturer, regarder et noter :
 // pas de retouche.
+import { boutonPlus } from "./menu";
 import { api, basename, CameraInfo, CamSetting, Category, Color, fileUrl, isTauri, isFullscreen, listen, pickFolder, reveal, setFullscreen, TetherDownload, TetherPreview, TetherShot, TetherStatus } from "./api";
 import type { Vue } from "./ecran-fil";
 import type { Regard } from "./ecrans";
@@ -102,7 +103,7 @@ export class Studio {
   strip = h("div.st-strip");
   body = h("div.st-body", this.stage, this.strip);
   tools = h("div.st-tools");
-  aids = h("div.st-tools.st-aids");
+  aids = h("div.st-tools.st-aids.av", { "data-g": "Aides : lumière, netteté, cadre" });
   /** Réglages du shooting (colonne de gauche) : repliés pendant la séance pour laisser la place aux photos. */
   panel = true;
   full = false;
@@ -218,11 +219,11 @@ export class Studio {
     this.tools.replaceChildren(
       h("div.seg", btn("photo", "Photo", "Une photo en grand (touche E)"), btn("grille", "Grille", "Toutes les photos de la séance (touche G)"), btn("comparer", "Comparer", "Une photo de référence à côté de la dernière photo ou de la visée (touche C)")),
       v.view === "comparer" ? h("button.small", { title: "La photo affichée devient la référence (touche R)", onclick: () => this.keepRef() }, "Garder comme référence") : null,
-      v.view === "grille" || this.full ? null : h("select.st-pos", { title: "Place de la bande de photos", onchange: (e: Event) => { const el = e.target as HTMLSelectElement; v.strip = el.value as typeof v.strip; el.blur(); saveSettings(); this.layout(); this.paintTools(); this.markOn(); } },
+      v.view === "grille" || this.full ? null : h("select.st-pos.av", { "data-g": "La bande de photos", title: "Place de la bande de photos", onchange: (e: Event) => { const el = e.target as HTMLSelectElement; v.strip = el.value as typeof v.strip; el.blur(); saveSettings(); this.layout(); this.paintTools(); this.markOn(); } },
         ...([["auto", "Bande : automatique"], ["bas", "Bande en bas"], ["droite", "Bande à droite"], ["gauche", "Bande à gauche"], ["cachee", "Bande cachée"]] as const).map(([k, l]) => h("option", { value: k, selected: v.strip === k }, l))),
-      this.full && v.view !== "grille" ? null : h("input.st-size", { type: "range", min: 50, max: v.view === "grille" ? 320 : 220, value: v[th], title: "Taille des vignettes", oninput: (e: Event) => { v[th] = +(e.target as HTMLInputElement).value; this.layout(); }, onchange: (e: Event) => { (e.target as HTMLElement).blur(); saveSettings(); } }),
+      this.full && v.view !== "grille" ? null : h("input.st-size.av", { type: "range", min: 50, max: v.view === "grille" ? 320 : 220, value: v[th], title: "Taille des vignettes", oninput: (e: Event) => { v[th] = +(e.target as HTMLInputElement).value; this.layout(); }, onchange: (e: Event) => { (e.target as HTMLElement).blur(); saveSettings(); } }),
       this.full ? null : h("button.small" + (this.panel ? ".on" : ""), { title: "Afficher ou cacher la colonne des réglages du shooting", onclick: () => { this.panel = !this.panel; this.paintTools(); this.layout(); } }, this.panel ? "Cacher les réglages" : "Réglages du shooting"),
-      h("button.small.st-fullbtn", { title: "Plein écran (touche F)", onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.setFull(!this.full); } }, this.full ? "✕ Quitter le plein écran" : "⛶ Plein écran"));
+      h("button.small.st-fullbtn", { title: "Plein écran (touche F)", onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.setFull(!this.full); } }, this.full ? "✕ Quitter le plein écran" : "⛶ Plein écran"), boutonPlus(undefined, ".small.si"));
   }
 
   keepRef() { if (this.current) { this.ref = this.current; this.paintStage(); this.measure(); } }
@@ -897,7 +898,7 @@ export class Studio {
     }
     if (!this.built) {
       this.built = true;
-      this.live.replaceChildren(this.bar, this.body, h("div.st-row", this.info2, this.tools, this.aids), this.ctrl);
+      this.live.replaceChildren(this.bar, this.body, h("div.st-row.zone", this.info2, this.tools, this.aids), this.ctrl);
     }
     this.layout(); this.paintTools();
     this.flushThumbs();

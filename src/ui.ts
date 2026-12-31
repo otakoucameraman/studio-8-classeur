@@ -430,6 +430,8 @@ export interface Settings {
   libInfo: boolean;
   /** Trier : vue choisie au centre. */
   trierVue: "grille" | "image" | "comparer";
+  /** Affichage simple (peu de boutons, le reste dans « Plus d'options ») ou complet ; rubriques repliées en affichage simple. */
+  affichage: "simple" | "complet"; plisSimple: string[];
   /** Fenêtres (ecrans.ts) : largeurs changées, panneaux cachés, rubriques repliées, deuxième écran, dispositions enregistrées. */
   fenetres: import("./ecrans").Disposition & { plies: string[]; miennes: ({ nom: string } & import("./ecrans").Disposition)[] };
   libSize: number;
@@ -503,6 +505,8 @@ export const DEFAULTS: Settings = {
   libMode: "icons",
   libInfo: true,
   trierVue: "grille",
+  affichage: "simple",
+  plisSimple: ["trier.Favoris", "trier.Paniers", "trier.Prise de vue", "bibliotheque.Favoris", "bibliotheque.Recherches rapides"],
   fenetres: { tailles: {}, caches: [], ecran: false, plies: [], miennes: [] },
   libSize: 150,
   libLast: "",

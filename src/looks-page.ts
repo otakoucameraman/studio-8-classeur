@@ -5,7 +5,7 @@ import { makeVideoThumb } from "./browser";
 import { forLooks, hasLook, keepLook, lookMap, type LookPhoto, Looks, looksCopy, looksExists, looksMkdir, looksPut, looksStamp, looksTurned, slash } from "./looks";
 import { exportedWords, lookQuality, openLookExport } from "./looks-export";
 import { ecran, montrer, type Regard } from "./ecrans";
-import { closeMenu, contextMenu, type MenuItem } from "./menu";
+import { boutonPlus, closeMenu, contextMenu, type MenuItem } from "./menu";
 import { putInSelection } from "./retouches";
 import { h, isSelectAll, isTyping, lasso, macRightClick, noteExport, settings, toast } from "./ui";
 
@@ -34,7 +34,7 @@ const KEYS: Record<string, Color> = { "6": "red", "7": "yellow", "8": "green", "
 export class LooksPage {
   readonly looks: Looks;
   private host: LookHost | null = null; private list: LookItem[] = []; private entry: LookItem | null = null; private picked = new Set<string>(); private cells = new Map<string, HTMLElement>();
-  private bar = h("div.dv-tools"); private opts = h("div.dv-opts"); private stage = h("div.dv-stage"); private wait = h("div.dv-wait"); private strip = h("div.dv-strip"); private panel = h("div.dv-panel");
+  private bar = h("div.dv-tools"); private opts = h("div.dv-opts.zone"); private stage = h("div.dv-stage"); private wait = h("div.dv-wait"); private strip = h("div.dv-strip"); private panel = h("div.dv-panel");
   private hist = h("canvas.dv-hist", { width: 256, height: 72 }) as unknown as HTMLCanvasElement;
   private visible = false; private working = false; private turn = 0; private rec: { path: string; file: string; home: string; project?: boolean } | null = null; private histTimer = 0; private edge = 0;
 
@@ -76,7 +76,7 @@ export class LooksPage {
     } else this.looks.show();
     if (this.entry) return this.toLook();
     this.root.classList.add("lk-wait"); this.drawTools(); this.drawPanel();
-    this.stage.replaceChildren(h("div.dv-empty", h("p.strong", "Aucune photo à montrer"), h("p.muted", "Dans Trier ou dans la Bibliothèque, ouvrez un dossier de photos ou de vidéos, puis appuyez sur D.")));
+    this.stage.replaceChildren(h("div.dv-empty", h("p.strong", "Aucune photo à montrer"), h("p.muted", "Dans Trier ou dans la Bibliothèque, ouvrez un dossier de photos ou de vidéos, puis appuyez sur D."), h("button.primary.si", { onclick: () => this.host?.back("") }, "Choisir une photo")));
   }
   hide() { if (!this.visible) return; this.visible = false; closeMenu(); this.looks.hide(); if (this.entry) this.host?.point(this.entry.path); }
 
@@ -103,7 +103,7 @@ export class LooksPage {
   }
   /** Amène la photo ouverte dans Looks. En attendant, son aperçu reste à l'écran. */
   private async toLook(): Promise<void> {
-    const turn = ++this.turn, e = this.entry; if (!e) return; const now = () => turn === this.turn && this.visible;
+    const turn = ++this.turn, e = this.entry; if (!e) return; const now = () => turn === this.turn && this.visible && !this.monte; // le montage demandé entre-temps passe avant la photo
     this.root.classList.add("lk-wait"); this.drawTools(); this.drawPanel();
     this.stage.replaceChildren(h("img.lk-pic", { src: fileUrl(e.kind === "video" ? "thumb" : "preview", e.path, e.mtime), alt: "", onerror: (ev: Event) => (ev.target as HTMLElement).remove() }), this.wait); this.setWait("Ouverture…");
     if (this.working) return; // la demande en cours reprendra avec cette photo
@@ -173,13 +173,17 @@ export class LooksPage {
   private place() { this.looks.place(this.opts.offsetHeight, this.strip.offsetHeight, this.panel.offsetHeight); }
   /** Rien tant que la photo arrive : les boutons agiraient encore sur la précédente. */
   private state() { return this.root.classList.contains("lk-wait") ? null : this.looks.state(); }
-  private async montage(on: boolean) {
+  get monte() { return this.looks.kind === "montage"; }
+  /** « Annuler » de la barre d'aide : photo ou montage. */
+  annuler() { this.looks.ask("$('#bUndo').click()"); }
+  async montage(on: boolean) {
     if (on) await this.looks.montage(this.targets().filter((e) => e.kind === "video").map((e) => e.path)); else { await this.looks.setKind("photo"); if (this.entry) void this.toLook(); }
     this.drawTools();
   }
   private drawTools() {
     const l = this.looks, s = this.state(), mt = l.kind === "montage", tool = (name: string, tip: string, on: boolean, icon: string, go: () => void, off = false) => h("button.dv-tool" + (on ? ".on" : ""), { title: tip, "aria-label": name, disabled: off, onclick: go }, svg(icon), h("span", name));
     const mod = (id: string) => () => { montrer("looks.d"); l.ask(`modOpen('${id}')`); }, no = mt || !s;
+    window.dispatchEvent(new Event("planche:aide"));
     this.bar.replaceChildren(
       tool("Photo", mt ? "Quitter le montage" : "La photo ouverte", !mt && !s?.split, HAND, () => { if (mt) void this.montage(false); else if (s?.split) l.ask("$('#bSplit').click()"); }, !this.entry),
       tool("Comparer", "Rideau avant / après", !mt && !!s?.split, `<rect x="3.500" y="4.500" width="17" height="15" rx="1.500"/><path d="M12 2.500v19M6 12h3m6 0h3"/>`, () => l.ask("$('#bSplit').click()"), no),
@@ -188,9 +192,9 @@ export class LooksPage {
       h("div.dv-sep"),
       tool("Montage", "Assembler plusieurs vidéos", mt, `<path d="M3 8h18M3 16h18M3 4.500h18v15H3zM9 8v8M15 8v8"/>`, () => void this.montage(true)));
     this.opts.replaceChildren(this.host ? h("button.small", { title: `Revenir à cette photo dans ${this.host.name} (Échap)`, onclick: () => this.leave() }, "‹ " + this.host.name) : "", this.entry ? h("span.strong.dv-name", this.entry.name) : "", h("div.grow"), h("span.muted.small", s?.info ?? ""),
-      h("button.small", { title: "Ajuster à la fenêtre (F)", disabled: !s, onclick: () => l.ask("view.mode='100';toggleZoom()") }, "Ajuster"), h("button.small", { title: "Taille réelle (Z)", disabled: !s, onclick: () => l.ask("view.mode='fit';toggleZoom()") }, "100 %"),
+      h("button.small.av", { "data-g": "Taille de l'image", title: "Ajuster à la fenêtre (F)", disabled: !s, onclick: () => l.ask("view.mode='100';toggleZoom()") }, "Ajuster"), h("button.small.av", { "data-nom": "100 % : taille réelle", title: "Taille réelle (Z)", disabled: !s, onclick: () => l.ask("view.mode='fit';toggleZoom()") }, "100 %"),
       h("button.small" + (s?.before ? ".primary" : ""), { title: "Voir sans le look (Y)", disabled: !s, onclick: () => l.ask("setBefore(!view.before)") }, "Avant"),
-      h("button.small", { title: "Annuler (Cmd/Ctrl + Z)", disabled: !s?.undo, onclick: () => l.ask("histGo(-1)") }, "↶ Annuler"), h("button.small", { title: "Rétablir (Cmd/Ctrl + Maj + Z)", disabled: !s?.redo, onclick: () => l.ask("histGo(1)") }, "↷ Rétablir"));
+      h("button.small.co", { title: "Annuler (Cmd/Ctrl + Z)", disabled: !s?.undo, onclick: () => l.ask("histGo(-1)") }, "↶ Annuler"), h("button.small.av", { "data-g": "Revenir en arrière", title: "Rétablir (Cmd/Ctrl + Maj + Z)", disabled: !s?.redo, onclick: () => l.ask("histGo(1)") }, "↷ Rétablir"), boutonPlus(undefined, ".small.si"));
   }
   private leave() { if (this.entry) this.host?.back(this.entry.path); }
   private drawPanel() {

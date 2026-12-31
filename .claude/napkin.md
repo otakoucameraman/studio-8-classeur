@@ -79,3 +79,5 @@
    Do instead: panneau UXP fabriqué par `node plugin-photoshop/construire.mjs` à partir de Looks ; après un changement de Looks, refabriquer puis relancer `essais/`. Capture One ne permet pas l'équivalent : clic droit « Ouvrir dans Capture One » (l'utilisateur travaille en sessions).
 10. **[2026-12-31] Écran jugé « touffu et fouillis » ; deux écrans, s'inspirer de Lightroom et Capture One**
    Do instead: toute nouvelle action va dans « Plus ▾ » ou « Affichage ▾ », jamais un bouton de plus dans la barre ; toute nouvelle vue doit suivre sur le deuxième écran (`src/ecrans.ts`).
+11. **[2026-12-31] « N'importe quel enfant de 10 ans doit s'y retrouver » : affichage simple par défaut, complet au choix**
+   Do instead: un bouton secondaire porte la classe `av` (et `data-g`, `data-nom`) dans une zone `.zone` : il passe tout seul dans « Plus d'options » (`ranges` dans menu.ts) ; `.si` = seulement en simple, `.co` = seulement en complet. Un nouvel écran a sa phrase dans `AIDE` (main.ts). Essais écrits pour l'ancien écran : ouvrir la démo avec `?complet`.
