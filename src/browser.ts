@@ -139,6 +139,7 @@ export class Browser {
     this.grid.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; this.render(); }); }, { passive: true });
     new ResizeObserver(() => { const w = this.cellW, c = this.cols; this.layout(); if (w === this.cellW && c === this.cols) return this.render(); if (this.film) this.scrollIntoView(Math.max(0, this.cur)); this.render(true); }).observe(this.grid);
     document.addEventListener("keydown", (e) => this.onKey(e));
+    window.addEventListener("planche:affichage", () => { this.autres = null; this.tabs.show(0); this.buildSide(); this.buildFilters(); this.scheduleInfo(); });
     app.onChange(() => { this.buildSide(); if (!this.folder) this.showEmpty(); });
     this.showEmpty();
     // Clients et retouches mises à l'abri : mêmes Ctrl+Z et rafraîchissement que les déplacements faits ici.
@@ -151,10 +152,10 @@ export class Browser {
 
   // ---------- panneau gauche ----------
 
+  private autres: boolean | null = null;
   buildSide() {
     const vols = app.volumes;
-    this.sideBody.replaceChildren(
-      h("div.side-sec", h("h3", "Disques"),
+    const disks = h("div.side-sec", h("h3", "Disques"),
         vols.length ? vols.map((v) => h("div.node.vol", { onclick: () => this.openTree(v.path), title: "Clic droit : dire si c'est un baladeur ou une archive",
           oncontextmenu: (ev: MouseEvent) => { ev.preventDefault(); contextMenu(ev, [
             { label: (v.config?.role === "baladeur" ? "✓ " : "") + "C'est un baladeur (disque de travail)", action: () => setDriveRole(v, "baladeur") },
@@ -165,19 +166,21 @@ export class Browser {
           h("span.ico", v.isCard ? "▣" : v.config?.role === "archive" ? "⛁" : "⛀"),
           h("span.grow", v.config?.name ?? v.name),
           v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : h("span.tag.carte", { title: "Clic droit pour choisir" }, "Rôle ?"),
-        )) : h("div.muted.small", "Aucun disque externe")),
-      this.who.side,
-      h("div.side-sec", h("h3", "Dossiers", h("button.mini", { title: "Ouvrir un dossier…", onclick: async () => { const p = await pickFolder("Ouvrir un dossier"); if (p) { this.openTree(p); this.open(p); } } }, "＋")), this.tree),
-      h("div.side-sec", h("h3", "Favoris", this.folder ? h("button.mini", { title: "Ajouter le dossier courant", onclick: () => this.toggleFavorite() }, settings.favorites.includes(this.folder) ? "★" : "☆") : null),
+        )) : h("div.muted.small", "Aucun disque externe"));
+    const folders = h("div.side-sec", h("h3", "Dossiers", h("button.mini", { title: "Ouvrir un dossier…", onclick: async () => { const p = await pickFolder("Ouvrir un dossier"); if (p) { this.openTree(p); this.open(p); } } }, "＋")), this.tree);
+    const favs = h("div.side-sec", h("h3", "Favoris", this.folder ? h("button.mini", { title: "Ajouter le dossier courant", onclick: () => this.toggleFavorite() }, settings.favorites.includes(this.folder) ? "★" : "☆") : null),
         settings.favorites.length ? settings.favorites.map((f) => h("div.node", { onclick: () => this.open(f), title: f }, h("span.ico", "★"), h("span.grow", basename(f))))
-          : h("div.muted.small", "☆ pour garder un dossier ici")),
-      h("div.side-sec", h("h3", "Paniers", h("span.muted.small", "copier par couleur")), this.baskets),
-    );
+          : h("div.muted.small", "☆ pour garder un dossier ici"));
+    const baskets = h("div.side-sec", h("h3", "Paniers", h("span.muted.small", "copier par couleur")), this.baskets);
+    // Affichage simple : l'onglet Dossiers ne montre que les dossiers ; le reste est sur une seule ligne, dépliée tant qu'aucun dossier n'est ouvert.
+    this.sideBody.replaceChildren(...(settings.affichage !== "simple" ? [disks, this.who.side, folders, favs, baskets]
+      : [folders, h("details.side-autres", { open: this.autres ?? !(this.tree.childElementCount || settings.lastFolder), }, h("summary", { onclick: (e: Event) => { this.autres = !(e.currentTarget as HTMLElement).closest("details")!.open; } }, "Disques, favoris, paniers"), disks, favs, baskets)]));
     this.renderBaskets(); plier(this.sideBody, "trier");
     if (!this.tree.childElementCount && settings.lastFolder) this.openTree(dirname(settings.lastFolder));
   }
 
   async openTree(path: string) {
+    if (this.autres === null) this.sideBody.querySelector("details.side-autres")?.removeAttribute("open");
     this.tree.replaceChildren(this.treeNode({ name: basename(path) || path, path }, true));
   }
 
@@ -251,13 +254,14 @@ export class Browser {
     this.size ??= h("input.taille", { type: "range", min: 110, max: 420, value: settings.thumbSize, title: "Taille des vignettes", oninput: (e: Event) => { settings.thumbSize = +(e.target as HTMLInputElement).value; saveSettings(); this.layout(); this.render(true); } });
     const rec = h("label.check", { title: "Afficher aussi le contenu des sous-dossiers" }, h("input", { type: "checkbox", checked: this.recursive, onchange: (e: Event) => { this.recursive = (e.target as HTMLInputElement).checked; if (this.folder) this.open(this.folder); } }), "Sous-dossiers");
     const active = [this.filter.rejected !== "all", this.recursive, this.filter.kind !== "all", this.filter.c1 !== "all"].filter(Boolean).length;
+    const simple = settings.affichage === "simple", colors = simple ? h("div.grp", ...dots) : null;
     const wasOpen = this.filterBar.querySelector("details.more")?.hasAttribute("open");
     const more = h("details.more", wasOpen ? { open: true } : {}, h("summary", { title: "Photos ou vidéos, tri, rejetées, sous-dossiers" }, "Affichage", active ? h("span.count", String(active)) : null, " ▾"),
-      h("div.pop", h("div.field", h("span", "Montrer"), kind), h("div.field", h("span", "Ranger par"), sort), h("label.field", h("span", "Photos rejetées"), rej),
-        c1 ? h("label.field", h("span", "Capture One"), c1) : null, rec));
+      h("div.pop", h("div.field", h("span", "Montrer"), kind), colors ? h("div.field", h("span", "Seulement une couleur"), colors) : null, h("div.field", h("span", "Ranger par"), sort), h("label.field", h("span", "Photos rejetées"), rej),
+        c1 ? h("label.field", h("span", "Capture One"), c1) : null, rec, simple ? h("button.small", { onclick: () => this.tabs.show(1) }, "Tous les filtres…") : null));
     this.filterBar.style.display = this.folder || this.together ? "" : "none";
-    this.filterBar.replaceChildren(
-      h("span.si.muted", "Montrer"), rateBar(this.f, rebuild), h("div.grp" + (this.f.get("label").size ? "" : ".av"), { "data-g": "Montrer seulement une couleur" }, ...dots), picked, search, more, h("div.grow"),
+    this.filterBar.replaceChildren(...[
+      h("span.si.muted", "Montrer"), rateBar(this.f, rebuild), simple ? null : h("div.grp", ...dots), picked, search, more, h("div.grow"),
       h("div.actions",
         h("button.or", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "Mettre dans Sélection"),
         h("button.av", { "data-g": "Envoyer", "data-nom": "Exporter en JPEG", title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
@@ -267,7 +271,7 @@ export class Browser {
           { label: "Faire choisir ses photos au client…", action: () => this.sendButton().click() }, "-",
           { label: "✦ Trier avec l'aide de Claude…", action: () => this.claudeReview() }])),
       ...(this.f.count ? [h("div.factive", ...activeChips(this.f, rebuild))] : []),
-    );
+    ].filter((x): x is HTMLElement => !!x));
   }
 
   /** Panier : n'affiche que les photos de cette couleur. Si le dossier ouvert n'en a pas,
@@ -1305,7 +1309,7 @@ export class Browser {
       h("div.label-edit", ...COLORS.map((c) => h("button.lab" + (e.label === c ? ".on" : ""), { title: `${settings.labels[c].name} (${{ red: 6, yellow: 7, green: 8, blue: 9, purple: "V" }[c]})`, onclick: () => this.label(this.cibles(), c) }, h("span.dot." + c), settings.labels[c].name))),
       remarkCard(e.remark) ?? "",
       e.kind === "video" ? "" : h("div.side-sec", h("h3", "Prise de vue"), exif),
-      h("div.row.wrap", h("button.small.av", { "data-g": "Le fichier", "data-nom": "Voir le fichier sur le disque", title: "Afficher le fichier", onclick: () => reveal(e.path) }, "Afficher le fichier"), h("button.small", { onclick: () => this.openViewer(this.cur) }, "Agrandir"), canLook(e) ? h("button.small", { title: "Ouvrir dans Looks (D)", onclick: () => this.toLooks() }, "Looks") : null),
+      h("div.row.wrap", h("button.small.av", { "data-g": "Le fichier", "data-nom": "Voir le fichier sur le disque", title: "Afficher le fichier", onclick: () => reveal(e.path) }, "Afficher le fichier"), h("button.small" + (canLook(e) ? ".av" : ""), { "data-nom": "Agrandir (Espace)", onclick: () => this.openViewer(this.cur) }, "Agrandir"), canLook(e) ? h("button.small.action", { title: "Ouvrir dans Looks (D)", onclick: () => this.toLooks() }, h("span.co", "Looks"), h("span.si", "Donner un look")) : null),
       h("div.row",
         h("button.small.av", { "data-g": "Enlever", "data-nom": "Mettre à la corbeille", title: "Corbeille (Suppr)", onclick: () => this.trash(this.cibles()) }, "Corbeille"),
         h("button.small.danger.av", { "data-nom": "Supprimer pour toujours…", title: "Sans corbeille, après confirmation (Maj + Suppr)", onclick: () => this.deleteForever(this.cibles()) }, "Supprimer…"), boutonPlus(undefined, ".small.si")),

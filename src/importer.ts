@@ -106,6 +106,9 @@ export class Importer {
   doubles = new Map<string, SourceDouble>();
   doublesState: "" | "cherche" | "fait" | "erreur" = "";
   skipDoubles = true;
+  /** Affichage simple : « Plus d'options » ouvert, détail des fichiers déjà copiés montré. */
+  private plus = false;
+  private dups = false;
   aiReason = "";
   /** Plusieurs personnes sur la carte (perso et client seulement). */
   crew = new Crew({
@@ -121,6 +124,7 @@ export class Importer {
   constructor(root: HTMLElement) {
     this.root = root;
     app.onChange(() => { if (!this.source) this.render(); });
+    window.addEventListener("planche:affichage", () => { if (!this.source || root.querySelector(".imp-cols")) this.render(); });
     this.render();
   }
 
@@ -129,7 +133,7 @@ export class Importer {
 
   /** Ouvre l'import sur une carte ou un dossier. */
   async start(path: string) {
-    this.source = path;
+    this.source = path; this.plus = this.dups = false;
     this.crew.reset();
     this.items = [];
     this.unsupported = [];
@@ -362,10 +366,25 @@ export class Importer {
   }
 
   private ready(sel: Item[]): boolean {
-    if (!sel.length || !this.category || !this.destOk() || this.crew.waiting()) return false;
+    if (!sel.length || !this.category || !this.destOk() || this.crew.waiting() || this.crew.asking()) return false;
     if (this.crew.how === "projets") return this.crew.named();
     const both = sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video");
     return !!this.client.trim() && !!this.name.trim() && (!both || this.crew.how !== "ensemble" || this.sameShoot || !!this.videoName.trim());
+  }
+
+  /** Affichage simple : ce qu'il reste à répondre avant de copier, en clair à côté du bouton. */
+  private reste(sel: Item[]): string {
+    if (this.ready(sel)) return "";
+    if (!sel.length) return this.chosen().length ? "Tous ces fichiers sont déjà sur vos disques." : "Cochez au moins un jour.";
+    const l: string[] = [];
+    if (!this.category) l.push("choisir ce que c'est");
+    if (this.crew.how === "projets") { if (!this.crew.named()) l.push("écrire le nom de chaque personne"); }
+    else if (!this.client.trim()) l.push("écrire le nom");
+    else if (!this.name.trim()) l.push("écrire le nom du projet, dans « Plus d'options »");
+    if (this.crew.asking()) l.push("répondre à « C'est le même shooting ? »");
+    if (!this.destOk()) l.push(app.disks().length ? "dire ce qu'est le disque" : "brancher le disque où ranger les photos");
+    if (this.crew.waiting()) l.push("attendre la fin de la recherche des personnes");
+    return "Il reste à " + (l.join(", puis ") || "écrire le nom des vidéos, dans « Plus d'options »") + ".";
   }
 
   render() {
@@ -446,9 +465,10 @@ export class Importer {
     paintDest();
     void this.findPlaces(sel);
 
+    const simple = settings.affichage === "simple", faces = this.category === "perso" || this.category === "client";
     const typeBtns = (["mariage", "evenement", "client", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { onclick: () => {
       this.leave(); this.category = c; this.deadline = defaultDeadline(c); this.autoName(); this.render();
-      setTimeout(() => (this.root.querySelector("#imp-name") as HTMLInputElement)?.focus(), 0);
+      setTimeout(() => (this.root.querySelector(simple ? "#imp-client" : "#imp-name") as HTMLInputElement)?.focus({ preventScroll: simple }), 0);
     } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c]), h("span.small.muted", !defaultDeadline(c) ? "sans délai" : c === "perso" ? `modèles · ${defaultDeadline(c)} j` : `livraison ${defaultDeadline(c)} j`)));
     const nameHint = h("span#imp-hint.hint");
     const paintHint = () => { nameHint.textContent = how === "dossiers" ? "Le nom du projet. Les fichiers, eux, porteront le nom de chaque personne." : this.client.trim() ? `Les fichiers s'appelleront ${shotNames(this.client, (sel[0]?.path.split(".").pop() ?? "NEF").toUpperCase())}` : "Obligatoire : c'est le nom que porteront les photos et les vidéos."; };
@@ -460,59 +480,88 @@ export class Importer {
       if (was) { this.autoName(); return this.retype(e); }
       if (this.autoName()) { const n = this.root.querySelector("#imp-name") as HTMLInputElement | null; if (n) n.value = this.name; }
       paintHint(); this.refreshGo();
-    } }), nameHint, whoKnown()), this.crew.active() ? null : this.metBox());
+    } }), nameHint, whoKnown()), this.crew.active() || simple ? null : this.metBox());
 
-    this.root.replaceChildren(h("div.imp",
-      h("div.imp-head", h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"), h("h2", "Importer depuis ", h("span.accent", basename(this.source))), h("div.grow"),
-        h("span.muted", plural(this.items.length, "fichier"), " sur la source")),
+    const hours = h("div.row.wrap",
+        h("label.field.inline", h("span", "De"), h("input", { type: "time", value: this.from, onchange: (e: Event) => { this.from = (e.target as HTMLInputElement).value || "00:00"; this.render(); } })),
+        h("label.field.inline", h("span", "à"), h("input", { type: "time", value: this.to, onchange: (e: Event) => { this.to = (e.target as HTMLInputElement).value || "23:59"; this.render(); } })),
+        h("button.small", { onclick: () => { this.from = "00:00"; this.to = "23:59"; this.render(); } }, "Toute la journée"));
+    const unsupported = this.unsupported.length ? h("div.card.err.small",
+        "Non importés (format non pris en charge) : ", this.unsupported.map(([e, n]) => `${n} ${e}`).join(", "),
+        ". Copiez-les à la main avant de formater la carte.") : null;
+    const nameField = apart ? null : h("label.field", h("span", "Nom du projet (libre)"), h("div.row",
+        h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Shooting perso - Awa" : "Shooting studio Awa", oninput: (e: Event) => { const was = this.cont; this.leave(); this.name = (e.target as HTMLInputElement).value; this.nameAuto = !this.name.trim(); if (was) this.retype(e); else this.refreshGo(); } }),
+        h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer")));
+    const reason = this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null;
+    const sameBox = both && how === "ensemble" ? h("div.card.soft.same-shoot",
+        h("div.strong.small", "Les photos et les vidéos, c'est le même shooting ?"),
+        h("div.row",
+          h("button.small" + (this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = true; this.render(); } }, "Oui, même shooting"),
+          h("button.small" + (!this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = false; this.render(); setTimeout(() => (this.root.querySelector("#imp-vname") as HTMLInputElement)?.focus(), 0); } }, "Non, deux projets")),
+        this.sameShoot
+          ? h("div.small.muted", "Même nom pour les deux, chacun dans son dossier (voir « Rangé dans » plus bas).")
+          : h("label.field", h("span", "Nom du projet vidéo"), h("input#imp-vname", { id: "imp-vname", type: "text", value: this.videoName, placeholder: "Clip, making-of…", oninput: (e: Event) => { this.videoName = (e.target as HTMLInputElement).value; this.refreshGo(); } }))) : null;
+    const dateRow = this.cont ? h("div.card.soft.small", "Ces fichiers s'ajoutent à ", h("strong", this.cont.p.name), ". Son délai et ses réglages ne changent pas.") : h("div.row.wrap",
+        h("label.field.inline", h("span", "Date du shooting"), h("input", { type: "date", value: this.date, onchange: (e: Event) => { this.date = (e.target as HTMLInputElement).value || this.date; this.render(); } })),
+        this.category ? h("label.field.inline", h("span", this.category === "perso" ? "Délai" : "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours après le shooting"),
+          h("button.small", { title: "Livraison express : 2 semaines après le shooting", onclick: () => { this.deadline = 14; this.render(); } }, "Express 2 sem.")) : null);
+    const deliverRow = this.category && !this.cont ? h("div.row.wrap",
+        h("label.field.inline", h("span", "Photos à livrer"), h("input.num", { type: "number", min: 1, max: 2000, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } }), h("span.muted.small", "facultatif, à remplir plus tard si besoin")),
+        h("label.field.inline", h("span", "Qui retouche"), h("input", { type: "text", list: "imp-people", placeholder: "Nom", value: this.assignee, onchange: (e: Event) => { this.assignee = (e.target as HTMLInputElement).value.trim(); } }),
+          h("datalist#imp-people", ...people().map((n) => h("option", { value: n }))))) : null;
+    const diskField = h("label.field", h("span", "Disque de destination"),
+        disks.length ? h("select", { onchange: (e: Event) => { this.leave(); this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...disks.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`)))
+          : h("div.card.err.small", "Aucun disque externe branché. Branchez le disque où ranger le shooting."),
+        drive ? rolePicker(drive, () => this.render()) : null,
+        drive && !drive.config ? h("span.hint", "Dites d'abord si ce disque est un baladeur (disque de travail) ou une archive.") : null);
+    const what = simple && sel.length ? [selPhotos ? plural(selPhotos, "photo") : "", nVideos ? plural(nVideos, "vidéo") : ""].filter(Boolean).join(" et ") : plural(sel.length, "fichier");
+    const goBtn = h("button.primary.big#imp-go", { id: "imp-go", disabled: !this.ready(sel), onclick: () => this.run() }, sel.length ? `${this.cont ? "Ajouter" : "Copier"} ${what}` : "Copier");
+    const head = h("div.imp-head", h("button", { onclick: () => { this.source = null; this.render(); } }, "← Changer de source"), h("h2", "Importer depuis ", h("span.accent", basename(this.source))), h("div.grow"),
+      h("span.muted", plural(this.items.length, "fichier"), simple ? "" : " sur la source"));
+
+    if (simple) {
+      // Trois questions de haut en bas, le reste replié, et un seul bouton doré toujours visible.
+      const needDisk = !drive?.config, opt = (titre: string, ...x: (HTMLElement | null)[]) => x.some(Boolean) ? h("div.imp-opt", h("h3", titre), ...x) : null;
+      if (!faces) void this.meet();
+      this.root.replaceChildren(h("div.imp", head, h("div.imp-cols.imp-pas",
+        h("section.imp-col", h("h2.pas", h("i", "1"), "Quelles photos ?"), h("div.days", ...dayRows), this.doublesBox(), unsupported),
+        h("section.imp-col", h("h2.pas", h("i", "2"), "C'est quoi ?"), h("div.types", ...typeBtns),
+          apart ? h("p.muted", "Écrivez le nom de chaque personne sur sa fiche, juste en dessous.") : personField,
+          this.cont ? dateRow : null, needDisk ? diskField : null),
+        this.category && !faces ? null : h("section.imp-col", h("h2.pas", h("i", "3"), "Qui est sur les photos ?"),
+          faces ? [this.crew.active() ? null : this.metBox(), this.crew.box(this.metState === "erreur")] : h("p.muted", "Dites d'abord ce que c'est. Pour un client ou un shooting perso, je cherche les personnes.")),
+        h("details.imp-plus", { open: this.plus, ontoggle: (e: Event) => { this.plus = (e.target as HTMLDetailsElement).open; } }, h("summary", "Plus d'options"),
+          opt("Les fichiers", this.typeChooser(), hours),
+          opt("Le projet", nameField, reason, sameBox, this.cont ? null : dateRow, deliverRow, this.category && !faces ? this.metBox() : null),
+          opt("Le rangement", needDisk ? null : diskField, sel.length ? destBox : null),
+          opt("Une autre carte du même shooting", this.recentBox())),
+        h("div.imp-go", h("div.grow", h("div#imp-reste.strong", { title: "Aller à la question", onclick: () => {
+          const q = !this.category ? ".types" : !apart && !this.client.trim() ? "#imp-client" : this.crew.asking() ? ".crew-q" : apart ? ".crew-list" : ".days";
+          this.root.querySelector(q)?.scrollIntoView({ behavior: "smooth", block: "center" });
+        } }, this.reste(sel)), h("div.small.muted", sel.length ? `${fmtSize(bytes)}${drive ? ` · sur « ${drive.config?.name ?? drive.name} »` : ""}` : "")), goBtn))));
+      return;
+    }
+
+    this.root.replaceChildren(h("div.imp", head,
       h("div.imp-cols",
         h("section.imp-col",
           h("h3", "1. Quelles photos ?"),
           h("div.days", ...dayRows),
-          h("div.row.wrap",
-            h("label.field.inline", h("span", "De"), h("input", { type: "time", value: this.from, onchange: (e: Event) => { this.from = (e.target as HTMLInputElement).value || "00:00"; this.render(); } })),
-            h("label.field.inline", h("span", "à"), h("input", { type: "time", value: this.to, onchange: (e: Event) => { this.to = (e.target as HTMLInputElement).value || "23:59"; this.render(); } })),
-            h("button.small", { onclick: () => { this.from = "00:00"; this.to = "23:59"; this.render(); } }, "Toute la journée")),
+          hours,
           this.typeChooser(),
           h("div.card.soft.sum", h("strong", plural(selPhotos, "photo")), " et ", h("strong", plural(sel.length - selPhotos, "vidéo")), " · ", fmtSize(bytes),
             !sel.length ? h("div.small.muted", this.chosen().length ? "Tous ces fichiers sont déjà sur vos disques." : "Cochez au moins un jour.") : null),
           this.doublesBox(),
-          this.unsupported.length ? h("div.card.err.small",
-            "Non importés (format non pris en charge) : ", this.unsupported.map(([e, n]) => `${n} ${e}`).join(", "),
-            ". Copiez-les à la main avant de formater la carte.") : null,
+          unsupported,
           this.recentBox()),
         h("section.imp-col",
           h("h3", "2. C'est quoi ?"),
           apart ? null : personField,
           h("div.types", ...typeBtns),
           this.crew.box(this.metState === "erreur"),
-          apart ? null : h("label.field", h("span", "Nom du projet (libre)"), h("div.row",
-            h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Shooting perso - Awa" : "Shooting studio Awa", oninput: (e: Event) => { const was = this.cont; this.leave(); this.name = (e.target as HTMLInputElement).value; this.nameAuto = !this.name.trim(); if (was) this.retype(e); else this.refreshGo(); } }),
-            h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer"))),
-          this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null,
-          both && how === "ensemble" ? h("div.card.soft.same-shoot",
-            h("div.strong.small", "Les photos et les vidéos, c'est le même shooting ?"),
-            h("div.row",
-              h("button.small" + (this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = true; this.render(); } }, "Oui, même shooting"),
-              h("button.small" + (!this.sameShoot ? ".on.primary" : ""), { onclick: () => { this.sameShoot = false; this.render(); setTimeout(() => (this.root.querySelector("#imp-vname") as HTMLInputElement)?.focus(), 0); } }, "Non, deux projets")),
-            this.sameShoot
-              ? h("div.small.muted", "Même nom pour les deux, chacun dans son dossier (voir « Rangé dans » plus bas).")
-              : h("label.field", h("span", "Nom du projet vidéo"), h("input#imp-vname", { id: "imp-vname", type: "text", value: this.videoName, placeholder: "Clip, making-of…", oninput: (e: Event) => { this.videoName = (e.target as HTMLInputElement).value; this.refreshGo(); } }))) : null,
-          this.cont ? h("div.card.soft.small", "Ces fichiers s'ajoutent à ", h("strong", this.cont.p.name), ". Son délai et ses réglages ne changent pas.") : h("div.row.wrap",
-            h("label.field.inline", h("span", "Date du shooting"), h("input", { type: "date", value: this.date, onchange: (e: Event) => { this.date = (e.target as HTMLInputElement).value || this.date; this.render(); } })),
-            this.category ? h("label.field.inline", h("span", this.category === "perso" ? "Délai" : "Délai de livraison"), h("input.num", { type: "number", min: 1, max: 365, value: this.deadline ?? "", onchange: (e: Event) => { const v = +(e.target as HTMLInputElement).value; this.deadline = v > 0 ? v : null; } }), h("span.muted", "jours après le shooting"),
-              h("button.small", { title: "Livraison express : 2 semaines après le shooting", onclick: () => { this.deadline = 14; this.render(); } }, "Express 2 sem.")) : null),
-          this.category && !this.cont ? h("div.row.wrap",
-            h("label.field.inline", h("span", "Photos à livrer"), h("input.num", { type: "number", min: 1, max: 2000, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } }), h("span.muted.small", "facultatif, à remplir plus tard si besoin")),
-            h("label.field.inline", h("span", "Qui retouche"), h("input", { type: "text", list: "imp-people", placeholder: "Nom", value: this.assignee, onchange: (e: Event) => { this.assignee = (e.target as HTMLInputElement).value.trim(); } }),
-              h("datalist#imp-people", ...people().map((n) => h("option", { value: n }))))) : null,
-          h("label.field", h("span", "Disque de destination"),
-            disks.length ? h("select", { onchange: (e: Event) => { this.leave(); this.drive = (e.target as HTMLSelectElement).value; this.render(); } }, ...disks.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`)))
-              : h("div.card.err.small", "Aucun disque externe branché. Branchez le disque où ranger le shooting."),
-            drive ? rolePicker(drive, () => this.render()) : null,
-            drive && !drive.config ? h("span.hint", "Dites d'abord si ce disque est un baladeur (disque de travail) ou une archive.") : null),
+          nameField, reason, sameBox, dateRow, deliverRow, diskField,
           sel.length ? destBox : null,
-          h("button.primary.big#imp-go", { id: "imp-go", disabled: !this.ready(sel), onclick: () => this.run() }, sel.length ? `${this.cont ? "Ajouter" : "Copier"} ${plural(sel.length, "fichier")}` : "Copier")),
+          goBtn),
       )));
   }
 
@@ -536,8 +585,11 @@ export class Importer {
     for (const d of list) { const k = d.onSource ? "" : d.at.replace(/[\\/][^\\/]*$/, ""); (places.get(k) ?? places.set(k, []).get(k)!).push(d); }
     const rows = [...places].sort((a, b) => b[1].length - a[1].length);
     const nice = (dir: string) => { const v = app.volumes.find((x) => dir.startsWith(x.path)); return v ? [v.config?.name ?? v.name, ...dir.slice(v.path.length).split(/[\\/]/)].filter(Boolean).join(" › ") : dir; };
-    return h("div.card.soft.doubles",
-      h("div.strong", `${plural(list.length, "fichier")} déjà ${list.length > 1 ? "copiés" : "copié"}`),
+    const une = settings.affichage !== "simple" ? null : h("div.dup-une", h("span.grow", `${list.length} déjà ${list.length > 1 ? "copiés" : "copié"} : ${this.skipDoubles ? list.length > 1 ? "ils ne seront pas recopiés" : "il ne sera pas recopié" : list.length > 1 ? "ils seront copiés une deuxième fois" : "il sera copié une deuxième fois"}.`),
+      h("button.small", { onclick: () => { this.dups = !this.dups; this.render(); } }, this.dups ? "Cacher" : "Voir"));
+    if (une && !this.dups) return une;
+    return h("div.card.soft.doubles", une,
+      une ? null : h("div.strong", `${plural(list.length, "fichier")} déjà ${list.length > 1 ? "copiés" : "copié"}`),
       ...rows.slice(0, 5).map(([dir, l]) => h("div.dup-row", h("span.dup-n", String(l.length)),
         h("span.grow", dir ? nice(dir) : "En double sur la carte elle-même"),
         h("button.mini", { onclick: () => void reveal(l[0].at) }, "Voir"))),
@@ -552,6 +604,7 @@ export class Importer {
     this.soon = window.setTimeout(() => void this.findPlaces(this.selected()), 250);
     const b = this.root.querySelector("#imp-go") as HTMLButtonElement | null;
     if (b) b.disabled = !this.ready(this.selected());
+    const reste = this.root.querySelector("#imp-reste"); if (reste) reste.textContent = this.reste(this.selected());
   }
 
   destOk(): boolean {

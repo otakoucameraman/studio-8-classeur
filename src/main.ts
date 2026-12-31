@@ -36,7 +36,7 @@ const AIDE: Record<Tab, string> = {
   equipe: "Qui fait quoi, et pour quand.",
   assistant: "Écrivez ou dites ce que vous voulez, avec vos mots. Rien n'est supprimé sans votre accord.",
 };
-const AIDE_MONTAGE = "Ajoutez vos vidéos avec « Importer », coupez avec « Couper ici », puis « Exporter ».";
+const AIDE_MONTAGE = "Ajoutez vos vidéos avec « + Importer », coupez avec « Couper ici », puis « Exporter ».";
 
 async function main() {
   await loadSettings();

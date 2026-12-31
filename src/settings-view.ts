@@ -151,7 +151,7 @@ export async function cleanUnused(v: Volume, offer?: { dirs: string[]; decided?:
 }
 
 export function openSettings(tab = "general") {
-  const m = modal("Réglages", { wide: true });
+  const m = modal("Réglages", { wide: true, onClose: () => window.removeEventListener("planche:affichage", seen) });
   const tabs: [string, string, () => HTMLElement][] = [
     ["general", "Général", general], ["paniers", "Couleurs et paniers", paniers], ["delais", "Délais", delais],
     ["disques", "Disques et dossiers", disques], ["online", "Sélection en ligne", online], ["habitudes", "Mes habitudes", habitudes], ["claude", "Claude", claude], ["raccourcis", "Raccourcis", raccourcis],
@@ -162,7 +162,13 @@ export function openSettings(tab = "general") {
     nav.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
     pane.replaceChildren(tabs.find((t) => t[0] === id)![2]());
   };
-  tabs.forEach(([id, label]) => nav.append(h("button", { "data-id": id, onclick: () => show(id) }, label)));
+  const btn = (id: string) => h("button", { "data-id": id, onclick: () => show(id) }, tabs.find((t) => t[0] === id)![1]);
+  const groups: [string, string, string[]][] = [["L'application", "Sa présentation, ses mises à jour, son clavier.", ["general", "raccourcis"]], ["Mes photos", "Où elles vont, et ce que veut dire chaque couleur.", ["disques", "paniers"]],
+    ["Mes clients", "Quand livrer, et comment envoyer les photos.", ["delais", "online"]], ["Les aides", "Ce que l'application retient, et Claude.", ["habitudes", "claude"]]];
+  const paint = () => nav.replaceChildren(...(settings.affichage === "simple" ? groups.flatMap(([t, d, ids]) => [h("div.set-g", h("b", t), h("span.small.muted", d)), ...ids.map(btn)]) : tabs.map(([id]) => btn(id))));
+  paint();
+  const seen = () => { const on = nav.querySelector<HTMLElement>("button.on")?.dataset.id ?? tab; paint(); nav.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.id === on)); };
+  window.addEventListener("planche:affichage", seen);
   m.body.append(h("div.settings", nav, pane));
   m.foot.append(h("button.primary", { onclick: () => { saveSettings(); m.close(); app.emit(); } }, "Terminé"));
   show(tab);
@@ -231,7 +237,8 @@ function driveEditor(v: Volume, draft?: DriveConfig): HTMLElement {
   };
   example();
   const inp = (val: string, set: (s: string) => void, cls = "", placeholder = "") => h("input" + cls, { type: "text", value: val, placeholder, oninput: (e: Event) => set((e.target as HTMLInputElement).value) });
-  return h("div.card.drive",
+  const simple = settings.affichage === "simple";
+  const box = h("div.card.drive",
     h("div.row", h("strong.grow", c.name), h("span.tag." + c.role, c.role === "archive" ? "Archive" : "Baladeur"), h("span.muted.small", v.path)),
     h("div.grid2",
       h("label.field", h("span", "Nom"), inp(c.name, (s) => (c.name = s))),
@@ -268,6 +275,12 @@ function driveEditor(v: Volume, draft?: DriveConfig): HTMLElement {
     h("div.row",
       h("button.small", { onclick: () => cleanUnused(v) }, "Supprimer les dossiers vides…"),
       h("button.primary.small", { onclick: async () => { try { await api.saveDriveConfig(v.path, c); toast("Disque enregistré", "ok"); refreshVolumes(); } catch (e) { toast(String(e), "err"); } } }, "Enregistrer")));
+  // Affichage simple : le nom, le rôle et l'exemple ; les noms de dossiers et de sous-dossiers se déplient.
+  if (simple) {
+    const [grid, ...rest] = [...box.children].slice(1, -2), plus = h("details.imp-plus", { open: !!draft }, h("summary", "Plus d'options : noms des dossiers"), h("div.grid2", ...[...grid.children].slice(2)), ...rest);
+    hint.before(plus); plus.before(h("p.small.muted", "Exemple de rangement sur ce disque :"), hint);
+  }
+  return box;
 }
 
 function online(): HTMLElement {

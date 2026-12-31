@@ -370,7 +370,7 @@ export function sideTabs(side: HTMLElement, folders: HTMLElement, panel: HTMLEle
     side.scrollTop = 0;
     if (i === 1) onShow();
   };
-  const tabs = ["Dossiers", "Filtres", "Personnes"].slice(0, boxes.length).map((t, i) => h("button", { onclick: () => show(i) }, t));
+  const tabs = ["Dossiers", "Filtres", "Personnes"].slice(0, boxes.length).map((t, i) => h("button" + (i === 1 && who ? ".av" : ""), { onclick: () => show(i) }, t));
   side.append(h("div.seg.sidetabs", ...tabs), ...boxes);
   show(0);
   return { show, get open() { return at === 1; }, count: (n: number) => tabs[1].replaceChildren("Filtres", n ? h("span.count", String(n)) : "") };

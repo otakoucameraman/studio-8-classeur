@@ -106,6 +106,8 @@ export class Studio {
   aids = h("div.st-tools.st-aids.av", { "data-g": "Aides : lumière, netteté, cadre" });
   /** Réglages du shooting (colonne de gauche) : repliés pendant la séance pour laisser la place aux photos. */
   panel = true;
+  /** Affichage simple : « Plus d'options » ouvert. */
+  private plus = false;
   full = false;
   fullAt = 0;
   awakeTimer = 0;
@@ -150,6 +152,7 @@ export class Studio {
     // Fenêtre cachée ou réduite : personne ne regarde la visée.
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.hide(); });
     app.onChange(() => { if (!this.running) this.renderSetup(); });
+    window.addEventListener("planche:affichage", () => this.render());
     this.render();
   }
 
@@ -337,11 +340,12 @@ export class Studio {
   // ---------- avant la séance ----------
 
   renderSetup() {
-    const t = settings.tether;
+    const t = settings.tether, simple = settings.affichage === "simple";
     const dis = this.running || this.downloading;
     const seg = <T extends string>(cur: T, opts: [T, string][], set: (v: T) => void) =>
       h("div.seg", ...opts.map(([v, l]) => h("button" + (cur === v ? ".on" : ""), { disabled: dis, onclick: () => set(v) }, l)));
 
+    const keepOnCard = h("label.check", h("input", { type: "checkbox", checked: t.keepOnCard, disabled: dis, onchange: (e: Event) => { t.keepOnCard = (e.target as HTMLInputElement).checked; saveSettings(); } }), "Garder aussi les photos sur la carte de l'appareil");
     // 1. La source
     let sourceBox: HTMLElement;
     if (this.mode === "camera") {
@@ -357,7 +361,7 @@ export class Studio {
         : i.cameras.length ? h("div", h("span.dot.green"), " ", h("strong", i.cameras.join(", ")), " prêt")
         : this.noCameraHelp(i),
         h("div.row", h("button.small", { disabled: dis || this.checking, onclick: () => this.detect() }, "Détecter l'appareil")),
-        h("label.check", h("input", { type: "checkbox", checked: t.keepOnCard, disabled: dis, onchange: (e: Event) => { t.keepOnCard = (e.target as HTMLInputElement).checked; saveSettings(); } }), "Garder aussi les photos sur la carte de l'appareil"));
+        simple ? null : keepOnCard);
     } else {
       sourceBox = h("div",
         h("div.row", h("div.path.grow", t.watch || "Aucun dossier choisi"),
@@ -369,19 +373,21 @@ export class Studio {
     const balad = app.disks();
     if (!this.drive || !balad.some((v) => v.path === this.drive)) this.drive = (balad.find((v) => v.config?.name === settings.defaultDrive) ?? balad[0])?.path ?? "";
     const driveV = balad.find((v) => v.path === this.drive);
-    let destBox: HTMLElement;
+    let destBox: HTMLElement, more: (HTMLElement | null)[] = [];
     if (this.target === "new") {
       const lay = driveV?.config?.layout;
-      destBox = h("div",
-        h("div.types.small-types", ...(["client", "evenement", "mariage", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { disabled: dis, onclick: () => { this.category = c; this.renderSetup(); } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c])))),
-        this.whoField(dis),
-        field("Nom du projet (libre)", h("input#st-name", { type: "text", value: this.name, disabled: dis, placeholder: this.client.trim() || "Comme le nom ci-dessus", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } })),
-        field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } })),
-        balad.length
+      const types = h("div.types.small-types", ...(["client", "evenement", "mariage", "perso"] as Category[]).map((c) => h("button.type." + c + (this.category === c ? ".on" : ""), { disabled: dis, onclick: () => { this.category = c; this.renderSetup(); } }, h("span.type-ico", CATEGORY_ICON[c]), h("span", CATEGORY_LABEL[c])))), who = this.whoField(dis);
+      const project = field("Nom du projet (libre)", h("input#st-name", { type: "text", value: this.name, disabled: dis, placeholder: this.client.trim() || "Comme le nom ci-dessus", oninput: (e: Event) => { this.name = (e.target as HTMLInputElement).value; this.refreshGo(); } }));
+      const count = field("Photos à livrer (facultatif)", h("input.num", { type: "number", min: 1, disabled: dis, placeholder: "ex. 8", value: this.deliverCount ?? "", onchange: (e: Event) => { const v = Math.round(+(e.target as HTMLInputElement).value); this.deliverCount = v > 0 ? v : null; } }));
+      const disk = balad.length
           ? field("Disque", h("select", { disabled: dis, onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.renderSetup(); } }, ...balad.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`))))
-          : h("div.card.err.small", "Branchez un disque, ou choisissez « Dossier existant »."),
-        driveV ? rolePicker(driveV, () => this.renderSetup()) : null,
-        lay ? this.placeLine(driveV!.path, driveV!.config!.name, [driveV!.config!.name, lay.photos, lay.categories.find((c) => c.key === this.category)?.folder ?? "", ...shootFolderPath(this.projDate(), this.projName(), lay, this.category), rawSubdir(lay)].filter(Boolean).join(" › ")) : null);
+          : h("div.card.err.small", "Branchez un disque, ou choisissez « Dossier existant ».");
+      const role = driveV ? rolePicker(driveV, () => this.renderSetup()) : null;
+      const place = lay ? this.placeLine(driveV!.path, driveV!.config!.name, [driveV!.config!.name, lay.photos, lay.categories.find((c) => c.key === this.category)?.folder ?? "", ...shootFolderPath(this.projDate(), this.projName(), lay, this.category), rawSubdir(lay)].filter(Boolean).join(" › ")) : null;
+      const rest = [project, count, disk, role, place];
+      // En simple, le disque ne se montre que s'il manque quelque chose.
+      if (simple) { const show = driveV?.config ? [] : [disk, role]; destBox = h("div", types, who, ...show); more = rest.filter((x) => !show.includes(x)); }
+      else destBox = h("div", types, who, ...rest);
     } else {
       destBox = h("div",
         h("div.row", h("div.path.grow", this.existing || "Aucun dossier choisi"),
@@ -405,19 +411,34 @@ export class Studio {
         : h("button#st-dl.big.st-dl", { title: "Copier dans le projet les photos et vidéos restées sur la carte de l'appareil branché (celles déjà copiées sont ignorées)", onclick: () => this.download() }, "⬇ Récupérer les photos de l'appareil")
       : null;
 
+    const source = seg(this.mode, [["camera", "Appareil (câble USB)"], ["folder", "Dossier surveillé (Capture One ou logiciel de la marque)"]], (v) => { this.mode = v; t.mode = v; saveSettings(); if (v === "camera" && !this.info) this.detect(); this.renderSetup(); });
+    const target = seg(this.target, [["new", "Nouveau projet"], ["existing", "Dossier existant"]], (v) => { this.target = v; this.renderSetup(); });
+    const backup = field("Seconde copie de sécurité (autre disque, facultatif)",
+        h("div.row", h("div.path.grow", t.backup || "Aucune"),
+          t.backup ? h("button.small", { disabled: dis, onclick: () => { t.backup = ""; saveSettings(); this.renderSetup(); } }, "Retirer") : null,
+          h("button.small", { disabled: dis, onclick: async () => { const p = await pickFolder("Dossier de la seconde copie"); if (p) { t.backup = p; saveSettings(); this.renderSetup(); } } }, "Choisir…")));
+    if (simple) {
+      const opt = (titre: string, ...x: (HTMLElement | null)[]) => h("div.imp-opt", h("h3", titre), ...x);
+      this.setup.replaceChildren(
+        h("h2.pas", h("i", "1"), this.mode === "camera" ? "Branchez l'appareil" : "Le dossier à surveiller"), sourceBox,
+        h("h2.pas", h("i", "2"), this.target === "new" ? "C'est quoi ?" : "Où vont les photos ?"), destBox,
+        h("details.imp-plus", { open: this.plus, ontoggle: (e: Event) => { this.plus = (e.target as HTMLDetailsElement).open; } }, h("summary", "Plus d'options"),
+          opt("Qui déclenche ?", source, this.mode === "camera" ? keepOnCard : null),
+          opt("Le rangement", target, ...more), opt("Par sécurité", backup),
+          dl && !this.downloading ? opt("Photos restées sur la carte", dl) : null),
+        h("div.st-go", h("div#st-reste.small"), go, this.downloading ? dl : null), this.dlBar?.el ?? "");
+      return this.refreshGo();
+    }
     this.setup.replaceChildren(
       h("h2", "Shooting"),
       h("h3", "1. Source"),
-      seg(this.mode, [["camera", "Appareil (câble USB)"], ["folder", "Dossier surveillé (Capture One ou logiciel de la marque)"]], (v) => { this.mode = v; t.mode = v; saveSettings(); if (v === "camera" && !this.info) this.detect(); this.renderSetup(); }),
+      source,
       sourceBox,
       h("h3", "2. Où ranger les photos"),
-      seg(this.target, [["new", "Nouveau projet"], ["existing", "Dossier existant"]], (v) => { this.target = v; this.renderSetup(); }),
+      target,
       destBox,
       h("h3", "3. Options"),
-      field("Seconde copie de sécurité (autre disque, facultatif)",
-        h("div.row", h("div.path.grow", t.backup || "Aucune"),
-          t.backup ? h("button.small", { disabled: dis, onclick: () => { t.backup = ""; saveSettings(); this.renderSetup(); } }, "Retirer") : null,
-          h("button.small", { disabled: dis, onclick: async () => { const p = await pickFolder("Dossier de la seconde copie"); if (p) { t.backup = p; saveSettings(); this.renderSetup(); } } }, "Choisir…"))),
+      backup,
       h("div.st-go", go, dl),
       this.dlBar?.el ?? null,
     );
@@ -473,6 +494,8 @@ export class Studio {
     const b = this.setup.querySelector("#st-go") as HTMLButtonElement | null;
     // Pendant une récupération faite en séance, « Arrêter le shooting » reste possible (il arrête aussi la copie).
     if (b) b.disabled = !this.canStart() || (this.downloading && !this.running) || this.starting || this.stopping;
+    const reste = this.setup.querySelector("#st-reste");
+    if (reste) reste.textContent = this.canStart() ? "" : "Il reste à " + (!this.client.trim() ? "écrire le nom" : this.mode === "folder" && !settings.tether.watch ? "choisir le dossier à surveiller" : this.target === "existing" && !this.existing ? "choisir où vont les photos" : this.target === "new" && !this.drive ? "brancher le disque où ranger les photos" : "brancher l'appareil") + ".";
     const d = this.setup.querySelector("#st-dl") as HTMLButtonElement | null;
     if (d) d.disabled = this.downloading ? this.dlCancelled || this.stopping : !this.running && (!this.canStart() || (isTauri && !this.info?.gphoto));
   }
@@ -892,8 +915,8 @@ export class Studio {
         h("div.st-big", "◉"),
         h("h2", "Shooting"),
         h("p.muted", "Branchez l'appareil, démarrez, puis déclenchez avec le gros bouton, la barre d'espace ou l'appareil lui-même : chaque photo est rangée dans le projet et s'affiche aussitôt en grand."),
-        h("p.muted", "Visée en direct et réglages (ISO, vitesse, ouverture…) depuis l'ordinateur. Notez au fil de l'eau avec les touches 1 à 5."),
-        h("p.muted.small", "Vous préférez Capture One ? Choisissez « Dossier surveillé » : il déclenche, Sixtine Studio 8 range.")));
+        h("p.muted.co", "Visée en direct et réglages (ISO, vitesse, ouverture…) depuis l'ordinateur. Notez au fil de l'eau avec les touches 1 à 5."),
+        h("p.muted.small.co", "Vous préférez Capture One ? Choisissez « Dossier surveillé » : il déclenche, Sixtine Studio 8 range.")));
       return;
     }
     if (!this.built) {

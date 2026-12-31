@@ -3,7 +3,7 @@
 import { api, fileUrl, listen, PeopleSplit, PersonCard, SourceFile } from "./api";
 import { contextMenu } from "./menu";
 import { faceImg, sameName, whoKnown } from "./people";
-import { h, modal, plural, shotPattern } from "./ui";
+import { h, modal, plural, settings, shotPattern } from "./ui";
 
 /** Tout ensemble (comme d'habitude), un projet avec un dossier par personne, un projet par personne. */
 export type How = "ensemble" | "dossiers" | "projets";
@@ -28,6 +28,8 @@ const seconds = (f: SourceFile) => Math.round((f.taken ? new Date(f.taken.replac
 
 export class Crew {
   mode: How = "ensemble";
+  /** Affichage simple : aucune réponse n'est choisie d'avance, la copie attend celle du photographe. */
+  private answered = false;
   /** Retenir les visages nommés ici pour les prochaines cartes. */
   keep = true;
   state: "" | "cherche" | "fait" | "arret" | "erreur" = "";
@@ -47,7 +49,7 @@ export class Crew {
 
   reset() {
     if (this.state === "cherche") void api.peopleSplitStop();
-    this.mode = "ensemble"; this.keep = true; this.state = ""; this.r = null; this.key = "";
+    this.mode = "ensemble"; this.answered = false; this.keep = true; this.state = ""; this.r = null; this.key = "";
     this.names.clear(); this.off.clear(); this.into.clear(); this.moved.clear();
   }
 
@@ -81,6 +83,9 @@ export class Crew {
   get how(): How { return !this.active() ? "ensemble" : this.mode === "projets" && this.host.adding() ? "ensemble" : this.mode; }
   /** Répartition à attendre (des photos viennent d'être ajoutées) ; « tout ensemble » n'attend jamais. */
   waiting(): boolean { return this.how !== "ensemble" && this.state === "cherche"; }
+
+  /** « C'est le même shooting ? » attend une réponse. */
+  asking(): boolean { return settings.affichage === "simple" && !this.answered && this.active(); }
 
   private root(id: string): string { while (this.into.has(id)) id = this.into.get(id)!; return id; }
   cards(): Someone[] {
@@ -151,7 +156,21 @@ export class Crew {
     if (this.state === "erreur" && !quiet) out.push(line("Je n'ai pas pu chercher les personnes : " + this.error, "Réessayer", () => this.again()));
     if (!this.active()) return out;
     const l = this.cards(), who = l.filter((c) => c.id).length, how = this.how;
-    const pick = (m: How, text: string) => h("button.small" + (how === m ? ".on.primary" : ""), { onclick: () => { this.mode = m; this.host.typed(); this.host.render(); } }, text);
+    const simple = settings.affichage === "simple", choose = (m: How) => () => { this.mode = m; this.answered = true; this.host.typed(); this.host.render(); };
+    const left = l.some((c) => !c.on) ? h("div.small.crew-left", "Les personnes décochées restent sur la carte : elles ne sont ni copiées, ni effacées.") : null;
+    const keep = h("label.check.small", h("input#crew-keep", { type: "checkbox", checked: this.keep, onchange: (e: Event) => { this.keep = (e.target as HTMLInputElement).checked; } }), "Retenir ces visages et leurs noms pour la prochaine fois");
+    if (simple) {
+      const big = (m: How, text: string, dit: string) => h("button.choice" + (how === m && this.answered ? ".on" : ""), { onclick: choose(m) }, h("strong", text), h("span.small.muted", dit));
+      out.push(h("div.crew-q" + (this.answered ? "" : ".attend"), h("strong", `J'ai trouvé ${plural(who, "personne")}. C'est le même shooting ?`),
+        h("div.choices", big("dossiers", "Oui, un dossier par personne", "Un seul projet, et chacun a son dossier dedans."),
+          this.host.adding() ? null : big("projets", "Non, des shootings différents", "Un projet pour chaque personne."),
+          big("ensemble", "Tout copier ensemble", "Un seul dossier, sans séparer."))),
+        ...this.asks(l), h("div.crew-list", ...l.map((c) => this.card(c, l))));
+      if (left) out.push(left);
+      out.push(keep, ...(how === "projets" ? [whoKnown()] : []));
+      return out;
+    }
+    const pick = (m: How, text: string) => h("button.small" + (how === m ? ".on.primary" : ""), { onclick: choose(m) }, text);
     out.push(h("div.card.soft",
       h("div.strong", `${plural(who, "personne")} sur ces photos`),
       ...this.asks(l),
@@ -159,8 +178,7 @@ export class Crew {
       h("div.strong.small", "C'est le même shooting ?"),
       h("div.row.wrap", pick("dossiers", "Oui, un dossier par personne"), this.host.adding() ? null : pick("projets", "Non, des shootings différents"), pick("ensemble", "Tout copier ensemble")),
       h("div.small.muted", how === "dossiers" ? "Un seul projet, avec un dossier au nom de chaque personne." : how === "projets" ? "Un projet par personne, chacun avec son nom. Écrivez le nom de chaque personne cochée." : "Un seul dossier pour toutes les photos, comme d'habitude."),
-      l.some((c) => !c.on) ? h("div.small.crew-left", "Les personnes décochées restent sur la carte : elles ne sont ni copiées, ni effacées.") : null,
-      h("label.check.small", h("input#crew-keep", { type: "checkbox", checked: this.keep, onchange: (e: Event) => { this.keep = (e.target as HTMLInputElement).checked; } }), "Retenir ces visages et leurs noms pour la prochaine fois"),
+      left, keep,
       how === "projets" ? whoKnown() : null));
     return out;
   }
@@ -193,11 +211,11 @@ export class Crew {
       h("div.grow",
         c.id ? h("input.crew-name", { type: "text", list: "who-known", value: c.name, placeholder: this.title({ ...c, name: "" }, l) + " : son nom", oninput: (e: Event) => { this.names.set(c.id, (e.target as HTMLInputElement).value); this.host.typed(); } }) : h("strong", UNSURE),
         h("div.small.muted", n, c.id ? "" : " · de dos, à plusieurs, ou entre deux personnes")),
-      h("button.small", { title: "Voir ces photos et déplacer celles qui sont mal rangées", onclick: () => this.look(c, l) }, "Voir"),
+      h("button.small", { title: "Voir ces photos et déplacer celles qui sont mal rangées", onclick: () => this.look(c, l) }, settings.affichage === "simple" ? "Voir ses photos" : "Voir"),
       l.length > 1 ? h("button.small", { onclick: (e: MouseEvent) => contextMenu(e, [
-        ...l.filter((x) => x !== c && x.id).map((x) => ({ label: `Réunir avec ${this.title(x, l)}`, action: () => this.join(c, x) })),
+        ...l.filter((x) => x !== c && x.id).map((x) => ({ label: (settings.affichage === "simple" ? "" : "Réunir avec ") + this.title(x, l), action: () => this.join(c, x) })),
         ...(parts.length ? ["-" as const, { label: "Séparer à nouveau", action: () => { parts.forEach(([a]) => this.into.delete(a)); this.host.typed(); this.host.render(); } }] : []),
-      ]) }, "Réunir…") : null);
+      ]) }, settings.affichage === "simple" ? "C'est la même personne que…" : "Réunir…") : null);
   }
 
   /** Les photos d'une carte ; celles choisies passent sur une autre, le RAW avec son JPEG. */

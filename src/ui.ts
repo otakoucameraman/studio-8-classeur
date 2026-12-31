@@ -506,7 +506,7 @@ export const DEFAULTS: Settings = {
   libInfo: true,
   trierVue: "grille",
   affichage: "simple",
-  plisSimple: ["trier.Favoris", "trier.Paniers", "trier.Prise de vue", "bibliotheque.Favoris", "bibliotheque.Recherches rapides"],
+  plisSimple: ["trier.Favoris", "trier.Paniers", "trier.Prise de vue", "trier.Projet", "bibliotheque.Favoris", "bibliotheque.Recherches rapides"],
   fenetres: { tailles: {}, caches: [], ecran: false, plies: [], miennes: [] },
   libSize: 150,
   libLast: "",

@@ -462,12 +462,16 @@ dialog p{margin:0;color:var(--tx2);font-size:12px}
   #bKeys{display:none}
 }
 /* Affichage simple (choisi dans la fenêtre de Sixtine Studio 8) : l'essentiel, le reste dans « Plus d'options » et « Plus d'outils ». */
-body:not(.simple) .simp{display:none!important}
+body:not(.simple) .simp,body.simple .cmpl{display:none!important}
 body.simple :is(#bOpen,#bRedo,#bUndo,#bReset,#bCopy,#bPaste,#bSplit,#bZoom,#bKeys,#mSpd,#mMag,#mIn,#mOut,#mFxAdd,#mSon,#mFmt,#mMore){display:none!important}
 body.simple #mTools:not(:has(#mBlade.on)){display:none!important}
 body.simple:not(.tout) :is(#bPre,.lock,.foot,#nRow:not(:has(.nd~.nd))),body.simple:not(.tout) .tile:not(.on):is([data-id=lens],[data-id=prism],[data-id=diff],[data-id=hal],[data-id=fin],[data-id=zone],[data-id=dmg],[data-id=net],[data-id=flick]){display:none!important}
 body.simple #bExport{background:linear-gradient(180deg,#e9b95a,#d9a441);color:#1b1308;border-color:#d9a441;font-weight:600}
 body.simple button{font-size:13.5px}body.simple .tile b{font-size:13px}body.simple .tile small{font-size:11px}body.simple .hint,body.simple #tlh{font-size:12.5px}
+body.simple.mt #cAdd,body.simple.mt #zPh .row,body.simple.mt .sbar .g2:first-of-type,body.simple.mt:not(.tout) .tile[data-id=ref]:not(.on){display:none!important}
+body.simple #mTt.vide::before{content:"Vos titres seront ici"}body.simple #mSnd.vide::before{content:"Votre musique sera ici"}body.simple #mFx.vide::before{content:"Vos effets seront ici"}
+body.simple #mTrack.vide::before{content:"Posez une vidéo ici"}body.simple #binH{font-size:12.5px}
+body.simple #ttPan:not(.cla) .tcl,body.simple #ttPan:not(.reg) .treg{display:none!important}body.simple #ttPan :is(#ttMsg,#ttProps):empty{display:none}body.simple #ttPan .tth b{font-size:16px}body.simple #ttPan :is(.lb,.row label){font-size:13.5px}#ttPan .deplie{padding:9px}
 #tPlus{width:calc(100% - 20px);margin:4px 10px 12px;padding:10px}#mods:not(.home) #tPlus{display:none}
 </style>
 </head>
@@ -511,12 +515,12 @@ body.simple button{font-size:13.5px}body.simple .tile b{font-size:13px}body.simp
     <canvas id="gl"></canvas>
     <div id="drop"><div class="home">
       <h1>Studio 8</h1>
-      <p><span class="hmP">Copiez le look d'une photo de référence sur vos photos, ou partez d'une pellicule.</span><span class="hmV">Importez vos rushs, regardez-les dans la fenêtre Source, posez-les sur la ligne de montage et étalonnez-les clip par clip.</span></p>
+      <p><span class="hmP">Copiez le look d'une photo de référence sur vos photos, ou partez d'une pellicule.</span><span class="hmV"><span class="cmpl">Importez vos rushs, regardez-les dans la fenêtre Source, posez-les sur la ligne de montage et étalonnez-les clip par clip.</span><span class="simp">Mettez vos vidéos bout à bout, coupez ce qui est en trop, ajoutez un titre et de la musique.</span></span></p>
       <div class="cards">
         <div class="box" id="zRef"><div class="num">1</div><h2>Image de référence</h2><p>La photo dont vous voulez copier le rendu. Facultatif.</p><div class="row"><button id="bRef2">Choisir la référence…</button></div><p class="got" id="refGot"></p></div>
-        <div class="box" id="zPh"><div class="num">2</div><h2><span class="hmP">Photos ou vidéos à traiter</span><span class="hmV">Rushs à monter</span></h2><p><span class="hmP">Une ou plusieurs : elles iront dans la bibliothèque.</span><span class="hmV">Une ou plusieurs vidéos : elles iront dans les médias, à gauche.</span></p><div class="row"><button id="bOpen2" class="pri"><span class="hmP">Choisir des photos ou des vidéos…</span><span class="hmV">Choisir des vidéos…</span></button></div><p class="got"><button id="bDemo" class="ghost">Essayer avec une image de démonstration</button></p></div>
+        <div class="box" id="zPh"><div class="num">2</div><h2><span class="hmP">Photos ou vidéos à traiter</span><span class="hmV"><span class="cmpl">Rushs à monter</span><span class="simp">Vos vidéos</span></span></h2><p><span class="hmP">Une ou plusieurs : elles iront dans la bibliothèque.</span><span class="hmV"><span class="cmpl">Une ou plusieurs vidéos : elles iront dans les médias, à gauche.</span><span class="simp">Touchez « ＋ Importer », en bas, ou glissez-les ici.</span></span></p><div class="row"><button id="bOpen2" class="pri"><span class="hmP">Choisir des photos ou des vidéos…</span><span class="hmV">Choisir des vidéos…</span></button></div><p class="got"><button id="bDemo" class="ghost">Essayer avec une image de démonstration</button></p></div>
       </div>
-      <p><span class="hmP">Photos JPEG, PNG ou TIFF 8 / 16 bits, et vidéos MP4 ou MOV (y compris en log). Vous pouvez aussi glisser les fichiers dans chaque case.</span><span class="hmV">Vidéos MP4 ou MOV (y compris en log). Vous pouvez aussi glisser les fichiers ici.</span></p>
+      <p><span class="hmP">Photos JPEG, PNG ou TIFF 8 / 16 bits, et vidéos MP4 ou MOV (y compris en log). Vous pouvez aussi glisser les fichiers dans chaque case.</span><span class="hmV"><span class="cmpl">Vidéos MP4 ou MOV (y compris en log). Vous pouvez aussi glisser les fichiers ici.</span></span></p>
       <p class="priv">Tout le traitement est local : vos images ne quittent jamais cet appareil. L'exposition de vos photos est conservée.</p>
       <p class="priv" id="a2hs" hidden>Pour l'ouvrir comme une application, en plein écran : touchez le bouton Partager (le carré avec une flèche), puis « Sur l'écran d'accueil ».</p>
     </div></div>
@@ -545,23 +549,25 @@ body.simple button{font-size:13.5px}body.simple .tile b{font-size:13px}body.simp
       <div class="tth"><b>Titre animé</b><span class="msp" style="flex:1"></span><button id="ttPlay" title="Rejoue l'animation du titre">▶ Voir</button><button id="ttX">Fermer</button></div>
       <div class="lb">Votre texte</div>
       <textarea id="ttTxt" rows="3" placeholder="Une ligne par texte : le titre, puis le sous-titre.&#10;Pour aller à la ligne dans un même texte, tapez |"></textarea>
-      <div class="lb">Demander à Claude</div>
-      <textarea id="ttAsk" rows="3" placeholder="Décrivez ce que vous voulez. Exemples : « titre façon documentaire, élégant, lettre par lettre » · « annonce de promo dynamique pour ma story » · « date et lieu discrets en bas à gauche »"></textarea>
-      <div class="row"><label style="min-width:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="ttImg" checked> Montrer aussi l'image à Claude (couleurs et placement accordés)</label></div>
-      <div class="row"><button id="ttGo" class="pri">✦ Proposer des animations</button><button id="ttMore" hidden>Autres idées</button><button id="ttKey" title="Clé d'API Claude, gardée sur cet appareil">Clé Claude…</button></div>
+      <button id="ttCla" class="simp deplie"></button>
+      <div class="lb tcl">Demander à Claude</div>
+      <textarea id="ttAsk" class="tcl" rows="3" placeholder="Décrivez ce que vous voulez. Exemples : « titre façon documentaire, élégant, lettre par lettre » · « annonce de promo dynamique pour ma story » · « date et lieu discrets en bas à gauche »"></textarea>
+      <div class="row tcl"><label style="min-width:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="ttImg" checked> Montrer aussi l'image à Claude (couleurs et placement accordés)</label></div>
+      <div class="row tcl"><button id="ttGo" class="pri">✦ Proposer des animations</button><button id="ttMore" hidden>Autres idées</button><button id="ttKey" title="Clé d'API Claude, gardée sur cet appareil">Clé Claude…</button></div>
       <div class="row" id="ttKeyRow" hidden><input type="password" id="ttKeyIn" autocomplete="off" spellcheck="false" style="flex:1;min-width:150px;background:var(--bg3);color:var(--tx);border:1px solid var(--line2);border-radius:var(--r);padding:7px"><button id="ttKeyOk">Enregistrer</button><button id="ttKeyDel" hidden>Effacer la clé</button></div>
       <div id="ttMsg"></div>
       <div id="ttProps" class="ttg"></div>
-      <div class="lb">Modèles prêts à l'emploi</div>
+      <div class="lb"><span class="cmpl">Modèles prêts à l'emploi</span><span class="simp">Choisissez un modèle</span></div>
       <div id="ttPre" class="ttg"></div>
-      <div class="lb">Réglages</div>
+      <div class="lb cmpl">Réglages</div>
       <div class="row"><label for="ttSc">Taille</label><input type="range" id="ttSc" min="0.3" max="2.5" step="0.01" value="1"></div>
-      <div class="row"><label for="ttOx">Gauche · droite</label><input type="range" id="ttOx" min="-0.6" max="0.6" step="0.005" value="0"></div>
-      <div class="row"><label for="ttOy">Haut · bas</label><input type="range" id="ttOy" min="-0.9" max="0.9" step="0.005" value="0"></div>
-      <div class="row"><label for="ttFont">Police</label><select id="ttFont" style="flex:1;width:auto"></select></div>
-      <div class="row"><label for="ttCol">Couleur du texte</label><input type="color" id="ttCol" value="#ffffff"><label for="ttAcc" style="min-width:0;margin-left:10px">Couleur des formes</label><input type="color" id="ttAcc" value="#d9a441"></div>
-      <div class="row"><label style="min-width:0;display:flex;gap:6px;align-items:center" title="Le titre reste dans le décor : la personne passe devant, même quand elle bouge"><input type="checkbox" id="ttBack"> Derrière la personne</label></div>
-      <div class="row" style="margin-top:8px"><button id="ttDup">Dupliquer</button><button id="ttDel">Supprimer le titre</button></div>
+      <div class="row treg"><label for="ttOx">Gauche · droite</label><input type="range" id="ttOx" min="-0.6" max="0.6" step="0.005" value="0"></div>
+      <div class="row treg"><label for="ttOy">Haut · bas</label><input type="range" id="ttOy" min="-0.9" max="0.9" step="0.005" value="0"></div>
+      <div class="row treg"><label for="ttFont">Police</label><select id="ttFont" style="flex:1;width:auto"></select></div>
+      <div class="row treg"><label for="ttCol">Couleur du texte</label><input type="color" id="ttCol" value="#ffffff"><label for="ttAcc" style="min-width:0;margin-left:10px">Couleur des formes</label><input type="color" id="ttAcc" value="#d9a441"></div>
+      <div class="row treg"><label style="min-width:0;display:flex;gap:6px;align-items:center" title="Le titre reste dans le décor : la personne passe devant, même quand elle bouge"><input type="checkbox" id="ttBack"> Derrière la personne</label></div>
+      <button id="ttReg" class="simp deplie"></button>
+      <div class="row" style="margin-top:8px"><button id="ttDup" class="treg">Dupliquer</button><button id="ttDel">Supprimer le titre</button></div>
     </div>
 
     <div id="grip" title="Glisser pour agrandir l'image ou les réglages"></div>
@@ -592,13 +598,15 @@ body.simple button{font-size:13.5px}body.simple .tile b{font-size:13px}body.simp
           <button id="mkClr" hidden>Effacer mes retouches de la zone</button>
         </div>
       </div>
-      <button id="nAll" hidden>Appliquer cet étalonnage à tous les clips</button>
+      <button id="nAll" hidden><span class="cmpl">Appliquer cet étalonnage à tous les clips</span><span class="simp">Mettre ces couleurs sur tous les clips</span></button>
       <div id="fxBan" hidden><span id="fxBanT"></span><button id="fxBanX">Terminé</button></div></div>
     <div id="mods" class="home"><div id="tiles"></div><button id="tPlus" class="simp"></button></div>
     <div class="foot">
       <p><b>À savoir.</b> Les pellicules « Argentique » sont calculées à partir des fiches techniques publiées par Kodak, Fuji et Agfa : négatif, agrandisseur, puis papier. Les pellicules « Style », les tirages associés, les filtres et les optiques sont des interprétations « dans l'esprit de ». Les noms de marques ne servent que de repères et appartiennent à leurs propriétaires.</p>
-      <p><b>Nœuds.</b> Chaque nœud est une étape d'étalonnage appliquée après la précédente, comme dans DaVinci Resolve. Glissez une pastille d'effet sur un nœud, sur « ＋ », sur l'image ou sur la ligne de montage.</p>
-      <p>Double-clic sur une valeur pour la réinitialiser. Traitement en lumière linéaire sur GPU <span id="glInfo"></span>.</p>
+      <p class="simp"><b>Étapes.</b> « ＋ » ajoute une étape : ses effets s'ajoutent à ceux d'avant.</p>
+      <p class="cmpl"><b>Nœuds.</b> Chaque nœud est une étape d'étalonnage appliquée après la précédente, comme dans DaVinci Resolve. Glissez une pastille d'effet sur un nœud, sur « ＋ », sur l'image ou sur la ligne de montage.</p>
+      <p class="simp">Double-clic sur une valeur pour la remettre à zéro.</p>
+      <p class="cmpl">Double-clic sur une valeur pour la réinitialiser. Traitement en lumière linéaire sur GPU <span id="glInfo"></span>.</p>
     </div>
   </aside>
 </main>
@@ -2705,9 +2713,9 @@ function nodeMenu(e,k){const ch=state.chain,n=ch?ch.nodes.length:1,on=!ch||ch.no
     ['Vider ce nœud (aucun effet)',()=>nodeReset(k)],['Supprimer ce nœud',()=>nodeDel(k),n<2,1]]);}
 function nodeUI(){const row=$('#nRow');if(!row)return;const ch=state.chain,ns=ch?ch.nodes:[{n:'',on:true}],ci=ch?ch.i:0;
   row.textContent='';row.append(el('span','nsrc','Source'));
-  ns.forEach((n,k)=>{row.append(el('i','nw'));const b=el('button','nd'+(k===ci?' cur':'')+(n.on===false?' off':'')),t=el('b'),sp=el('span');b.dataset.k=k;t.textContent=n.n||'Nœud '+(k+1);sp.textContent=nodeLabel(k);b.append(t,sp,el('i'));
+  ns.forEach((n,k)=>{row.append(el('i','nw'));const b=el('button','nd'+(k===ci?' cur':'')+(n.on===false?' off':'')),t=el('b'),sp=el('span');b.dataset.k=k;t.textContent=n.n||motSimple('Nœud '+(k+1));sp.textContent=nodeLabel(k);b.append(t,sp,el('i'));
     if(n.mk)b.classList.add('mk');b.onclick=()=>{if(k!==ci)nodeSel(k);};b.oncontextmenu=e=>nodeMenu(e,k);row.append(b);});
-  row.append(el('i','nw'));const add=el('button',null,'＋');add.id='nAdd';add.title='Ajouter un nœud : une nouvelle étape d\'étalonnage, appliquée après les autres (Alt + S)';add.onclick=()=>nodeAdd(false);add.disabled=ns.length>=NMAX;row.append(add);
+  row.append(el('i','nw'));const add=el('button',null,'＋');add.id='nAdd';add.title=SIMP()?'Ajouter une étape, appliquée après les autres (Alt + S)':'Ajouter un nœud : une nouvelle étape d\'étalonnage, appliquée après les autres (Alt + S)';add.onclick=()=>nodeAdd(false);add.disabled=ns.length>=NMAX;row.append(add);
   $('#nMask').disabled=ns.length>=NMAX;{const c=row.querySelector('.nd.cur');if(c&&nodeUI.k!==ci+'/'+ns.length){nodeUI.k=ci+'/'+ns.length;row.scrollLeft=c.offsetLeft-row.clientWidth/2+c.offsetWidth/2;}}
   mkUI();
   $('#nTool').hidden=!ch;if(ch){const nm=$('#nName');if(document.activeElement!==nm)nm.value=ns[ci].n||'';$('#nPow').classList.toggle('on',ns[ci].on!==false);$('#nL').disabled=ci<=0;$('#nR').disabled=ci>=ns.length-1;$('#nDel').disabled=ns.length<2;$('#nDup').disabled=ns.length>=NMAX;}
@@ -2755,7 +2763,10 @@ function wbPick(u,v){
     if(MT.on&&MT.fs>=0&&MT.hold&&MT.hold.mod!=='base')mtFxSel(-1);
     Object.assign(state.base,{temp:Math.round(t*100)/100,tint:Math.round(n*100)/100,on:true});syncUI();changed();toast('Balance des blancs réglée sur ce point.',true);
   }catch(e){console.error(e);toast('Pipette impossible : '+(e.message||e));}}
-function tileHint(){const h=$('#tlh');if(h)h.textContent=MT.on?'Touchez une pastille pour ouvrir ses réglages. Glissez-la sur l\'image (tout le clip), sur la ligne de montage (calque sur une durée) ou sur un nœud.':'Touchez une pastille pour ouvrir ses réglages. Vous pouvez aussi la glisser sur l\'image ou sur un nœud.';}
+/* Affichage simple : mots de tous les jours à la place du vocabulaire d'étalonnage, sans toucher à l'affichage complet */
+const SIMP=()=>document.body.classList.contains('simple');
+function motSimple(t){return !SIMP()?t:[[/Nœud dupliqué/g,'Étape dupliquée'],[/Nœud (\d+) ajouté : il /g,'Étape $1 ajoutée : elle '],[/(après|avant) les précédents/g,'$1 les autres'],[/[Dd]ans un nouveau nœud, appliqué /g,'dans une nouvelle étape, appliquée '],[/un nouveau nœud/g,'une nouvelle étape'],[/un nœud vide/g,'une étape vide'],[/un nœud/g,'une étape'],[/ce nœud/g,'cette étape'],[/du nœud/g,"de l'étape"],[/le nœud/g,"l'étape"],[/nœud/g,'étape'],[/Nœud/g,'Étape'],[/ dans la chaîne/g,''],[/cet étalonnage/g,'ces couleurs'],[/d'étalonnage/g,'de couleurs'],[/l'étalonnage/g,'les couleurs']].reduce((x,[a,b])=>x.replace(a,b),String(t));}
+function tileHint(){const h=$('#tlh');if(h)h.textContent=SIMP()?'Touchez un effet pour le régler.':MT.on?'Touchez une pastille pour ouvrir ses réglages. Glissez-la sur l\'image (tout le clip), sur la ligne de montage (calque sur une durée) ou sur un nœud.':'Touchez une pastille pour ouvrir ses réglages. Vous pouvez aussi la glisser sur l\'image ou sur un nœud.';}
 function tileMenu(e,id){if(e.pointerType==='touch'||document.body.classList.contains('dragging')){e.preventDefault();return;}
   const on=!!state[id].on,it=[['Ouvrir les réglages',()=>modOpen(id)],[on?'Désactiver':'Activer',()=>{state[id].on=!on;syncUI();changed();}],['Réinitialiser',()=>{state[id]=Object.assign(clone(DEF[id]),{on});syncUI();changed();}]];
   if(id!=='vid'&&id!=='zone'){it.push(null);if(MT.on&&FXN[id])it.push(['En calque à partir de la tête de lecture',()=>mtFxNew(id,mtGlobal()),!MT.segs.length]);it.push(['Dans un nouveau nœud',()=>modToNode(id,-1)]);}
@@ -2911,7 +2922,7 @@ function buildUI(){
 }
 /* ---------- Messages ---------- */
 let toastT=0;
-function toast(msg,info){toast.n=(toast.n||0)+1;if(/^Export terminé/.test(String(msg))){if(!LASTX||!LASTX.path||!DESK)LASTX={where:String(msg).replace(/^Export terminé : /,'Dernier export : ')};else LASTX.where=msg;const b=$('#bShow');if(b)b.hidden=false;}const t=$('#toast'),dg=document.querySelector('dialog[open]'),hp=dg||$('#viewer');if(t.parentNode!==hp)hp.appendChild(t);t.style.position=dg?'fixed':''; // une fenêtre ouverte (export, question) ne cache plus le message
+function toast(msg,info){msg=motSimple(msg);toast.n=(toast.n||0)+1;if(/^Export terminé/.test(String(msg))){if(!LASTX||!LASTX.path||!DESK)LASTX={where:String(msg).replace(/^Export terminé : /,'Dernier export : ')};else LASTX.where=msg;const b=$('#bShow');if(b)b.hidden=false;}const t=$('#toast'),dg=document.querySelector('dialog[open]'),hp=dg||$('#viewer');if(t.parentNode!==hp)hp.appendChild(t);t.style.position=dg?'fixed':''; // une fenêtre ouverte (export, question) ne cache plus le message
   t.textContent=msg;t.className=info?'info':'';t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',info?4000:9000);}
 let askQ=Promise.resolve();
 function ask(o){ // petite fenêtre de question : confirmation (→ true / null) ou saisie d'un texte (→ texte / null). Les questions se suivent, jamais deux à la fois
@@ -3058,7 +3069,7 @@ const thEl=new Map(); // élément de la bibliothèque → sa vignette. Mise à 
 function renderCatNow(){
   const t=$('#thumbs'),bin=MT.on;let ns=0,nv=0;for(const c of cat){if(c.sel)ns++;if(isVid(c))nv++;}
   $('#catN').textContent=bin?cat.length+' média'+(cat.length>1?'s':''):cat.length+' photo'+(cat.length>1?'s':'');$('#cSelN').textContent=ns?ns+' cochée'+(ns>1?'s':''):'Aucune photo cochée';$('#cActs').classList.toggle('off',!ns);
-  $('#binH').textContent=bin?(cat.length?'Touchez une vidéo pour la regarder dans la fenêtre Source. « ＋ » ajoute la vidéo ou la photo à la fin du montage ; vous pouvez aussi la glisser sur la ligne.':'Aucun média pour l\'instant : ajoutez des vidéos ou des photos avec le bouton ci-dessus.'):'';
+  $('#binH').textContent=bin&&SIMP()?(cat.length?'« ＋ » met la vidéo dans le montage. Touchez-la pour la regarder.':'Vos vidéos arriveront ici. Touchez « ＋ Importer », en bas.'):bin?(cat.length?'Touchez une vidéo pour la regarder dans la fenêtre Source. « ＋ » ajoute la vidéo ou la photo à la fin du montage ; vous pouvez aussi la glisser sur la ligne.':'Aucun média pour l\'instant : ajoutez des vidéos ou des photos avec le bouton ci-dessus.'):'';
   const want=[],keep=new Set(),uses=new Map();if(bin)for(const g of MT.segs)uses.set(g.cid,(uses.get(g.cid)||0)+1);
   cat.forEach((c,i)=>{let d=thEl.get(c);
     if(!d||d._bin!==bin){if(d)d.remove();d=el('div');d._bin=bin;thEl.set(c,d); // nouvelle vignette (ou passage Retouche ↔ Montage)
@@ -4039,7 +4050,7 @@ function mtRender(){const tr=$('#mTrack');if(!tr)return;const sc=$('#mScroll'),p
   tr.classList.toggle('vide',!MT.segs.length);$('#mRuler').style.display=MT.segs.length?'':'none';mtRuler();mtFxRender();sndRender();ttRow();mtFmtUI();$('#mMute').textContent=MT.muted?'🔇':'🔊';
   $('#mMag').classList.toggle('on',MT.mag);$('#mBlade').classList.toggle('on',MT.tool==='blade');$('#mSel').classList.toggle('on',MT.tool!=='blade');$('#mt').classList.toggle('blade',MT.tool==='blade');
   $('#nAll').hidden=!(MT.on&&MT.segs.length>1);if(MT.on&&!REC){$('#drop').style.display=MT.segs.length?'none':'';if(!MT.segs.length)$('#bExport').disabled=true;}
-  $('#mHint').classList.toggle('warn',!!MT.err);$('#mHint').textContent=MT.err?'Dernier essai — '+MT.err:MT.segs.length?'':'1. « ＋ Importer » : vos rushs vont dans les médias.  2. Touchez un rush : il s\'ouvre dans la fenêtre Source ; choisissez le début et la fin, puis « Insérer » (ou glissez-le ici).  3. Sur la ligne : glissez un clip pour le déplacer, tirez ses bords, « Lame » pour couper, « Vitesse » pour ralentir.';mtHead();}
+  $('#mHint').classList.toggle('warn',!!MT.err);$('#mHint').textContent=MT.err?'Dernier essai — '+MT.err:MT.segs.length?'':SIMP()?'1. Touchez « ＋ Importer ».  2. Touchez « ＋ » sur une vidéo.  3. Coupez avec « Couper ici ».':'1. « ＋ Importer » : vos rushs vont dans les médias.  2. Touchez un rush : il s\'ouvre dans la fenêtre Source ; choisissez le début et la fin, puis « Insérer » (ou glissez-le ici).  3. Sur la ligne : glissez un clip pour le déplacer, tirez ses bords, « Lame » pour couper, « Vitesse » pour ralentir.';mtHead();}
 function mtHead(){const h=$('#mHead');if(!h||!MT.on)return;const pps=mtPPS(),tot=mtTotal();h.style.display=MT.segs.length?'':'none';h.style.transform='translateX('+(MT.T*pps)+'px)';{const q=$('#mGrab');q.style.display=h.style.display;q.style.transform=h.style.transform;}
   if(!MT.drag){const s=fmtT2(MT.T)+' / '+fmtT2(tot);if(mtHead.s!==s){mtHead.s=s;$('#mTime').textContent=s;}}else mtHead.s='';
   const p=MT.play?'❚❚':'▶';if(mtHead.p!==p){mtHead.p=p;$('#mPlay').textContent=p;}
@@ -5140,7 +5151,7 @@ function bindIO(){
     renderCat();toast(list.length+' photo(s) retirée(s) de la bibliothèque. Les fichiers restent sur votre disque.',true);};
   $('#cDel').onclick=()=>{const l=cat.filter(c=>c.sel);if(!l.length){toast('Cochez d\'abord des photos à retirer (ou clic droit sur une photo).');return;}removeItems(l,true);};
   const ctx=$('#ctx'),ctxHide=()=>{ctx.style.display='none';};
-  const ctxShow=window.ctxShow=(e,items)=>{e.preventDefault();ctx.textContent='';items.forEach(it=>{if(!it){ctx.append(el('hr'));return;}const b=el('button',it[3]?'dng':'');b.textContent=it[0];b.disabled=!!it[2];b.onclick=()=>{ctxHide();it[1]();};ctx.append(b);});
+  const ctxShow=window.ctxShow=(e,items)=>{e.preventDefault();ctx.textContent='';items.forEach(it=>{if(!it){ctx.append(el('hr'));return;}const b=el('button',it[3]?'dng':'');b.textContent=motSimple(it[0]);b.disabled=!!it[2];b.onclick=()=>{ctxHide();it[1]();};ctx.append(b);});
     ctx.style.display='block';ctx.style.left=Math.min(e.clientX,innerWidth-ctx.offsetWidth-6)+'px';ctx.style.top=Math.min(e.clientY,innerHeight-ctx.offsetHeight-6-(window.s8foot||0))+'px';};
   for(const n of ['mousedown','pointerdown'])window.addEventListener(n,e=>{if(!ctx.contains(e.target))ctxHide();},true);window.addEventListener('blur',ctxHide);window.addEventListener('keydown',e=>{if(e.key==='Escape')ctxHide();});
   /* Écran tactile (iPad, iPhone) : un appui long ouvre le menu d'actions, comme le clic droit à la souris */
@@ -5179,7 +5190,10 @@ function bindIO(){
     plus('#bPlus',[['#bOpen','Ouvrir des vidéos ou des photos…'],null,['#bRedo','Rétablir'],['#bReset','Réinitialiser tout'],null,['#bCopy','Copier les réglages'],['#bPaste','Coller les réglages'],null,['#bSplit','Rideau avant / après'],['#bZoom','100 % : taille réelle'],['#bKeys','Raccourcis clavier']]);
     plus('#mPlus',[['#mBlade','Lame : chaque clic coupe un clip'],['#mIn','Le clip commence ici'],['#mOut','Le clip finit ici'],['#mSpd','Vitesse : ralenti, accéléré'],['#mMag','Aimant : clips collés, sans vide'],null,['#mFxAdd','Ajouter un effet'],['#mSon','Régler le son'],['#mFmt','Format : vertical, carré…'],null,['#mMore','Toutes les actions…']]);
     const dire=()=>{$('#tPlus').textContent=B.classList.contains('tout')?'Moins d\'outils ▴':'Plus d\'outils ▾';};dire();$('#tPlus').onclick=()=>{B.classList.toggle('tout');dire();};
-    try{const p=parent!==window&&parent.document.body,f=()=>{B.classList.toggle('simple',p.classList.contains('simple'));if(typeof resize==='function')resize();};if(p){new MutationObserver(f).observe(p,{attributes:true,attributeFilter:['class']});B.classList.toggle('simple',p.classList.contains('simple'));}}catch(e){}}
+    const vol=(b,c,o,f)=>{const P=$('#ttPan'),d=()=>{$(b).textContent=P.classList.contains(c)?f:o;};d();$(b).onclick=()=>{P.classList.toggle(c);d();};};
+    vol('#ttCla','cla','✦ Demander un titre à Claude ▾','✦ Demander un titre à Claude ▴');vol('#ttReg','reg','Plus de réglages ▾','Moins de réglages ▴');
+    const bulles=()=>{for(const n of document.querySelectorAll('#nTool [title],#nName')){for(const a of ['title','placeholder']){const k='data-'+a,v=n.getAttribute(k)||n.getAttribute(a);if(v){n.setAttribute(k,v);n.setAttribute(a,motSimple(v));}}}};
+    try{const p=parent!==window&&parent.document.body,f=()=>{const a=SIMP(),z=p.classList.contains('simple');B.classList.toggle('simple',z);if(a!==z){bulles();tileHint();renderCat();nodeUI();if(MT.on)mtRender();}if(typeof resize==='function')resize();};if(p){new MutationObserver(f).observe(p,{attributes:true,attributeFilter:['class']});B.classList.toggle('simple',p.classList.contains('simple'));bulles();}}catch(e){}}
   $('#cExport').onclick=()=>{XS.what='sel';if(cur)$('#bExport').click();else{setFmt(expFmt);dlg.showModal();}};
   const canDir='showDirectoryPicker' in window;
   const xVid=()=>{const seq=MT.on&&MT.segs.length>0,vid=XS.what==='cur'&&(seq||!!(cur&&cur.video));

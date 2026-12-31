@@ -184,6 +184,8 @@ export class LooksPage {
     const l = this.looks, s = this.state(), mt = l.kind === "montage", tool = (name: string, tip: string, on: boolean, icon: string, go: () => void, off = false) => h("button.dv-tool" + (on ? ".on" : ""), { title: tip, "aria-label": name, disabled: off, onclick: go }, svg(icon), h("span", name));
     const mod = (id: string) => () => { montrer("looks.d"); l.ask(`modOpen('${id}')`); }, no = mt || !s;
     window.dispatchEvent(new Event("planche:aide"));
+    // Au montage, en affichage simple, les outils de photo éteints ne sont pas montrés.
+    this.bar.classList.toggle("mt", mt);
     this.bar.replaceChildren(
       tool("Photo", mt ? "Quitter le montage" : "La photo ouverte", !mt && !s?.split, HAND, () => { if (mt) void this.montage(false); else if (s?.split) l.ask("$('#bSplit').click()"); }, !this.entry),
       tool("Comparer", "Rideau avant / après", !mt && !!s?.split, `<rect x="3.500" y="4.500" width="17" height="15" rx="1.500"/><path d="M12 2.500v19M6 12h3m6 0h3"/>`, () => l.ask("$('#bSplit').click()"), no),
