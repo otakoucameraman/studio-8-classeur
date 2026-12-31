@@ -428,6 +428,10 @@ export interface Settings {
   /** Bibliothèque : vue (icônes, liste, colonnes), aperçu, taille, dernier dossier. */
   libMode: string;
   libInfo: boolean;
+  /** Trier : vue choisie au centre. */
+  trierVue: "grille" | "image" | "comparer";
+  /** Fenêtres (ecrans.ts) : largeurs changées, panneaux cachés, rubriques repliées, deuxième écran, dispositions enregistrées. */
+  fenetres: import("./ecrans").Disposition & { plies: string[]; miennes: ({ nom: string } & import("./ecrans").Disposition)[] };
   libSize: number;
   libLast: string;
   /** Redémarrage après une mise à jour : on rouvre là où on était. */
@@ -498,6 +502,8 @@ export const DEFAULTS: Settings = {
   folderIcons: {},
   libMode: "icons",
   libInfo: true,
+  trierVue: "grille",
+  fenetres: { tailles: {}, caches: [], ecran: false, plies: [], miennes: [] },
   libSize: 150,
   libLast: "",
   resume: null,
@@ -541,6 +547,7 @@ export async function loadSettings() {
     settings.lookExport = { ...DEFAULTS.lookExport, ...(s.lookExport ?? {}) };
     settings.tether = { ...DEFAULTS.tether, ...(s.tether ?? {}) };
     settings.shootView = { ...DEFAULTS.shootView, ...(s.shootView ?? {}) };
+    settings.fenetres = { ...structuredClone(DEFAULTS.fenetres), ...(s.fenetres ?? {}) };
     settings.team = { ...DEFAULTS.team, ...(s.team ?? {}) };
     settings.online = { ...DEFAULTS.online, ...(s.online ?? {}) };
     if (!s.folderColors || typeof s.folderColors !== "object") settings.folderColors = {};

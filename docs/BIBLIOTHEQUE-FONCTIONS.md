@@ -78,8 +78,8 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 | Copier par couleur vers un dossier | C1 (Selects) | ✅ (paniers) |
 | Importer depuis carte, sauvegarde, nommage | Br, LR, C1 | ✅ (Importer) |
 | Prise de vue en connecté | LR, C1 | ✅ (écran Shooting : déclencher, visée, réglages depuis l'ordinateur) |
-| Demander à Claude de ranger (par date, photos/vidéos…) | aucun | ✅ (bouton ✦ Claude dans la Bibliothèque) |
-| Ranger tout un dossier avec Claude (arborescence, noms, codes couleur) | aucun | 🆕 (bouton « ✨ Ranger avec Claude ») |
+| Demander à Claude de ranger (par date, photos/vidéos…) | aucun | ✅ (Bibliothèque : « Plus » → « Demander à Claude… ») |
+| Ranger tout un dossier avec Claude (arborescence, noms, codes couleur) | aucun | 🆕 (Bibliothèque : « Plus » → « Ranger ce dossier avec Claude… ») |
 | Supprimer les dossiers vides | aucun | ✅ |
 
 ## 5. Sortir
@@ -89,7 +89,7 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 | Export JPEG avec filigrane et réglages enregistrés | Br, LR, FS, C1 | ✅ |
 | Choisir, trier et filtrer les photos dans la fenêtre d'export | C1 | ✅ |
 | Galerie de sélection en ligne pour le client | LR (Web), C1 (Live) | ✅ (en attente de la clé Cloudflare) |
-| Planche contact PDF | Br, FS | 🆕 (bouton « ▦ Planche » : colonnes, A4 / A3, noms, étoiles, bas de page) |
+| Planche contact PDF | Br, FS | 🆕 (« Plus » → « Planche contact en PDF… » : colonnes, A4 / A3, noms, étoiles, bas de page) |
 | Conversion et redimensionnement en série | FS, Br | ✅ (export JPEG) · ⏭ autres formats |
 | Rotation sans perte | FS, LR | 🆕 (touches [ et ] : balise EXIF du JPEG, ou XMP pour les RAW ; les pixels ne sont jamais recompressés) |
 | Envoi par e-mail | FS | ⏭ |
@@ -107,7 +107,7 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 
 ## Ranger avec Claude
 
-Le bouton **✨ Ranger avec Claude** (barre de la Bibliothèque, ou clic droit sur un dossier dans la Bibliothèque ou dans Trier) :
+**✨ Ranger ce dossier avec Claude…** (menu « Plus » de la Bibliothèque, ou clic droit sur un dossier dans la Bibliothèque ou dans Trier) :
 
 1. Claude reçoit un inventaire du dossier : sous-dossiers, nombre de photos, RAW et vidéos, dates de prise de vue, notes et couleurs déjà posées, dossiers vides, fichiers en vrac, noms douteux, doublons probables, et quelques vignettes.
 2. Il propose un plan selon la convention du studio (PHOTOS / VIDEOS, puis CLIENTS, MARIAGES, PERSO, EVENEMENTS, puis année / mois / « Client - date » ; les photos retouchées et les vidéos exportées dans un dossier à part) : arborescence, déplacements, renommages, couleurs des dossiers avec leur légende, couleurs des photos.
@@ -123,7 +123,7 @@ Pour remettre de l'ordre dans un disque entier (baladeur ou archive Kobayashi), 
 
 **Où le trouver**
 - Bibliothèque : clic droit sur un disque dans la colonne de gauche → **✨ Ranger tout le disque avec Claude…**
-- Bibliothèque, à la racine d'un disque : bouton **✨ Ranger avec Claude** → « Ranger tout le disque », ou clic droit dans le vide.
+- Bibliothèque, à la racine d'un disque : « Plus » → **✨ Ranger ce dossier avec Claude…** → « Ranger tout le disque », ou clic droit dans le vide.
 - En haut de la fenêtre : clic droit sur la pastille d'un disque.
 
 Il faut la clé API Anthropic (Réglages → Claude) et que le disque soit enregistré (baladeur ou archive). Pas sur une carte mémoire.

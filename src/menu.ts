@@ -3,7 +3,7 @@ import { h, modal } from "./ui";
 
 export type MenuItem =
   | "-"
-  | { label: string; key?: string; action: () => void; danger?: boolean; disabled?: boolean }
+  | { label: string; key?: string; title?: string; action: () => void; danger?: boolean; disabled?: boolean }
   | { row: HTMLElement };
 
 let open: HTMLElement | null = null;
@@ -18,7 +18,7 @@ export function contextMenu(ev: MouseEvent, items: MenuItem[]) {
     if (it === "-") { el.append(h("div.ctx-sep")); continue; }
     if ("row" in it) { el.append(h("div.ctx-row", it.row)); continue; }
     const b = h("button.ctx-item" + (it.danger ? ".danger" : ""), {
-      role: "menuitem", disabled: !!it.disabled,
+      role: "menuitem", disabled: !!it.disabled, title: it.title ?? "",
       onclick: () => { closeMenu(); it.action(); },
     }, h("span.grow", it.label), it.key ? h("kbd", it.key) : null);
     el.append(b);
@@ -31,9 +31,16 @@ export function contextMenu(ev: MouseEvent, items: MenuItem[]) {
   (el.querySelector("button:not([disabled])") as HTMLElement | null)?.focus();
 }
 
-addEventListener("mousedown", (e) => { if (open && !open.contains(e.target as Node)) closeMenu(); }, true);
+/** Bouton « Plus » : les actions moins courantes, avec leur nom. `items` reçoit l'endroit du bouton, pour un menu suivant. */
+export const boutonPlus = (items: (ev: MouseEvent) => MenuItem[]) => h("button", { title: "Toutes les autres actions", onclick: (e: MouseEvent) => {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect(), ev = new MouseEvent("click", { clientX: r.left, clientY: r.bottom + 4 }); contextMenu(ev, items(ev));
+} }, "Plus ▾");
+
+/** Un clic à côté, ou Échap, referme aussi les volets « Affichage ». */
+const replier = (sauf?: Node) => document.querySelectorAll<HTMLDetailsElement>("details.more[open]").forEach((d) => { if (!sauf || !d.contains(sauf)) d.open = false; });
+addEventListener("mousedown", (e) => { if (open && !open.contains(e.target as Node)) closeMenu(); replier(e.target as Node); }, true);
 addEventListener("keydown", (e) => {
-  if (!open) return;
+  if (!open) { if (e.key === "Escape" && document.querySelector("details.more[open]")) { e.preventDefault(); e.stopPropagation(); replier(); } return; }
   if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(); return; }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault(); e.stopPropagation();

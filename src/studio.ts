@@ -3,6 +3,8 @@
 // le dossier du projet et affichée en grand. Ici on ne fait que capturer, regarder et noter :
 // pas de retouche.
 import { api, basename, CameraInfo, CamSetting, Category, Color, fileUrl, isTauri, isFullscreen, listen, pickFolder, reveal, setFullscreen, TetherDownload, TetherPreview, TetherShot, TetherStatus } from "./api";
+import type { Vue } from "./ecran-fil";
+import type { Regard } from "./ecrans";
 import { whoKnown } from "./people";
 import { count, Counts, drawGuides, drawScope, faceLight, FALSE, falseColor, ScopeKind, stops } from "./scopes";
 import { attachLoupe, clipMask, drawnRect, focusMask, pixels, positionOverlay, toCanvas } from "./viewtools";
@@ -782,8 +784,14 @@ export class Studio {
 
   metaOf(path: string): Meta { return this.meta.get(path) ?? { rating: 0, label: null }; }
 
-  async rate(rating: number | null, label: Color | null | "") {
-    const list = this.chosen().map((s) => s.path);
+  /** Pour le deuxième écran : la dernière photo, ou la visée en direct. */
+  regard(): Regard {
+    const vue = (s: TetherShot): Vue => ({ ...s, ...this.metaOf(s.path) }), feed = this.liveOn && !!this.feed.getAttribute("src"), cur = this.current && vue(this.current);
+    return { cur, sel: this.picked.size > 1 ? this.chosen().map(vue) : cur ? [cur] : [], liste: this.shots.map(vue), direct: feed, montage: false, image: feed ? this.feed : undefined,
+      aller: (p) => { const s = this.shots.find((x) => x.path === p); if (s) this.select(s); }, noter: (n) => void this.rate(n, null, cur ? [cur.path] : []), colorer: (c) => void this.rate(null, c ?? "", cur ? [cur.path] : []) };
+  }
+
+  async rate(rating: number | null, label: Color | null | "", list = this.chosen().map((s) => s.path)) {
     if (!list.length) return;
     for (const p of list) {
       const m = { ...this.metaOf(p) };

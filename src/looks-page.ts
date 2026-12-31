@@ -4,6 +4,7 @@ import { api, COLORS, type Color, dirname, join, type Entry, fileUrl, isTauri, r
 import { makeVideoThumb } from "./browser";
 import { forLooks, hasLook, keepLook, lookMap, type LookPhoto, Looks, looksCopy, looksExists, looksMkdir, looksPut, looksStamp, looksTurned, slash } from "./looks";
 import { exportedWords, lookQuality, openLookExport } from "./looks-export";
+import { ecran, montrer, type Regard } from "./ecrans";
 import { closeMenu, contextMenu, type MenuItem } from "./menu";
 import { putInSelection } from "./retouches";
 import { h, isSelectAll, isTyping, lasso, macRightClick, noteExport, settings, toast } from "./ui";
@@ -41,7 +42,7 @@ export class LooksPage {
     root.classList.add("lk", "lk-wait"); root.append(this.bar, h("div.dv-mid", this.opts, this.stage, this.strip), this.panel);
     this.looks = new Looks(root);
     this.looks.onState = () => { if (this.visible) { this.drawTools(); this.drawPanel(); } };
-    this.looks.onImage = (c, r) => this.lookHist(c, r); this.looks.onKey = (e) => !document.querySelector(".backdrop, .ctx") && this.key(e);
+    this.looks.onImage = (c, r) => { this.lookHist(c, r); if (!this.looks.busy) ecran.dessine(c, r); }; this.looks.onKey = (e) => !document.querySelector(".backdrop, .ctx") && this.key(e);
     lasso(this.strip, ".dv-th", (add) => { const base = add ? [...this.picked] : []; return (hit) => { this.picked = new Set([...base, ...this.list.filter((e) => hit(this.cells.get(e.path)!)).map((e) => e.path)]); if (this.entry) this.picked.add(this.entry.path); this.paint(); this.drawPanel(); }; });
     const bars = new ResizeObserver(() => this.place()); for (const x of [this.opts, this.strip, this.panel]) bars.observe(x);
     root.addEventListener("looks-page", () => this.place());
@@ -52,6 +53,12 @@ export class LooksPage {
     if (!isTauri) (window as unknown as { __looks: LooksPage }).__looks = this;
   }
 
+  /** Pour le deuxième écran : le rendu en direct, ou l'aperçu tant que la photo s'ouvre. */
+  regard(): Regard {
+    const montage = this.looks.kind === "montage", l = this.entry ? [this.entry] : [];
+    return { cur: this.entry, sel: this.targets(), liste: this.list, montage, direct: montage || !this.root.classList.contains("lk-wait"),
+      aller: (p) => { const e = this.list.find((x) => x.path === p); if (e && e !== this.entry && !montage) { this.picked = new Set([p]); this.open(e); } }, noter: (n) => { void this.host?.rate(l, n); l.forEach((e) => (e.rating = n)); this.paint(); }, colorer: (c) => { void this.host?.label(l, c); l.forEach((e) => (e.label = c)); this.paint(); } };
+  }
   get busy() { return this.working || this.looks.busy; }
 
   // ---------- venir d'un autre onglet, y retourner ----------
@@ -172,7 +179,7 @@ export class LooksPage {
   }
   private drawTools() {
     const l = this.looks, s = this.state(), mt = l.kind === "montage", tool = (name: string, tip: string, on: boolean, icon: string, go: () => void, off = false) => h("button.dv-tool" + (on ? ".on" : ""), { title: tip, "aria-label": name, disabled: off, onclick: go }, svg(icon), h("span", name));
-    const mod = (id: string) => () => l.ask(`modOpen('${id}')`), no = mt || !s;
+    const mod = (id: string) => () => { montrer("looks.d"); l.ask(`modOpen('${id}')`); }, no = mt || !s;
     this.bar.replaceChildren(
       tool("Photo", mt ? "Quitter le montage" : "La photo ouverte", !mt && !s?.split, HAND, () => { if (mt) void this.montage(false); else if (s?.split) l.ask("$('#bSplit').click()"); }, !this.entry),
       tool("Comparer", "Rideau avant / après", !mt && !!s?.split, `<rect x="3.500" y="4.500" width="17" height="15" rx="1.500"/><path d="M12 2.500v19M6 12h3m6 0h3"/>`, () => l.ask("$('#bSplit').click()"), no),

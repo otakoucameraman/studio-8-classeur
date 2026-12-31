@@ -336,10 +336,11 @@ function organizeModelField(): HTMLElement {
 function raccourcis(): HTMLElement {
   const rows: [string, string][] = [
     ["0 à 5", "Étoiles (0 = aucune)"], ["6 7 8 9 / V", "Rouge, jaune, vert, bleu / violet"], ["X", "Rejeter / annuler le rejet"], ["S", "Mettre dans Sélection (à ouvrir dans Capture One)"], ["D", "Développer la photo (lumière, couleurs, masques)"],
-    ["Espace ou Entrée", "Visionneuse plein écran"], ["Z", "Zoom 100 % (visionneuse)"], ["C", "Comparer 2 à 4 photos sélectionnées"],
+    ["G", "Vue Grille"], ["E", "Vue Grande image"], ["C", "Vue Comparer (2 à 4 photos sélectionnées)"],
+    ["Espace ou Entrée", "Plein écran"], ["Z", "Zoom 100 %"], ["Échap", "Quitter le zoom, puis revenir à la grille"],
     ["Flèches, Maj+flèches", "Se déplacer, étendre la sélection"], ["Ctrl/Cmd + A, D", "Tout sélectionner, désélectionner"],
     ["Ctrl/Cmd + Z", "Annuler"], ["Ctrl/Cmd + Maj + C", "Copier vers…"], ["Ctrl/Cmd + E", "Exporter en JPEG"], ["Ctrl/Cmd + F", "Rechercher"],
-    ["Suppr", "Mettre à la corbeille"], ["Tab", "Masquer les panneaux"], ["Retour arrière", "Dossier parent"], ["F5", "Actualiser"],
+    ["Suppr", "Mettre à la corbeille"], ["Tab", "Masquer les panneaux"], ["Ctrl/Cmd + Maj + 2", "Ouvrir ou fermer le deuxième écran"], ["Retour arrière", "Dossier parent"], ["F5", "Actualiser"],
   ];
   return h("dl.keys", ...rows.flatMap(([k, d]) => [h("dt", h("kbd", k)), h("dd", d)]));
 }

@@ -1,6 +1,7 @@
 // Le cadre de Studio 8 (pellicules, tirages, objectifs, montage vidéo), montré par looks-page.ts. Il ne parle aux fichiers que par `claude.use("desktop")` : on lui fournit ici cette porte.
 // La page vient de scripts/sync-studio8.mjs (public/studio8/index.html).
 import { fileUrl, isTauri, pickFolder, reveal } from "./api";
+import { raccourci } from "./ecrans";
 import type { Ask } from "./masques";
 import { followPath, h, isSelectAll, settings } from "./ui";
 
@@ -73,9 +74,9 @@ export type LookKind = "photo" | "montage";
 const SKIN = `
 :root{--bg:#18181a;--bg2:#1f1f22;--bg3:#26262a;--line:#34343a;--line2:#44444b;--tx:#e8e8ea;--tx2:#a9a9b0;--tx3:#8a8a92;--acc:#f2b33d;--acc2:#f7cb78;--view:#131315}
 #brand,#modeSw,#bUpd,#bInstall,#grip{display:none!important}
-#main{grid-template-columns:minmax(0,1fr) 300px!important;grid-template-rows:minmax(0,1fr)!important}
+#main{grid-template-columns:minmax(0,1fr) var(--s8pan,300px)!important;grid-template-rows:minmax(0,1fr)!important}
 #left{display:flex!important;flex-direction:row-reverse!important}
-#strip{width:200px!important;border-right:1px solid var(--line);border-top:0!important}
+#strip{width:var(--s8bin,200px)!important;border-right:1px solid var(--line);border-top:0!important}
 #panel{grid-column:auto!important;grid-row:auto!important;border-top:0!important;border-left:1px solid var(--line)!important}
 #bar{padding:5px 10px;min-height:38px}#bar button{padding:3px 8px;font-size:12px}
 button{border-color:var(--line)}button:hover{background:#2f2f34;border-color:var(--line2)}
@@ -87,6 +88,8 @@ input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;ba
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;margin-top:-5px;border-radius:50%;background:#dcdce0;border:0;box-shadow:0 0 0 1px #0007}
 html.emb #bar,html.emb #strip,html.emb #hud,html.emb #drop{display:none!important}
 html.emb #left{padding:var(--s8top,38px) 0 var(--s8foot,0px)}html.emb #panel{padding-top:var(--s8head,130px)}
+html.mth.mth body.mt #mTrack{height:max(40px,var(--s8h))}html.mth body.mt #mInner{margin-bottom:min(0px,calc(var(--s8h) - 40px))}
+html.nopan #panel,html.nobin #strip{display:none!important}html.nopan #main{grid-template-columns:minmax(0,1fr)!important}
 html.emb #xWhat [data-v=all]{display:none}html.emb #nodes{top:0}html.emb dialog{top:var(--s8top,38px);bottom:var(--s8foot,0px);height:fit-content;max-height:calc(100dvh - var(--s8top,38px) - var(--s8foot,0px) - 12px)!important}
 `;
 
@@ -148,6 +151,8 @@ export class Looks {
   place(top: number, foot: number, head: number) {
     const w = this.page as (Page & { s8foot?: number }) | null, st = w?.document?.documentElement?.style; if (!w || !st) return; w.s8foot = foot;
     st.setProperty("--s8top", top + "px"); st.setProperty("--s8foot", foot + "px"); st.setProperty("--s8head", head + "px");
+    const mine = getComputedStyle(this.root), off = this.root.classList; st.setProperty("--s8pan", mine.getPropertyValue("--d")); st.setProperty("--s8bin", mine.getPropertyValue("--m")); st.setProperty("--s8h", mine.getPropertyValue("--h"));
+    w.document.documentElement.classList.toggle("nopan", off.contains("d-off")); w.document.documentElement.classList.toggle("nobin", off.contains("m-off")); w.document.documentElement.classList.toggle("mth", mine.getPropertyValue("--h") !== "76px");
   }
 
   /** Montage : la page entière, avec ces vidéos dans sa bibliothèque. */
@@ -223,11 +228,14 @@ export class Looks {
     const proto = w.HTMLCanvasElement.prototype, ctx = proto.getContext as (this: HTMLCanvasElement, k: string, o?: object) => unknown;
     proto.getContext = function (this: HTMLCanvasElement, k: string, o?: object) { return ctx.call(this, k, k === "webgl2" ? { ...o, preserveDrawingBuffer: true } : o); } as typeof proto.getContext;
     w.addEventListener("DOMContentLoaded", () => { const s = make("style"); s.textContent = SKIN; w.document.head.append(s); this.dress(); this.root.dispatchEvent(new Event("looks-page"));
+      // Haut de la ligne de montage : la barre à tirer de l'application s'y pose.
+      const mt = w.document.getElementById("mt"); if (mt) new ResizeObserver(() => this.root.style.setProperty("--mt", mt.offsetHeight + "px")).observe(mt);
       const soon = () => { clearTimeout(this.waitDom); this.waitDom = window.setTimeout(() => this.onState(), 60); };
       for (const id of ["bar", "curtain", "flag"]) { const n = w.document.getElementById(id); if (n) new MutationObserver(soon).observe(n, { subtree: true, attributes: true, childList: true }); }
       (w as unknown as { s8seen: (r: never) => void }).s8seen = (r) => { soon(); this.onImage(w.document.getElementById("gl") as HTMLCanvasElement, r); };
     });
     w.addEventListener("keydown", (e) => {
+      if (raccourci(e)) return;
       const t = e.target as HTMLElement; if (t.tagName === "TEXTAREA" || (t.tagName === "SELECT" && !isSelectAll(e)) || (t.tagName === "INPUT" && !/^(range|checkbox)$/.test((t as HTMLInputElement).type)) || w.document.querySelector("dialog[open]")) return;
       if (this.kind === "photo" && this.onKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);

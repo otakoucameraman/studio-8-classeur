@@ -5,6 +5,7 @@ mod captureone;
 mod clients;
 mod contact;
 mod drives;
+mod ecran;
 mod exifinfo;
 mod export;
 mod files;
@@ -1234,6 +1235,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("preview", |_ctx, req, res| render::handle(render::Kind::Preview, req, res))
         .register_asynchronous_uri_scheme_protocol("full", |_ctx, req, res| render::handle(render::Kind::Full, req, res))
         .register_asynchronous_uri_scheme_protocol("media", |_ctx, req, res| render::handle_media(req, res))
+        .on_window_event(ecran::evenement)
         .invoke_handler(tauri::generate_handler![
             list_folder,
             list_all,
@@ -1405,7 +1407,11 @@ pub fn run() {
             dedupe::dedupe_scan,
             dedupe::dedupe_apply,
             load_settings,
-            save_settings
+            save_settings,
+            ecran::ecran_ouvrir,
+            ecran::ecran_fermer,
+            ecran::ecran_image,
+            ecran::ecran_lire
         ])
         .build(tauri::generate_context!())
         .expect("impossible de démarrer Sixtine Studio 8")

@@ -82,6 +82,12 @@ Sixtine Studio 8 ne traite pas les images pendant le shooting : il se contente d
 - « Montage » (colonne de gauche) assemble plusieurs vidéos.
 - Les onglets Développer et Retouche des versions 0.1.44 à 0.1.54 ont été retirés. Leurs fichiers `.s8dev` et `.s8ia` ne sont plus lus, mais suivent toujours leur photo.
 
+## Fenêtres et deux écrans
+
+- Tirez le bord d'un panneau pour l'élargir ; double-clic : largeur d'origine ; la flèche du bord le cache. Dans le montage, le bord du haut de la ligne de montage laisse plus de place à la vidéo.
+- Le bouton « Fenêtres », en haut, ouvre le deuxième écran et garde vos dispositions. Le deuxième écran suit l'onglet ouvert : photo, vidéo, mode connecté, rendu de Looks et du montage. Trier garde alors sa grille ici.
+- Dans Trier et la Bibliothèque, « Affichage » contient le tri et les filtres moins courants, « Plus » les autres actions. Un clic sur le titre d'une rubrique la replie.
+
 ## Raccourcis (onglet Trier)
 
 | Touche | Action |
@@ -89,8 +95,10 @@ Sixtine Studio 8 ne traite pas les images pendant le shooting : il se contente d
 | 0 à 5 | Étoiles |
 | 6 / 7 / 8 / 9 / V | Rouge / jaune / vert / bleu / violet |
 | X | Rejeter |
-| Espace | Visionneuse plein écran (Z pour le zoom 100 %) |
-| C | Comparer 2 à 4 photos |
+| G / E / C | Vue Grille / Grande image / Comparer (2 à 4 photos) |
+| Espace | Plein écran |
+| Z | Zoom 100 % |
+| Échap | Quitter le zoom, puis revenir à la grille |
 | ← → | Photo précédente ou suivante |
 | Ctrl/Cmd + Z | Annuler |
 | Ctrl/Cmd + A / D | Tout sélectionner / désélectionner |
@@ -99,6 +107,7 @@ Sixtine Studio 8 ne traite pas les images pendant le shooting : il se contente d
 | Ctrl/Cmd + Maj + C | Copier vers… |
 | Suppr (Cmd + Retour arrière sur Mac) | Mettre à la corbeille (sans confirmation pour une seule photo) |
 | Tab | Masquer les panneaux |
+| Ctrl/Cmd + Maj + 2 | Ouvrir ou fermer le deuxième écran |
 | Retour arrière | Dossier parent |
 
 ## Limites connues

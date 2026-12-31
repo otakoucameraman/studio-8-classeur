@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions de la fenêtre principale",
+  "description": "Permissions de la fenêtre principale et du deuxième écran",
   "windows": [
-    "main"
+    "main",
+    "ecran2"
   ],
   "permissions": [
     "core:default",
