@@ -24,7 +24,7 @@ const noKey = () => {
 };
 
 /** « Kobayashi › PHOTOS › 2025 » */
-function where(path: string): string {
+export function where(path: string): string {
   const v = app.volumes.find((x) => path.startsWith(x.path)), rest = v ? path.slice(v.path.length) : path;
   return [v ? v.config?.name ?? v.name : "", ...rest.split(/[\\/]/)].filter(Boolean).join(" › ");
 }

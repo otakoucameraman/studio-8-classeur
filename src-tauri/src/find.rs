@@ -65,7 +65,7 @@ fn skip_dir(name: &str, depth: usize) -> bool {
 }
 
 /// Parcourt étage par étage : les dossiers proches de la racine sortent en premier.
-fn walk(root: &Path, stop: &dyn Fn() -> bool, visit: &mut dyn FnMut(&Path, &[(String, bool)])) {
+pub(crate) fn walk(root: &Path, stop: &dyn Fn() -> bool, visit: &mut dyn FnMut(&Path, &[(String, bool)])) {
     let mut todo = VecDeque::from([(root.to_path_buf(), 0usize)]);
     while let Some((dir, depth)) = todo.pop_front() {
         if stop() {
@@ -90,7 +90,7 @@ fn walk(root: &Path, stop: &dyn Fn() -> bool, visit: &mut dyn FnMut(&Path, &[(St
 }
 
 /// Sans les lieux déjà contenus dans un autre (« Images » dans C:\).
-fn outer(roots: &[String]) -> Vec<PathBuf> {
+pub(crate) fn outer(roots: &[String]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = roots.iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
     v.sort_by_key(|p| p.as_os_str().len());
     let mut out: Vec<PathBuf> = Vec::new();
@@ -223,16 +223,18 @@ impl Scene {
     }
 }
 
-struct Vol {
-    id: String,
-    disk: String,
-    root: PathBuf,
+pub(crate) struct Vol {
+    pub id: String,
+    pub disk: String,
+    pub root: PathBuf,
+    /// Carte mémoire d'appareil : ses photos n'y restent pas.
+    pub card: bool,
 }
-fn vols() -> Vec<Vol> {
-    drives::volumes().into_iter().map(|v| Vol { id: v.config.as_ref().map(|c| c.id.clone()).unwrap_or_else(|| v.name.clone()), disk: v.config.map(|c| c.name).unwrap_or(v.name), root: v.path.into() }).collect()
+pub(crate) fn vols() -> Vec<Vol> {
+    drives::volumes().into_iter().map(|v| Vol { card: v.is_card && v.config.is_none(), id: v.config.as_ref().map(|c| c.id.clone()).unwrap_or_else(|| v.name.clone()), disk: v.config.map(|c| c.name).unwrap_or(v.name), root: v.path.into() }).collect()
 }
 /// Disque et chemin d'un fichier ; hors des disques externes : « Cet ordinateur », chemin complet.
-fn place(vs: &[Vol], p: &Path) -> (String, String, String) {
+pub(crate) fn place(vs: &[Vol], p: &Path) -> (String, String, String) {
     let v = vs.iter().filter(|v| p.starts_with(&v.root)).max_by_key(|v| v.root.as_os_str().len());
     let rel = |r: &Path| r.to_string_lossy().replace('\\', "/");
     match v {
@@ -241,11 +243,14 @@ fn place(vs: &[Vol], p: &Path) -> (String, String, String) {
     }
 }
 /// Où est ce fichier maintenant ; None : son disque est débranché.
-fn locate(vs: &[Vol], s: &Scene) -> Option<PathBuf> {
-    if s.vol.is_empty() {
-        return Some(PathBuf::from(&s.rel));
+pub(crate) fn at(vs: &[Vol], vol: &str, rel: &str) -> Option<PathBuf> {
+    if vol.is_empty() {
+        return Some(PathBuf::from(rel));
     }
-    vs.iter().find(|v| v.id == s.vol).map(|v| s.rel.split('/').fold(v.root.clone(), |p, x| p.join(x)))
+    vs.iter().find(|v| v.id == vol).map(|v| rel.split('/').filter(|x| !x.is_empty()).fold(v.root.clone(), |p, x| p.join(x)))
+}
+fn locate(vs: &[Vol], s: &Scene) -> Option<PathBuf> {
+    at(vs, &s.vol, &s.rel)
 }
 
 static STORE: Mutex<()> = Mutex::new(());
@@ -303,6 +308,20 @@ struct Plan {
     known: usize,
     todo: Vec<Todo>,
 }
+/// Nom sans extension, pour réunir le RAW et le JPEG de la même photo.
+pub(crate) fn stem(n: &str) -> String {
+    fold(n.rsplit_once('.').map_or(n, |x| x.0))
+}
+/// Les photos d'un dossier. RAW + JPEG du même nom : une seule photo.
+pub(crate) fn shots(items: &[(String, bool)]) -> Vec<&str> {
+    let mut stems = HashSet::new();
+    let mut v: Vec<&str> = items.iter().filter(|(_, d)| !d).map(|(n, _)| n.as_str())
+        .filter(|n| matches!(Path::new(n).extension().and_then(|x| scan::kind_of(&x.to_string_lossy().to_lowercase())), Some("raw" | "image" | "psd")))
+        .collect();
+    v.sort_unstable();
+    v.retain(|n| stems.insert(stem(n)));
+    v
+}
 fn plan(vs: &[Vol], roots: &[String], known: &[Scene], stop: &dyn Fn() -> bool) -> Plan {
     let mut seen: HashMap<(&str, &str), HashSet<&str>> = HashMap::new();
     for s in known {
@@ -312,13 +331,7 @@ fn plan(vs: &[Vol], roots: &[String], known: &[Scene], stop: &dyn Fn() -> bool) 
     let mut out = Plan::default();
     for root in outer(roots) {
         walk(&root, stop, &mut |dir, items| {
-            // RAW + JPEG du même nom : une seule photo.
-            let mut stems = HashSet::new();
-            let mut shots: Vec<&str> = items.iter().filter(|(_, d)| !d).map(|(n, _)| n.as_str())
-                .filter(|n| matches!(Path::new(n).extension().and_then(|x| scan::kind_of(&x.to_string_lossy().to_lowercase())), Some("raw" | "image" | "psd")))
-                .collect();
-            shots.sort_unstable();
-            shots.retain(|n| stems.insert(fold(n.rsplit_once('.').map_or(n, |x| x.0))));
+            let shots = shots(items);
             if shots.is_empty() {
                 return;
             }
@@ -689,7 +702,7 @@ mod tests {
             put(d.join(format!("Awa/A_{i:03}.JPG")));
         }
         put(d.join("Awa/film.MOV"));
-        let vs = [Vol { id: "d".into(), disk: "D".into(), root: d.clone() }];
+        let vs = [Vol { id: "d".into(), disk: "D".into(), root: d.clone(), card: false }];
         let roots = [d.to_string_lossy().into_owned()];
         let p = plan(&vs, &roots, &[], &|| false);
         assert_eq!((p.photos, p.todo.len()), (100, 10));

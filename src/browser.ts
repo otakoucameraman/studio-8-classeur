@@ -69,7 +69,12 @@ export class Browser {
   side = h("aside.side");
   sideBody = h("div");
   panel = h("div.fpanel");
-  who = new Who({ f: this.f, pool: () => this.all, change: () => this.refilter(), client: () => this.project?.[1].client ?? "" });
+  who = new Who({ f: this.f, pool: () => this.all, change: () => this.refilter(), client: () => this.project?.[1].client ?? "",
+    go: (p) => { this.openTree(dirname(p)); this.f.clear(); this.filter = { rejected: "all", c1: "all", kind: "all", picked: false, text: "" }; void this.open(p); },
+    together: (id, name) => void this.openTogether(id, name), tab: () => this.tabs.show(2),
+    renamed: (from, id, name) => { if (this.together && from.includes(this.together.id)) { Object.assign(this.together, { id, name }); this.renderCrumbs(); } } });
+  /** Toutes les photos d'une personne, venues de plusieurs dossiers (aucun dossier ouvert). */
+  together: { id: string; name: string } | null = null;
   tabs = sideTabs(this.side, this.sideBody, this.panel, () => this.renderPanel(), this.who.box);
   host: Host<Entry> = { f: this.f, pool: () => this.all, shot: (x) => this.shots.get(x), progress: () => this.shots.progress, change: () => this.refilter(), found: () => this.view.length };
   tree = h("div.tree");
@@ -146,6 +151,7 @@ export class Browser {
           h("span.grow", v.config?.name ?? v.name),
           v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : h("span.tag.carte", { title: "Clic droit pour choisir" }, "Rôle ?"),
         )) : h("div.muted.small", "Aucun disque externe")),
+      this.who.side,
       h("div.side-sec", h("h3", "Dossiers", h("button.mini", { title: "Ouvrir un dossier…", onclick: async () => { const p = await pickFolder("Ouvrir un dossier"); if (p) { this.openTree(p); this.open(p); } } }, "＋")), this.tree),
       h("div.side-sec", h("h3", "Favoris", this.folder ? h("button.mini", { title: "Ajouter le dossier courant", onclick: () => this.toggleFavorite() }, settings.favorites.includes(this.folder) ? "★" : "☆") : null),
         settings.favorites.length ? settings.favorites.map((f) => h("div.node", { onclick: () => this.open(f), title: f }, h("span.ico", "★"), h("span.grow", basename(f))))
@@ -234,7 +240,7 @@ export class Browser {
     const more = h("details.more", wasOpen ? { open: true } : {}, h("summary", "Plus d'options", active ? h("span.count", String(active)) : null, " ▾"),
       h("div.pop", h("label.field", h("span", "Photos rejetées"), rej),
         rec));
-    this.filterBar.style.display = this.folder ? "" : "none";
+    this.filterBar.style.display = this.folder || this.together ? "" : "none";
     this.filterBar.replaceChildren(
       rateBar(this.f, rebuild), h("div.grp", ...dots), kind, picked, c1, sort, more, search, h("div.grow"), size,
       h("div.actions",
@@ -253,9 +259,9 @@ export class Browser {
     const name = settings.labels[c].name;
     const on = this.f.get("label");
     if (on.has(c) && on.size === 1) { this.f.set("label", []); this.refilter(); return; }
-    if (!this.folder) { toast(`Ouvrez d'abord un dossier (à gauche) : le panier « ${name} » montrera ses photos.`, "info", 6000); return; }
+    if (!this.folder && !this.together) { toast(`Ouvrez d'abord un dossier (à gauche) : le panier « ${name} » montrera ses photos.`, "info", 6000); return; }
     this.f.set("label", [c]);
-    if (!this.all.some((e) => e.label === c) && !this.recursive) {
+    if (this.folder && !this.all.some((e) => e.label === c) && !this.recursive) {
       this.recursive = true;
       await this.open(this.folder);
     } else this.refilter();
@@ -274,7 +280,7 @@ export class Browser {
   async open(path: string) {
     if (path !== this.folder) this.f.leaveFolder();
     this.shots.stop();
-    this.folder = path;
+    this.folder = path; this.together = null;
     this.loading = true;
     this.renderCrumbs();
     this.status.textContent = "Lecture du dossier…";
@@ -311,6 +317,29 @@ export class Browser {
       this.loading = false; this.showEmpty();
       this.buildSide();
     }
+  }
+
+  /** Toutes les photos de cette personne ensemble, d'où qu'elles viennent. */
+  async openTogether(id: string, name: string) {
+    const t = this.together = { id, name };
+    this.shots.stop(); this.f.clear();
+    this.filter = { rejected: "all", c1: "all", kind: "all", picked: false, text: "" };
+    this.folder = null; this.project = null; this.subdirs = []; this.hasC1 = this.hasPicked = false;
+    this.all = []; this.sel.clear(); this.undo = this.undo.filter((u) => u.t !== "meta");
+    this.loading = true;
+    this.tree.querySelectorAll(".node.sel").forEach((n) => n.classList.remove("sel"));
+    this.renderCrumbs(); this.renderFolders(); this.refilter(); this.buildSide();
+    try {
+      const list = await api.peoplePhotos(id);
+      if (this.together !== t) return;
+      this.all = list; this.loading = false;
+      this.cur = this.anchor = -1;
+      this.refilter();
+      if (this.view.length) { this.setCursor(0, false); this.autoSel = this.view[0].path; }
+      this.grid.scrollTop = 0; this.grid.focus();
+      api.warmCache(this.view.filter((e) => e.kind !== "video").map((e) => e.path));
+      this.who.opened("personne:" + id);
+    } catch (e) { toast(String(e), "err", 8000); } finally { if (this.together === t) { this.loading = false; this.showEmpty(); } }
   }
 
   /** Les sous-dossiers en grandes icônes de couleur, au-dessus des photos. */
@@ -404,6 +433,8 @@ export class Browser {
   }
 
   renderCrumbs() {
+    const t = this.together;
+    if (t) return this.crumbs.replaceChildren(h("span.crumb", `Toutes les photos de ${t.name}`), h("button.small", { onclick: () => void this.who.person(t) }, "Voir ses dossiers"));
     if (!this.folder) { this.crumbs.replaceChildren(); return; }
     const parts = this.folder.split(/[\\/]/);
     const isWin = this.folder.includes("\\");
@@ -450,10 +481,10 @@ export class Browser {
   showEmpty() {
     this.empty.style.display = this.view.length || (!this.all.length && this.subdirs.length && !this.loading) ? "none" : "flex";
     this.empty.replaceChildren(
-      !this.folder ? this.welcome()
+      !this.folder && !this.together ? this.welcome()
         : this.loading ? h("p.muted", "Lecture…")
           : this.all.length ? h("div", h("p", "Aucun fichier ne correspond aux filtres."), h("button", { onclick: () => { this.f.clear(); this.filter = { rejected: "all", c1: "all", kind: "all", picked: false, text: "" }; this.refilter(); } }, "Retirer les filtres"))
-            : h("p.muted", "Ce dossier est vide."),
+            : h("p.muted", this.together ? "Aucune de ses photos n'est sur un disque branché." : "Ce dossier est vide."),
     );
   }
 
@@ -1039,6 +1070,7 @@ export class Browser {
       if (list) kids.replaceChildren(...list.map((x) => this.treeNode(x)));
     }
     if (this.folder && (set.has(this.folder) || [...set].some((d) => isInside(this.folder!, d)))) await this.open(this.folder);
+    else if (this.together) await this.openTogether(this.together.id, this.together.name);
     window.dispatchEvent(new Event("planche:fs-changed"));
   }
 
@@ -1131,7 +1163,7 @@ export class Browser {
     if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
     if (k === "d" || k === "D") { e.preventDefault(); this.toLooks(); return; }
     if (k === "s" || k === "S") { e.preventDefault(); this.toSelection(this.viewer ? list : undefined); return; }
-    if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); return; }
+    if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); else if (this.together) void this.openTogether(this.together.id, this.together.name); return; }
     if (this.viewer) { this.viewer.onKey(e); return; }
     switch (k) {
       case "ArrowRight": e.preventDefault(); this.setCursor(this.cur + 1, e.shiftKey); break;
@@ -1321,7 +1353,7 @@ export class Browser {
   }
 
   baseFolder(): string {
-    return this.project?.[0] ?? this.folder ?? "";
+    return this.project?.[0] ?? this.folder ?? this.view[this.cur]?.dir ?? "";
   }
 
   copyDialog(list: Entry[], color?: Color) {
@@ -1389,10 +1421,11 @@ export class Browser {
 
   /** Album de livraison : les photos choisies, sinon celles que le filtre montre. */
   deliver() {
-    if (!this.folder) return;
+    const from = this.folder ?? this.view[0]?.dir;
+    if (!from) return;
     const pool = this.view.filter((e) => e.kind !== "video"), sel = pool.filter((e) => this.sel.has(e.path) && e.path !== this.autoSel);
     if (!pool.length) return toast("Aucune photo à livrer dans ce dossier.");
-    void openAlbum(this.folder, (sel.length ? sel : pool).map((e) => e.path), () => this.afterSend());
+    void openAlbum(from, (sel.length ? sel : pool).map((e) => e.path), () => this.afterSend());
   }
 
   exportSel() {

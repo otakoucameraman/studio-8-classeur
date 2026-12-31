@@ -67,6 +67,8 @@ export interface DriveConfig { id: string; name: string; role: "baladeur" | "arc
 export interface Volume { name: string; path: string; config: DriveConfig | null; isCard: boolean }
 /** Une personne ou un décor reconnu. « n12 » : gardé en mémoire ; « c… » : trouvé, pas encore nommé. */
 export interface PersonCard { id: string; name: string | null; count: number; face: string | null; cover: string }
+export interface PersonSpot { path: string; disk: string; rel: string; count: number; cover: string; names: string[] }
+export interface PersonWhere { id: string; name: string | null; folders: PersonSpot[]; photos: number; moved: number }
 export interface People {
   persons: PersonCard[]; places: PersonCard[];
   /** Photo → personnes, décor. */
@@ -283,6 +285,14 @@ export const api = {
   peopleDiffer: (a: string, b: string) => call<void>("people_differ", { a, b }),
   peopleCorrect: (kind: "p" | "d", paths: string[], id: string, yes: boolean) => call<string>("people_correct", { kind, paths, id, yes }),
   peopleForget: (id: string | null) => call<void>("people_forget", { id }),
+  /** Tous les visages connus, tous disques réunis : nommés d'abord, puis à nommer. */
+  peopleAll: () => call<{ persons: PersonCard[]; photos: number }>("people_all"),
+  /** Dossiers où cette personne apparaît (chemin vide : disque débranché). */
+  peopleWhere: (id: string) => call<PersonWhere>("people_where", { id }),
+  peoplePhotos: (id: string) => call<Entry[]>("people_photos", { id }),
+  /** Regarde des disques entiers ; suivi par « copy-progress ». */
+  peopleScan: (roots: string[], job: string) => call<{ photos: number; new: number; unread: number; stopped: boolean; error: string | null }>("people_scan", { roots, job }),
+  peopleScanStop: () => call<void>("people_scan_stop"),
   albumPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job: string) => call<Gallery>("album_publish", { cfg, req, job }),
   albumNew: (dir: string, project: string) => call<[string, Project]>("album_new", { dir, project }),
   albumsFree: () => call<[string, Project][]>("albums_free"),

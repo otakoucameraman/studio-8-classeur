@@ -1232,6 +1232,11 @@ nav.tabs button.tab-looks .ico-svg { color: #ffb14a; }
 /* Personnes et décors (Trier), personne reconnue à l'import. */
 .who > h3 { margin-top: 18px; }
 .who-go { width: 100%; margin: 4px 0 10px; }
+.who-side .who-grid { margin-top: 8px; }
+.who-all { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.who-all h3:not(:first-child) { margin-top: 16px; }
+.who-look { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 14px; }
+.find-row:disabled { opacity: .55; cursor: default; }
 .who-prog { height: 5px; border-radius: 4px; background: var(--bg4); overflow: hidden; margin: 10px 0 6px; }
 .who-prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 .who-prog-t { margin-bottom: 10px; }

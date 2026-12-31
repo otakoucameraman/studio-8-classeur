@@ -6,7 +6,7 @@
 //! 3. Les empreintes proches sont réunies ; les noms donnés par le photographe sont gardés et
 //!    reconnus dans les dossiers suivants. Dans le doute on demande, on ne mélange pas.
 
-use crate::{exifinfo, render, scan};
+use crate::{exifinfo, files, find as search, render, scan};
 use base64::Engine as _;
 use half::f16;
 use image::{DynamicImage, RgbImage};
@@ -17,7 +17,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tract_onnx::prelude::*;
@@ -484,7 +484,9 @@ fn db(dir: &Path) -> R<Connection> {
          CREATE TABLE IF NOT EXISTS seen(key TEXT PRIMARY KEY, v INTEGER NOT NULL, data BLOB NOT NULL);
          CREATE TABLE IF NOT EXISTS grp(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT);
          CREATE TABLE IF NOT EXISTS link(item TEXT NOT NULL, grp INTEGER NOT NULL, yes INTEGER NOT NULL, PRIMARY KEY(item, grp));
-         CREATE TABLE IF NOT EXISTS apart(a TEXT NOT NULL, b TEXT NOT NULL, PRIMARY KEY(a, b));",
+         CREATE TABLE IF NOT EXISTS apart(a TEXT NOT NULL, b TEXT NOT NULL, PRIMARY KEY(a, b));
+         CREATE TABLE IF NOT EXISTS photo(vol TEXT NOT NULL, disk TEXT NOT NULL, rel TEXT NOT NULL, key TEXT NOT NULL, v INTEGER NOT NULL, PRIMARY KEY(vol, rel));
+         CREATE TABLE IF NOT EXISTS face(key TEXT NOT NULL, n INTEGER NOT NULL, q REAL NOT NULL, v BLOB NOT NULL, PRIMARY KEY(key, n)) WITHOUT ROWID;",
     )
     .map_err(s)?;
     Ok(c)
@@ -774,17 +776,54 @@ fn read_all(dir: &Path, paths: &[String], stop: &(dyn Fn() -> bool + Sync), prog
     Ok(paths.iter().zip(keys).filter_map(|(p, k)| { let k = k?; let x = have.get(&k)?.clone(); Some((p.clone(), k, x)) }).collect())
 }
 
+/// Ce que le photographe a dit : les groupes nommés, qui en fait partie ou non, qui n'est pas la même personne.
+struct Memo {
+    names: HashMap<i64, (String, Option<String>)>,
+    links: Vec<(String, i64, bool)>,
+    apart: Vec<(String, String)>,
+}
+fn memo(c: &Connection) -> R<Memo> {
+    Ok(Memo {
+        names: c.prepare("SELECT id,kind,name FROM grp").map_err(s)?.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))).map_err(s)?.collect::<Result<_, _>>().map_err(s)?,
+        links: c.prepare("SELECT item,grp,yes FROM link").map_err(s)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(s)?.collect::<Result<_, _>>().map_err(s)?,
+        apart: c.prepare("SELECT a,b FROM apart").map_err(s)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(s)?.collect::<Result<_, _>>().map_err(s)?,
+    })
+}
+/// Ce qu'on sait déjà des groupes nommés, vu ailleurs que dans `here` : 40 exemples au plus par groupe.
+fn samples(c: &Connection, links: &[(String, i64, bool)], prefix: &str, here: &HashSet<String>) -> R<Vec<Item>> {
+    let person = prefix == "p:";
+    let mut out = Vec::new();
+    let mut had: HashMap<i64, usize> = HashMap::new();
+    let mut q = c.prepare_cached("SELECT data FROM seen WHERE key=?1 AND v=?2").map_err(s)?;
+    for (id, g, _) in links.iter().rev().filter(|l| l.2 && l.0.starts_with(prefix) && !here.contains(&l.0)) {
+        let n = had.entry(*g).or_default();
+        if *n >= 40 {
+            continue;
+        }
+        let (k, j) = if person { id[2..].rsplit_once('#').unwrap_or((&id[2..], "")) } else { (&id[2..], "") };
+        let Some(x) = q.query_row(params![k, VERSION], |r| r.get::<_, Vec<u8>>(0)).optional().map_err(s)?.as_deref().and_then(unpack) else { continue };
+        let v = if person { j.parse::<usize>().ok().and_then(|j| x.faces.get(j).map(|f| f.v.clone())) } else { Some(x.place) };
+        if let Some(v) = v {
+            *n += 1;
+            out.push(Item { id: id.clone(), photo: None, v, grp: Some(*g) });
+        }
+    }
+    Ok(out)
+}
+fn unnamed<'a>(items: impl Iterator<Item = &'a String>) -> String {
+    format!("c{:016x}", xxhash_rust::xxh3::xxh3_64(items.min().unwrap().as_bytes()))
+}
+fn data_url(pic: &[u8]) -> String {
+    format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(pic))
+}
+/// Qualité d'un portrait : grand et sûr.
+fn quality(f: &Face) -> f32 {
+    f.score * (f.b[2] * f.b[3]).sqrt().min(0.25)
+}
+
 fn sort(dir: &Path, seen: &[(String, String, Seen)], unread: usize) -> R<People> {
     let c = db(dir)?;
-    let mut names: HashMap<i64, (String, Option<String>)> = HashMap::new();
-    for r in c.prepare("SELECT id,kind,name FROM grp").map_err(s)?.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))).map_err(s)? {
-        let (id, x) = r.map_err(s)?;
-        names.insert(id, x);
-    }
-    let links: Vec<(String, i64, bool)> = c.prepare("SELECT item,grp,yes FROM link").map_err(s)?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(s)?.collect::<Result<_, _>>().map_err(s)?;
-    let apart: Vec<(String, String)> = c.prepare("SELECT a,b FROM apart").map_err(s)?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(s)?.collect::<Result<_, _>>().map_err(s)?;
+    let Memo { names, links, apart } = memo(&c)?;
 
     let when: Vec<Option<i64>> = seen.par_iter().map(|(p, k, _)| taken(p, k)).collect();
     let mut out = People { unread, ..Default::default() };
@@ -817,23 +856,8 @@ fn sort(dir: &Path, seen: &[(String, String, Seen)], unread: usize) -> R<People>
                 items.push(Item { grp: mine.get(id.as_str()).copied(), id, photo: Some(i), v: x.place.clone() });
             }
         }
-        // Ce qu'on sait déjà des groupes nommés, vu dans d'autres dossiers.
         let here: HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
-        let mut had: HashMap<i64, usize> = HashMap::new();
-        let mut q = c.prepare_cached("SELECT data FROM seen WHERE key=?1 AND v=?2").map_err(s)?;
-        for (id, g, _) in links.iter().rev().filter(|l| l.2 && l.0.starts_with(&prefix) && !here.contains(&l.0)) {
-            let n = had.entry(*g).or_default();
-            if *n >= 40 {
-                continue;
-            }
-            let (k, j) = if person { id[2..].rsplit_once('#').unwrap_or((&id[2..], "")) } else { (&id[2..], "") };
-            let Some(x) = q.query_row(params![k, VERSION], |r| r.get::<_, Vec<u8>>(0)).optional().map_err(s)?.as_deref().and_then(unpack) else { continue };
-            let v = if person { j.parse::<usize>().ok().and_then(|j| x.faces.get(j).map(|f| f.v.clone())) } else { Some(x.place) };
-            if let Some(v) = v {
-                *n += 1;
-                items.push(Item { id: id.clone(), photo: None, v, grp: Some(*g) });
-            }
-        }
+        items.extend(samples(&c, &links, &prefix, &here)?);
         let at: HashMap<&str, usize> = items.iter().enumerate().map(|(i, x)| (x.id.as_str(), i)).collect();
         let not: HashSet<(usize, i64)> = links.iter().filter(|l| !l.2).filter_map(|l| Some((*at.get(l.0.as_str())?, l.1))).collect();
         let split: HashSet<(usize, usize)> = apart.iter().filter_map(|(a, b)| { let (a, b) = (*at.get(a.as_str())?, *at.get(b.as_str())?); Some((a.min(b), a.max(b))) }).collect();
@@ -847,7 +871,7 @@ fn sort(dir: &Path, seen: &[(String, String, Seen)], unread: usize) -> R<People>
 
         let id_of = |g: &Group| match g.grp {
             Some(n) => format!("n{n}"),
-            None => format!("c{:016x}", xxhash_rust::xxh3::xxh3_64(g.items.iter().map(|i| &items[*i].id).min().unwrap().as_bytes())),
+            None => unnamed(g.items.iter().map(|i| &items[*i].id)),
         };
         // Ce qui se ressemble sans certitude : une question, jamais un mélange.
         let maybe = if person { MAYBE_FACE } else { MAYBE_PLACE };
@@ -877,11 +901,11 @@ fn sort(dir: &Path, seen: &[(String, String, Seen)], unread: usize) -> R<People>
                 let best = g.items.iter().filter_map(|i| {
                     let it = &items[*i];
                     let f = seen[it.photo?].2.faces.get(it.id.rsplit_once('#')?.1.parse::<usize>().ok()?)?;
-                    Some((f.score * (f.b[2] * f.b[3]).sqrt().min(0.25), it.photo?, f))
+                    Some((quality(f), it.photo?, f))
                 }).max_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, p, f)) = best {
                     cover = p;
-                    face = Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&f.pic)));
+                    face = Some(data_url(&f.pic));
                 }
             } else if let Some(p) = g.items.iter().filter_map(|i| Some((dot(&items[*i].v, &g.sum), items[*i].photo?))).max_by(|a, b| a.0.total_cmp(&b.0)) {
                 cover = p.1;
@@ -998,7 +1022,16 @@ fn named(id: &str) -> Option<i64> {
     id.strip_prefix('n').and_then(|x| x.parse().ok())
 }
 fn items_of(id: &str) -> Vec<String> {
-    shown().lock().unwrap_or_else(|e| e.into_inner()).items.get(id).cloned().unwrap_or_default()
+    let here = shown().lock().unwrap_or_else(|e| e.into_inner()).items.get(id).cloned().unwrap_or_default();
+    // Un visage sans nom vu sur plusieurs disques : tous ses exemples comptent.
+    if id.starts_with('c') {
+        if let Some((_, _, a)) = &*ALL.lock().unwrap_or_else(|e| e.into_inner()) {
+            if let Some(w) = a.who.iter().find(|w| w.id == id && w.items.len() > here.len()) {
+                return w.items.clone();
+            }
+        }
+    }
+    here
 }
 fn tie(c: &Connection, item: &str, g: i64, yes: bool) -> R<()> {
     if yes {
@@ -1044,13 +1077,19 @@ fn name(dir: &Path, kind: &str, ids: &[String], name: Option<&str>) -> R<String>
             }
             Some(_) => {}
             None => {
-                for it in items_of(id) {
+                let l = items_of(id);
+                // Pendant une analyse des disques, un visage sans nom peut changer de numéro : pas de nom dans le vide.
+                if l.is_empty() {
+                    return Err("La liste des visages vient de changer. Réessayez.".into());
+                }
+                for it in l {
                     tie(&c, &it, target, true)?;
                 }
             }
         }
     }
     c.commit().map_err(s)?;
+    changed();
     Ok(format!("n{target}"))
 }
 
@@ -1058,7 +1097,7 @@ fn name(dir: &Path, kind: &str, ids: &[String], name: Option<&str>) -> R<String>
 fn differ(dir: &Path, a: &str, b: &str) -> R<()> {
     let c = db(dir)?;
     let (x, y) = (items_of(a), items_of(b));
-    match (named(a), named(b)) {
+    let r = match (named(a), named(b)) {
         (None, Some(g)) => x.iter().try_for_each(|i| tie(&c, i, g, false)),
         (Some(g), None) => y.iter().try_for_each(|i| tie(&c, i, g, false)),
         // Deux groupes gardés en mémoire ne se mélangent jamais ; seule la question doit s'éteindre.
@@ -1068,7 +1107,9 @@ fn differ(dir: &Path, a: &str, b: &str) -> R<()> {
             }
             Ok(())
         }
-    }
+    };
+    changed();
+    r
 }
 
 /// Corrige des photos : « ce n'est pas elle » (`yes` faux) ou « c'est elle ».
@@ -1118,6 +1159,7 @@ fn correct(dir: &Path, kind: &str, paths: &[String], id: &str, yes: bool) -> R<S
             None => tie(&c, &hand, g, true)?,
         }
     }
+    changed();
     Ok(format!("n{g}"))
 }
 
@@ -1137,9 +1179,388 @@ fn forget(dir: &Path, id: Option<&str>) -> R<()> {
             c.execute("DELETE FROM link WHERE grp=?1", [g]).map_err(s)?;
             c.execute("DELETE FROM grp WHERE id=?1", [g]).map_err(s)?;
         }
-        None => c.execute_batch("DELETE FROM link; DELETE FROM grp; DELETE FROM apart; DELETE FROM seen; VACUUM;").map_err(s)?,
+        None => c.execute_batch("DELETE FROM link; DELETE FROM grp; DELETE FROM apart; DELETE FROM seen; DELETE FROM photo; DELETE FROM face; VACUUM;").map_err(s)?,
+    }
+    changed();
+    Ok(())
+}
+
+// ---------- tous les disques ----------
+
+/// Une photo dont on connaît la place.
+struct Shot {
+    vol: String,
+    disk: String,
+    dir: String,
+    name: String,
+    key: String,
+}
+/// Une personne, partout où on l'a vue.
+struct Whole {
+    id: String,
+    name: Option<String>,
+    shots: Vec<usize>,
+    items: Vec<String>,
+    /// Le meilleur portrait : clé de la photo, numéro du visage.
+    best: Option<(String, usize)>,
+}
+struct All {
+    shots: Vec<Shot>,
+    who: Vec<Whole>,
+}
+/// Dernier résultat, gardé tant que rien n'a changé.
+static ALL: Mutex<Option<(PathBuf, u64, Arc<All>)>> = Mutex::new(None);
+static TURN: AtomicU64 = AtomicU64::new(0);
+static SCAN_STOP: AtomicBool = AtomicBool::new(false);
+fn changed() {
+    TURN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Note où sont ces photos et quels visages y sont. Une carte mémoire n'est pas un endroit où l'on revient.
+fn index(dir: &Path, vs: &[search::Vol], seen: &[(String, String, Seen)]) -> R<()> {
+    let mut c = db(dir)?;
+    let c = c.transaction().map_err(s)?;
+    let mut new = false;
+    for (p, k, x) in seen {
+        let p = Path::new(p);
+        if vs.iter().any(|v| v.card && p.starts_with(&v.root)) {
+            continue;
+        }
+        let (vol, disk, rel) = search::place(vs, p);
+        let had = c.prepare_cached("SELECT 1 FROM photo WHERE vol=?1 AND rel=?2 AND key=?3 AND v=?4").map_err(s)?.exists(params![vol, rel, k, VERSION]).map_err(s)?;
+        if had {
+            continue;
+        }
+        new = true;
+        c.prepare_cached("INSERT OR REPLACE INTO photo(vol,disk,rel,key,v) VALUES(?1,?2,?3,?4,?5)").map_err(s)?.execute(params![vol, disk, rel, k, VERSION]).map_err(s)?;
+        c.prepare_cached("DELETE FROM face WHERE key=?1").map_err(s)?.execute([k]).map_err(s)?;
+        for (n, f) in x.faces.iter().enumerate() {
+            let v: Vec<u8> = f.v.iter().flat_map(|x| f16::from_f32(*x).to_le_bytes()).collect();
+            c.prepare_cached("INSERT INTO face(key,n,q,v) VALUES(?1,?2,?3,?4)").map_err(s)?.execute(params![k, n as i64, quality(f), v]).map_err(s)?;
+        }
+    }
+    c.commit().map_err(s)?;
+    if new {
+        changed();
     }
     Ok(())
+}
+
+fn all(dir: &Path) -> R<Arc<All>> {
+    let turn = TURN.load(Ordering::SeqCst);
+    let mut kept = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((d, t, a)) = &*kept {
+        if d == dir && *t == turn {
+            return Ok(a.clone());
+        }
+    }
+    let a = Arc::new(gather_all(dir)?);
+    *kept = Some((dir.into(), turn, a.clone()));
+    Ok(a)
+}
+
+/// Visages sans nom : il en faut au moins autant dans un même dossier pour demander « qui est-ce ? ».
+const OFTEN: usize = 3;
+
+/// Chaque dossier est trié comme dans Trier, puis les inconnus sont rapprochés d'un dossier à l'autre.
+fn gather_all(dir: &Path) -> R<All> {
+    let c = db(dir)?;
+    let Memo { names, links, apart } = memo(&c)?;
+    let mut shots: Vec<Shot> = Vec::new();
+    let mut folders: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    {
+        let mut twins = HashSet::new();
+        let mut q = c.prepare("SELECT vol,disk,rel,key FROM photo WHERE v=?1 ORDER BY vol,rel").map_err(s)?;
+        let mut rows = q.query([VERSION]).map_err(s)?;
+        while let Some(r) = rows.next().map_err(s)? {
+            let (vol, rel): (String, String) = (r.get(0).map_err(s)?, r.get(2).map_err(s)?);
+            let (d, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
+            // RAW + JPEG du même nom : une seule photo.
+            if !twins.insert((vol.clone(), d.to_string(), search::stem(name))) {
+                continue;
+            }
+            folders.entry((vol.clone(), d.into())).or_default().push(shots.len());
+            shots.push(Shot { dir: d.into(), name: name.into(), vol, disk: r.get(1).map_err(s)?, key: r.get(3).map_err(s)? });
+        }
+    }
+    let mut faces: HashMap<String, Vec<(usize, f32, Vec<f32>)>> = HashMap::new();
+    {
+        let mut q = c.prepare("SELECT key,n,q,v FROM face").map_err(s)?;
+        let mut rows = q.query([]).map_err(s)?;
+        while let Some(r) = rows.next().map_err(s)? {
+            let v = r.get_ref(3).map_err(s)?.as_blob().map_err(s)?.chunks_exact(2).map(|b| f16::from_le_bytes([b[0], b[1]]).to_f32()).collect();
+            faces.entry(r.get(0).map_err(s)?).or_default().push((r.get::<_, i64>(1).map_err(s)? as usize, r.get(2).map_err(s)?, v));
+        }
+    }
+    let known = samples(&c, &links, "p:", &HashSet::new())?;
+    let mut mine: HashMap<&str, i64> = HashMap::new();
+    let (mut hands, mut no): (HashMap<&str, Vec<i64>>, HashMap<&str, Vec<i64>>) = Default::default();
+    for (it, g, yes) in links.iter().filter(|l| l.0.starts_with("p:")) {
+        match it[2..].rsplit_once("#x") {
+            Some((k, _)) if *yes => hands.entry(k).or_default().push(*g),
+            _ if *yes => { mine.insert(it, *g); }
+            _ => no.entry(it).or_default().push(*g),
+        }
+    }
+
+    struct Bit {
+        grp: Option<i64>,
+        shots: HashSet<usize>,
+        items: Vec<String>,
+        best: Option<(f32, String, usize)>,
+        mean: Vec<f32>,
+    }
+    // Un très gros dossier est vu par parties : elles se rejoignent ensuite.
+    let parts: Vec<&[usize]> = folders.values().flat_map(|l| l.chunks(1000)).collect();
+    let bits: Vec<Vec<Bit>> = parts.par_iter().map(|part| {
+        let mut items: Vec<Item> = Vec::new();
+        let mut from: Vec<(f32, usize)> = Vec::new();
+        for &i in *part {
+            let k = shots[i].key.as_str();
+            for (n, q, v) in faces.get(k).into_iter().flatten() {
+                let id = face_id(k, *n);
+                items.push(Item { grp: mine.get(id.as_str()).copied(), id, photo: Some(i), v: v.clone() });
+                from.push((*q, *n));
+            }
+            for g in hands.get(k).into_iter().flatten() {
+                items.push(Item { id: format!("p:{k}#x{g}"), photo: Some(i), v: vec![], grp: Some(*g) });
+                from.push((-1.0, 0));
+            }
+        }
+        if items.is_empty() {
+            return vec![];
+        }
+        let here: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        let more: Vec<Item> = known.iter().filter(|x| !here.contains(x.id.as_str())).map(|x| Item { id: x.id.clone(), photo: None, v: x.v.clone(), grp: x.grp }).collect();
+        items.extend(more);
+        let not: HashSet<(usize, i64)> = items.iter().enumerate().flat_map(|(i, x)| no.get(x.id.as_str()).into_iter().flatten().map(move |g| (i, *g))).collect();
+        let split = pairs(&apart, items.iter().enumerate().map(|(i, x)| (x.id.as_str(), i)));
+        gather(&items, SAME_FACE, &Rules { alone: true, apart: &split, not: &not }).into_iter().filter(|g| !g.photos.is_empty()).map(|g| {
+            let seen = || g.items.iter().filter(|i| items[**i].photo.is_some());
+            let best = seen().filter(|i| from[**i].0 >= 0.0).max_by(|a, b| from[**a].0.total_cmp(&from[**b].0)).map(|i| (from[*i].0, shots[items[*i].photo.unwrap()].key.clone(), from[*i].1));
+            Bit { grp: g.grp, items: seen().map(|i| items[*i].id.clone()).collect(), best, mean: g.sum.iter().map(|x| x / g.n.max(1.0)).collect(), shots: g.photos }
+        }).collect()
+    }).collect();
+
+    let best_of = |l: &[&Bit]| l.iter().filter_map(|b| b.best.as_ref()).max_by(|a, b| a.0.total_cmp(&b.0)).map(|b| (b.1.clone(), b.2));
+    let join = |l: &[&Bit]| {
+        let mut v: Vec<usize> = l.iter().flat_map(|b| b.shots.iter().copied()).collect();
+        v.sort_unstable();
+        v.dedup();
+        (v, l.iter().flat_map(|b| b.items.iter().cloned()).collect::<Vec<_>>())
+    };
+    let mut who = Vec::new();
+    // Un nom déjà donné reste affiché, même si ses dossiers n'ont pas encore été regardés.
+    for (g, (kind, name)) in &names {
+        let l: Vec<&Bit> = bits.iter().flatten().filter(|b| b.grp == Some(*g)).collect();
+        if kind != "p" || (l.is_empty() && name.is_none()) {
+            continue;
+        }
+        let best = best_of(&l).or_else(|| known.iter().find(|x| x.grp == Some(*g)).and_then(|x| { let (k, n) = x.id[2..].rsplit_once('#')?; Some((k.into(), n.parse().ok()?)) }));
+        let (shots, items) = join(&l);
+        who.push(Whole { id: format!("n{g}"), name: name.clone(), shots, items, best });
+    }
+    // shortcut: 1500 groupes d'inconnus au plus, les plus vus ; en garder davantage si des visages manquent.
+    let mut lost: Vec<(usize, &Bit)> = bits.iter().enumerate().flat_map(|(p, l)| l.iter().filter(|b| b.grp.is_none() && b.shots.len() >= OFTEN).map(move |b| (p, b))).collect();
+    lost.sort_by(|a, b| b.1.shots.len().cmp(&a.1.shots.len()).then_with(|| a.1.items[0].cmp(&b.1.items[0])));
+    lost.truncate(1500);
+    let mut split = if apart.is_empty() { HashSet::new() } else { pairs(&apart, lost.iter().enumerate().flat_map(|(i, x)| x.1.items.iter().map(move |t| (t.as_str(), i)))) };
+    // Vus ensemble sur une photo : deux personnes, même très ressemblantes.
+    for (i, a) in lost.iter().enumerate() {
+        split.extend(lost.iter().enumerate().skip(i + 1).filter(|(_, b)| a.0 == b.0 && !a.1.shots.is_disjoint(&b.1.shots)).map(|(j, _)| (i, j)));
+    }
+    let items: Vec<Item> = lost.iter().map(|(_, b)| Item { id: String::new(), photo: None, v: b.mean.clone(), grp: None }).collect();
+    for g in gather(&items, SAME_FACE, &Rules { alone: false, apart: &split, not: &HashSet::new() }) {
+        let l: Vec<&Bit> = g.items.iter().map(|i| lost[*i].1).collect();
+        let (shots, items) = join(&l);
+        who.push(Whole { id: unnamed(items.iter()), name: None, shots, items, best: best_of(&l) });
+    }
+    Ok(All { shots, who })
+}
+/// « Ce n'est pas la même personne », traduit en numéros.
+fn pairs<'a>(apart: &[(String, String)], at: impl Iterator<Item = (&'a str, usize)>) -> HashSet<(usize, usize)> {
+    if apart.is_empty() {
+        return HashSet::new();
+    }
+    let at: HashMap<&str, usize> = at.collect();
+    apart.iter().filter_map(|(a, b)| { let (a, b) = (*at.get(a.as_str())?, *at.get(b.as_str())?); (a != b).then_some((a.min(b), a.max(b))) }).collect()
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct Everyone {
+    /// Les personnes nommées, puis les visages à nommer ; les plus vus d'abord.
+    pub persons: Vec<Card>,
+    /// Photos déjà regardées, tous disques réunis.
+    pub photos: usize,
+}
+fn everyone(dir: &Path, vs: &[search::Vol]) -> R<Everyone> {
+    let a = all(dir)?;
+    let c = db(dir)?;
+    let mut q = c.prepare("SELECT data FROM seen WHERE key=?1 AND v=?2").map_err(s)?;
+    let mut persons: Vec<Card> = Vec::new();
+    let mut l: Vec<(usize, &Whole)> = a.who.iter().map(|w| (count(&a, &w.shots), w)).collect();
+    l.sort_by(|x, y| x.1.name.is_none().cmp(&y.1.name.is_none()).then(y.0.cmp(&x.0)).then_with(|| x.1.id.cmp(&y.1.id)));
+    let named = l.iter().filter(|x| x.1.name.is_some()).count();
+    for (n, w) in l.into_iter().take(named + 60) {
+        let face = match &w.best {
+            Some((k, i)) => q.query_row(params![k, VERSION], |r| r.get::<_, Vec<u8>>(0)).optional().map_err(s)?.as_deref().and_then(unpack).and_then(|x| x.faces.get(*i).map(|f| data_url(&f.pic))),
+            None => None,
+        };
+        let cover = w.shots.iter().find_map(|i| spot(vs, &a.shots[*i])).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        persons.push(Card { id: w.id.clone(), name: w.name.clone(), count: n, face, cover });
+    }
+    Ok(Everyone { persons, photos: a.shots.len() })
+}
+/// La même photo copiée à deux endroits ne compte qu'une fois.
+fn count(a: &All, l: &[usize]) -> usize {
+    l.iter().map(|i| a.shots[*i].key.as_str()).collect::<HashSet<_>>().len()
+}
+fn spot(vs: &[search::Vol], x: &Shot) -> Option<PathBuf> {
+    Some(search::at(vs, &x.vol, &x.dir)?.join(&x.name))
+}
+
+#[derive(Serialize, Debug)]
+pub struct Spot {
+    /// Vide : le disque est débranché.
+    pub path: String,
+    pub disk: String,
+    /// Chemin sur ce disque.
+    pub rel: String,
+    pub count: usize,
+    /// Une de ses photos ici.
+    pub cover: String,
+    /// Noms des photos où elle est.
+    pub names: Vec<String>,
+}
+#[derive(Serialize, Debug, Default)]
+pub struct Where {
+    pub id: String,
+    pub name: Option<String>,
+    pub folders: Vec<Spot>,
+    pub photos: usize,
+    /// Photos qui ne sont plus à leur place : une nouvelle analyse les retrouve.
+    pub moved: usize,
+}
+fn whereabouts(dir: &Path, vs: &[search::Vol], id: &str) -> R<Where> {
+    let a = all(dir)?;
+    // Un visage sans nom change de numéro quand des photos s'ajoutent : on le reconnaît à ses photos.
+    let w = a.who.iter().find(|w| w.id == id).or_else(|| {
+        let mine: HashSet<String> = items_of(id).into_iter().collect();
+        a.who.iter().map(|w| (w.items.iter().filter(|i| mine.contains(*i)).count(), w)).filter(|x| x.0 > 0).max_by_key(|x| x.0).map(|x| x.1)
+    });
+    let Some(w) = w else { return Ok(Where { id: id.into(), ..Default::default() }) };
+    let mut by: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+    for i in &w.shots {
+        by.entry((&a.shots[*i].vol, &a.shots[*i].dir)).or_default().push(*i);
+    }
+    let mut out = Where { id: w.id.clone(), name: w.name.clone(), ..Default::default() };
+    let (mut kept, mut last) = (Vec::new(), Vec::new());
+    for ((vol, rel), mut l) in by {
+        let path = search::at(vs, vol, rel);
+        if let Some(p) = &path {
+            // Une seule lecture par dossier : ce qui a bougé ou disparu n'est pas compté.
+            let there: HashSet<String> = fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            let n = l.len();
+            l.retain(|i| there.contains(&a.shots[*i].name));
+            out.moved += n - l.len();
+        }
+        let Some(&first) = l.first() else { continue };
+        let x = &a.shots[first];
+        // La date du fichier est dans la clé (nom|taille|date|sens).
+        last.push(l.iter().filter_map(|i| a.shots[*i].key.rsplit('|').nth(1)?.parse::<u64>().ok()).max().unwrap_or(0));
+        out.folders.push(Spot {
+            disk: vs.iter().find(|v| v.id == *vol).map_or_else(|| x.disk.clone(), |v| v.disk.clone()),
+            rel: rel.into(),
+            count: l.len(),
+            cover: path.as_ref().map(|p| p.join(&x.name).to_string_lossy().into_owned()).unwrap_or_default(),
+            names: l.iter().map(|i| a.shots[*i].name.clone()).collect(),
+            path: path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+        });
+        kept.extend(l);
+    }
+    out.photos = count(&a, &kept);
+    // Les disques branchés d'abord, puis le plus récent.
+    let mut l: Vec<(u64, Spot)> = last.into_iter().zip(out.folders).collect();
+    l.sort_by(|x, y| x.1.path.is_empty().cmp(&y.1.path.is_empty()).then(y.0.cmp(&x.0)).then_with(|| x.1.rel.cmp(&y.1.rel)));
+    out.folders = l.into_iter().map(|x| x.1).collect();
+    Ok(out)
+}
+
+/// Ses photos (RAW et JPEG), chaque photo une seule fois même si elle est copiée ailleurs.
+fn photos(dir: &Path, vs: &[search::Vol], id: &str) -> R<Vec<scan::Entry>> {
+    let mut once = HashSet::new();
+    let mut out = Vec::new();
+    for f in whereabouts(dir, vs, id)?.folders.iter().filter(|f| !f.path.is_empty()) {
+        let mine: HashSet<String> = f.names.iter().map(|n| search::stem(n)).collect();
+        out.extend(scan::list(&f.path, false).unwrap_or_default().into_iter().filter(|e| mine.contains(&search::stem(&e.name)) && once.insert((e.name.clone(), e.size, e.mtime))));
+    }
+    Ok(out)
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct Scanned {
+    pub photos: usize,
+    /// Photos regardées cette fois ; les autres étaient déjà connues.
+    pub new: usize,
+    pub unread: usize,
+    pub stopped: bool,
+    /// Arrêt sur un problème : ce qui était fait est gardé.
+    pub error: Option<String>,
+}
+/// Regarde toutes les photos de ces disques ou dossiers, sous-dossiers compris, par petits lots gardés aussitôt.
+fn scan_all(dir: &Path, vs: &[search::Vol], roots: &[String], stop: &(dyn Fn() -> bool + Sync), progress: &(dyn Fn(usize, usize, &str) + Sync)) -> R<Scanned> {
+    let roots = search::outer(roots);
+    let mut list: Vec<PathBuf> = Vec::new();
+    for r in &roots {
+        search::walk(r, stop, &mut |d, items| list.extend(search::shots(items).into_iter().map(|n| d.join(n))));
+    }
+    let known: HashMap<(String, String), String> = db(dir)?.prepare("SELECT vol,rel,key FROM photo WHERE v=?1").map_err(s)?
+        .query_map([VERSION], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?))).map_err(s)?.collect::<Result<_, _>>().map_err(s)?;
+    let mut out = Scanned { photos: list.len(), ..Default::default() };
+    for (i, lot) in list.chunks(100).enumerate() {
+        // Le dossier ouvert dans Trier passe devant.
+        while !stop() && matches!(ONE.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if stop() {
+            break;
+        }
+        let todo: Vec<String> = lot.par_iter().filter(|p| {
+            let (vol, _, rel) = search::place(vs, p);
+            key(p).is_some_and(|k| known.get(&(vol, rel)) != Some(&k))
+        }).map(|p| p.to_string_lossy().into_owned()).collect();
+        let before = i * 100 + lot.len() - todo.len();
+        let name = lot[0].parent().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy();
+        progress(before, list.len(), &name);
+        if todo.is_empty() {
+            continue;
+        }
+        match read_all(dir, &todo, stop, &|n, _| progress(before + n, list.len(), &name)).and_then(|x| index(dir, vs, &x).map(|_| x.len())) {
+            Ok(n) => { out.new += n; out.unread += todo.len() - n; }
+            Err(_) if stop() => break,
+            Err(e) => { out.error = Some(e); break; }
+        }
+    }
+    out.stopped = stop();
+    if !roots.iter().all(|r| r.is_dir()) {
+        out.error = Some("Le disque a été débranché. Rebranchez-le puis relancez : ce qui est fait est gardé.".into());
+    }
+    if out.stopped || out.error.is_some() {
+        return Ok(out);
+    }
+    // Tout a été revu : on oublie la place des photos qui n'y sont plus (leurs visages restent connus).
+    let there: HashSet<&PathBuf> = list.iter().collect();
+    let gone: Vec<&(String, String)> = known.keys().filter(|(vol, rel)| search::at(vs, vol, rel).is_some_and(|p| roots.iter().any(|r| p.starts_with(r)) && !there.contains(&p) && !p.exists())).collect();
+    if !gone.is_empty() {
+        let mut c = db(dir)?;
+        let c = c.transaction().map_err(s)?;
+        for (vol, rel) in gone {
+            c.execute("DELETE FROM photo WHERE vol=?1 AND rel=?2", params![vol, rel]).map_err(s)?;
+        }
+        c.commit().map_err(s)?;
+        changed();
+    }
+    Ok(out)
 }
 
 // ---------- commandes ----------
@@ -1148,10 +1569,11 @@ fn home(app: &AppHandle) -> R<PathBuf> {
     Ok(app.path().app_data_dir().map_err(s)?.join("reconnaissance"))
 }
 static STOP: AtomicBool = AtomicBool::new(false);
+/// L'analyse du dossier ouvert ; celle d'un disque entier lui laisse la place.
+static ONE: Mutex<()> = Mutex::new(());
 
 /// Analyse un dossier ; un seul à la fois, l'interface suit « people-progress ».
 pub fn analyze(app: &AppHandle, paths: Vec<String>) -> R<People> {
-    static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     STOP.store(false, Ordering::SeqCst);
     let dir = home(app)?;
@@ -1163,6 +1585,7 @@ pub fn analyze(app: &AppHandle, paths: Vec<String>) -> R<People> {
         }
     };
     let seen = read_all(&dir, &paths, &|| STOP.load(Ordering::SeqCst), &progress)?;
+    index(&dir, &search::vols(), &seen)?;
     sort(&dir, &seen, paths.len() - seen.len())
 }
 
@@ -1205,7 +1628,44 @@ pub async fn people_correct(app: AppHandle, kind: String, paths: Vec<String>, id
 }
 #[tauri::command]
 pub async fn people_forget(app: AppHandle, id: Option<String>) -> R<()> {
+    if id.is_none() {
+        SCAN_STOP.store(true, Ordering::SeqCst);
+    }
     work(move || forget(&home(&app)?, id.as_deref())).await
+}
+/// Tous les visages connus, tous disques réunis.
+#[tauri::command]
+pub async fn people_all(app: AppHandle) -> R<Everyone> {
+    work(move || everyone(&home(&app)?, &search::vols())).await
+}
+/// Les dossiers où cette personne apparaît.
+#[tauri::command]
+pub async fn people_where(app: AppHandle, id: String) -> R<Where> {
+    work(move || whereabouts(&home(&app)?, &search::vols(), &id)).await
+}
+/// Toutes ses photos, d'où qu'elles viennent.
+#[tauri::command]
+pub async fn people_photos(app: AppHandle, id: String) -> R<Vec<scan::Entry>> {
+    work(move || photos(&home(&app)?, &search::vols(), &id)).await
+}
+/// Regarde des disques ou des dossiers entiers (suivi : « copy-progress »). On peut arrêter et reprendre.
+#[tauri::command]
+pub async fn people_scan(app: AppHandle, roots: Vec<String>, job: String) -> R<Scanned> {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("Une analyse des disques est déjà en cours. Attendez la fin ou arrêtez-la.".into());
+    }
+    SCAN_STOP.store(false, Ordering::SeqCst);
+    let r = work(move || {
+        let progress = |done: usize, total: usize, name: &str| { let _ = app.emit("copy-progress", files::Progress { done, total, name: name.into(), job: job.clone() }); };
+        scan_all(&home(&app)?, &search::vols(), &roots, &|| SCAN_STOP.load(Ordering::SeqCst), &progress)
+    }).await;
+    BUSY.store(false, Ordering::SeqCst);
+    r
+}
+#[tauri::command]
+pub fn people_scan_stop() {
+    SCAN_STOP.store(true, Ordering::SeqCst);
 }
 
 #[cfg(test)]
@@ -1323,6 +1783,76 @@ mod tests {
         // Oublier efface le nom, pas la photo.
         forget(&d, Some(&awa)).unwrap();
         assert!(sort(&d, &a, 0).unwrap().persons.iter().all(|c| c.name.is_none()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Vrais fichiers (vides) sur deux « disques », visages inventés : personne n'a besoin des modèles.
+    #[test]
+    fn a_person_is_found_on_every_disk() {
+        let d = tmp("partout");
+        let (one, two) = (d.join("un"), d.join("deux"));
+        let vs = |l: &[(&str, &Path)]| l.iter().map(|(n, p)| search::Vol { id: n.to_string(), disk: n.to_uppercase(), root: p.to_path_buf(), card: false }).collect::<Vec<_>>();
+        let both = vs(&[("un", &one), ("deux", &two)]);
+        let put = |p: PathBuf, who: &[usize]| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, p.to_string_lossy().as_bytes()).unwrap();
+            let i = p.to_string_lossy().len();
+            let x = Seen { faces: who.iter().map(|k| Face { b: [0.1, 0.1, 0.2, 0.2], score: 0.9, v: near(*k, i, 128), pic: vec![1, 2, 3] }).collect(), place: near(5, i, 128) };
+            db(&d).unwrap().execute("INSERT OR REPLACE INTO seen(key,v,data) VALUES(?1,?2,?3)", params![key(&p).unwrap(), VERSION, pack(&x)]).unwrap();
+        };
+        for i in 0..4 {
+            put(one.join(format!("PHOTOS/Mariage/M_{i}.JPG")), &[1, 2]);
+            put(one.join(format!("PHOTOS/Mariage/M_{i}.NEF")), &[1, 2]);
+            put(two.join(format!("2025/Plage/P_{i}.NEF")), &[1]);
+        }
+        put(two.join("2025/Studio/S_1.JPG"), &[3]);
+        put(one.join("PHOTOS/Mariage/CaptureOne/Cache/c.jpg"), &[1]);
+        let roots = [&one, &two].map(|p| p.to_string_lossy().into_owned());
+        let go = || scan_all(&d, &both, &roots, &|| false, &|_, _, _| {}).unwrap();
+        // Arrêtée : rien de perdu, la suite reprend ; ensuite, seulement les nouveautés.
+        assert!(scan_all(&d, &both, &roots, &|| true, &|_, _, _| {}).unwrap().stopped);
+        let r = go();
+        assert_eq!((r.photos, r.new, r.stopped, r.error), (9, 9, false, None));
+        assert_eq!(go().new, 0);
+
+        // Avant tout nom : deux visages souvent vus ; la première personne est sur les deux disques.
+        let all = everyone(&d, &both).unwrap();
+        assert_eq!(all.persons.iter().map(|c| c.count).collect::<Vec<_>>(), [8, 4]);
+        assert!(all.persons[0].face.as_ref().unwrap().starts_with("data:"));
+        let at = |id: &str, v: &[search::Vol]| whereabouts(&d, v, id).unwrap();
+        let rels = |w: &Where| { let mut l: Vec<_> = w.folders.iter().map(|f| (f.disk.clone(), f.rel.clone(), f.count, !f.path.is_empty())).collect(); l.sort(); l };
+        let id = name(&d, "p", &[all.persons[0].id.clone()], Some("Awa")).unwrap();
+        let both_folders = vec![("DEUX".to_string(), "2025/Plage".to_string(), 4, true), ("UN".into(), "PHOTOS/Mariage".into(), 4, true)];
+        assert_eq!(rels(&at(&id, &both)), both_folders);
+        // Renommée : le nouveau nom vaut partout, aussitôt.
+        name(&d, "p", &[id.clone()], Some("Awa K.")).unwrap();
+        assert_eq!(at(&id, &both).name.as_deref(), Some("Awa K."));
+        assert_eq!(everyone(&d, &both).unwrap().persons[0].name.as_deref(), Some("Awa K."));
+        // RAW et JPEG sont tous les deux montrés.
+        assert_eq!(photos(&d, &both, &id).unwrap().len(), 12);
+
+        assert!(name(&d, "p", &["c-disparu".into()], Some("Personne")).is_err());
+        assert_eq!(known(&d).unwrap(), ["Awa K."]);
+
+        // Disque débranché : le dossier reste indiqué, sans chemin, après les autres.
+        let w = at(&id, &vs(&[("un", &one)]));
+        assert_eq!(w.folders.iter().map(|f| f.path.is_empty()).collect::<Vec<_>>(), [false, true]);
+        // Dossier déplacé : plus compté à l'ancienne place, retrouvé par l'analyse sans relire les photos.
+        fs::rename(two.join("2025/Plage"), two.join("2025/Assinie")).unwrap();
+        let w = at(&id, &both);
+        assert_eq!((w.folders.len(), w.moved), (1, 4));
+        go();
+        let w = at(&id, &both);
+        assert_eq!((w.folders.len(), w.moved, w.photos), (2, 0, 8));
+        assert!(rels(&w)[0].1.ends_with("Assinie"));
+
+        // Une carte mémoire n'est pas retenue ; « Tout oublier » efface aussi les places.
+        let p = one.join("PHOTOS/Mariage/M_0.JPG");
+        forget(&d, None).unwrap();
+        assert_eq!(everyone(&d, &both).unwrap().photos, 0);
+        let card = [search::Vol { id: "c".into(), disk: "C".into(), root: one.clone(), card: true }];
+        index(&d, &card, &[(p.to_string_lossy().into_owned(), key(&p).unwrap(), Seen::default())]).unwrap();
+        assert_eq!(everyone(&d, &both).unwrap().photos, 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 

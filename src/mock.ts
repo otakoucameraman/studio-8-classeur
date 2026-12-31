@@ -58,6 +58,18 @@ function people(paths: string[], only = -1) {
   }).filter((x) => x.count).sort((a, b) => b.count - a.count);
   return { persons: list(who.persons, (v) => v[0]), places: list(who.places, (v) => [v[1]]), photos, asks: who.asks, unread: 1 };
 }
+// Dossiers déjà regardés ; « ?neuf » : rien n'a encore été cherché sur les disques.
+let looked = !location.search.includes("neuf");
+const seenDirs = [["Baladeur 1", "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre", 60], ["Kobayashi", "PHOTOS/MARIAGES/2025/Mariage Awa & Koffi", 240], ["Kobayashi", "PHOTOS/PERSO/2025/Plage", 14], ["Archive 2", "PHOTOS/CLIENTS/2023/Studio Awa", 40]] as const;
+function whereIs(id: string) {
+  const c = who.persons.find((x) => x.id === id);
+  const folders = seenDirs.map(([disk, rel, n]) => {
+    const path = `/Volumes/${disk}/${rel}`, off = disk === "Archive 2", list = entries(path).slice(0, n).filter((e) => e.kind !== "video"), ph = people(entries(path).map((e) => e.path)).photos;
+    const mine = list.filter((e) => ph[e.path][0].includes(id));
+    return { path: off ? "" : path, disk, rel, count: mine.length, cover: off ? "" : mine[0]?.path ?? "", names: mine.map((e) => e.name) };
+  }).filter((f) => f.count && looked);
+  return { id, name: c?.name ?? null, folders, photos: folders.reduce((n, f) => n + f.count, 0), moved: 0 };
+}
 const CAMERAS = ["NIKON Z 6_2", "SONY ILCE-7M4"];
 const LENSES = ["NIKKOR Z 24-70mm f/4 S", "NIKKOR Z 50mm f/1.8 S", "FE 70-200mm F2.8 GM OSS II"];
 function shotOf(path: string) {
@@ -415,7 +427,11 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       missing: ["DSC_1108", "DSC_1112", "DSC_1140"], extra: ["DSC_1205", "DSC_1206"], duplicates: [["DSC_1031", ["DSC_1031", "DSC_1031-2"]]],
     };
     case "people_known": return who.persons.filter((x) => x.name).map((x) => x.name);
-    case "people_stop": case "find_stop": case "scene_stop": return null;
+    case "people_all": return { photos: looked ? 354 : 0, persons: who.persons.filter(() => looked).map((c) => ({ id: c.id, name: c.name, face: c.face, cover: "", count: whereIs(c.id).photos })).sort((a, b) => +!a.name - +!b.name || b.count - a.count) };
+    case "people_where": await new Promise((r) => setTimeout(r, 200)); return whereIs(String(args.id));
+    case "people_photos": { const w = whereIs(String(args.id)); return w.folders.filter((f) => f.path).flatMap((f) => entries(f.path).filter((e) => f.names.includes(e.name))); }
+    case "people_scan": await fakeProgress(String(args.job), 354, 3000); { const n = looked ? 0 : 354; looked = true; return { photos: 354, new: n, unread: n && 1, stopped: false, error: null }; }
+    case "people_scan_stop": case "people_stop": case "find_stop": case "scene_stop": return null;
     case "find_names": {
       const r = args as { job: number; query: string }, p = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
       const all = [["Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre", 1], ["Kobayashi/PHOTOS/MARIAGES/2025/Mariage Awa & Koffi", 1], ["Kobayashi/PHOTOS/PERSO/2025/Stella", 1], ["Kobayashi/VIDEOS/CLIENTS/2024/Clip Awa", 1],
