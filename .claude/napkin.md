@@ -59,8 +59,8 @@
    Do instead: tenir compte aussi de l'intensité (saturation / lumière) et vérifier le visage en gros plan sur une peau foncée.
 
 ## User Directives
-1. **[2026-12-23] Tout en français, court, niveau débutant, une étape et une question à la fois**
-   Do instead: réponses brèves en français ; recommander au lieu de lister des options.
+1. **[2026-12-31] Tout en français, niveau débutant, une question à la fois, expliqué EN AUDIO : lire fatigue l'utilisateur**
+   Do instead: à chaque réponse, envoyer un MP3 (voix rapide et vivante, ton parlé : Piper fr_FR-tom, `--length-scale 0.78 --sentence-silence 0.12`), puis une ou deux phrases écrites au plus, avec les liens utiles.
 2. **[2026-12-23] Économiser le crédit : modèle le plus coûteux seulement quand c'est nécessaire**
    Do instead: confier les tâches routinières (relectures, inventaires, corrections cadrées) à des assistants moins coûteux ; garder le modèle principal pour la science des couleurs et les décisions.
 3. **[2026-12-23] Tous les outils de Studio 8 doivent être revus et améliorés, sans exception**
