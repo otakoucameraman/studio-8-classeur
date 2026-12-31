@@ -1,5 +1,6 @@
 // Album de livraison : l'aperçu avant l'envoi, avec la vraie page du client, et un dessin différent pour chaque album,
 // choisi par Claude d'après les photos ou tiré au sort ici.
+import type { Film } from "./films";
 import page from "../cloud/album.html?raw";
 import { api, Design, Entry, fileUrl, Style } from "./api";
 import { FCFA_PER_USD } from "./diskorg";
@@ -43,6 +44,7 @@ const told = (p: Trace) => `${p.idee || "(sans idée écrite)"} Lettres ${p.styl
 export interface Album { client: string; date: string; studio: string; message: string; thanks: string; theme: string; days: number; locked: boolean; signed: boolean; due: number; wave: string; phone: string }
 export interface Look {
   photos: Entry[];
+  films: Film[];
   album: () => Album;
   /** Claude choisit le dessin ; sinon il est tiré au sort. */
   claude: boolean;
@@ -64,8 +66,9 @@ interface Defect { t: string; grave: boolean }
 async function show(box: HTMLElement, w: number, tall: number, zoom: number, o: Look, sizes: Map<string, [number, number]>, design: Design): Promise<Defect[]> {
   const a = o.album(), key = Math.random().toString(36).slice(2);
   const photos = o.photos.map((e, i) => { const [pw, ph] = sizes.get(e.path) ?? [3, 2]; return { n: String(i), w: pw, h: ph, s: e.size, c: 0 }; });
-  const data = { key, img: Object.fromEntries(o.photos.map((e, i) => [String(i), fileUrl("preview", e.path, e.mtime)])),
-    album: { kind: "album", title: a.client, client: a.client, date: a.date, studio: a.studio, message: a.message, thanks: a.thanks, theme: a.theme, design: design.css ? structuredClone(design) : null, style: design.style, seed: design.seed, photos, expires: 0, until: a.days && !a.locked ? Date.now() + a.days * 86_400_000 : 0, hd: !a.locked, locked: a.locked, signed: a.signed, due: a.locked ? a.due : 0, wave: a.wave, phone: a.phone, keep: false } };
+  const videos = o.films.map((x, i) => ({ n: `v${i}.mp4`, t: x.e.name, w: x.w, h: x.h, d: x.d, s: x.e.size, see: true }));
+  const data = { key, img: Object.fromEntries([...o.photos.map((e, i) => [String(i), fileUrl("preview", e.path, e.mtime)]), ...o.films.map((x, i) => [`v${i}.mp4`, x.url])]), film: Object.fromEntries(o.films.map((x, i) => [`v${i}.mp4`, fileUrl("media", x.e.path)])),
+    album: { kind: "album", title: a.client, client: a.client, date: a.date, studio: a.studio, message: a.message, thanks: a.thanks, theme: a.theme, design: design.css ? structuredClone(design) : null, style: design.style, seed: design.seed, photos, videos, expires: 0, until: a.days && !a.locked ? Date.now() + a.days * 86_400_000 : 0, hd: !a.locked, locked: a.locked, signed: a.signed, due: a.locked ? a.due : 0, wave: a.wave, phone: a.phone, keep: false } };
   const f = h("iframe", { title: w < 600 ? "Aperçu sur téléphone" : "Aperçu sur ordinateur", style: `width:${w}px;height:${tall}px;transform:scale(${zoom})` }) as HTMLIFrameElement;
   f.srcdoc = PAGE.replace("<head>", () => `<head><script>window.S8=${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`);
   const seen = new Promise<Defect[]>((done) => {

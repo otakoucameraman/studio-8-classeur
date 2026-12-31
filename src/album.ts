@@ -5,10 +5,15 @@ import { preview, trace, type Trace } from "./album-art";
 import { livePreview } from "./live-preview";
 import { watermarkBox } from "./watermark-box";
 import { roomField } from "./settings-view";
+import { clock, dropZone, type Film, forSend, isFilm, readFilm } from "./films";
 import { cfg, onlineReady, sendWhatsApp, setupHelp } from "./online";
-import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportFolder, isExportsPlace, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
+import { confirmBox, fmtDate, fmtDateTime, fmtSize, h, isExportFolder, isExportsPlace, isUnfinished, modal, personLabel, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
 const isPhoto = (e: Entry) => e.kind !== "video";
+/** « 12 photos et 2 vidéos » */
+const goods = (n: number, v = 0) => [n && plural(n, "photo"), v && plural(v, "vidéo")].filter(Boolean).join(" et ") || "0 photo";
+/** « vos photos et vos vidéos » ; `your` : « vos » pour le client, « ses » pour le photographe. */
+const theirs = (g: Gallery, your = "vos") => { const v = g.videos ?? 0; return !v ? your + " photos" : g.count ? `${your} photos et ${your} vidéos` : v > 1 ? your + " vidéos" : (your === "vos" ? "votre" : "sa") + " vidéo"; };
 
 /** Le projet d'un dossier ; les retouches sont rangées à part, on cherche alors à quel projet elles sont. */
 async function ownerOf(dir: string): Promise<[string, Project] | null> {
@@ -36,17 +41,19 @@ export async function readDelivered() {
   if (l) { delivered.clear(); for (const [, p] of l) if (p.albumOf) delivered.add(p.albumOf); }
 }
 const sentRow = ([path, p]: Sent, close: () => void, onChange: () => void) => h("div.recent-row",
-  h("div.grow", h("div.strong", p.client || p.name), h("div.small.muted", `${plural(p.album!.count, "photo")} · envoyé le ${fmtDate(p.album!.published)}`, p.album!.locked ? h("span.warn-text", " · à solder") : null)),
+  h("div.grow", h("div.strong", p.client || p.name), h("div.small.muted", `${goods(p.album!.count, p.album!.videos)} · envoyé le ${fmtDate(p.album!.published)}`, p.album!.locked ? h("span.warn-text", " · à solder") : null)),
   h("button.small", { onclick: () => { close(); void status(path, p, onChange); } }, "Voir le lien"));
 
 /** « Livrer un album » : n'importe quel dossier ou photos de l'ordinateur ; les liens déjà envoyés restent à portée. */
 export async function openAlbums() {
   if (!onlineReady()) return setupHelp();
-  const m = modal("Livrer des photos"), sent = h("div.recent");
+  const m = modal("Livrer des photos ou des vidéos"), sent = h("div.recent");
   const pick = async () => { const d = await pickFolder("Dossier des photos à livrer"); if (d) { m.close(); void openAlbum(d); } };
   const some = async () => { const l = await pickPhotos("Photos à livrer"); if (l.length) { m.close(); void openAlbum(dirname(l[0]), l); } };
-  m.body.append(h("p", "Choisissez des photos finies, n'importe où sur l'ordinateur ou un disque. Chaque envoi crée un nouveau lien : ceux déjà envoyés ne changent pas."),
-    h("div.row.wrap", h("button.primary", { onclick: () => void pick() }, "Choisir un dossier…"), h("button", { onclick: () => void some() }, "Choisir des photos…")), sent);
+  const film = async () => { const l = await pickPhotos("Vidéos à livrer", undefined, true); if (l.length) { m.close(); void openAlbum(dirname(l[0]), l); } };
+  dropZone(m.body, (l) => { m.close(); void openAlbum(dirname(l[0]), l); });
+  m.body.append(h("p", "Choisissez vos photos et vos vidéos finies, ou déposez-les ici, n'importe où sur l'ordinateur ou un disque. Chaque envoi crée un nouveau lien : ceux déjà envoyés ne changent pas."),
+    h("div.row.wrap", h("button.primary", { onclick: () => void pick() }, "Choisir un dossier…"), h("button", { onclick: () => void some() }, "Choisir des photos…"), h("button", { onclick: () => void film() }, "Choisir des vidéos…")), sent);
   m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Fermer"));
   const l = await sentAlbums();
   if (l.length) sent.append(h("strong.small", "Liens déjà envoyés"), ...l.map((x) => sentRow(x, () => m.close(), () => {})));
@@ -91,13 +98,13 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   let at = src.at ?? "";
   const o = settings.online, who = personLabel(p.category).toLowerCase();
   const m = modal(edit ? `Modifier l'album · ${p.client || p.name}` : `Nouvel album pour le ${who} · ${p.name}`, { wide: true, onClose: () => live.stop() });
-  let list: Entry[] = [], cover = "";
+  let list: Entry[] = [], films: Film[] = [], reading = 0, cover = "";
   const grid = h("div.alb-grid"), count = h("div.strong", "Recherche des photos…"), room = h("div.small.muted"), stale = h("div.small.warn-text"), warn = h("div.small.warn-text");
   const input = (value: string, placeholder = "") => h("input", { type: "text", value, placeholder, spellcheck: false }) as HTMLInputElement;
   const area = (value: string, rows: number) => h("textarea", { rows }, value) as HTMLTextAreaElement;
   const [short, day] = nameAndDate(p.name, dir);
   const name = input(p.client || (!own && !edit && isExportFolder(p.name) ? "" : short.charAt(0).toUpperCase() + short.slice(1)), "Ex. Awa Koné"), date = input(p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : day), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
-  const g = p.album?.url ? p.album : null, words = (id: string) => { const t = THEMES.find((x) => x[0] === id)!; return [t[2], t[3] || o.thanks]; };
+  const g = p.album?.url ? p.album : null, words = (id: string) => { const t = THEMES.find((x) => x[0] === id)!; const one = !list.length && films.length === 1; return [films.length ? t[2].replace("vos photos", one ? "votre vidéo" : list.length ? "vos photos et vos vidéos" : "vos vidéos").replace("de les regarder", one ? "de la regarder" : "de les regarder") : t[2], t[3] || o.thanks]; };
   let theme = g?.theme ?? guessTheme(p, dir);
   const message = area(g?.message || words(theme)[0], 2), thanks = area(g?.thanks || words(theme)[1], 4);
   // Le dessin, nouveau pour chaque album : choisi par Claude, ou tiré au sort. Les deux sont gardés tant que la fenêtre est ouverte.
@@ -119,7 +126,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     const [a, b] = words(theme), [c, d] = words(id);
     if (message.value === a) message.value = c;
     if (thanks.value === b) thanks.value = d;
-    theme = id; paintTheme();
+    theme = id; greet = c; paintTheme();
   } }, t)));
   paintTheme();
   const pin = h("input", { type: "text", value: p.album?.pin ?? "", placeholder: "Aucun", maxlength: 12, style: "max-width:140px" }) as HTMLInputElement;
@@ -151,22 +158,32 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   paintLock();
 
   let drawnFor = "";
+  let greet = words(theme)[0];
   const paint = () => {
+    // Le mot d'ouverture dit « photos » ou « vidéos », sauf si le photographe l'a écrit lui-même.
+    const hello = words(theme)[0]; if (message.value === greet) message.value = hello; greet = hello;
     if (!list.some((e) => e.path === cover)) cover = list[0]?.path ?? "";
     if (locked && drawnFor !== cover) { drawnFor = cover; void live.draw(); }
-    grid.replaceChildren(...list.map((e) => h("div.alb-t" + (e.path === cover ? ".on" : ""),
+    grid.replaceChildren(...films.map((f) => h("div.alb-t", h("div.alb-i", { title: f.e.name }, h("img", { src: f.url, alt: f.e.name })), h("span.alb-c", "▶ " + clock(f.d)),
+      h("button.alb-x", { title: "Retirer de l'album", onclick: () => { films = films.filter((x) => x !== f); paint(); } }, "✕"))), ...list.map((e) => h("div.alb-t" + (e.path === cover ? ".on" : ""),
       h("button.alb-i", { title: "Mettre en couverture", onclick: () => { cover = e.path; paint(); } }, h("img", { src: fileUrl("thumb", e.path, e.mtime), loading: "lazy" })),
       e.path === cover ? h("span.alb-c", "Couverture") : null,
       h("button.alb-x", { title: "Retirer de l'album", onclick: () => { list = list.filter((x) => x !== e); paint(); } }, "✕"))));
     const raw = list.filter((e) => e.kind === "raw").length;
-    count.textContent = list.length ? `${plural(list.length, "photo")} · ${fmtSize(list.reduce((n, e) => n + e.size, 0))}` : "Aucune photo ici";
+    count.textContent = reading ? `Lecture de ${plural(reading, "vidéo")}…` : list.length || films.length ? `${goods(list.length, films.length)} · ${fmtSize([...list, ...films.map((f) => f.e)].reduce((n, e) => n + e.size, 0))}` : "Rien à livrer ici";
     warn.textContent = raw ? `${plural(raw, "photo")} en RAW : vos retouches ne sont pas dessus. Choisissez plutôt le dossier des photos retouchées.`
-      : !list.length ? "Cliquez sur « Changer de dossier… » et choisissez celui où vous avez exporté vos photos, n'importe où sur l'ordinateur." : "";
-    go.disabled = !list.length;
+      : !list.length && !films.length && !reading ? "Déposez vos photos et vos vidéos ici. Ou cliquez sur « Changer de dossier… » et choisissez celui où vous les avez exportées, n'importe où sur l'ordinateur." : "";
+    go.disabled = reading > 0 || !(list.length || films.length);
+  };
+  /** Ajoute sans doublon ; les vidéos sont mesurées une par une. */
+  const add = async (l: Entry[]) => {
+    list = [...list, ...l.filter((e) => isPhoto(e) && !list.some((x) => x.path === e.path))];
+    const v = l.filter((e) => isFilm(e) && !films.some((x) => x.e.path === e.path)); reading += v.length; paint();
+    for (const e of v) { try { const f = await readFilm(e); if (!films.some((x) => x.e.path === e.path)) films.push(f); } catch (x) { toast(`« ${e.name} » : ${x instanceof Error ? x.message : x}.`, "err", 12000); } reading--; if (m.body.isConnected) paint(); }
   };
   const load = async (d: string) => {
-    list = (await api.listFolder(d, false).catch(() => [] as Entry[])).filter((e) => isPhoto(e) && e.rating >= 0);
-    if (m.body.isConnected) paint();
+    const l = (await api.listFolder(d, false).catch(() => [] as Entry[])).filter((e) => e.rating >= 0 && (isPhoto(e) || !isUnfinished(e)));
+    list = []; films = []; if (m.body.isConnected) await add(l);
   };
   const daySeg = h("div.seg");
   const paintDays = () => daySeg.replaceChildren(...([[14, "2 semaines"], [30, "1 mois"], [0, "Toujours"]] as const).map(([v, t]) => h("button" + (days === v ? ".on" : ""), { onclick: () => { days = v; paintDays(); } }, t)));
@@ -179,7 +196,8 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     // Photos changées depuis le dessin : il garde son style, la page les range elle-même.
     if (art?.css && artOf && artOf !== now) art = { ...art, rows: [] };
     artOf = now;
-    preview({ photos, claude: byClaude, design: byClaude ? art : luck, own: { message: said(message, 0), thanks: said(thanks, 1) }, occasion: theme ? THEMES.find((x) => x[0] === theme)![1] : "", past: o.looks.filter((x): x is Trace => typeof x === "object"), key: settings.claudeKey,
+    const claude = byClaude && photos.length > 0; // sans photo, Claude n'a rien à regarder
+    preview({ photos, films, claude, design: claude ? art : luck, own: { message: said(message, 0), thanks: said(thanks, 1) }, occasion: theme ? THEMES.find((x) => x[0] === theme)![1] : "", past: o.looks.filter((x): x is Trace => typeof x === "object"), key: settings.claudeKey,
       album: () => ({ client: name.value.trim(), date: date.value.trim(), studio: studio.value.trim(), message: message.value.trim(), thanks: thanks.value.trim(), theme, days, locked, signed: locked && o.lockWm, due: owed(), wave: wave.value.trim(), phone: payPhone.value.trim() }),
       drawn: (d) => { if (!d.concept) { luck = d; return; } const a = said(message, 0), b = said(thanks, 1); art = d; if (!a) message.value = d.message; if (!b) thanks.value = d.thanks; },
       go: edit ? "Mettre l'album à jour" : "Créer le lien", send: (d) => void send(d) });
@@ -187,7 +205,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const go = h("button.primary", { disabled: true, onclick: look }, "Voir l'album") as HTMLButtonElement;
   const send = async (design: Design) => {
     if (!name.value.trim()) { toast(`Écrivez le nom du ${who} : il est sur la couverture de l'album`); return name.focus(); }
-    const order = [cover, ...list.map((e) => e.path).filter((x) => x !== cover)];
+    const order = [cover, ...list.map((e) => e.path).filter((x) => x !== cover)].filter(Boolean);
     if (sending) return toast("Un album est déjà en cours d'envoi. Attendez qu'il soit fini.");
     sending = go.disabled = true; prog.el.style.display = "";
     o.studio = studio.value.trim(); if (!theme && !design.concept) o.thanks = thanks.value.trim(); o.dlDays = days; if (locked) { o.wave = wave.value.trim(); o.payPhone = payPhone.value.trim(); } saveSettings();
@@ -196,7 +214,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
     const off = await listen<{ done: number; total: number; name: string; job?: string }>("copy-progress", (x) => { if (x.job === job) prog.set(x.done, x.total, x.name); });
     try {
       if (!at) [at, rec] = await api.albumNew(dirOf(), own);
-      rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, design, pin: pin.value.trim(), days, locked, mark: locked && o.lockWm ? mark() : null, due: owed(), wave: wave.value.trim(), phone: payPhone.value.trim(), maxGo: o.maxGo }, job);
+      rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, design, pin: pin.value.trim(), days, locked, mark: locked && o.lockWm ? mark() : null, due: owed(), wave: wave.value.trim(), phone: payPhone.value.trim(), maxGo: o.maxGo, videos: await forSend(films) }, job);
       if (rec.media === "album") rec.client = name.value.trim();
       if (own) delivered.add(own);
       if (design.style.lettres) { o.looks = [trace(design), ...o.looks.filter((x) => typeof x === "object" && x.seed !== design.seed)].slice(0, 60); saveSettings(); }
@@ -207,13 +225,14 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
 
   const prev = src.before ?? [];
   m.body.append(
-    edit ? h("div.card.soft", `Le lien reste le même : ${p.client || `le ${who}`} verra ces photos à la place des anciennes. Pour un autre envoi, fermez et utilisez « Livrer au client » : il aura son propre lien.`)
+    edit ? h("div.card.soft", `Le lien reste le même : ${p.client || `le ${who}`} verra ce contenu à la place de l'ancien. Pour un autre envoi, fermez et utilisez « Livrer au client » : il aura son propre lien.`)
       : prev.length ? h("div.card.soft", h("div.recent", h("strong.small", "Déjà envoyé d'ici. Ce nouvel envoi aura son propre lien, les anciens ne changent pas."), ...prev.slice(0, 3).map((x) => sentRow(x, () => m.close(), onChange)))) : null,
-    h("p.muted", `Le ${who} reçoit un lien vers une page à son nom, comme un catalogue : ses photos en grand, votre mot de remerciement, puis le téléchargement en qualité d'origine, sans filigrane.`),
+    h("p.muted", `Le ${who} reçoit un lien vers une page à son nom, comme un catalogue : ses photos en grand, ses vidéos à regarder, votre mot de remerciement, puis le téléchargement en qualité d'origine, sans filigrane.`),
     h("div.grid2.alb",
-      h("div", h("div.row", count, h("div.grow"), h("button.small", { onclick: async () => { const d = await pickFolder("Dossier des photos finies", dirOf()); if (d) void load(d); } }, "Changer de dossier…"),
-        h("button.small", { onclick: async () => { const l = await pickPhotos("Photos à ajouter", dirOf()), add = (await entries(l)).filter((e) => !list.some((x) => x.path === e.path)); list = [...list, ...add]; paint(); } }, "Ajouter des photos…")),
-        warn, h("div.small.muted", "Cliquez sur une photo pour la mettre en couverture."), grid, room, stale, roomField(() => paintRoom())),
+      h("div", count, h("div.row.wrap", h("button.small", { onclick: async () => { const d = await pickFolder("Dossier des photos et des vidéos finies", dirOf()); if (d) void load(d); } }, "Changer de dossier…"),
+        h("button.small", { onclick: async () => { await add(await entries(await pickPhotos("Photos à ajouter", dirOf()))); } }, "Ajouter des photos…"),
+        h("button.small", { onclick: async () => { await add(await entries(await pickPhotos("Vidéos à ajouter", films[0]?.e.dir ?? dirOf(), true))); } }, "Ajouter des vidéos…")),
+        warn, h("div.small.muted", "Déposez ici des photos ou des vidéos (MP4, MOV). Cliquez sur une photo pour la mettre en couverture."), grid, room, stale, roomField(() => paintRoom())),
       h("div",
         h("div.field", h("span", `Le ${who} a tout payé ?`), lockSeg, lockHint), lockBox,
         h("label.field", h("span", "Nom sur la couverture"), name), h("label.field", h("span", "Date"), date),
@@ -224,10 +243,11 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
         h("div.field", h("span", "Code d'accès (facultatif)"), h("div.row", pin, h("button.small", { onclick: () => { pin.value = String(Math.floor(1000 + Math.random() * 9000)); } }, "Générer"))))),
     prog.el);
   m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), go);
-  const dirOf = () => list[0]?.dir ?? dir;
+  dropZone(m.body, async (l) => add(await entries(l)));
+  const dirOf = () => (list[0] ?? films[0]?.e)?.dir ?? dir;
   let used = -1; const paintRoom = () => { if (used >= 0) room.textContent = `Votre espace en ligne : ${fmtSize(used)} utilisés sur ${Math.max(10, o.maxGo)} Go${o.maxGo > 10 ? "" : " gratuits"}.`; };
-  api.onlineUsage(cfg()).then((u) => { used = u.used; paintRoom(); stale.textContent = (u.album ?? 0) < 7 ? "Votre page en ligne n'est pas encore à jour : en attendant, le client verra l'ancien album simple, sans les animations." : ""; autoHint.textContent = u.wave ? "Paiement Wave relié : dès que le montant est payé, l'album se débloque tout seul." : "Quand le client dit avoir payé, l'application vous prévient : vérifiez dans Wave, puis débloquez en un clic."; }, () => {});
-  if (files.length) { list = await entries(files); paint(); }
+  api.onlineUsage(cfg()).then((u) => { used = u.used; paintRoom(); stale.textContent = (u.album ?? 0) < 8 ? "Votre page en ligne n'est pas encore à jour : en attendant, les vidéos ne partent pas" + ((u.album ?? 0) < 7 ? " et le client verra l'ancien album simple, sans les animations." : ".") : ""; autoHint.textContent = u.wave ? "Paiement Wave relié : dès que le montant est payé, l'album se débloque tout seul." : "Quand le client dit avoir payé, l'application vous prévient : vérifiez dans Wave, puis débloquez en un clic."; }, () => {});
+  if (files.length) await add(await entries(files));
   else await load(own && dir === own ? await api.deliveryFolder(own).catch(() => dir) : dir);
 }
 
@@ -235,7 +255,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
 async function entries(files: string[]): Promise<Entry[]> {
   const dirs = [...new Set(files.map(dirname))];
   const all = new Map((await Promise.all(dirs.map((d) => api.listFolder(d, false).catch(() => [] as Entry[])))).flat().map((e) => [e.path.normalize("NFC"), e])); // le Mac écrit « é » de deux façons
-  const out = files.flatMap((f) => { const e = all.get(f.normalize("NFC")); return e && isPhoto(e) ? [e] : []; });
+  const out = files.flatMap((f) => { const e = all.get(f.normalize("NFC")); return e && (isPhoto(e) || isFilm(e)) ? [e] : []; });
   if (out.length < files.length) toast(`${plural(files.length - out.length, "fichier")} introuvable${files.length - out.length > 1 ? "s" : ""} ou d'un format non pris en charge.`, "err", 8000);
   return out;
 }
@@ -245,7 +265,7 @@ const WEEKS = 14 * 86_400_000;
 /** Ce que le client doit savoir : jusqu'à quand télécharger, ou jusqu'à quand l'album est là. */
 function lasts(g: Gallery): string {
   if (g.locked) return "";
-  if (g.until) return `Téléchargez vos photos jusqu'au ${fmtDate(g.until)}. Après cette date, votre album reste visible avec ce lien, mais les photos ne peuvent plus être téléchargées.`;
+  if (g.until) return `Téléchargez ${theirs(g)} jusqu'au ${fmtDate(g.until)}. Après cette date, votre album reste visible avec ce lien, mais le téléchargement n'est plus possible.`;
   if (!g.expires) return "Il reste en ligne sans limite de durée.";
   const d = Math.round((g.expires - g.published) / 86_400_000);
   return `Il est disponible ${d >= 364 && d <= 367 ? "pendant 1 an, " : d >= 29 && d <= 31 ? "pendant 1 mois, " : ""}jusqu'au ${fmtDate(g.expires)}.`;
@@ -283,8 +303,8 @@ export async function watchAlbums(list: ProjectEntry[]) {
     const key = s?.keep && !settings.notified[asks] ? asks : s && soon && !s.downloaded ? late : "";
     if (!key) continue;
     settings.notified[key] = new Date().toISOString().slice(0, 10); saveSettings();
-    const t = key === late ? `${p.client || p.name} n'a pas encore téléchargé ${s!.got?.length ? "toutes " : ""}ses photos : c'est possible jusqu'au ${fmtDate(end)}.`
-      : g.until ? `${p.client || p.name} demande plus de temps pour télécharger ses photos.` : `${p.client || p.name} demande à garder son album en ligne.`;
+    const t = key === late ? `${p.client || p.name} n'a pas encore téléchargé ${s!.got?.length ? "toutes " : ""}ses ${g.videos ? "fichiers" : "photos"} : c'est possible jusqu'au ${fmtDate(end)}.`
+      : g.until ? `${p.client || p.name} demande plus de temps pour télécharger.` : `${p.client || p.name} demande à garder son album en ligne.`;
     toast(t, "ok", 15000, { label: "Voir l'album", run: () => void status(path, p, () => {}) });
     if (settings.notify) notify("Sixtine Studio 8 · album", t);
   }
@@ -293,9 +313,9 @@ export async function watchAlbums(list: ProjectEntry[]) {
 async function status(path: string, p: Project, onChange: () => void, fresh: "" | "new" | "edit" | "paid" = "") {
   const g = p.album!, who = personLabel(p.category).toLowerCase(), own = p.media === "album" ? p.albumOf || "" : path;
   const m = modal(`Album en ligne · ${p.media === "album" ? p.client || p.name : p.name}`, { wide: true });
-  const text = g.locked ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, vos photos sont prêtes ! Vous pouvez déjà toutes les regarder ici :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${g.due ? `Reste à payer : ${fcfa(g.due)} FCFA. ` : ""}Dès que votre solde est réglé, ce même lien vous permet de les télécharger en haute qualité.`
-    : fresh === "paid" ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, votre solde est bien reçu, merci ! Vos photos sont débloquées, avec le même lien :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`
-    : `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, vos photos sont prêtes. Merci pour votre confiance !\nVotre album, à regarder et à télécharger :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`;
+  const text = g.locked ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, ${theirs(g)} ${g.count + (g.videos ?? 0) > 1 ? "sont prêtes" : "est prête"} ! Vous pouvez déjà tout regarder ici :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${g.due ? `Reste à payer : ${fcfa(g.due)} FCFA. ` : ""}Dès que votre solde est réglé, ce même lien vous permet de tout télécharger en haute qualité.`
+    : fresh === "paid" ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, votre solde est bien reçu, merci ! Le téléchargement est débloqué, avec le même lien :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`
+    : `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, ${theirs(g)} ${g.count + (g.videos ?? 0) > 1 ? "sont prêtes" : "est prête"}. Merci pour votre confiance !\nVotre album, à regarder et à télécharger :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`;
   const phone = h("input", { type: "tel", placeholder: "Ex. 07 08 09 10 11", value: settings.clientPhones[path] ?? settings.clientPhones[own] ?? "",
     onchange: () => { const v = phone.value.trim(); if (v) settings.clientPhones[path] = v; else delete settings.clientPhones[path]; saveSettings(); } }) as HTMLInputElement;
   const state = h("div.card.soft", h("span.muted", "Lecture…"));
@@ -316,18 +336,18 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
   };
   m.body.append(
     ...(fresh ? [h("div.card.ok-box", h("strong", fresh === "new" ? "Le nouveau lien est prêt. " : fresh === "paid" ? "L'album est débloqué. " : "L'album est à jour. "), fresh === "new" ? `Il reste à l'envoyer au ${who}.` : fresh === "paid" ? `Prévenez le ${who} : le lien est le même.` : "Le lien n'a pas changé.")] : []),
-    g.locked ? h("div.card.soft", h("div.strong", g.due ? `Album à solder : reste ${fcfa(g.due)} FCFA` : "Album à solder"), h("p.small.muted", `Le ${who} voit ses photos en petite taille, sans pouvoir les télécharger.`), h("button.primary", { onclick: () => void unlock() }, "Solde reçu : débloquer")) : null,
+    g.locked ? h("div.card.soft", h("div.strong", g.due ? `Album à solder : reste ${fcfa(g.due)} FCFA` : "Album à solder"), h("p.small.muted", `Le ${who} voit ${theirs(g, "ses")} en petite taille, sans pouvoir télécharger.`), h("button.primary", { onclick: () => void unlock() }, "Solde reçu : débloquer")) : null,
     h("div.share", h("div.share-url", g.url), g.pin ? h("div.small", "Code d'accès : ", h("strong", g.pin)) : null,
       h("label.wa-phone", `Numéro WhatsApp du ${who} (facultatif) `, phone),
       h("div.row.wrap",
         h("button.primary", { onclick: async () => toast((await copyText(text)) ? "Message et lien copiés : collez-les dans WhatsApp ou un SMS" : "Copie impossible", "ok") }, "Copier le message"),
         h("button.wa", { onclick: () => sendWhatsApp(phone.value, text, who) }, "Envoyer par WhatsApp"),
         h("button", { onclick: () => openUrl(g.url + "?apercu") }, `Voir comme le ${who}`)),
-      h("div.small.muted", `${plural(g.count, "photo")} en ligne depuis le ${fmtDate(g.published)}`, g.expires ? ` · jusqu'au ${fmtDate(g.expires)}` : " · pour toujours", g.until ? (over ? ` · téléchargement terminé le ${fmtDate(g.until)}` : ` · téléchargement jusqu'au ${fmtDate(g.until)}`) : "")),
+      h("div.small.muted", `${goods(g.count, g.videos)} en ligne depuis le ${fmtDate(g.published)}`, g.expires ? ` · jusqu'au ${fmtDate(g.expires)}` : " · pour toujours", g.until ? (over ? ` · téléchargement terminé le ${fmtDate(g.until)}` : ` · téléchargement jusqu'au ${fmtDate(g.until)}`) : "")),
     state,
     h("div.row.wrap",
       h("button", { title: "Changer les photos ou les textes de ce lien", onclick: change }, "Modifier cet album…"),
-      g.until ? (over ? h("button", { title: "Renvoie les photos en haute définition, avec le même lien", onclick: change }, "Remettre le téléchargement…")
+      g.until ? (over ? h("button", { title: "Renvoie les fichiers en haute définition, avec le même lien", onclick: change }, "Remettre le téléchargement…")
         : h("button", { onclick: () => void keep(g.until! + WEEKS, true) }, "2 semaines de plus")) : null,
       g.expires ? h("button", { onclick: () => void keep(0, false) }, "Garder pour toujours") : null,
       own && p.status !== "livre" ? h("button", { onclick: async () => {
@@ -343,9 +363,9 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
     // Payé pendant ce temps : l'album s'est ouvert tout seul.
     if (g.locked && s.locked === false && m.body.isConnected) { g.locked = false; g.until = s.until; m.close(); onChange(); return void status(path, p, onChange, "paid"); }
     const some = (s.got ?? []).filter((n) => n in g.files).length;
-    state.replaceChildren(...(s.paid ? [h("div.strong.ok-text", `✓ ${fcfa(s.paidSum ?? 0)} FCFA payés par Wave le ${fmtDateTime(s.paid)}`)] : g.locked && s.claimed ? [h("div.warn-text", `Le ${who} dit avoir payé le ${fmtDateTime(s.claimed)}. Vérifiez dans Wave, puis cliquez sur « Solde reçu : débloquer ».`)] : []), s.downloaded ? h("div.strong.ok-text", `✓ Photos téléchargées par le ${who} le ${fmtDateTime(s.downloaded)}`)
-      : some ? h("div.strong", `Le ${who} a téléchargé ${plural(some, "photo")} sur ${g.count} pour l'instant.`)
-      : s.opened ? h("div.strong", `Le ${who} a ouvert l'album le ${fmtDateTime(s.opened)}, ${g.locked ? "pour regarder ses photos" : "sans rien télécharger pour l'instant"}.`)
+    state.replaceChildren(...(s.paid ? [h("div.strong.ok-text", `✓ ${fcfa(s.paidSum ?? 0)} FCFA payés par Wave le ${fmtDateTime(s.paid)}`)] : g.locked && s.claimed ? [h("div.warn-text", `Le ${who} dit avoir payé le ${fmtDateTime(s.claimed)}. Vérifiez dans Wave, puis cliquez sur « Solde reçu : débloquer ».`)] : []), s.downloaded ? h("div.strong.ok-text", `✓ ${g.videos ? "Tout a été téléchargé" : "Photos téléchargées"} par le ${who} le ${fmtDateTime(s.downloaded)}`)
+      : some ? h("div.strong", `Le ${who} a téléchargé ${g.videos ? plural(some, "fichier") : plural(some, "photo")} sur ${g.count + (g.videos ?? 0)} pour l'instant.`)
+      : s.opened ? h("div.strong", `Le ${who} a ouvert l'album le ${fmtDateTime(s.opened)}, ${g.locked ? "pour regarder" : "sans rien télécharger pour l'instant"}.`)
         : h("div.strong", `Pas encore ouvert par le ${who}.`),
     ...(s.keep && g.until ? [h("div.warn-text", over ? `Le ${who} demande à nouveau ses photos. Si vous êtes d'accord, cliquez sur « Remettre le téléchargement… ».` : `Le ${who} demande plus de temps pour télécharger. Si vous êtes d'accord, cliquez sur « 2 semaines de plus ».`)] : []),
     ...(s.keep && g.expires ? [h("div.warn-text", `Le ${who} demande à garder son album en ligne après le ${fmtDate(g.expires)}. Si vous êtes d'accord, cliquez sur « Garder pour toujours ».`)] : []));

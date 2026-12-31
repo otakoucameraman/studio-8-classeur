@@ -11,6 +11,7 @@ import { openOrganizer } from "./organize";
 import { diskNews, diskOrganizerMenuItems, isDriveRoot, undoLastDiskRun } from "./diskorg";
 import { clientPicks, clientRemarks, pickKey, recoverSelection, remarkBadges, remarkCard } from "./online";
 import { openAlbum } from "./album";
+import { isFilm } from "./films";
 import { openReview } from "./review";
 import { openExport } from "./export-dialog";
 import { activeChips, Filters, Host, rateBar, renderPanel, sideTabs, sortControl, sorter, turned } from "./filters";
@@ -244,7 +245,7 @@ export class Library {
       h("details.more", h("summary", { title: "Tri, sous-dossiers, RAW et JPEG ensemble, piles" }, "Affichage ▾"), h("div.pop", h("div.field", h("span", "Ranger par"), this.triBox), deep, pairs, h("div.row", stacks, gap))), h("div.grow"),
       h("button.or", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
       h("button.av", { "data-g": "Les photos choisies", title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "★ Mettre dans Sélection"),
-      h("button", { title: "Livrer les photos finies : le client reçoit un lien et télécharge en haute définition (photos choisies, ou tout le dossier)", onclick: () => { const l = this.withAll(this.targets().filter((x) => this.sel.has(x.path))), ph = l.filter(isPhoto), d = l.length === 1 && l[0].isDir ? l[0].path : this.cwd; if (ph.length) void openAlbum(dirname(ph[0].path), ph.map((x) => x.path)); else if (d) void openAlbum(d); } }, "Livrer au client"),
+      h("button", { title: "Livrer les photos finies : le client reçoit un lien et télécharge en haute définition (photos choisies, ou tout le dossier)", onclick: () => { const l = this.withAll(this.targets().filter((x) => this.sel.has(x.path))), ph = l.filter((x) => isPhoto(x) || (!x.isDir && isFilm(x))), d = l.length === 1 && l[0].isDir ? l[0].path : this.cwd; if (ph.length) void openAlbum(dirname(ph[0].path), ph.map((x) => x.path)); else if (d) void openAlbum(d); } }, "Livrer au client"),
       boutonPlus((ev) => [
         { label: "Nouveau dossier…", key: "Ctrl/Cmd+Maj+N", action: () => this.newFolder() },
         { label: "Nouveau client…", action: () => openNewClient({ drive: app.volumes.find((v) => this.cwd && isInside(this.cwd, v.path))?.path }) }, "-",
@@ -1340,7 +1341,7 @@ export class Library {
     const list = this.targets();
     const one = list.length === 1 ? list[0] : null;
     const media = list.filter((x) => x.kind);
-    const photos = list.filter(isPhoto);
+    const photos = list.filter(isPhoto), goods = list.filter((x) => isPhoto(x) || (!x.isDir && isFilm(x)));
     const cmp = this.withStacks(list).filter((x) => x.kind && x.kind !== "video");
     const stk = one ? this.stackOf.get(one.path) : undefined;
     const rot = this.withStacks(list).filter(isPhoto);
@@ -1355,7 +1356,7 @@ export class Library {
       { label: "C'est pour un client…", action: () => openAssignClient(this.withAll(list).map((x) => x.path)) },
       photos.length ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(photos) } : null,
       one?.isDir ? { label: "Faire choisir le client…", action: () => this.sendToClient([one]) } : photos.length ? { label: "Faire choisir le client…", action: () => this.sendToClient(photos) } : null,
-      one?.isDir ? { label: "Livrer les photos finies au client…", action: () => void openAlbum(one.path) } : photos.length ? { label: "Livrer les photos finies au client…", action: () => void openAlbum(dirname(photos[0].path), photos.map((x) => x.path)) } : null,
+      one?.isDir ? { label: "Livrer au client…", action: () => void openAlbum(one.path) } : goods.length ? { label: "Livrer au client…", action: () => void openAlbum(dirname(goods[0].path), goods.map((x) => x.path)) } : null,
       one?.isDir ? { label: "♥ Récupérer la sélection", action: () => void recoverSelection(one.path, () => window.dispatchEvent(new Event("planche:fs-changed"))) } : null,
       "-",
       media.length ? { row: h("div.ctx-meta", ...[1, 2, 3, 4, 5].map((n) => h("button.star", { title: `${n} étoile(s)`, onclick: () => { this.rate(n); } }, "★")), h("span.grow"), ...COLORS.map((c) => h("button.dotbtn", { title: settings.labels[c].name, onclick: () => this.labelSel(c) }, h("span.dot." + c)))) } : null,
@@ -1406,7 +1407,7 @@ export class Library {
       { label: "Exporter en JPEG…", action: () => void this.exportJpeg([]) },
       { label: "Planche contact PDF…", action: () => this.contactSheet() },
       { label: "Faire choisir le client…", action: () => this.sendToClient([]) },
-      this.cwd ? { label: "Livrer les photos finies au client…", action: () => void openAlbum(this.cwd!) } : null,
+      this.cwd ? { label: "Livrer au client…", action: () => void openAlbum(this.cwd!) } : null,
       this.cwd ? { label: "♥ Récupérer la sélection", action: () => void recoverSelection(this.cwd!, () => window.dispatchEvent(new Event("planche:fs-changed"))) } : null,
       { label: "✨ Ranger avec Claude…", action: () => this.organize() },
       ...(this.cwd && isDriveRoot(this.cwd) ? diskOrganizerMenuItems(this.cwd, news) : []),

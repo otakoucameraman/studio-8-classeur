@@ -252,6 +252,20 @@ html:has(.neo){background:var(--ink)}
 .eclat{stroke:var(--encre)!important;position:fixed;z-index:9;left:0;top:0;width:30px;height:30px;margin:-15px;pointer-events:none;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .suit{position:fixed;z-index:6;left:0;top:0;width:84px;height:84px;margin:-42px;border-radius:50%;display:grid;place-items:center;pointer-events:none;color:#111;background:rgba(255,255,255,.92);font:600 15px var(--ui);opacity:0;scale:.2;transition:opacity .25s,scale .5s var(--pop)}
 .suit.on{opacity:1;scale:1}
+/* les vidéos */
+.films{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(18px,2.6vw,40px);padding:clamp(40px,8vw,110px) max(16px,4vw)}
+.films h2{flex:0 0 100%;margin:0 0 .2em;text-align:center;font:var(--gras,400) clamp(44px,8vw,120px)/1 var(--serif);letter-spacing:var(--ls,-.02em)}
+.films figure{margin:0;width:min(100%,calc(82svh*var(--r)))}
+.films.many figure{width:min(100%,calc(62svh*var(--r)))}
+.films .film{display:block;position:relative;width:100%;aspect-ratio:var(--r);overflow:hidden;border-radius:var(--coin,14px);box-shadow:0 24px 60px rgba(0,0,0,.34)}
+.films .film img{display:block;opacity:1;width:100%;height:100%;object-fit:cover;transition:scale 1.1s cubic-bezier(.2,.8,.2,1)}.films .film:hover img{scale:1.04}
+.films figcaption{margin-top:12px;font:500 15px/1.4 var(--ui);opacity:.8;overflow-wrap:anywhere}
+.lire{position:absolute;left:50%;top:50%;width:clamp(64px,8vw,104px);aspect-ratio:1;translate:-50% -50%;display:grid;place-items:center;border-radius:50%;color:#fff;background:rgba(20,20,24,.42);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.34);transition:scale .5s cubic-bezier(.3,1.7,.5,1),background .3s;pointer-events:none}
+.lire svg{width:40%;fill:currentColor;translate:6% 0}button:hover>.lire{scale:1.12;background:rgba(20,20,24,.62)}button:active>.lire{scale:.92}
+@media (prefers-reduced-motion:no-preference){.films .lire::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 2px rgba(255,255,255,.5);animation:onde 2.8s ease-out infinite}@keyframes onde{from{scale:1;opacity:.8}70%,to{scale:1.7;opacity:0}}}
+.duree{position:absolute;right:12px;bottom:12px;padding:3px 10px;border-radius:99px;color:#fff;background:rgba(0,0,0,.55);font:600 14px var(--ui);pointer-events:none}
+#cine{position:absolute;left:0;top:0;z-index:3;background:#000;border-radius:4px;touch-action:manipulation}
+.vid{list-style:none;margin:26px 0 0;padding:0;display:grid;gap:14px}.vid li{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px}.vid img{width:112px;height:72px;object-fit:cover;border-radius:8px}.vid div{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}.vid small{display:block;font-size:14px;opacity:.7}.vid .big{margin:0}
 @media (hover:hover){.neo .pl,.ruban button.la,.hero .carte{cursor:none}}
 
 @media (prefers-reduced-motion:no-preference){
@@ -272,6 +286,7 @@ html:has(.neo){background:var(--ink)}
 <dialog id="lb" aria-label="Photo en grand">
   <div id="lbg"><canvas width="48" height="48"></canvas><canvas width="48" height="48"></canvas></div>
   <div id="stage"></div>
+  <video id="cine" controls playsinline preload="metadata" hidden></video>
   <span class="lb c" id="lbc" role="status"></span>
   <button class="lb v" id="lbv" aria-label="Diaporama"><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></button>
   <button class="lb x" id="lbx" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -290,12 +305,16 @@ let pin = ""; try { pin = sessionStorage.getItem("pin-" + id) || ""; } catch {}
 const el = (t, a = {}, ...c) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) { if (v == null || v === false) continue; if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k in e && k !== "style") e[k] = v; else e.setAttribute(k, v); } e.append(...c.filter((x) => x != null)); return e; };
 const q = (v) => { const l = [v, pin && "p=" + encodeURIComponent(pin), preview && "apercu"].filter(Boolean); return l.length ? "?" + l.join("&") : ""; };
 // `v` : une photo refaite sous le même nom a une autre adresse, le navigateur ne remontre pas l'ancienne.
-const web = (p) => demo ? demo.img[p.n] : `/img/${id}/${encodeURIComponent(p.n)}${q("v=" + (p.c || 0) + (G.locked ? "s" : ""))}`, full = (p) => `/full/${id}/${encodeURIComponent(p.n)}${q()}`;
+const file = (n, ext) => n.replace(/\w+$/, ext), motion = (p) => demo ? demo.film[p.n] : `/play/${id}/${p.n}${q(G.locked && "s")}`;
+const web = (p) => demo ? demo.img[p.n] : p.film ? `/poster/${id}/${file(p.n, "jpg")}${q()}` : `/img/${id}/${encodeURIComponent(p.n)}${q("v=" + (p.c || 0) + (G.locked ? "s" : ""))}`, full = (p) => `/${p.film ? "film" : "full"}/${id}/${encodeURIComponent(p.n)}${q()}`;
 /** Aperçu dans l'application : les photos ont une autre adresse que la page ; sans cette demande, le navigateur les montre mais refuse d'en lire les couleurs. Si elle échoue, la photo s'affiche quand même et le fond reste neutre. */
 const cors = demo ? { crossOrigin: "anonymous", onerror: (e) => { const im = e.target; if (im.crossOrigin) { im.crossOrigin = null; im.src = im.src; } } } : {};
 const size = (n) => n >= 1e9 ? (n / 1e9).toFixed(1).replace(".", ",") + " Go" : n >= 1e6 ? Math.round(n / 1e6) + " Mo" : Math.max(1, Math.round(n / 1e3)) + " Ko";
 const day = (t) => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-const many = (n) => n > 1 ? n + " photos" : "1 photo";
+const many = (n, w = "photo") => `${n} ${w}${n > 1 ? "s" : ""}`, clock = (d) => { d = Math.round(d); const h = Math.floor(d / 3600), m = Math.floor(d / 60) % 60, s = String(d % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`; };
+/** Tout ce qui s'ouvre en grand : les photos, puis les vidéos. */
+let ALL = [];
+const vids = () => ALL.slice(G.photos.length), things = () => [G.photos.length && many(G.photos.length), vids().length && many(vids().length, "vidéo")].filter(Boolean).join(" et ");
 const wide = (p) => p.w >= p.h;
 let G = null;
 
@@ -327,6 +346,7 @@ function guard() {
 /** Le dessin fait par Claude pour ce client. S'il cache le nom, une photo ou le bouton sur cet écran, la page reprend son dessin simple. */
 let broken = null;
 async function dress() {
+  ALL = [...G.photos, ...(G.videos || []).map((v) => ({ ...v, film: true }))];
   $("lbd").hidden = !G.hd;
   if (G.design) {
     const s = el("style", { id: "art" }); s.textContent = G.design.css; document.head.append(s);
@@ -364,7 +384,7 @@ function defects() {
   const name = one("h1")?.firstChild; // un nom ne se coupe pas au milieu d'un mot
   if (name?.data) for (const m of name.data.matchAll(/\S+/g)) { const g = document.createRange(); g.setStart(name, m.index); g.setEnd(name, m.index + m[0].length); const t = [...g.getClientRects()].map((r) => r.top); if (Math.max(...t) - Math.min(...t) > 8) { say(`Le mot « ${m[0]} » du nom est coupé en deux lignes : lettres trop grandes`); break; } }
   rects.forEach((r, i) => {
-    const p = G.photos[num[i] - 1], n = "La photo " + num[i], cut = 1 - Math.min(r.width / r.height / (p.w / p.h), p.w / p.h / (r.width / r.height));
+    const p = ALL[num[i] - 1], n = (p.film ? "La vidéo " : "La photo ") + num[i], cut = 1 - Math.min(r.width / r.height / (p.w / p.h), p.w / p.h / (r.width / r.height));
     if (!seen(pls[i])) return say(n + " est invisible", true);
     if (r.width < Math.min(120, W * .28)) say(`${n} est trop petite (${Math.round(r.width)} px de large)`);
     if (r.left < -W * .02 - 2 || r.right > W * 1.02 + 2) say(n + " sort de l'écran sur le côté");
@@ -406,7 +426,7 @@ function hues(im) {
 /** La page prend les couleurs des photos : la teinte dominante de la couverture pour les fonds, une seconde pour les dessins. */
 async function tint() {
   try {
-    const im = el("img", { ...cors, src: web(G.photos[0]) });
+    const im = el("img", { ...cors, src: web(ALL[0]) });
     await Promise.race([im.decode(), new Promise((_, no) => setTimeout(no, 6000))]);
     const t = hues(im); if (!t) return; // noir et blanc : la page reste neutre
     const { H, K, s } = t, set = (n, h, sat, l) => document.documentElement.style.setProperty(n, `hsl(${h} ${Math.round(sat * s)}% ${l}%)`);
@@ -470,14 +490,15 @@ function plate(k) {
   return el("button", { className: "pl", "data-k": k + 1, style: `--r:${p.w / p.h || 1}`, "aria-label": `Voir la photo ${k + 1} en grand`, onclick: () => openAt(k) }, im);
 }
 
+const limit = () => G.until ? el("p", { className: "until" }, `À télécharger jusqu'au ${day(G.until)}. Après cette date, votre album reste visible ici, mais ${G.photos.length ? "les photos" : "les vidéos"} ne peuvent plus être téléchargées.`) : null;
 function show() {
-  const ph = G.photos, first = ph[0], total = ph.reduce((n, p) => n + p.s, 0), name = G.client || G.title;
+  const ph = G.photos, vd = vids(), first = ALL[0], total = ph.reduce((n, p) => n + p.s, 0), name = G.client || G.title;
   const phone = matchMedia("(hover:none)").matches && canShare();
   // Un gros album part en plusieurs fichiers, un bouton chacun.
   const parts = G.zips?.length > 1 ? G.zips : null, zip = (n) => { save(`/zip/${id}/${encodeURIComponent(`Photos ${name}${parts ? " " + n : ""}`.replace(/[\\/:*?"<>|]/g, " ").trim())}.zip${q(parts ? "n=" + n : "")}`, ""); note.textContent = "Le téléchargement a commencé. Selon votre connexion, il peut prendre quelques minutes."; };
   const note = el("p", { className: "note", role: "status" });
   const drawn = !!G.design, rows = drawn ? groups() : [];
-  const down = (e) => { e.preventDefault(); $("photos-hd").scrollIntoView(); }, get = G.hd ? "Télécharger mes photos" : "Débloquer mes photos";
+  const down = (e) => { e.preventDefault(); $("photos-hd").scrollIntoView(); }, mine = ph.length ? "mes photos" : vd.length > 1 ? "mes vidéos" : "ma vidéo", get = (G.hd ? "Télécharger " : "Débloquer ") + mine;
   $("album").className = drawn ? "" : "neo";
   $("album").replaceChildren(...(drawn ? [
     el("header", { className: "cover " + (wide(first) ? "land" : "port") },
@@ -485,23 +506,27 @@ function show() {
       el("div", { className: "tx" }, el("div", { className: "studio" }, G.studio),
         el("div", {}, el("h1", { className: Math.max(...name.split(/\s+/).map((x) => x.length)) > 9 || name.length > 16 ? "long" : name.length < 6 ? "short" : "" }, name),
           el("div", { className: "foot" }, el("span", {}, G.date || day(Date.now())), G.hd || G.due ? el("a", { className: "b go", href: "#photos-hd", onclick: down }, get) : null)))),
-    G.message ? el("section", { className: "open" }, el("p", {}, G.message), motif()) : el("div", { style: "height:var(--air)" }),
+    G.message ? el("section", { className: "open" }, el("p", {}, G.message), motif()) : el("div", { style: "height:var(--air)" }), films(),
     rows.length ? el("section", { className: "plates", "aria-label": "Vos photos" }, ...rows.map(([c, l, t]) => el("div", { className: c }, ...l.map(plate), t ? el("p", { className: "say" }, t) : null))) : null,
     el("section", { className: "thanks" }, el("div", { className: "in" }, el("h2", {}, "Merci"), el("div", {}, el("p", {}, G.thanks), el("div", { className: "studio" }, G.studio))), motif()),
     ] : lively(name, down, get)).filter(Boolean),
-    el("section", { className: "dl", id: "photos-hd" }, ...(G.hd ? [
+    el("section", { className: "dl", id: "photos-hd" }, ...(G.hd ? [...(ph.length ? [
       el("h2", {}, ph.length > 1 ? "Vos photos en haute définition" : "Votre photo en haute définition"),
       el("p", { className: "sub" }, `${many(ph.length)}, ${size(total)}. Qualité d'origine, prêtes à imprimer.`),
-      G.until ? el("p", { className: "until" }, `À télécharger jusqu'au ${day(G.until)}. Après cette date, votre album reste visible ici, mais les photos ne peuvent plus être téléchargées.`) : null,
+      limit(),
       el("div", { className: "acts" }, ...(phone ? [shareButton(note), ...(parts ? [] : [el("button", { className: "txt", onclick: () => zip(1) }, "Recevoir un seul fichier (.zip)")])]
         : parts ? parts.map((c, i) => { const from = parts.slice(0, i).reduce((n, x) => n + x, 0); return el("button", { className: "big", onclick: () => zip(i + 1) }, `Photos ${from + 1} à ${from + c} (${size(ph.slice(from, from + c).reduce((n, p) => n + p.s, 0))})`); })
         : [el("button", { className: "big", onclick: ph.length > 1 ? () => zip(1) : () => save(full(first), first.n) }, ph.length > 1 ? "Tout télécharger" : "Télécharger")])),
       note,
       sheet(el("ul", { className: "sheet" }, ...ph.map((p, k) => el("li", {}, el("button", { "aria-label": `Télécharger la photo ${k + 1}`, onclick: () => save(full(p), p.n) },
         el("div", { className: "th" }, el("img", { loading: "lazy", src: web(p), width: p.w, height: p.h, alt: "" })), el("div", { className: "n" }, el("span", {}, "Télécharger"), el("span", {}, size(p.s)))))))),
-      ] : G.locked ? [
-      el("h2", {}, ph.length > 1 ? "Vos photos vous attendent" : "Votre photo vous attend"),
-      el("p", { className: "sub" }, `${many(ph.length)} en haute définition. ${G.signed ? "Le filigrane disparaît et le téléchargement s'ouvre" : "Le téléchargement s'ouvre"} ici, avec ce même lien, dès que votre solde est réglé.`),
+      ] : []), ...(vd.length ? [
+      el("h2", { style: ph.length ? "margin-top:1.1em" : null }, vd.length > 1 ? "Vos vidéos en qualité d'origine" : "Votre vidéo en qualité d'origine"), ph.length ? null : limit(),
+      el("ul", { className: "vid" }, ...vd.map((v) => { const say = el("small", { role: "status" }, `${clock(v.d)} · ${size(v.s)}`); return el("li", {}, el("img", { loading: "lazy", src: web(v), alt: "" }), el("div", {}, v.t.replace(/\.\w+$/, ""), say),
+        phone && v.s < 3e8 ? shareButton(say, [[v]]) : el("button", { className: "big", "aria-label": "Télécharger " + v.t, onclick: () => { save(full(v), v.t); say.textContent = "Le téléchargement a commencé."; } }, "Télécharger")); })),
+      ] : [])] : G.locked ? [
+      el("h2", {}, ALL.length < 2 ? (vd.length ? "Votre vidéo vous attend" : "Votre photo vous attend") : ph.length ? "Vos photos vous attendent" : "Vos vidéos vous attendent"),
+      el("p", { className: "sub" }, `${things()} en haute définition. ${G.signed ? "Le filigrane disparaît et le téléchargement s'ouvre" : "Le téléchargement s'ouvre"} ici, avec ce même lien, dès que votre solde est réglé.`),
       ...bill(),
       ] : [el("h2", {}, "Le téléchargement est terminé"), el("p", { className: "sub" }, `Il était possible jusqu'au ${day(G.until)}. Votre album, lui, reste visible ici.`)]).filter(Boolean),
       G.expires || G.until ? keepBox() : null,
@@ -553,7 +578,10 @@ function wallpaper() {
   const w = (n * c).toFixed(1); return [`url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${w}" fill="none" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round">${out.join("")}</svg>`)}")`, w + "px"];
 }
 /** Une photo qu'on peut ouvrir. */
-const card = (k, cls, extra = {}) => { const p = G.photos[k]; return el("button", { className: cls, "data-k": k + 1, style: `--r:${p.w / p.h || 1}`, "aria-label": `Voir la photo ${k + 1} en grand`, onclick: (e) => openAt(k, e.currentTarget, e), ...extra }, el("img", { ...cors, loading: "lazy", src: web(p), width: p.w, height: p.h, decoding: "async", alt: "Photo " + (k + 1), draggable: false })); };
+const label = (k) => ALL[k].film ? "Vidéo " + (k - G.photos.length + 1) : "Photo " + (k + 1);
+const card = (k, cls, extra = {}) => { const p = ALL[k]; return el("button", { className: cls, "data-k": k + 1, style: `--r:${p.w / p.h || 1}`, "aria-label": p.film ? `Regarder la vidéo : ${p.t}` : `Voir la photo ${k + 1} en grand`, onclick: (e) => openAt(k, e.currentTarget, e), ...extra }, el("img", { ...cors, loading: "lazy", src: web(p), width: p.w, height: p.h, decoding: "async", alt: label(k), draggable: false }), ...(p.film ? [el("i", { className: "lire", "aria-hidden": "true" }, svg(PLAY)), p.d ? el("span", { className: "duree" }, clock(p.d)) : null] : [])); };
+/** Les vidéos, chacune en grand avec son bouton de lecture. */
+const films = () => { const l = vids(), n = G.photos.length; return l.length ? el("section", { className: "films" + (l.length > 1 ? " many" : ""), "aria-label": "Vos vidéos" }, el("h2", {}, l.length > 1 ? "Vos vidéos" : "Votre vidéo"), ...l.map((v, i) => el("figure", { style: `--r:${v.w / v.h || 1.78}` }, card(n + i, "pl film"), l.length > 1 ? el("figcaption", {}, v.t.replace(/\.\w+$/, "")) : null))) : null; };
 /** Des rangées de hauteurs différentes, photos entières, bord à bord. */
 function mosaic(box) {
   const W = box.clientWidth || innerWidth, H = innerHeight, tel = W < 700, floor = W / ((tel ? .84 : .92) * H), beat = tel ? [.6, 1.25, 1.3] : [2.1, 3.1, 1.6, 2.5, 3.6], out = [];
@@ -564,7 +592,7 @@ function mosaic(box) {
   box.replaceChildren(...out);
 }
 function lively(name, down, get) {
-  const first = G.photos[0], n = G.photos.length, big = Math.max(...name.split(/\s+/).map((x) => x.length)), some = (c, from = 0) => [...new Set(Array.from({ length: Math.min(c, n) }, (_, i) => Math.min(n - 1, from + Math.floor(i * (n - from) / Math.min(c, n)))))];
+  const first = ALL[0], n = G.photos.length, big = Math.max(...name.split(/\s+/).map((x) => x.length)), some = (c, from = 0) => [...new Set(Array.from({ length: Math.min(c, n) }, (_, i) => Math.min(n - 1, from + Math.floor(i * (n - from) / Math.min(c, n)))))];
   F = flair(); const [bg, step] = wallpaper(), t = TYPE[F.lettres], A = $("album"); let i = 0;
   for (const k of ["lever", "arrivee"]) A.dataset[k] = F[k]; A.classList.toggle("clair", F.fond === "clair");
   A.style.cssText = `--serif:"${F.lettres}",serif;--texte:"${t[4]}",serif;--gras:${t[0]};--gras2:${Math.min(600, t[0])};--tk:${t[1]};--tm:${Math.min(1, t[1] + .12)};--ls:${t[2]};--lh:${t[3]};--pente:${t[5] ? "italic" : "normal"};--coin:${F.coin}px;--force:${F.fond === "clair" ? .13 : .19}`;
@@ -577,10 +605,11 @@ function lively(name, down, get) {
         el("h1", { className: big > 9 || name.length > 16 ? "long" : name.length < 5 ? "short" : "", "aria-label": name }, ...name.split(/(\s+)/).map((w) => w.trim() ? el("b", { "aria-hidden": "true" }, ...[...w].map((c) => el("u", { style: `--i:${i++}` }, c))) : " ")),
         el("div", { className: "pied" }, el("span", {}, G.date || day(Date.now())), G.hd || G.due ? el("a", { className: "b go pill", href: "#photos-hd", onclick: down }, svg(DOWN), get) : null))),
     G.message ? el("section", { className: "mot" }, el("p", {}, ...G.message.split(/(\s+)/).map((w) => w.trim() ? el("span", {}, w) : w))) : el("div", { style: "height:8vw" }),
+    films(),
     n >= 6 ? el("section", { className: "ruban", "aria-label": "Photos à faire glisser" }, el("div", {}, ...some(9, 1).map((k) => card(k, "", { onclick: (e) => { const c = e.currentTarget, t = c.parentElement; if (c.classList.contains("la") || !e.detail) openAt(k, c, e); else t.scrollTo({ left: c.offsetLeft + c.offsetWidth / 2 - t.clientWidth / 2, behavior: "smooth" }); } })))) : null,
-    el("section", { className: "mosa", "aria-label": "Vos photos" }),
+    el("section", { className: "mosa", "aria-label": "Vos photos", hidden: !n }),
     el("section", { className: "fin" }, n >= 5 ? el("div", { className: "eventail" }, ...some(5).map((k) => card(k, ""))) : null, el("h2", {}, "Merci"), el("p", {}, G.thanks), el("p", { className: "studio" }, G.studio)),
-    el("nav", { className: "quai bas", "aria-label": "Actions" }, el("button", { onclick: () => { openAt(0); play(); } }, svg(PLAY), "Diaporama"), G.hd || G.due ? el("button", { onclick: down }, svg(DOWN), G.hd ? "Télécharger" : "Débloquer") : null),
+    el("nav", { className: "quai bas", "aria-label": "Actions" }, el("button", { onclick: () => { openAt(0); if (n) play(); } }, svg(PLAY), n ? "Diaporama" : "Regarder"), G.hd || G.due ? el("button", { onclick: down }, svg(DOWN), G.hd ? "Télécharger" : "Débloquer") : null),
   ];
 }
 let awake = null;
@@ -698,10 +727,10 @@ function lots() {
   for (const p of G.photos) { const l = out[out.length - 1]; if (l.length && (l.length >= 10 || n + p.s > 45e6)) { out.push([p]); n = p.s; } else { l.push(p); n += p.s; } }
   return out;
 }
-function shareButton(note) {
-  const all = lots(), bar = el("i"), t = el("span"), b = el("button", { className: "big" }, t, bar);
+function shareButton(note, all = lots()) {
+  const film = all[0][0].film, bar = el("i"), t = el("span"), b = el("button", { className: "big" }, t, bar);
   let k = 0, ready = null, from = 1, files = []; // `files` : photos du lot déjà reçues, gardées si la connexion coupe
-  const name = () => { t.textContent = all.length > 1 ? `Enregistrer les photos ${from} à ${from + all[k].length - 1}` : G.photos.length > 1 ? "Enregistrer dans mon téléphone" : "Enregistrer la photo"; bar.style.width = "0"; };
+  const name = () => { t.textContent = film ? "Enregistrer la vidéo" : all.length > 1 ? `Enregistrer les photos ${from} à ${from + all[k].length - 1}` : G.photos.length > 1 ? "Enregistrer dans mon téléphone" : "Enregistrer la photo"; bar.style.width = "0"; };
   const give = async (tapped) => {
     let alone = false;
     try { await navigator.share({ files: ready }); }
@@ -709,20 +738,20 @@ function shareButton(note) {
       // Après une longue préparation, le téléphone veut un nouvel appui. Refusé juste après l'appui, il refusera toujours.
       if (e.name === "NotAllowedError" && !tapped) { t.textContent = "C'est prêt : touchez pour enregistrer"; b.disabled = false; return; }
       alone = e.name !== "AbortError" && all[k].length === 1;
-      if (alone) save(full(all[k][0]), all[k][0].n);
+      if (alone) save(full(all[k][0]), all[k][0].t || all[k][0].n);
       else {
         if (e.name !== "AbortError") { ready = null; files = []; note.textContent = "Votre téléphone n'a pas accepté l'enregistrement groupé. Touchez les photos une par une ci-dessous."; }
         b.disabled = false; return name();
       }
     }
     ready = null; files = []; b.disabled = false; from += all[k].length; k++;
-    if (alone) note.textContent = "Le téléchargement de la photo a commencé.";
+    if (alone) note.textContent = `Le téléchargement de la ${film ? "vidéo" : "photo"} a commencé.`;
     if (k < all.length) return name();
-    k = 0; from = 1; t.textContent = alone ? "Recommencer" : "C'est enregistré"; bar.style.width = "0"; if (!alone) note.textContent = "Vos photos sont dans votre téléphone.";
+    k = 0; from = 1; t.textContent = alone ? "Recommencer" : "C'est enregistré"; bar.style.width = "0"; if (!alone) note.textContent = film ? "Votre vidéo est dans votre téléphone." : "Vos photos sont dans votre téléphone.";
   };
   b.addEventListener("click", async () => {
     b.disabled = true; if (ready) return give(true);
-    note.textContent = "Quand le menu s'ouvre, choisissez « Enregistrer les images ».";
+    note.textContent = "Quand le menu s'ouvre, choisissez « Enregistrer " + (film ? "la vidéo" : "les images") + " ».";
     const total = all[k].reduce((n, p) => n + p.s, 0); let done = files.reduce((n, f) => n + f.size, 0);
     t.textContent = "Préparation…";
     try {
@@ -730,7 +759,7 @@ function shareButton(note) {
         const r = await fetch(full(p)); if (!r.ok) throw 0;
         const parts = [], rd = r.body.getReader();
         for (;;) { const { done: end, value } = await rd.read(); if (end) break; parts.push(value); done += value.length; bar.style.width = Math.min(100, (done / total) * 100) + "%"; }
-        files.push(new File(parts, p.n, { type: "image/jpeg" }));
+        files.push(new File(parts, p.t || p.n, { type: !film ? "image/jpeg" : /mov$/.test(p.n) ? "video/quicktime" : "video/mp4" }));
       }
     } catch { b.disabled = false; name(); note.textContent = files.length ? "La connexion a été coupée. Réessayez : les photos déjà reçues sont gardées." : "La connexion a été coupée. Réessayez."; return; }
     ready = files; give(false);
@@ -740,7 +769,7 @@ function shareButton(note) {
 
 // ---------- en grand ----------
 // La photo part de sa place, grandit, suit le doigt, et y retourne. `pos` : la photo au centre, en nombre à virgule pendant un glissement.
-const lb = $("lb"), stage = $("stage"), strip = $("strip"), lbg = $("lbg"), GAP = 28, V = { k: 0, pos: 0, dx: 0, dy: 0, z: 1, full: 0, from: null, open: false, busy: false, playing: 0 }, live = new Map(), tiny = new Map();
+const lb = $("lb"), stage = $("stage"), strip = $("strip"), lbg = $("lbg"), cine = $("cine"), GAP = 28, V = { k: 0, pos: 0, dx: 0, dy: 0, z: 1, full: 0, from: null, open: false, busy: false, playing: 0 }, live = new Map(), tiny = new Map();
 let halt = () => {};
 /** Un ressort : la valeur va de `x` à `to` en gardant l'élan `v`. */
 function spring(x, to, v, on, end, k = 210, c = 25) {
@@ -753,27 +782,41 @@ function spring(x, to, v, on, end, k = 210, c = 25) {
   halt = () => { cancelAnimationFrame(id); halt = () => {}; };
 }
 function fit(k) { // la place de la photo k à l'écran
-  const p = G.photos[k], W = lb.clientWidth || innerWidth, H = lb.clientHeight || innerHeight, tel = W < 821, top = 74 * (1 - V.full), bot = (tel ? (G.hd ? 146 : 90) : 88) * (1 - V.full), side = tel ? 0 : 84 * (1 - V.full);
+  const p = ALL[k], W = lb.clientWidth || innerWidth, H = lb.clientHeight || innerHeight, tel = W < 821, top = 74 * (1 - V.full), bot = (tel ? (G.hd ? 146 : 90) : 88) * (1 - V.full), side = tel ? 0 : 84 * (1 - V.full);
   const s = Math.min((W - 2 * side) / p.w, (H - top - bot) / p.h), w = p.w * s, h = p.h * s; return { w, h, x: (W - w) / 2, y: top + (H - top - bot - h) / 2, W, H };
 }
-const photo = (k) => { let im = live.get(k); if (!im) { im = el("img", { src: web(G.photos[k]), alt: "Photo " + (k + 1), decoding: "async", draggable: false }); live.set(k, im); stage.append(im); } return im; };
+const photo = (k) => { let im = live.get(k); if (!im) { im = el("img", { src: web(ALL[k]), alt: label(k), decoding: "async", draggable: false }); live.set(k, im); stage.append(im); } return im; };
 function draw() {
-  const n = G.photos.length, c = clamp(Math.round(V.pos), 0, n - 1);
+  const n = ALL.length, c = clamp(Math.round(V.pos), 0, n - 1);
   for (const [k, im] of live) if (Math.abs(k - V.pos) > 1.6 && k !== c) { im.remove(); live.delete(k); }
   for (let k = Math.max(0, c - 1); k <= Math.min(n - 1, c + 1); k++) {
     const im = photo(k), f = fit(k), d = k - V.pos, cur = k === c; im.style.width = f.w + "px"; im.style.clipPath = "";
     im.style.transform = `translate(${f.x + d * (f.W + GAP) + (cur ? V.dx : 0)}px,${f.y + (cur ? V.dy : 0)}px) scale(${(cur ? V.z : 1) * (1 - Math.min(1, Math.abs(d)) * .1)}) rotate(${clamp(d, -1, 1) * 2.5}deg)`;
   }
-  film(); $("lbc").textContent = `${V.k + 1} / ${n}`; $("lbp").style.visibility = V.k ? "" : "hidden"; $("lbs").style.visibility = V.k < n - 1 ? "" : "hidden";
+  film(); screen(); $("lbv").hidden = !!ALL[V.k].film; $("lbc").textContent = ALL[V.k].film && !ALL[V.k].see ? "À regarder une fois le solde réglé" : `${V.k + 1} / ${n}`; $("lbp").style.visibility = V.k ? "" : "hidden"; $("lbs").style.visibility = V.k < n - 1 ? "" : "hidden";
 }
+/** Le lecteur se pose sur l'image fixe de la vidéo quand elle ne bouge plus ; pendant un geste, c'est l'image qui bouge. */
+function screen() {
+  const p = ALL[V.k], on = V.open && !V.busy && p.film && p.see && Math.abs(V.pos - V.k) < .002 && !V.dx && !V.dy && V.z === 1; cine.hidden = !on; if (!on) return;
+  const f = fit(V.k); cine.style.cssText = `width:${f.w}px;height:${f.h}px;transform:translate(${f.x}px,${f.y}px)`;
+}
+/** Charge et lance la vidéo k ; toute autre photo arrête celle qui jouait. */
+function reelOf(k) {
+  const p = ALL[k], src = p?.film && p.see && V.open ? motion(p) : ""; if (cine.dataset.src === src) return; cine.dataset.src = src;
+  if (!src) { cine.pause(); cine.removeAttribute("src"); cine.load(); return; }
+  if (G.locked) { cine.setAttribute("controlslist", "nodownload"); cine.disablePictureInPicture = true; }
+  cine.poster = web(p); cine.src = src; cine.play().catch(() => {}); // refusé par le téléphone : le client appuie sur lecture
+}
+cine.addEventListener("error", () => { if (cine.dataset.src) $("lbc").textContent = "La vidéo ne se charge pas. Vérifiez votre connexion."; });
 /** La pellicule en bas : elle glisse avec la photo, on peut aussi la faire défiler du doigt. */
 function film() {
-  const n = G.photos.length, r = lb.clientWidth < 821 ? 5 : 9, c = Math.round(V.pos), a = Math.max(0, c - r), b = Math.min(n - 1, c + r); strip.hidden = n < 3;
+  const n = ALL.length, r = lb.clientWidth < 821 ? 5 : 9, c = Math.round(V.pos), a = Math.max(0, c - r), b = Math.min(n - 1, c + r); strip.hidden = n < 3;
   for (const [k, im] of tiny) if (k < a || k > b) { im.remove(); tiny.delete(k); }
-  for (let k = a; k <= b; k++) { let im = tiny.get(k); if (!im) { im = el("img", { src: web(G.photos[k]), alt: "", decoding: "async" }); tiny.set(k, im); strip.append(im); } const d = k - V.pos; im.style.transform = `translateX(${d * 48 + clamp(d, -1, 1) * 14}px) scale(${1 + .16 * Math.max(0, 1 - Math.abs(d))})`; im.style.opacity = 1 - .5 * Math.min(1, Math.abs(d)); }
+  for (let k = a; k <= b; k++) { let im = tiny.get(k); if (!im) { im = el("img", { src: web(ALL[k]), alt: "", decoding: "async" }); tiny.set(k, im); strip.append(im); } const d = k - V.pos; im.style.transform = `translateX(${d * 48 + clamp(d, -1, 1) * 14}px) scale(${1 + .16 * Math.max(0, 1 - Math.abs(d))})`; im.style.opacity = 1 - .5 * Math.min(1, Math.abs(d)); }
 }
 /** Le fond prend les couleurs de la photo : elle est réduite à quelques points, puis étirée. */
 function mood(k) {
+  reelOf(k);
   const im = photo(k), go = () => { if (V.k !== k) return; const [a, b] = lbg.children, on = a.classList.contains("on") ? b : a, x = on.getContext("2d"), t = document.createElement("canvas"); t.width = t.height = 6; t.getContext("2d").drawImage(im, 0, 0, 6, 6); x.imageSmoothingQuality = "high"; x.drawImage(t, 0, 0, 48, 48); a.classList.toggle("on", on === a); b.classList.toggle("on", on === b); };
   im.complete && im.naturalWidth ? go() : im.addEventListener("load", go, { once: true });
 }
@@ -796,7 +839,7 @@ function openAt(k, from) {
   spring(0, 1, 0, (p) => { between(im, go, to, p); lbg.style.opacity = clamp(p, 0, 1); }, () => { im.style.zIndex = ""; V.busy = false; draw(); }, 190, 21);
 }
 function shut() {
-  if (!V.open || !lb.open) return; stop(); halt(); V.open = false; V.busy = true; lb.classList.remove("ui");
+  if (!V.open || !lb.open) return; stop(); halt(); V.open = false; reelOf(-1); cine.hidden = true; V.busy = true; lb.classList.remove("ui");
   const k = V.k, im = photo(k); im.getAnimations?.().forEach((a) => a.cancel());
   const seen = (e) => { const r = e.getBoundingClientRect(); return r.bottom > 40 && r.top < innerHeight - 40 && r.right > 20 && r.left < innerWidth - 20; };
   let e = V.from && +V.from.dataset.k === k + 1 && seen(V.from) ? V.from : document.querySelector(`.pl[data-k="${k + 1}"]`) || document.querySelector(`main [data-k="${k + 1}"]`);
@@ -809,8 +852,8 @@ function shut() {
 }
 const width = () => (lb.clientWidth || innerWidth) + GAP;
 function goTo(k, v = 0) {
-  k = clamp(k, 0, G.photos.length - 1); const same = k === V.k; if (V.busy) return; V.k = k; if (!same) { V.dx = V.dy = 0; V.z = 1; }
-  if (Math.abs(k - V.pos) > 2) V.pos = k - Math.sign(k - V.pos);
+  k = clamp(k, 0, ALL.length - 1); const same = k === V.k; if (V.busy) return; V.k = k; if (!same) { V.dx = V.dy = 0; V.z = 1; }
+  cine.hidden = true; if (Math.abs(k - V.pos) > 2) V.pos = k - Math.sign(k - V.pos);
   hide(document.querySelector(`main .pl[data-k="${k + 1}"]`)); if (!same) setTimeout(() => mood(k), 0);
   spring(V.pos, k, v, (p) => { V.pos = p; draw(); }, null, 230, 27);
 }
@@ -831,7 +874,7 @@ stage.addEventListener("pointermove", (e) => { if (!g || !fingers.has(e.pointerI
   const mx = e.clientX - g.x, my = e.clientY - g.y, now = performance.now(), dt = Math.max(1, now - g.pt); g.vx = g.vx * .5 + (e.clientX - g.px) / dt * .5; g.vy = g.vy * .5 + (e.clientY - g.py) / dt * .5; g.px = e.clientX; g.py = e.clientY; g.pt = now;
   if (!g.axis && Math.hypot(mx, my) > 7) g.axis = V.z > 1.02 ? "p" : Math.abs(mx) > Math.abs(my) ? "x" : "y";
   if (g.axis === "p") { V.dx = g.dx + mx; V.dy = g.dy + my; }
-  if (g.axis === "x") { let p = g.pos - mx / width(), n = G.photos.length - 1; if (p < 0) p *= .3; if (p > n) p = n + (p - n) * .3; V.pos = p; }
+  if (g.axis === "x") { let p = g.pos - mx / width(), n = ALL.length - 1; if (p < 0) p *= .3; if (p > n) p = n + (p - n) * .3; V.pos = p; }
   if (g.axis === "y") { V.dx = mx * .6; V.dy = my; V.z = 1 - clamp(Math.abs(my) / 1400, 0, .3); lbg.style.opacity = 1 - clamp(Math.abs(my) / 500, 0, .7); lb.classList.toggle("ui", Math.abs(my) < 40); }
   if (g.axis) draw(); });
 const lift = (e) => { if (!fingers.delete(e.pointerId) || !g) return; if (fingers.size) { g.axis = "z"; return; } const a = g; g = null; const quick = performance.now() - a.pt < 90;
@@ -848,7 +891,7 @@ stage.addEventListener("pointerup", lift); stage.addEventListener("pointercancel
 let quiet = 0; lb.addEventListener("wheel", (e) => { e.preventDefault(); if (V.busy || !V.open) return; if (e.ctrlKey) return zoom(clamp(V.z * Math.exp(-e.deltaY / 90), 1, 5), e.clientX, e.clientY, false); const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY, now = performance.now(); if (Math.abs(d) > 14 && now - quiet > 420) { quiet = now; stop(); goTo(V.k + Math.sign(d)); } }, { passive: false });
 { let s = null; // la pellicule
   strip.addEventListener("pointerdown", (e) => { if (V.busy) return; stop(); halt(); V.z = 1; V.dx = V.dy = 0; s = { x: e.clientX, pos: V.pos, m: 0 }; try { strip.setPointerCapture(e.pointerId); } catch {} });
-  strip.addEventListener("pointermove", (e) => { if (!s) return; s.m = Math.max(s.m, Math.abs(e.clientX - s.x)); if (s.m < 5) return; V.pos = clamp(s.pos - (e.clientX - s.x) / 48, 0, G.photos.length - 1); const k = Math.round(V.pos); if (k !== V.k) { V.k = k; draw(); mood(k); } else draw(); });
+  strip.addEventListener("pointermove", (e) => { if (!s) return; s.m = Math.max(s.m, Math.abs(e.clientX - s.x)); if (s.m < 5) return; V.pos = clamp(s.pos - (e.clientX - s.x) / 48, 0, ALL.length - 1); const k = Math.round(V.pos); if (k !== V.k) { V.k = k; draw(); mood(k); } else draw(); });
   const up = (e) => { if (!s) return; const t = s; s = null; if (t.m >= 5) return goTo(Math.round(V.pos)); const d = e.clientX - lb.clientWidth / 2; goTo(V.k + Math.sign(d) * Math.round(Math.max(0, Math.abs(d) - 14) / 48)); }; strip.addEventListener("pointerup", up); strip.addEventListener("pointercancel", up); }
 
 /** Diaporama : plein écran, fondu et lent zoom. Un toucher l'arrête. */
@@ -857,7 +900,7 @@ function play() {
   const grow = () => { const im = photo(V.k); im.classList.remove("kb"); void im.offsetWidth; im.classList.add("kb"); };
   const next = async () => {
     if (!V.open || !V.playing) return; if (V.k >= G.photos.length - 1) return stop();
-    const mine = V.playing, k = V.k + 1, im = new Image(); im.src = web(G.photos[k]); try { await im.decode(); } catch {} if (V.playing !== mine) return;
+    const mine = V.playing, k = V.k + 1, im = new Image(); im.src = web(ALL[k]); try { await im.decode(); } catch {} if (V.playing !== mine) return;
     const old = photo(V.k), ghost = old.cloneNode(); ghost.classList.remove("kb"); ghost.classList.add("bye"); ghost.addEventListener("animationend", () => ghost.remove()); setTimeout(() => ghost.remove(), 1500); stage.append(ghost);
     V.k = V.pos = k; hide(document.querySelector(`main .pl[data-k="${k + 1}"]`)); draw(); mood(k); grow(); V.playing = setTimeout(next, 4200);
   };
@@ -866,9 +909,9 @@ function play() {
 function stop() { if (!V.playing) return; clearTimeout(V.playing); V.playing = 0; for (const im of stage.children) im.classList.remove("kb"); lb.classList.add("ui"); spring(V.full, 0, 0, (p) => { V.full = clamp(p, 0, 1); draw(); }); }
 
 $("lbx").onclick = shut; $("lbv").onclick = play; $("lbp").onclick = () => goTo(V.k - 1); $("lbs").onclick = () => goTo(V.k + 1);
-$("lbd").onclick = () => { const p = G.photos[V.k]; save(full(p), p.n); };
+$("lbd").onclick = () => { const p = ALL[V.k]; save(full(p), p.t || p.n); };
 lb.addEventListener("cancel", (e) => { e.preventDefault(); shut(); }); addEventListener("resize", () => V.open && !V.busy && draw());
-lb.addEventListener("keydown", (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); stop(); goTo(V.k + d); } });
+lb.addEventListener("keydown", (e) => { if (e.target === cine) return; const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); stop(); goTo(V.k + d); } });
 load();
 </script>
 </body>

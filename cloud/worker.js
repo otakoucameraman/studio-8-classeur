@@ -7,6 +7,8 @@
 //   g/<id>/img/<nom>.jpg   photos en petite qualité, avec filigrane (préparées par Planche)
 //   g/<id>/selection.json  { picked: [...], validated, updated, comment, opened, got: [...], downloaded }
 //   g/<id>/full/<nom>.jpg  album de livraison : photos en haute définition, sans filigrane
+//   g/<id>/film/<code>.mp4 album : la vidéo d'origine, à télécharger ; play/ : sa version légère, à regarder ; low/ : très réduite,
+//                          la seule que reçoit le client d'un album à solder ; poster/<code>.jpg : son image fixe
 //   g/<id>/lock/<nom>.jpg  album à solder : la même photo, réduite (et signée, au choix) ; c'est la seule que le client reçoit
 //
 // Un album de livraison (/a/<code>) est une galerie dont le manifeste porte kind: "album" :
@@ -38,6 +40,9 @@ const ID = /^[A-Za-z0-9]{10,40}$/;
 /** Lien de paiement du studio : rien d'autre que Wave ne peut être proposé au client. */
 const WAVE_LINK = /^https:\/\/([a-z0-9-]+\.)*wave\.com\/\S*$/i;
 const NAME = /^[^/\\]{1,180}\.jpg$/;
+/** Une vidéo a un code (tiré de son contenu par l'application) ; son vrai nom est dans le manifeste. */
+const VID = /^[a-f0-9]{16}\.(mp4|m4v|mov)$/, MIME = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime" };
+const poster = (n) => n.replace(/\w+$/, "jpg"), light = (n) => n.replace(/\w+$/, "mp4");
 const MAX_IMG = 25 * 1024 * 1024; // une photo en ligne fait quelques centaines de Ko
 
 const MAX_FULL = 95 * 1024 * 1024; // limite d'un envoi chez Cloudflare (100 Mo) avec une marge
@@ -167,24 +172,24 @@ function character(s) {
 const answered = (env, id) => change(env, id, ({ keep, ...s }) => (keep ? s : null));
 
 async function admin(req, env, parts) {
-  const auth = req.headers.get("authorization") || "";
+  const auth = req.headers.get("authorization") || "", ask = new URL(req.url).searchParams;
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 7 });
+  if (parts[0] === "ping") return json({ ok: true, album: 8 });
   // Place prise sur le stockage gratuit.
-  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY, album: 7 });
+  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY, album: 8 });
   // /api/admin/g/<id>/...
   const [g, id, what, name] = parts;
   if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
   const base = `g/${id}/`;
-  if (what === "img" && req.method === "PUT") {
+  if ((what === "img" || what === "poster") && req.method === "PUT") {
     if (!NAME.test(name || "")) return json({ error: "nom de fichier invalide" }, 400);
     if (+(req.headers.get("content-length") || 0) > MAX_IMG) return json({ error: "photo trop lourde" }, 413);
     const buf = await req.arrayBuffer();
     if (buf.byteLength > MAX_IMG) return json({ error: "photo trop lourde" }, 413);
     const b = new Uint8Array(buf, 0, Math.min(3, buf.byteLength));
     if (b.length < 3 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return json({ error: "ce n'est pas une photo JPEG" }, 400);
-    await env.BUCKET.put(base + "img/" + name, buf, { httpMetadata: { contentType: "image/jpeg" } });
+    await env.BUCKET.put(base + what + "/" + name, buf, { httpMetadata: { contentType: "image/jpeg" } });
     return json({ ok: true });
   }
   // Photo en haute définition : écrite au fil de l'eau, elle ne tient pas toujours en mémoire.
@@ -195,10 +200,27 @@ async function admin(req, env, parts) {
     await env.BUCKET.put(base + what + "/" + name, req.body, { httpMetadata: { contentType: "image/jpeg" }, customMetadata: { crc: String(crc) } });
     return json({ ok: true });
   }
+  // Une vidéo arrive en morceaux : POST l'ouvre, PUT ajoute un morceau, POST ?id= la termine. Coupé, l'envoi reprend au morceau suivant ;
+  // abandonné, Cloudflare l'efface au bout de 7 jours.
+  if (["film", "play", "low"].includes(what)) {
+    if (!VID.test(name || "")) return json({ error: "nom de fichier invalide" }, 400);
+    const key = base + what + "/" + name, up = ask.get("id") || "", part = ask.get("part") | 0;
+    if (req.method === "POST" && !up) return json({ id: (await env.BUCKET.createMultipartUpload(key, { httpMetadata: { contentType: MIME[name.split(".")[1]] } })).uploadId });
+    const len = +(req.headers.get("content-length") || 0);
+    if (req.method === "PUT" && (!part || part < 1 || part > 10000 || !len || len > MAX_FULL)) return json({ error: "envoi invalide" }, 400);
+    try {
+      const u = env.BUCKET.resumeMultipartUpload(key, up);
+      if (req.method === "PUT") return json({ etag: (await u.uploadPart(part, req.body)).etag });
+      const b = await req.json();
+      await u.complete(b.parts.map((etag, i) => ({ partNumber: i + 1, etag: String(etag) })));
+      return json({ ok: true });
+    } catch (e) { return json({ error: "envoi de la vidéo à reprendre : " + (e && e.message) }, 410); }
+  }
   // Ce qui est déjà en ligne : un envoi coupé reprend où il s'était arrêté.
   if (what === "have" && req.method === "GET") {
     const of = async (d) => Object.fromEntries((await listAll(env, base + d, ["customMetadata"])).map((o) => [o.key.slice(base.length + 5), { size: o.size, crc: +(o.customMetadata?.crc ?? -1) }]));
-    return json({ files: await of("full/"), locks: await of("lock/") });
+    const films = Object.fromEntries((await Promise.all(["film/", "play/", "low/", "poster/"].map((d) => listAll(env, base + d)))).flat().map((o) => [o.key.slice(base.length), o.size]));
+    return json({ files: await of("full/"), locks: await of("lock/"), films });
   }
   if (what === "manifest" && req.method === "PUT") {
     const m = await req.json().catch(() => null);
@@ -218,6 +240,7 @@ async function admin(req, env, parts) {
     };
     if (m.kind === "album") {
       out.kind = "album";
+      out.videos = (Array.isArray(m.videos) ? m.videos : []).filter((v) => v && VID.test(v.n)).slice(0, 200).map((v) => ({ n: v.n, t: String(v.t || v.n).replace(/[\\/]/g, " ").slice(0, 180), w: v.w | 0, h: v.h | 0, d: Math.max(0, +v.d || 0), s: +v.s || 0 }));
       out.until = m.until ? +m.until : 0;
       out.client = String(m.client || "").slice(0, 120);
       out.date = String(m.date || "").slice(0, 60);
@@ -242,12 +265,16 @@ async function admin(req, env, parts) {
     if (out.kind === "album") { // le ménage de la nuit a pu passer pendant l'envoi
       const has = new Set(there);
       if (out.photos.some((p) => !has.has(base + "full/" + p.n) || !has.has(base + "img/" + p.n) || (out.locked && !has.has(base + "lock/" + p.n)))) return json({ error: "des photos manquent en ligne, réessayez" }, 409);
+      if (out.videos.some((v) => !has.has(base + "film/" + v.n) || !has.has(base + "poster/" + poster(v.n)))) return json({ error: "des vidéos manquent en ligne, réessayez" }, 409);
+      // Avec une version légère à regarder, ou très réduite pour un album à solder.
+      for (const v of out.videos) { v.p = has.has(base + "play/" + light(v.n)) ? 1 : 0; v.l = has.has(base + "low/" + light(v.n)) ? 1 : 0; }
     }
     await env.BUCKET.put(base + "manifest.json", JSON.stringify(out), { httpMetadata: { contentType: "application/json" } });
     if (out.kind === "album") {
       // Photos retirées de l'album : effacées, elles prendraient de la place pour rien.
       const keep = new Set(out.photos.map((p) => p.n));
-      const dead = there.filter((k) => /\/(img|full|lock)\/[^/]+$/.test(k) && (!keep.has(k.slice(k.lastIndexOf("/") + 1)) || (!out.locked && k.startsWith(base + "lock/"))));
+      const films = new Set(out.videos.flatMap((v) => ["film/" + v.n, "play/" + light(v.n), "low/" + light(v.n), "poster/" + poster(v.n)]));
+      const dead = there.filter((k) => (/\/(img|full|lock)\/[^/]+$/.test(k) && !keep.has(k.slice(k.lastIndexOf("/") + 1))) || (/\/(film|play|low|poster)\/[^/]+$/.test(k) && !films.has(k.slice(base.length))) || (!out.locked && /\/(lock|low)\/[^/]+$/.test(k)));
       for (let i = 0; i < dead.length; i += 1000) await env.BUCKET.delete(dead.slice(i, i + 1000));
       await answered(env, id);
     }
@@ -310,7 +337,7 @@ async function client(req, env, parts, url) {
     const now = await settle(env, id, m, s);
     m = now.m;
     const bill = m.locked ? { signed: !!m.signed, due: Math.max(0, (m.due || 0) - (now.got || 0)), wave: m.wave || "", phone: m.phone || "", auto: !!(env.WAVE_KEY && m.due), paying: !!s.pay?.length, claimed: !!s.claimed } : {};
-    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, style: m.style || null, seed: m.seed || "", photos: m.photos, zips: zipParts(m.photos).map((l) => l.length), expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, ...bill, keep: !!s.keep });
+    if (m.kind === "album") return json({ kind: "album", title: m.title, client: m.client, date: m.date, studio: m.studio, message: m.message, thanks: m.thanks, theme: m.theme || "", design: m.design || null, style: m.style || null, seed: m.seed || "", photos: m.photos, videos: (m.videos || []).map((v) => ({ n: v.n, t: v.t, w: v.w, h: v.h, d: v.d, s: v.s, see: !m.locked || !!v.l })), zips: zipParts(m.photos).map((l) => l.length), expires: m.expires, until: m.until || 0, hd: hd(m), locked: !!m.locked, ...bill, keep: !!s.keep });
     return json({ title: m.title, studio: m.studio, message: m.message, target: m.target, photos: m.photos, expires: m.expires, selection: s });
   }
   // Le client demande plus de temps (album ou téléchargement) : le studio le voit dans l'application.
@@ -370,11 +397,11 @@ async function client(req, env, parts, url) {
   return json({ error: "action inconnue" }, 404);
 }
 
-async function image(req, env, id, name, url) {
+async function image(req, env, id, name, url, what) {
   if (!ID.test(id) || !NAME.test(name)) return new Response("Introuvable", { status: 404 });
   const m = await manifest(env, id);
   if (!m || !(await pinOk(m, url.searchParams.get("p") || ""))) return new Response("Introuvable", { status: 404 });
-  const o = await env.BUCKET.get(`g/${id}/${m.locked ? "lock" : "img"}/${name}`);
+  const o = await env.BUCKET.get(`g/${id}/${what === "poster" ? what : m.locked ? "lock" : "img"}/${name}`);
   if (!o) return new Response("Introuvable", { status: 404 });
   return new Response(o.body, {
     headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", etag: o.httpEtag, "x-robots-tag": "noindex" },
@@ -383,14 +410,36 @@ async function image(req, env, id, name, url) {
 
 /** Le photographe voit dans l'application ce que son client a téléchargé ; `downloaded` : toutes les photos y sont. */
 const markDownloaded = (env, id, m, names) => change(env, id, (s) => {
-  const got = [...new Set([...(s.got || []), ...names])], all = m.photos.every((p) => got.includes(p.n));
+  const got = [...new Set([...(s.got || []), ...names])], all = [...m.photos, ...(m.videos || [])].every((p) => got.includes(p.n));
   if (s.downloaded || (!all && got.length === s.got?.length)) return null;
   return { ...s, got, ...(all ? { downloaded: Date.now() } : {}) };
 });
 
 const attached = (name) => `attachment; filename="${name.normalize("NFD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 
-/** /full/<id>/<nom>.jpg : une photo ; /zip/<id>/<nom>.zip : tout l'album, ou sa partie « n » (?n=2) quand il est gros. */
+/** Un fichier en entier, ou le morceau demandé : téléchargement qui reprend, lecture d'une vidéo (l'iPhone n'en lit aucune autrement). */
+async function serve(req, env, ctx, key, headers, done) {
+  const h = await env.BUCKET.head(key), no = () => new Response("Introuvable", { status: 404 });
+  if (!h) return no();
+  const part = [null, h.httpEtag].includes(req.headers.get("if-range")) ? /^bytes=(\d+)-(\d*)$/.exec(req.headers.get("range") || "") : null;
+  const from = part ? +part[1] : 0, to = part?.[2] ? Math.min(+part[2], h.size - 1) : h.size - 1;
+  if (from > to) return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${h.size}` } });
+  const o = await env.BUCKET.get(key, { range: { offset: from, length: to - from + 1 } });
+  if (!o) return no();
+  const { readable, writable } = new FixedLengthStream(to - from + 1);
+  ctx.waitUntil(o.body.pipeTo(writable).then(() => (to === h.size - 1 ? done?.() : null)).catch(() => {}));
+  return new Response(readable, { status: part ? 206 : 200, headers: { "accept-ranges": "bytes", etag: h.httpEtag, ...headers, ...(part ? { "content-range": `bytes ${from}-${to}/${h.size}` } : {}) } });
+}
+
+/** Regarder une vidéo sans la télécharger : possible tant que l'album est visible. À solder, seule la version très réduite sort d'ici. */
+async function watch(req, env, ctx, id, name, url) {
+  const m = ID.test(id) ? await manifest(env, id) : null, v = m?.videos?.find((v) => v.n === name);
+  if (!v || !(await pinOk(m, url.searchParams.get("p") || "")) || (m.locked && !v.l)) return new Response("Introuvable", { status: 404 });
+  const at = m.locked ? "low/" + light(name) : v.p ? "play/" + light(name) : "film/" + name;
+  return serve(req, env, ctx, `g/${id}/${at}`, { "content-type": MIME[at.split(".").pop()], "cache-control": "private, max-age=86400", "x-robots-tag": "noindex" });
+}
+
+/** /film/<id>/<code>.mp4 : une vidéo ; /full/<id>/<nom>.jpg : une photo ; /zip/<id>/<nom>.zip : tout l'album, ou sa partie « n » (?n=2) quand il est gros. */
 async function download(req, env, ctx, what, id, name, url) {
   // « Voir comme le client » (?apercu) ne compte pas comme un téléchargement. Appelé une fois tout envoyé.
   const seen = (names) => (url.searchParams.has("apercu") ? null : markDownloaded(env, id, m, names));
@@ -399,17 +448,12 @@ async function download(req, env, ctx, what, id, name, url) {
   if (!m || m.kind !== "album" || !hd(m) || !(await pinOk(m, url.searchParams.get("p") || ""))) return no();
   const headers = { "cache-control": "private, no-store", "x-robots-tag": "noindex" };
   if (what === "full") {
-    const key = `g/${id}/full/${name}`, h = m.photos.some((p) => p.n === name) ? await env.BUCKET.head(key) : null;
-    if (!h) return no();
-    // Téléchargement coupé : le navigateur demande la suite, si c'est toujours le même fichier.
-    const part = [null, h.httpEtag].includes(req.headers.get("if-range")) ? /^bytes=(\d+)-(\d*)$/.exec(req.headers.get("range") || "") : null;
-    const from = part ? +part[1] : 0, to = part?.[2] ? Math.min(+part[2], h.size - 1) : h.size - 1;
-    if (from > to) return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${h.size}` } });
-    const o = await env.BUCKET.get(key, { range: { offset: from, length: to - from + 1 } });
-    if (!o) return no();
-    const { readable, writable } = new FixedLengthStream(to - from + 1);
-    ctx.waitUntil(o.body.pipeTo(writable).then(() => (to === h.size - 1 ? seen([name]) : null)).catch(() => {}));
-    return new Response(readable, { status: part ? 206 : 200, headers: { ...headers, "content-type": "image/jpeg", "accept-ranges": "bytes", etag: h.httpEtag, ...(part ? { "content-range": `bytes ${from}-${to}/${h.size}` } : {}), "content-disposition": attached(name) } });
+    if (!m.photos.some((p) => p.n === name)) return no();
+    return serve(req, env, ctx, `g/${id}/full/${name}`, { ...headers, "content-type": "image/jpeg", "content-disposition": attached(name) }, () => seen([name]));
+  }
+  if (what === "film") {
+    const v = m.videos?.find((v) => v.n === name);
+    return v ? serve(req, env, ctx, `g/${id}/film/${name}`, { ...headers, "content-type": MIME[name.split(".")[1]], "content-disposition": attached(v.t) }, () => seen([name])) : no();
   }
   // Une page ouverte avant cette nouveauté ne dit pas quelle partie elle veut : elle reçoit la première.
   const list = zipParts(m.photos)[(url.searchParams.get("n") || 1) - 1];
@@ -426,8 +470,9 @@ const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">"
 async function albumPage(env, id, url) {
   const m = await manifest(env, id);
   const t = m && m.kind === "album" ? [m.client || m.title, m.studio].filter(Boolean).join(" · ") : "Album";
-  const img = m && m.kind === "album" && !m.pinHash && m.photos[0] ? `<meta property="og:image" content="${esc(`${url.origin}/img/${id}/${encodeURIComponent(m.photos[0].n)}`)}">` : "";
-  return ALBUM.replace("<title>Album</title>", () => `<title>${esc(t)}</title>\n<meta property="og:title" content="${esc(t)}">\n<meta property="og:description" content="Vos photos sont prêtes.">\n${img}`);
+  const v = m?.videos?.[0], pic = m?.kind === "album" && !m.pinHash && (m.photos[0] ? `img/${id}/${encodeURIComponent(m.photos[0].n)}` : v && `poster/${id}/${poster(v.n)}`);
+  const img = pic ? `<meta property="og:image" content="${esc(`${url.origin}/${pic}`)}">` : "", ready = !v ? "Vos photos sont prêtes." : m.photos.length ? "Vos photos et vos vidéos sont prêtes." : m.videos.length > 1 ? "Vos vidéos sont prêtes." : "Votre vidéo est prête.";
+  return ALBUM.replace("<title>Album</title>", () => `<title>${esc(t)}</title>\n<meta property="og:title" content="${esc(t)}">\n<meta property="og:description" content="${ready}">\n${img}`);
 }
 
 const PAGE_HEADERS = {
@@ -450,12 +495,13 @@ export default {
     try {
       if (parts[0] === "api" && parts[1] === "admin") return await admin(req, env, parts.slice(2));
       if (parts[0] === "api") return await client(req, env, parts.slice(1), url);
-      if (parts[0] === "img" && parts.length === 3) return await image(req, env, parts[1], parts[2], url);
+      if ((parts[0] === "img" || parts[0] === "poster") && parts.length === 3) return await image(req, env, parts[1], parts[2], url, parts[0]);
+      if (parts[0] === "play" && parts.length === 3) return await watch(req, env, ctx, parts[1], parts[2], url);
       if (parts[0] === "g" && ID.test(parts[1] || "")) {
         return new Response(PAGE, { headers: PAGE_HEADERS });
       }
       if (parts[0] === "a" && ID.test(parts[1] || "")) return new Response(await albumPage(env, parts[1], url), { headers: PAGE_HEADERS });
-      if ((parts[0] === "full" || parts[0] === "zip") && parts.length === 3) return await download(req, env, ctx, parts[0], parts[1], parts[2], url);
+      if (["full", "film", "zip"].includes(parts[0]) && parts.length === 3) return await download(req, env, ctx, parts[0], parts[1], parts[2], url);
       if (parts[0] === "font" && parts.length === 2) {
         const f = parts[1].replace(/\.woff2$/, "");
         if (!Object.hasOwn(FONTS, f)) return new Response("police introuvable", { status: 404 });
@@ -481,7 +527,8 @@ export default {
           if (l.length && l.every((o) => now - o.uploaded.getTime() > 7 * 86_400_000)) await removeGallery(env, id);
         } else if (m.expires && now > m.expires + 86_400_000) await removeGallery(env, id);
         else if (m.until && !m.cleared && now > m.until + 86_400_000) {
-          const old = (await listAll(env, `g/${id}/full/`)).map((o) => o.key);
+          // Une vidéo sans version légère reste : c'est elle que le client regarde.
+          const old = [...(await listAll(env, `g/${id}/full/`)).map((o) => o.key), ...(m.videos || []).filter((v) => v.p).map((v) => `g/${id}/film/${v.n}`)];
           for (let i = 0; i < old.length; i += 1000) await env.BUCKET.delete(old.slice(i, i + 1000));
           await env.BUCKET.put(`g/${id}/manifest.json`, JSON.stringify({ ...m, cleared: true }), { httpMetadata: { contentType: "application/json" } });
         }

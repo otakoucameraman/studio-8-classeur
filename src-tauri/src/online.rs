@@ -69,6 +69,8 @@ pub struct Gallery {
     pub days: u32,
     /// Reste à payer, en FCFA (0 = non dit au client).
     pub due: u64,
+    /// Vidéos de l'album, en plus des `count` photos ; elles sont aussi dans `files`.
+    pub videos: u32,
 }
 
 /// Ce que le client dit d'une photo.
@@ -136,6 +138,19 @@ pub struct AlbumReq {
     pub wave: String,
     #[serde(default)]
     pub phone: String,
+    #[serde(default)]
+    pub videos: Vec<Film>,
+}
+
+/// Une vidéo à livrer, mesurée par l'application ; `poster` : son image fixe (JPEG).
+#[derive(Deserialize, Clone, Debug)]
+pub struct Film {
+    pub path: String,
+    pub w: u32,
+    pub h: u32,
+    /// Durée, en secondes.
+    pub d: f64,
+    pub poster: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug)]
@@ -145,7 +160,7 @@ pub struct Usage {
     /// Le serveur sait demander à Wave si le client a payé.
     #[serde(default)]
     pub wave: bool,
-    /// Version de la page des albums en ligne (7 : le dessin animé, différent pour chaque client).
+    /// Version de la page des albums en ligne (7 : le dessin animé, différent pour chaque client ; 8 : les vidéos).
     #[serde(default)]
     pub album: u32,
 }
@@ -501,6 +516,141 @@ fn online_name(name: &str, k: Kept, have: &BTreeMap<String, Kept>, names: &Mutex
     n
 }
 
+/// Une vidéo part en morceaux de cette taille.
+const PART: usize = 24 << 20;
+
+/// Une adresse web lit partout le H.264 ; au-delà de ce débit, un téléphone attend.
+fn reads_well(p: &Path, f: &Film) -> bool {
+    let size = fs::metadata(p).map_or(0, |m| m.len());
+    is_h264(p) && f.w.max(f.h) <= 1920 && size as f64 * 8.0 <= 14e6 * f.d.max(1.0)
+}
+
+/// Le codec est écrit dans la boîte « moov » du fichier MP4 ou MOV.
+fn is_h264(p: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let look = || -> std::io::Result<bool> {
+        let mut f = fs::File::open(p)?;
+        let (len, mut at) = (f.metadata()?.len(), 0u64);
+        while at + 8 <= len {
+            f.seek(SeekFrom::Start(at))?;
+            let mut h = [0u8; 16];
+            f.read_exact(&mut h[..8])?;
+            let mut n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
+            if n == 1 {
+                f.read_exact(&mut h[8..])?;
+                n = u64::from_be_bytes(h[8..].try_into().unwrap());
+            } else if n == 0 {
+                n = len - at;
+            }
+            if n < 8 {
+                return Ok(false);
+            }
+            if &h[4..8] == b"moov" {
+                let mut b = Vec::new();
+                f.seek(SeekFrom::Start(at))?;
+                f.take(n.min(64 << 20)).read_to_end(&mut b)?;
+                return Ok(b.windows(4).any(|w| w == b"avc1"));
+            }
+            at += n;
+        }
+        Ok(false)
+    };
+    look().unwrap_or(false)
+}
+
+/// Copie à regarder en ligne : 1080p, ou toute petite (`low`) pour un album à solder. Rend faux si cet ordinateur n'a pas
+/// d'outil pour la faire : le Mac en a toujours un, Windows seulement avec ffmpeg.
+fn lighter(src: &Path, out: &Path, low: bool) -> bool {
+    use std::process::{Command, Stdio};
+    let part = out.with_extension("en-cours.mp4");
+    let _ = fs::remove_file(&part);
+    let mut all: Vec<Command> = Vec::new();
+    if let Some(ff) = crate::render::ffmpeg() {
+        let (edge, crf, rate) = if low { (640, "28", "900k") } else { (1920, "21", "9M") };
+        let mut c = Command::new(ff);
+        c.args(["-v", "error", "-y", "-i"]).arg(src)
+            .args(["-map", "0:v:0", "-map", "0:a:0?", "-vf", &format!("scale='if(gte(iw,ih),min({edge},iw),-2)':'if(gte(iw,ih),-2,min({edge},ih))'"), "-c:v", "libx264", "-preset", "veryfast", "-crf", crf, "-maxrate", rate, "-bufsize", "18M"])
+            .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-b:a", if low { "96k" } else { "160k" }, "-movflags", "+faststart"]).arg(&part);
+        all.push(c);
+    }
+    if cfg!(target_os = "macos") {
+        let mut c = Command::new("/usr/bin/avconvert");
+        c.args(["--preset", if low { "Preset640x480" } else { "Preset1920x1080" }, "--replace", "--source"]).arg(src).arg("--output").arg(&part);
+        all.push(c);
+    }
+    for mut c in all {
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        if c.status().is_ok_and(|s| s.success()) && is_h264(&part) && fs::rename(&part, out).is_ok() {
+            return true;
+        }
+    }
+    let _ = fs::remove_file(&part);
+    false
+}
+
+/// Nom en ligne d'une vidéo : change dès que le fichier change.
+fn film_id(p: &Path) -> Result<String, String> {
+    let m = fs::metadata(p).map_err(|_| format!("« {} » est introuvable", p.display()))?;
+    let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+    let mut n = 0xcbf2_9ce4_8422_2325u64;
+    for b in format!("{}|{}|{at}", p.file_name().unwrap_or_default().to_string_lossy(), m.len()).bytes() {
+        n = (n ^ b as u64).wrapping_mul(0x100_0000_01b3);
+    }
+    Ok(format!("{n:016x}"))
+}
+
+/// Envoie un gros fichier en morceaux. Ce qui est passé est noté dans `memo` : coupé, l'envoi reprend là, même le lendemain.
+fn send_parts(client: &reqwest::blocking::Client, cfg: &Cfg, url: &str, src: &Path, memo: &Path, step: &dyn Fn(u64)) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    #[derive(Serialize, Deserialize, Default)]
+    struct Memo {
+        id: String,
+        parts: Vec<String>,
+    }
+    let auth = |r: reqwest::blocking::RequestBuilder| r.bearer_auth(cfg.token.trim());
+    let size = fs::metadata(src).map_err(|e| e.to_string())?.len();
+    let mut m: Memo = fs::read(memo).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    for fresh in [false, true] {
+        if fresh || m.id.is_empty() {
+            let v: serde_json::Value = check(auth(client.post(url)).header("content-length", "0").send())?.json().map_err(|e| e.to_string())?;
+            m = Memo { id: v["id"].as_str().ok_or("envoi de la vidéo refusé")?.into(), parts: vec![] };
+        }
+        let mut go = || -> Result<(), String> {
+            let mut f = fs::File::open(src).map_err(|e| e.to_string())?;
+            f.seek(SeekFrom::Start((m.parts.len() * PART) as u64)).map_err(|e| e.to_string())?;
+            while ((m.parts.len() * PART) as u64) < size {
+                step((m.parts.len() * PART) as u64);
+                let mut b = Vec::with_capacity(PART);
+                (&mut f).take(PART as u64).read_to_end(&mut b).map_err(|e| e.to_string())?;
+                let mut tries = 0;
+                let tag = loop {
+                    let r = check(auth(client.put(format!("{url}?id={}&part={}", urlencode(&m.id), m.parts.len() + 1))).body(b.clone()).send()).and_then(|r| r.json::<serde_json::Value>().map_err(|e| e.to_string()));
+                    match r {
+                        Ok(v) => break v["etag"].as_str().unwrap_or_default().to_string(),
+                        Err(e) if tries >= 4 || e.contains("410") => return Err(e),
+                        Err(_) => { tries += 1; std::thread::sleep(Duration::from_secs(3 * tries)); }
+                    }
+                };
+                m.parts.push(tag);
+                let _ = fs::write(memo, serde_json::to_vec(&m).unwrap_or_default());
+            }
+            check(auth(client.post(format!("{url}?id={}", urlencode(&m.id)))).json(&serde_json::json!({ "parts": m.parts })).send()).map(|_| ())
+        };
+        match go() {
+            Ok(()) => { let _ = fs::remove_file(memo); return Ok(()); }
+            // Envoi trop vieux, oublié par le serveur : on le recommence une fois.
+            Err(e) if e.contains("410") && !fresh => { let _ = fs::remove_file(memo); }
+            Err(e) => return Err(e),
+        }
+    }
+    Err("envoi de la vidéo impossible".into())
+}
+
 /// Met l'album de livraison en ligne. L'album n'est montré au client que complet : si une photo ne passe pas,
 /// rien ne change pour lui, et un nouvel essai ne renvoie que ce qui manque.
 pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Result<Gallery, String> {
@@ -517,8 +667,16 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
             (name, show)
         })
         .collect();
-    if plan.is_empty() {
-        return Err("aucune photo à livrer".into());
+    if plan.is_empty() && req.videos.is_empty() {
+        return Err("aucune photo ni vidéo à livrer".into());
+    }
+    // (code en ligne, vidéo) ; la même vidéo choisie deux fois ne part qu'une fois.
+    let mut films: Vec<(String, &Film)> = Vec::new();
+    for f in &req.videos {
+        let id = film_id(Path::new(&f.path))?;
+        if !films.iter().any(|(x, _)| *x == id) {
+            films.push((id, f));
+        }
     }
     let client = http_for(1800)?; // une photo de 40 Mo sur une petite connexion prend plusieurs minutes
     let ping: serde_json::Value = check(client.get(format!("{base}/api/admin/ping")).bearer_auth(cfg.token.trim()).send())?.json().unwrap_or_default();
@@ -534,6 +692,9 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     if req.locked && ping["album"].as_u64().unwrap_or(0) < 5 {
         return Err("la page en ligne du studio n'est pas encore à jour pour les albums à solder".into());
     }
+    if !films.is_empty() && ping["album"].as_u64().unwrap_or(0) < 8 {
+        return Err("la page en ligne du studio n'est pas encore à jour pour les vidéos".into());
+    }
     let mut g = proj.album.clone().unwrap_or_default();
     if g.id.is_empty() {
         g.id = new_id()?;
@@ -546,19 +707,23 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
         files: BTreeMap<String, Kept>,
         #[serde(default)]
         locks: BTreeMap<String, Kept>,
+        /// Vidéos : « film/… », « play/… », « low/… », « poster/… » et leur poids.
+        #[serde(default)]
+        films: BTreeMap<String, u64>,
     }
     let here = format!("{base}/api/admin/g/{}", g.id);
     let have: Have = check(client.get(format!("{here}/have")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())?;
     // Jamais au-delà de ce que le studio a choisi (10 Go gratuits au départ).
     let weight: u64 = plan.iter().map(|(_, p)| sent_size(p)).sum();
+    let heavy: u64 = films.iter().map(|(_, f)| fs::metadata(&f.path).map_or(0, |m| m.len()) + if reads_well(Path::new(&f.path), f) { 0 } else { (f.d * 1.2e6) as u64 }).sum();
     if (plan.len() > ONE_ZIP.0 || weight > ONE_ZIP.1) && ping["album"].as_u64().unwrap_or(0) < 6 {
         return Err("la page en ligne du studio n'est pas encore à jour pour un album aussi gros".into());
     }
     let u = usage(cfg)?;
-    let mine: u64 = have.files.values().map(|k| k.size).sum();
+    let mine: u64 = have.files.values().map(|k| k.size).sum::<u64>() + have.films.values().sum::<u64>();
     // Cloudflare compte en Go de 1000 Mo.
     let room = (u.free.min(10_000_000_000)).max(req.max_go.min(10_000) * 1_000_000_000);
-    if u.used.saturating_sub(mine) + weight > room / 100 * 97 {
+    if u.used.saturating_sub(mine) + weight + heavy > room / 100 * 97 {
         return Err(format!("votre espace en ligne est plein ({:.1} Go sur {:.0}). Agrandissez-le dans Réglages → Sélection en ligne, ou supprimez d'anciens albums.", u.used as f64 / 1e9, room as f64 / 1e9));
     }
 
@@ -624,11 +789,48 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
         return Err(format!("{} sur {total} envoyées. « {n} » : {e}. Réessayez : seules les photos manquantes repartiront.", total - failed.len()));
     }
     let photos = photos.into_inner().unwrap();
+    let mut videos = Vec::new();
+    for (i, (id, f)) in films.iter().enumerate() {
+        let src = Path::new(&f.path);
+        let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| ["mp4", "m4v", "mov"].contains(&e.as_str()));
+        let title = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let say = |what: &str, at: u64, of: u64| if let Some(app) = app {
+            let _ = app.emit("copy-progress", Progress::new((at * 100 / of.max(1)) as usize, 100, format!("vidéo {} sur {} : {what} « {title} »", i + 1, films.len())));
+        };
+        let Some(ext) = ext else { return Err(format!("« {title} » n'est pas une vidéo MP4 ou MOV : exportez-la en MP4.")) };
+        let there = |k: &str| have.films.contains_key(k);
+        let put = |kind: &str, name: &str, file: &Path, what: &str| {
+            let size = fs::metadata(file).map_or(0, |m| m.len());
+            if size == 0 { return Err("fichier vide".into()); }
+            send_parts(&client, cfg, &format!("{here}/{kind}/{name}"), file, &std::env::temp_dir().join(format!("studio8-{}-{kind}-{name}.json", g.id)), &|at| say(what, at, size))
+        };
+        let one = || -> Result<(), String> {
+            let poster = format!("poster/{id}.jpg");
+            if !there(&poster) {
+                check(client.put(format!("{here}/{poster}")).bearer_auth(cfg.token.trim()).body(f.poster.clone()).send())?;
+            }
+            // La copie à regarder part d'abord : elle est petite. Sans elle, le client regarde l'original.
+            for (kind, wanted) in [("play", !reads_well(src, f)), ("low", req.locked)] {
+                let name = format!("{id}.mp4");
+                if !wanted || there(&format!("{kind}/{name}")) { continue; }
+                let tmp = std::env::temp_dir().join(format!("studio8-{kind}-{name}"));
+                say("préparation de", 0, 1);
+                if tmp.is_file() || lighter(src, &tmp, kind == "low") {
+                    put(kind, &name, &tmp, "envoi de la copie à regarder de")?;
+                    let _ = fs::remove_file(&tmp);
+                }
+            }
+            let name = format!("{id}.{ext}");
+            if there(&format!("film/{name}")) { Ok(()) } else { put("film", &name, src, "envoi de") }
+        };
+        one().map_err(|e| format!("« {title} » : {e}. Réessayez : l'envoi reprendra où il s'est arrêté."))?;
+        videos.push(serde_json::json!({ "n": format!("{id}.{ext}"), "t": title, "w": f.w, "h": f.h, "d": f.d, "s": fs::metadata(src).map_or(0, |m| m.len()) }));
+    }
     // Jusqu'à la fin du dernier jour : la date dite au client compte en entier.
     let until = if req.locked { 0 } else { last_moment(req.days) };
     let m = serde_json::json!({
         "kind": "album", "title": if proj.media == FREE { &req.client } else { &proj.name }, "client": req.client, "date": req.date, "studio": req.studio,
-        "message": req.message, "thanks": req.thanks, "theme": req.theme, "design": old, "seed": req.design.as_ref().map(|d| &d.seed), "style": req.design.as_ref().filter(|_| old.is_none()).map(|d| &d.style), "photos": photos, "until": until, "locked": req.locked, "signed": req.mark.is_some(), "due": req.due, "days": req.days, "wave": req.wave.trim(), "phone": req.phone.trim(), "pin": req.pin.trim(),
+        "message": req.message, "thanks": req.thanks, "theme": req.theme, "design": old, "seed": req.design.as_ref().map(|d| &d.seed), "style": req.design.as_ref().filter(|_| old.is_none()).map(|d| &d.style), "photos": photos, "videos": videos, "until": until, "locked": req.locked, "signed": req.mark.is_some(), "due": req.due, "days": req.days, "wave": req.wave.trim(), "phone": req.phone.trim(), "pin": req.pin.trim(),
     });
     check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
     g.url = format!("{base}/a/{}", g.id);
@@ -637,9 +839,10 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     g.design = req.design.clone();
     g.published = projects::now();
     g.count = total as u32;
-    let online = |i: usize| photos[i]["n"].as_str().unwrap_or_default().to_string();
-    g.cover = online(0);
-    g.files = plan.iter().enumerate().map(|(i, (_, p))| (online(i), rel(&root, p))).collect();
+    let name = |v: &serde_json::Value| v["n"].as_str().unwrap_or_default().to_string();
+    g.cover = photos.first().map(name).unwrap_or_default();
+    g.files = photos.iter().zip(&plan).map(|(v, (_, p))| (name(v), rel(&root, p))).chain(videos.iter().zip(&films).map(|(v, (_, f))| (name(v), rel(&root, Path::new(&f.path))))).collect();
+    g.videos = videos.len() as u32;
     (g.expires, g.until) = (0, until);
     (g.locked, g.days, g.due) = (req.locked, req.days, req.due);
     g.pin = req.pin.trim().to_string();
@@ -1437,7 +1640,7 @@ mod live {
         projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
         let path = t.to_string_lossy().into_owned();
         let wm = crate::export::Watermark { text: "© Studio 8".into(), logo: None, font: None, color: None, position: "tile".into(), opacity: 0.5, scale: 0.3 };
-        let make = |locked: bool, mark: bool| AlbumReq { project: path.clone(), files: files.clone(), client: "Awa".into(), date: String::new(), studio: "Studio 8".into(), design: None, locked, mark: mark.then(|| wm.clone()), due: 25_000, wave: "https://pay.wave.com/m/M_ci_essai/c/ci/".into(), phone: "07 00 00 00 00".into(), message: String::new(), thanks: String::new(), pin: String::new(), days: 14, max_go: 0, theme: String::new() };
+        let make = |locked: bool, mark: bool| AlbumReq { project: path.clone(), files: files.clone(), client: "Awa".into(), date: String::new(), studio: "Studio 8".into(), design: None, locked, mark: mark.then(|| wm.clone()), due: 25_000, wave: "https://pay.wave.com/m/M_ci_essai/c/ci/".into(), phone: "07 00 00 00 00".into(), message: String::new(), thanks: String::new(), pin: String::new(), days: 14, max_go: 0, theme: String::new(), videos: vec![] };
         let req = |locked: bool| make(locked, locked);
         let c = http().unwrap();
         let get = |u: String| c.get(format!("{}{u}", cfg.url)).send().unwrap();
@@ -1501,7 +1704,7 @@ mod live {
         };
         projects::save(&t, &projects::Project { id: "p".into(), name: "Live".into(), ..Default::default() }).unwrap();
         let path = t.to_string_lossy().into_owned();
-        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), design: None, locked: false, mark: None, due: 0, wave: String::new(), phone: String::new(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), days: 14, max_go: 0, theme: "noel".into() };
+        let req = |files: &[String], pin: &str| AlbumReq { project: path.clone(), files: files.to_vec(), client: "Awa".into(), date: "12 décembre 2026".into(), studio: "Studio 8".into(), design: None, locked: false, mark: None, due: 0, wave: String::new(), phone: String::new(), message: "Une séance tout en douceur, entre lumière du matin et rires de fin d'après-midi.".into(), thanks: "Merci pour votre confiance.\nCes images sont à vous : gardez-les, imprimez-les, partagez-les.".into(), pin: pin.into(), days: 14, max_go: 0, theme: "noel".into(), videos: vec![] };
         let g = publish_album(None, &cfg, req(&files, "2468")).unwrap();
         assert_eq!((g.count as usize, g.files.len()), (files.len(), files.len()));
         let c = http().unwrap();
@@ -1727,5 +1930,77 @@ mod live {
         assert!(r.copied == 0 && r.failed[0].contains("déjà retouchée"), "{r:?}");
         assert!(!t.join("PHOTOS RETOUCHEES/2026/Décembre/Stella - 12 décembre/02_SELECTION").exists());
         let _ = fs::remove_dir_all(&t);
+    }
+
+    /// Vidéos : envoi en morceaux repris après une coupure, lecture par morceaux, album à solder, vidéo retirée.
+    #[test]
+    #[ignore]
+    fn films_go_online_and_come_back() {
+        let cfg = cfg();
+        let d = std::env::temp_dir().join(format!("s8-films-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        crate::projects::save(&d, &crate::projects::Project { name: "Films".into(), ..Default::default() }).unwrap();
+        let film = |n: &str, size: &str, secs: &str, codec: &[&str]| {
+            let out = d.join(n);
+            let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("testsrc2=s={size}:r=25:d={secs}"), "-f", "lavfi", "-i", &format!("sine=440:d={secs}"), "-pix_fmt", "yuv420p"]).args(codec).arg(&out).status().unwrap();
+            assert!(ok.success());
+            out
+        };
+        // La seconde fait plus d'un morceau, dans un codec qu'aucun téléphone ne lit.
+        let a = film("Film du mariage é.mp4", "1280x720", "3", &["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18"]);
+        let b = film("Teaser.mov", "1080x1920", "4", &["-c:v", "mpeg4", "-q:v", "1", "-g", "1", "-vf", "noise=alls=70:allf=t"]);
+        assert!(is_h264(&a) && !is_h264(&b) && fs::metadata(&b).unwrap().len() > PART as u64, "essai trop petit : {}", fs::metadata(&b).unwrap().len());
+        let one = |p: &Path, w, h, d| Film { path: p.to_string_lossy().into(), w, h, d, poster: vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3] };
+        let req = |films: Vec<Film>, locked: bool| AlbumReq { project: d.to_string_lossy().into(), files: vec![], client: "Awa".into(), date: String::new(), studio: "Studio 8".into(), design: None, locked, mark: None, due: 0, wave: String::new(), phone: String::new(), message: String::new(), thanks: String::new(), pin: String::new(), days: 14, max_go: 0, theme: String::new(), videos: films };
+        let g = publish_album(None, &cfg, req(vec![one(&a, 1280, 720, 3.0), one(&b, 1080, 1920, 4.0)], false)).unwrap();
+        assert_eq!((g.count, g.videos, g.files.len()), (0, 2, 2));
+        let http = http_for(60).unwrap();
+        let base = cfg.url.trim_end_matches('/').to_string();
+        let album = |id: &str| -> serde_json::Value { http.get(format!("{base}/api/g/{id}")).send().unwrap().json().unwrap() };
+        let v = album(&g.id)["videos"].clone();
+        let (na, nb) = (v[0]["n"].as_str().unwrap().to_string(), v[1]["n"].as_str().unwrap().to_string());
+        assert!(na.ends_with(".mp4") && nb.ends_with(".mov") && v[0]["t"] == "Film du mariage é.mp4");
+        let get = |what: &str, n: &str, range: &str| { let mut r = http.get(format!("{base}/{what}/{}/{n}", g.id)); if !range.is_empty() { r = r.header("range", range); } r.send().unwrap() };
+        // L'original revient à l'octet près, sous son vrai nom ; la lecture se fait par morceaux.
+        let r = get("film", &nb, "");
+        assert!(r.headers()["content-disposition"].to_str().unwrap().contains("Teaser.mov"));
+        assert!(r.bytes().unwrap() == fs::read(&b).unwrap());
+        let r = get("play", &na, "bytes=100-199");
+        assert_eq!((r.status().as_u16(), r.headers()["content-type"].to_str().unwrap()), (206, "video/mp4"));
+        assert!(r.bytes().unwrap() == fs::read(&a).unwrap()[100..200]);
+        // La vidéo illisible au téléphone a sa copie H.264.
+        let copy = d.join("copie.mp4");
+        fs::write(&copy, get("play", &nb, "").bytes().unwrap()).unwrap();
+        assert!(is_h264(&copy) && fs::metadata(&copy).unwrap().len() < fs::metadata(&b).unwrap().len());
+        assert_eq!(get("poster", &na.replace("mp4", "jpg"), "").bytes().unwrap().len(), 7);
+
+        // Coupure : le premier morceau est passé, le reste se fait après.
+        let (key, memo) = (format!("{base}/api/admin/g/{}/film/{:016x}.mov", g.id, 7), d.join("memo.json"));
+        let id: serde_json::Value = http.post(&key).bearer_auth(cfg.token.trim()).header("content-length", "0").send().unwrap().json().unwrap();
+        let whole = fs::read(&b).unwrap();
+        let tag: serde_json::Value = http.put(format!("{key}?id={}&part=1", urlencode(id["id"].as_str().unwrap()))).bearer_auth(cfg.token.trim()).body(whole[..PART].to_vec()).send().unwrap().json().unwrap();
+        fs::write(&memo, serde_json::json!({ "id": id["id"], "parts": [tag["etag"]] }).to_string()).unwrap();
+        let first = std::cell::Cell::new(None);
+        send_parts(&http, &cfg, &key, &b, &memo, &|at| if first.get().is_none() { first.set(Some(at)) }).unwrap();
+        assert!(first.get() == Some(PART as u64) && !memo.exists(), "le premier morceau n'est pas renvoyé");
+        // Envoi oublié par le serveur : recommencé tout seul.
+        fs::write(&memo, r#"{"id":"inconnu","parts":["x"]}"#).unwrap();
+        send_parts(&http, &cfg, &key, &b, &memo, &|_| {}).unwrap();
+
+        // À solder : seule la petite version se regarde, l'original ne sort pas ; une vidéo retirée disparaît.
+        let g = publish_album(None, &cfg, req(vec![one(&b, 1080, 1920, 4.0)], true)).unwrap();
+        assert_eq!(get("film", &nb, "").status().as_u16(), 404);
+        assert_eq!(get("play", &na, "").status().as_u16(), 404);
+        let low = get("play", &nb, "").bytes().unwrap();
+        assert!(!low.is_empty() && low.len() < fs::metadata(&copy).unwrap().len() as usize);
+        let have: serde_json::Value = http.get(format!("{base}/api/admin/g/{}/have", g.id)).bearer_auth(cfg.token.trim()).send().unwrap().json().unwrap();
+        let kept: Vec<_> = have["films"].as_object().unwrap().keys().cloned().collect();
+        assert!(kept.len() == 4 && kept.iter().all(|k| k.contains(&nb[..16])), "{kept:?}");
+        album_unlock(&cfg, &d.to_string_lossy()).unwrap();
+        assert_eq!(get("film", &nb, "").status().as_u16(), 200);
+        album_remove(&cfg, &d.to_string_lossy()).unwrap();
+        assert_eq!(get("play", &nb, "").status().as_u16(), 404);
+        let _ = fs::remove_dir_all(&d);
     }
 }

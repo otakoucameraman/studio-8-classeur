@@ -17,6 +17,7 @@ import { openReview } from "./review";
 import { activeChips, Filters, Host, rateBar, renderPanel, Shots, sideTabs, sortControl, sorter } from "./filters";
 import { clientPicks, clientRemarks, pickKey, remarkBadges, remarkCard, recoverSelection, sendToClient } from "./online";
 import { delivered, openAlbum } from "./album";
+import { isFilm } from "./films";
 import { Who } from "./people";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
@@ -267,7 +268,7 @@ export class Browser {
         h("button.av", { "data-g": "Envoyer", "data-nom": "Exporter en JPEG", title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
         boutonPlus(() => [
           { label: "Copier la sélection vers…", key: "Ctrl/Cmd+Maj+C", action: () => this.copyDialog(this.targets()) },
-          { label: "Livrer les photos finies au client…", action: () => this.deliver() },
+          { label: "Livrer au client…", action: () => this.deliver() },
           { label: "Faire choisir ses photos au client…", action: () => this.sendButton().click() }, "-",
           { label: "✦ Trier avec l'aide de Claude…", action: () => this.claudeReview() }])),
       ...(this.f.count ? [h("div.factive", ...activeChips(this.f, rebuild))] : []),
@@ -982,7 +983,7 @@ export class Browser {
       ...this.usualItems(list, paths),
       list.some((x) => x.kind !== "video") ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(list) } : null,
       { label: "C'est pour un client…", action: () => openAssignClient(paths) },
-      { label: "Livrer les photos finies au client…", disabled: !list.some((e) => e.kind !== "video"), action: () => void openAlbum(list[0].dir, paths, () => this.afterSend()) },
+      { label: "Livrer au client…", disabled: !list.some((e) => e.kind !== "video" || isFilm(e)), action: () => void openAlbum(list[0].dir, paths, () => this.afterSend()) },
       ...this.who.menu(list),
       ...(this.who.data ? ["-"] : []),
       { label: "Renommer…", key: "F2", disabled: n !== 1, action: () => this.renameItem(e.path) },
@@ -1015,7 +1016,7 @@ export class Browser {
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
       { label: "C'est pour un client…", action: () => openAssignClient([path]) },
       { label: "Faire choisir le client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
-      { label: "Livrer les photos finies au client…", action: () => void openAlbum(path, [], () => this.afterSend()) },
+      { label: "Livrer au client…", action: () => void openAlbum(path, [], () => this.afterSend()) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
       { label: "✦ Ranger avec Claude…", action: () => openOrganizer(path, { refresh: () => { this.refreshTreeIcons(); void this.reload([path, dirname(path)]); } }) },
     ];
@@ -1379,7 +1380,7 @@ export class Browser {
       this.hasC1 ? this.c1Line() : null,
       this.followBox(path, p),
       h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
-      h("div.row.wrap", p.media !== "video" ? this.sendButton() : null, p.media !== "video" ? h("button.small" + (p.album?.url || delivered.has(path) ? ".on" : ""), { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition", onclick: () => void openAlbum(path, [], () => this.afterSend()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`) : null, h("button.small.av", { "data-g": "Livraison", title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
+      h("div.row.wrap", p.media !== "video" ? this.sendButton() : null, h("button.small" + (p.album?.url || delivered.has(path) ? ".on" : ""), { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition", onclick: () => void openAlbum(path, [], () => this.afterSend()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`), h("button.small.av", { "data-g": "Livraison", title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
         p.status = "livre"; p.deliveredAt = Date.now();
         await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt }); toast("Projet marqué livré", "ok"); this.renderInfo();
       }) }, "Vérifier la livraison")),
@@ -1513,12 +1514,12 @@ export class Browser {
     m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
   }
 
-  /** Album de livraison : les photos choisies, sinon celles que le filtre montre. */
+  /** Album de livraison : les photos et vidéos choisies, sinon celles que le filtre montre (sans les rushs). */
   deliver() {
     const from = this.folder ?? this.view[0]?.dir;
     if (!from) return;
-    const pool = this.view.filter((e) => e.kind !== "video"), sel = pool.filter((e) => this.sel.has(e.path) && e.path !== this.autoSel);
-    if (!pool.length) return toast("Aucune photo à livrer dans ce dossier.");
+    const sel = this.view.filter((e) => (e.kind !== "video" || isFilm(e)) && this.sel.has(e.path) && e.path !== this.autoSel), pool = this.view.filter((e) => e.kind !== "video" || (isFilm(e) && !isUnfinished(e)));
+    if (!pool.length && !sel.length) return toast("Rien à livrer dans ce dossier.");
     void openAlbum(from, (sel.length ? sel : pool).map((e) => e.path), () => this.afterSend());
   }
 

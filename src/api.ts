@@ -104,7 +104,7 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   /** Album de livraison : occasion et textes choisis. */
   theme?: string; message?: string; thanks?: string; cover?: string; until?: number; design?: Design | null;
   /** Album à solder : le client regarde (photos réduites), sans pouvoir télécharger ; `days` : jours de téléchargement à partir du solde. */
-  locked?: boolean; days?: number; /** Reste à payer, en FCFA. */ due?: number }
+  locked?: boolean; days?: number; /** Reste à payer, en FCFA. */ due?: number; /** Vidéos, en plus des `count` photos. */ videos?: number }
 /** Le caractère d'un album (listes CHOICE et TYPE de cloud/album.html) ; ce qui manque est tiré au sort par la page. */
 export interface Style { lettres: string; fond: string; teinte: string; forme: string; lever: string; ruban: string; arrivee: string; toucher: string; fin: string; semis: string; coin: number; motifs: { nom: string; d: string }[] }
 /** Le dessin d'un album, choisi par Claude (`concept` : son idée) ou tiré au sort. `css`, `motif` et `rows` : les albums dessinés avant, affichés tels quels. */
@@ -162,7 +162,7 @@ export interface Review { photos: { index: number; rating: number; issues: strin
 
 /** Travaux demandés au moteur et pas encore finis (envoi en ligne, copie…) : pas de redémarrage pendant ce temps. */
 export let pendingCalls = 0;
-async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+export async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   pendingCalls++;
   try {
     if (!isTauri) return await (mock(cmd, args) as Promise<T>);
@@ -397,10 +397,10 @@ export async function pickFolder(title: string, defaultPath?: string): Promise<s
   return typeof r === "string" ? r : null;
 }
 
-export async function pickPhotos(title: string, defaultPath?: string): Promise<string[]> {
-  if (!isTauri) return ["/Volumes/Baladeur 1/PHOTOS/DSC_1200.JPG", "/Volumes/Baladeur 1/PHOTOS/DSC_1206.JPG"];
+export async function pickPhotos(title: string, defaultPath?: string, films = false): Promise<string[]> {
+  if (!isTauri) return films ? ["/Volumes/Baladeur 1/PHOTOS/DSC_1207.MOV"] : ["/Volumes/Baladeur 1/PHOTOS/DSC_1200.JPG", "/Volumes/Baladeur 1/PHOTOS/DSC_1206.JPG"];
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const r = await open({ multiple: true, title, defaultPath, filters: [{ name: "Photos", extensions: ["jpg", "jpeg", "png", "tif", "tiff", "heic", "webp"] }] });
+  const r = await open({ multiple: true, title, defaultPath, filters: [films ? { name: "Vidéos", extensions: ["mp4", "mov", "m4v"] } : { name: "Photos", extensions: ["jpg", "jpeg", "png", "tif", "tiff", "heic", "webp"] }] });
   return Array.isArray(r) ? r : r ? [r] : [];
 }
 export async function pickFile(title: string, exts: string[]): Promise<string | null> {
