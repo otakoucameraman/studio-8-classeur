@@ -1,0 +1,18 @@
+#bProj,#bOpen,#bExport,#bShow,#bBack,#strip,#drop,#grip,#nMask,#mkBox,#mkNew,#nAll,#bBig,#bKeys,#bBefore .tx,#lockInfo,.mact .brush,#tiles .tile[data-id=ref],#tiles .tile[data-id=vid],#tiles .tile[data-id=flick]{display:none!important}
+html,body{height:100%;overflow:hidden}
+body{display:flex!important;flex-direction:column}
+#psBar{flex:none;display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg2);font-size:12px}
+#psBar .n{flex:1;min-width:0;display:grid;gap:2px}#psBar b,#psDit{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#psDit{color:var(--tx2);font-size:11.5px}
+#psBar button{padding:4px 9px;font-size:12px}#psVue.on{border-color:var(--acc);color:var(--acc)}#psRelire{border-color:var(--acc)}
+#psVoile{display:none;position:fixed;inset:0;z-index:900;place-items:center;text-align:center;padding:30px;background:var(--bg);color:var(--tx2);font-size:14px;line-height:1.5}
+body.sans #psVoile{display:grid}
+#bar{flex:none}
+#main{flex:1 1 0!important;min-height:0!important;height:auto!important;display:flex!important;flex-direction:column!important}
+#left{flex:0 0 38%!important;min-height:0!important;width:auto!important;height:auto!important;max-height:none!important}
+#panel{flex:1 1 0!important;min-height:0!important;height:auto!important;max-height:none!important;width:auto!important;border-left:0!important;overflow-y:auto!important}
+@media (max-width:719px){
+ body:not(.vue) #left{position:fixed!important;left:-3000px;top:0;width:640px!important;height:426px!important} /* l'aperçu continue de tourner hors du panneau : il mesure la lumière de la photo */
+ body:not(.vue) #bSplit,body:not(.vue) #bZoom{display:none!important}
+}
+@media (min-width:720px){#main{flex-direction:row!important}#left{flex:1 1 0!important}#panel{flex:0 0 330px!important;border-left:1px solid var(--line)!important}#psVue{display:none}}
+#panel{padding-top:0!important}#panel>.top{padding-top:12px!important}
