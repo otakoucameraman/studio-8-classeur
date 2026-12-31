@@ -1259,6 +1259,7 @@ const DEF={
  zone:{on:false,x:.5,y:.4,size:.18,ratio:1.3,soft:.35,lens:1,diff:.5,grain:0},
  col:{on:true,st:0,sg:0,sl:0,mt:0,mg:0,ml:0,ht:0,hg:0,hl:0,ssat:0,hsat:0,fam:'R',...Object.fromEntries([...'ROYGCBM'].flatMap(k=>[['h'+k,0],['s'+k,0],['l'+k,0]])),g:1},
  vid:{on:true,cam:'std',ev:0,roll:.5},
+ vis:{on:false,lis:0,tex:.6,bou:0,mat:0,lum:0,yx:0,yt:0,den:0,nez:0,mac:0,lar:0,lev:0,rou:0,rcol:'#b3324a',jou:0,jcol:'#d9657a',uni:0,cer:0,gb:true,men:0,fro:0,bch:0,sou:0,dose:1},
  dmg:{on:false,dust:.3,hair:.15,scr:.2,leak:0,edge:0,edgeCol:'noir',age:0,seed:1,weave:.2,g:1},
  flick:{on:false,amt:.35,speed:.5,rnd:.6,col:.15,g:1},
  ref:{on:false,amt:1,tone:1,col:1,sig:null,name:''}
@@ -1298,7 +1299,7 @@ function noMask(L){const i=L.map((n,k)=>k).filter(k=>!L[k].mk&&!L[k].mkEnd);retu
 function sanitize(s,sub){ // valide un état chargé depuis un fichier
   const o=clone(DEF);if(!s||typeof s!=='object')return o;
   if(typeof s.lock==='boolean')o.lock=s.lock;
-  for(const m of ['base','lens','prism','diff','glow','hal','film','grain','fin','net','col','zone','dmg','flick','vid','ref']){const src=s[m];if(!src||typeof src!=='object')continue;
+  for(const m of ['base','lens','prism','diff','glow','hal','film','grain','fin','net','col','zone','dmg','flick','vid','vis','ref']){const src=s[m];if(!src||typeof src!=='object')continue;
     for(const k in o[m]){const v=src[k],d=DEF[m][k];if(typeof v!==typeof d)continue;if(typeof v==='number'&&!isFinite(v))continue;o[m][k]=v;}}
   if(!VCAM_BY[o.vid.cam])o.vid.cam='std';if(!(o.prism.type in PRT))o.prism.type='facettes';o.prism.n=Math.min(8,Math.max(2,Math.round(o.prism.n)));
   if(!STOCK_BY[o.film.stock])o.film.stock=DEF.film.stock;
@@ -1309,6 +1310,7 @@ function sanitize(s,sub){ // valide un état chargé depuis un fichier
   if(!DIFF_BY[o.diff.fam])o.diff.fam=DEF.diff.fam;
   if(!/^[ROYGCBM]$/.test(o.col.fam))o.col.fam='R';
   if(!GRAIN_FMT.some(f=>f[0]===o.grain.fmt))o.grain.fmt='35';
+  for(const k of ['rcol','jcol'])if(!/^#[0-9a-f]{6}$/i.test(o.vis[k]))o.vis[k]=DEF.vis[k];
   if(!/^#[0-9a-f]{6}$/i.test(o.glow.col))o.glow.col=DEF.glow.col;
   if(!/^#[0-9a-f]{6}$/i.test(o.hal.col))o.hal.col=DEF.hal.col;
   if(!(Array.isArray(o.ref.sig)&&o.ref.sig.length===11&&o.ref.sig.every(Number.isFinite))){o.ref.sig=null;o.ref.on=false;}
@@ -1323,13 +1325,13 @@ function sanitize(s,sub){ // valide un état chargé depuis un fichier
 }
 /* ---------- Nœuds (comme dans DaVinci Resolve) : une suite de traitements, chacun appliqué au résultat du précédent ----------
    La chaîne est rangée dans l'état lui-même (clé « chain ») : les réglages du premier niveau sont ceux du nœud sélectionné.
-   Le verrou d'exposition, la source vidéo et la zone protégée sont communs à tous les nœuds. */
-const NGLOB=['lock','vid','zone'],NMAX=8;
+   Le verrou d'exposition, la source vidéo, la zone protégée et la retouche du visage sont communs à tous les nœuds. */
+const NGLOB=['lock','vid','zone','vis'],NMAX=8;
 const NEUTRAL=(()=>{const o=clone(DEF);for(const k in o)if(o[k]&&typeof o[k]==='object'&&'on' in o[k])o[k].on=false;return o;})();
 const nodePull=st=>{const o={};for(const k in DEF)if(!NGLOB.includes(k))o[k]=st[k];return o;};
 function nodeStates(st){ // états à rendre, dans l'ordre : seulement les nœuds activés (au moins un état, neutre si tout est coupé)
   const ch=st.chain;if(!ch)return [st];
-  const g={lock:st.lock,vid:st.vid,zone:st.zone},out=[];
+  const g={lock:st.lock,vid:st.vid,zone:st.zone,vis:st.vis},out=[];
   ch.nodes.forEach((n,k)=>{if(n.on===false)return;if(k===ch.i){const o=Object.assign({},st);delete o.chain;if(n.mk)o.mk=n.mk;out.push(o);}else if(n.st)out.push(Object.assign({},n.st,g,n.mk?{mk:n.mk}:null));});
   if(out.length&&out[out.length-1].mk)out.push(Object.assign({},NEUTRAL,g,{lock:false,mkEnd:true})); // un masque se mélange à ce qu'il reçoit : une étape neutre termine la chaîne
   return out.length?out:[Object.assign({},NEUTRAL,g)];
@@ -1924,8 +1926,8 @@ function chainRun(img,set,L,fit,fresh){
   const n=L.length,pv=set===img.pv,W=set.W,H=set.H;
   if(!img.nfit||img.nfit.length!==n){img.nfit=L.map(()=>({g:1,refU:null,m:null,key:''}));fit=true;fresh=true;}
   const fr=img.video?fclk(img):0;
-  let inp=null,S=null,stale=!!fresh||!pv;
-  for(let k=0;k<n;k++){const F=img.nfit[k],last=k===n-1,key=last?'':JSON.stringify(L[k])+mkVer(img,L[k].mk);
+  const vk=visKey(img,L);let inp=visRun(img,set,L),S=null,stale=!!fresh||!pv; /* le visage retouché devient la source de tous les effets */
+  for(let k=0;k<n;k++){const F=img.nfit[k],last=k===n-1,key=last?'':JSON.stringify(L[k])+mkVer(img,L[k].mk)+vk;
     if(!last&&!stale&&F.key===key&&set.rts.has('nd'+k)){inp=set.rts.get('nd'+k).tex;continue;} // nœud inchangé : son résultat est réutilisé
     const same=!stale&&!(img.video&&(!img.video.paused||img.video.seeking));stale=true;set.in=inp;S=resolve(L[k],img,fit?null:F.refU);
     {const b=S.st.base;if(b&&b.on&&(b.ev||b.con||b.hi||b.sh||b.sat||b.temp||b.tint)){const lw=S.U.uLumW,gn=Math.pow(2,b.ev),hi=b.hi||0;
@@ -1935,7 +1937,7 @@ function chainRun(img,set,L,fit,fresh){
       toneU(BU,'uBC',{g:1+b.con*.35,sh:.5,dose:b.con},xw);pass(PR.base,o,BU);set.in=o.tex;}}
     prepare(set,S);
     if(fit){const r=L[k].ref;F.refU=null;if(r&&r.on&&r.sig&&r.amt>0){F.refU=refFit(set,S,r);Object.assign(S.U,F.refU);}
-      F.m=L[k].lock?lockGamma(set,S,[k,fr+JSON.stringify(S.st.base)+JSON.stringify(S.st.vid)],same):{g:1};F.g=F.m.g;}
+      F.m=L[k].lock?lockGamma(set,S,[k,fr+JSON.stringify(S.st.base)+JSON.stringify(S.st.vid)+vk],same):{g:1};F.g=F.m.g;}
     if(!last){const o=rt(set,'nd'+(pv?k:k&1),W,H);
       draw(set,S,o,null,Object.assign({uA:[1/W,1/H],uB:[0,0],uOutMode:2,uLockG:F.g,uGrainRes:Math.max(W,H)},img.video?{uSeed:11+fr%4096}:null));
       if(L[k].mk)mkBlend(img,L[k].mk,inp||set.src,o,set.src);F.key=pv?key:'';inp=o.tex;}
@@ -2286,7 +2288,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
 /* LUT .cube (caméra, moniteur, logiciel de montage) : une grille de couleurs passe par la conversion du profil de la caméra puis par le look,
    avec le moteur même de l'application. Seul ce qui agit couleur par couleur peut entrer dans un LUT : grain, halation, glow, diffusion,
    objectif, prisme, netteté, usure et zone protégée en sont exclus. Sortie Rec.709 (BT.1886, gamma 2,4), comme les LUT des caméras. */
-const LUT_SPATIAL=st=>{const s=clone(st);for(const k of ['lens','prism','diff','glow','hal','grain','net','dmg','zone','flick'])if(s[k])s[k].on=false;return s;};
+const LUT_SPATIAL=st=>{const s=clone(st);for(const k of ['lens','prism','diff','glow','hal','grain','net','dmg','zone','flick','vis'])if(s[k])s[k].on=false;return s;};
 async function lutMake(N){
   if(!cur)throw new Error('Ouvrez d\'abord une photo ou une vidéo : le LUT reprend son look.');
   const cam=state.vid&&state.vid.on?VCAM_BY[state.vid.cam]||VCAMS[0]:VCAMS[0],W=N*N,H=N,f=new Float32Array(W*H*3);
@@ -2398,12 +2400,20 @@ const EMB=()=>!!window.s8emb&&!MT.on&&!REC,FITM=()=>EMB()?16*Math.min(window.dev
 const pct=v=>Math.round(v*100)+'',sgn=v=>(v>0?'+':'')+Math.round(v*100),ev=v=>(v>0?'+':'')+v.toFixed(2)+' IL',mul=v=>'×'+v.toFixed(2);
 const R=(k,l,min,max,step,f)=>({k,l,min,max,step:step||.01,f:f||pct});
 const G=()=>R('g','Dosage global du groupe',0,1);
+/* Visage : départs tout prêts, volontairement légers */
+let visPlus=false;const VISGO={leger:{lis:.35,tex:.75,bou:.5,mat:.3,yx:.2},net:{lis:.6,tex:.6,bou:.8,mat:.5,uni:.35,cer:.4,yx:.35,den:.35},rien:{}};
 const MODS=[
  {id:'vid',t:'Source vidéo',c:[{k:'cam',l:'Caméra / profil d\'enregistrement',type:'sel',opts:()=>VCAMS.map(c=>[c[0],c[1]])},
    ...[R('ev','Exposition de la source (log)',-2,2,.05,v=>(v>0?'+':'')+v.toFixed(2)+' IL'),R('roll','Douceur des hautes lumières (log)',0,1)].map(c=>Object.assign(c,{show:()=>(VCAM_BY[state.vid.cam]||VCAMS[0])[2]>1}))]},
  {id:'base',t:'Réglages de base',c:[R('ev','Exposition',-3,3,.01,ev),R('con','Contraste',-1,1,.01,sgn),R('piv','Pivot du contraste (sombre ↔ clair)',-1,1,.01,sgn),
    R('hi','Hautes lumières',-1,1,.01,sgn),R('sh','Ombres',-1,1,.01,sgn),R('sat','Saturation',-1,1,.01,sgn),{type:'head',l:'Balance des blancs'},
    R('temp','Température (bleu ↔ jaune)',-1,1,.01,sgn),R('tint','Teinte (vert ↔ magenta)',-1,1,.01,sgn),{type:'wbpick'},G()]},
+ {id:'vis',t:'Visage',c:[{k:'fait',l:'En un geste',type:'chips',opts:[['leger','Naturel'],['net','Soigné'],['rien','Tout à zéro']],set:v=>{const {rcol,jcol}=state.vis;state.vis=Object.assign(clone(DEF.vis),{on:true,rcol,jcol},VISGO[v]);}},
+   {type:'head',l:'Peau'},R('lis','Lisser',0,1),R('tex','Texture gardée',0,1),R('bou','Boutons et taches',0,1),R('mat','Matité (moins de brillance)',0,1),
+   {type:'head',l:'Lumière et regard'},R('lum','Lumière du visage',-1,1,.01,sgn),R('yx','Éclat des yeux',0,1),R('yt','Taille des yeux',-1,1,.01,sgn),R('den','Dents blanches',0,1),
+   {type:'head',l:'Remodeler'},R('nez','Nez (fin ↔ large)',-1,1,.01,sgn),R('mac','Mâchoire (fine ↔ large)',-1,1,.01,sgn),R('lar','Largeur du visage',-1,1,.01,sgn),R('lev','Lèvres (fines ↔ pulpeuses)',-1,1,.01,sgn),
+   {type:'head',l:'Maquillage'},R('rou','Rouge à lèvres',0,1),{k:'rcol',l:'Couleur des lèvres',type:'color'},R('jou','Joues',0,1),{k:'jcol',l:'Couleur des joues',type:'color'},
+   {type:'plus'},...[R('uni','Teint unifié',0,1),R('cer','Cernes',0,1),{k:'gb',l:'Garder les grains de beauté',type:'check'},R('men','Menton (court ↔ long)',-1,1,.01,sgn),R('fro','Front (bas ↔ haut)',-1,1,.01,sgn),R('bch','Largeur de la bouche',-1,1,.01,sgn),R('sou','Sourire',-1,1,.01,sgn),R('dose','Force de toute la retouche',0,1)].map(c=>Object.assign(c,{show:()=>visPlus}))]},
  {id:'ref',t:'Référence',c:[{k:'sig',type:'refpick'},R('amt','Force',0,1.5),R('tone','Tons (noirs, blancs)',0,1),R('col','Couleur (dominantes, saturation)',0,1)]},
  {id:'lens',t:'Objectif',c:[
    {k:'preset',type:'lens',set:v=>{if(v!=='perso')Object.assign(state.lens,lensV(v));}},
@@ -2536,10 +2546,27 @@ function mkOverlay(r,cw,ch,gy){ /* « Voir » : la zone en rouge, par-dessus l'i
   const n=mkNode();if(!n||!(MK.show||MK.drag)||n.on===false||view.before||REC||!r)return;const t=mkTexture(cur,n.mk);if(!t)return;
   gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE);
   try{pass(PR.mk,null,Object.assign({uTex:null,uM:t,uMA:[1/r.dw,-1/r.dh],uMB:[-r.x/r.dw,1+gy/r.dh],uInv:mkInv(n.mk)?1:0,uAmt:1,uRed:1},mkLum(n.mk,cur.pv.src)),[0,0,cw,ch]);}finally{gl.disable(gl.BLEND);}}
-/* Image de repérage : la photo d'origine, 1600 px, relue sur la carte graphique. */
-function mkGuide(img){if(img.mkG&&!img.video)return img.mkG;const k=Math.min(1,(img.video?960:1600)/Math.max(img.W,img.H)),w=Math.max(8,Math.round(img.W*k)),h=Math.max(8,Math.round(img.H*k)),r=mkRT(w,h,true);
-  pass(PR.pick,r,{uTex:img.pv.src,uC:[.5,.5],uR:[1,1]});const data=new Uint8ClampedArray(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);freeRT(r);return img.video?{w,h,data}:img.mkG={w,h,data};}
-const mkWait=on=>{MK.busy+=on?1:-1;const w=$('#mkWait');w.hidden=!MK.busy;let first=true;try{first=!localStorage.getItem('s8v.mk');}catch(e){}w.textContent='Recherche de la zone…'+(first?' La première fois, l\'outil se télécharge (26 Mo).':'');};
+/* Image de repérage : la photo d'origine, 1600 px, relue sur la carte graphique (une fois par image, même si les masques et le visage la demandent). */
+function mkGuide(img){if(img.mkG&&(!img.video||img.mkGn===(img.sN|0)))return img.mkG;const k=Math.min(1,(img.video?960:1600)/Math.max(img.W,img.H)),w=Math.max(8,Math.round(img.W*k)),h=Math.max(8,Math.round(img.H*k)),r=mkRT(w,h,true);
+  pass(PR.pick,r,{uTex:img.pv.src,uC:[.5,.5],uR:[1,1]});const data=new Uint8ClampedArray(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);freeRT(r);img.mkGn=img.sN|0;return img.mkG={w,h,data};}
+/* ----- Visage : points trouvés à côté (src/visage), retouche faite ici sur la carte graphique, avant tous les effets. Sur une vidéo, une recherche par image, comme les masques. ----- */
+const VZN=['lis','bou','mat','lum','yx','yt','den','nez','mac','lar','lev','rou','jou','uni','cer','men','fro','bch','sou'],visOn=L=>{const v=L[0]&&L[0].vis;return v&&v.on&&v.dose>0&&GLX.float&&VZN.some(k=>v[k])?v:null;};
+const visKey=(img,L)=>{const v=visOn(L);return v&&img.vz?'|'+(img.vzN|0)+JSON.stringify(v):'';};
+function visRun(img,set,L){const v=visOn(L),o=v&&img.vz?img.vz.rendre({gl,mkProg,rt,pass},set,img.vz.l,v,img.W,img.H,img.sN|0):null;if(!o)for(const [k,r] of [...set.rts])if(k.startsWith('vz')){freeRT(r);set.rts.delete(k);}return o;}
+const VZV={img:null,clip:0,t:0},VZNO='La retouche du visage se calcule dans l\'application Sixtine Studio 8.';
+function visTold(img,m){if(img.vzT===m||REC)return;img.vzT=m;toast(m);}
+/* photo : une seule recherche */
+function visFind(img,L){if(img.video||!visOn(L)||img.vz)return Promise.resolve();if(!window.s8Visage)return Promise.reject(new Error(VZNO));
+  return img.vzJ||(img.vzJ=window.s8Visage({g:mkGuide(img),reset:true}).then(r=>{img.vz=r;img.vzN=(img.vzN|0)+1;if(!r.l.length)visTold(img,'Aucun visage trouvé sur cette photo : la retouche du visage ne change rien ici.');}).finally(()=>{img.vzJ=null;}));}
+function visNeed(img,L){if(img.vzJ||img.vz||img.vzBad||!visOn(L))return;visFind(img,L).then(()=>{if(img===cur){dirty=true;invalidate();}},e=>{img.vzBad=true;console.warn(e);visTold(img,e.message||String(e));});}
+/* vidéo : à l'arrêt et à l'export, chaque image a ses propres points ; en lecture, une image sur quelques-unes */
+function visTrack(img,L){if(!img.video||!visOn(L))return null;const K=img.vt||(img.vt={v:-1,p:null}),v=img.vN|0,hq=REC&&REC.hq;if(K.p)return K.p;if(K.v===v&&(img.vz||K.err))return K.err&&hq?Promise.reject(K.err):null;
+  if(!window.s8Visage){K.v=v;K.err=new Error(VZNO);visTold(img,VZNO);return hq?Promise.reject(K.err):null;}if(!XF&&(img.video.seeking&&!hq||img.video.readyState<2))return null;
+  const {fast,reset}=mkReset(VZV,img);return K.p=window.s8Visage({g:mkGuide(img),reset,fast}).then(r=>{K.err=null;K.v=v;img.vz=r;img.vzN=(img.vzN|0)+1;if(!r.l.length&&img.video&&img.video.paused)visTold(img,'Aucun visage sur cette image. La retouche apparaît dès qu\'un visage entre dans l\'image.');},
+    e=>{K.err=e;K.v=v;console.warn(e);if(hq)throw e;visTold(img,e.message||String(e));}).finally(()=>{K.p=null;if(img!==cur||!img.video||(REC&&REC.hq))return;img.vNew=true;if(img.video.paused)invalidate();});}
+/* Nouveau départ du suivi : autre clip, retour en arrière ou saut dans le temps. */
+function mkReset(M,img){const g=mtCur(),clip=MT.on&&g?g.id:0,t=XF?XT:img.video.currentTime,fast=!XF&&!(REC&&REC.hq)&&!img.video.paused,reset=M.fast&&!fast||M.img!==img||M.clip!==clip||t<M.t-1e-3||t-M.t>(img.video.paused||XF?.6:3);M.img=img;M.clip=clip;M.t=t;M.fast=fast;return {fast,reset};}
+const mkWait=on=>{MK.busy+=on?1:-1;const w=$('#mkWait');w.hidden=!MK.busy;let first=true;try{first=!localStorage.getItem('s8v.mk');}catch(e){}w.textContent='Recherche de la zone…'+(first?' La première fois, l\'outil se télécharge (23 Mo).':'');};
 let mkQ=Promise.resolve();
 function mkAsk(a){ /* une demande à la fois */
   if(!window.s8Masque)return Promise.reject(new Error('Les masques intelligents se calculent dans l\'application Sixtine Studio 8.'));
@@ -2547,7 +2574,7 @@ function mkAsk(a){ /* une demande à la fois */
 function mkFind(img,mk){const key=mkKey(mk),r=mkRec(img,mk);if(r.key===key&&r.b)return Promise.resolve();const J=img.mkJ||(img.mkJ=new Map()),jk=mk.id+key;if(J.has(jk))return J.get(jk);
   const p=mkAsk(Object.assign({op:mk.k,g:mkGuide(img),w:r.w,h:r.h},mk.pt?{pt:mk.pt}:null)).then(b=>{r.b=b;r.key=key;r.n++;}).finally(()=>J.delete(jk));J.set(jk,p);return p;}
 const mkMissing=(img,L)=>img.video?[]:mkWant(L).filter(mk=>!(img.zm&&img.zm[mk.id]&&img.zm[mk.id].b&&img.zm[mk.id].key===mkKey(mk)));
-async function mkReady(img,st){for(const mk of mkMissing(img,nodeStates(st)))await mkFind(img,mk);} /* avant un export : aucune zone ne manque */
+async function mkReady(img,st){await visFind(img,nodeStates(st));for(const mk of mkMissing(img,nodeStates(st)))await mkFind(img,mk);} /* avant un export : aucune zone ne manque */
 function mkNeed(img,L){ /* pendant l'affichage : les zones manquantes se calculent à côté, puis l'image se redessine */
   const bad=img.mkBad||(img.mkBad=new Set());for(const mk of mkMissing(img,L)){const jk=mk.id+mkKey(mk);if(bad.has(jk)||(img.mkJ&&img.mkJ.has(jk)))continue;mkWait(true);
     let p;try{p=mkFind(img,mk);}catch(e){p=Promise.reject(e);}
@@ -2559,8 +2586,7 @@ const mkWant=L=>{const o=L.map(s=>s.mk).filter(m=>m&&mkAuto(m.k));if(ttBack())o.
 function mkTrack(img,L){const W=mkWant(L);if(!W.length||!img.video)return null;const K=img.tk||(img.tk={v:-1,sig:'',p:null,told:''}),v=img.vN|0,sig=JSON.stringify(W.map(m=>[m.id,mkKey(m),m.soft]));
   if(K.p)return K.p;if(K.v===v&&K.sig===sig)return K.err&&REC&&REC.hq?Promise.reject(K.err):null;if(!window.s8Suivi){K.v=v;K.sig=sig;K.err=new Error('Les masques intelligents se calculent dans l\'application Sixtine Studio 8.');if(!K.told){K.told='1';toast(K.err.message);}return REC&&REC.hq?Promise.reject(K.err):null;}
   if(!XF&&(img.video.seeking&&!(REC&&REC.hq)||img.video.readyState<2))return null;
-  const g=mtCur(),clip=MT.on&&g?g.id:0,t=XF?XT:img.video.currentTime,fast=!XF&&!(REC&&REC.hq)&&!img.video.paused,reset=MKV.fast&&!fast||MKV.img!==img||MKV.clip!==clip||t<MKV.t-1e-3||t-MKV.t>(img.video.paused||XF?.6:3),first=W.some(m=>!(img.zm&&img.zm[m.id]&&img.zm[m.id].b));
-  MKV.img=img;MKV.clip=clip;MKV.t=t;MKV.fast=fast;if(first)mkWait(true);
+  const {fast,reset}=mkReset(MKV,img),first=W.some(m=>!(img.zm&&img.zm[m.id]&&img.zm[m.id].b));if(first)mkWait(true);
   return K.p=window.s8Suivi({g:mkGuide(img),reset,fast,want:W.map(m=>({op:m.k,pt:m.pt,soft:m.soft}))}).then(r=>{K.err=null;K.v=v;K.sig=sig;if(!img.video||!img.pv)return;const Z=img.zm||(img.zm={});
       W.forEach((m,i)=>{const o=Z[m.id];if(o&&o.tex&&(o.w!==r.w||o.h!==r.h)){gl.deleteTexture(o.tex);o.tex=null;}Z[m.id]={w:r.w,h:r.h,b:r.z[i],add:null,sub:null,key:mkKey(m),n:(o?o.n:0)+1,tex:o?o.tex:null};});
       const mine=W.filter(m=>m!==TTM),no=!r.who&&mine.some(m=>m.k!=='ciel')?'Personne n\'est visible sur cette image. Sur une vidéo, « Sujet », « Fond » et « Personne » suivent les personnes : la zone apparaît dès que quelqu\'un entre dans l\'image.':!r.sky&&mine.some(m=>m.k==='ciel')?'Pas de ciel trouvé sur cette image.':'';
@@ -2568,8 +2594,8 @@ function mkTrack(img,L){const W=mkWant(L);if(!W.length||!img.video)return null;c
     },e=>{K.err=e;K.v=v;K.sig=sig;console.warn(e);if(REC&&REC.hq)throw e;if(K.told!==e.message){K.told=e.message;toast(e.message||String(e));}})
     .finally(()=>{K.p=null;if(first)mkWait(false);if(img!==cur||!img.video||(REC&&REC.hq))return;if(first)dirty=true;else img.vNew=true;if(first||img.video.paused)invalidate();});}
 async function mkExact(){ /* export : la zone de cette image, avant de la calculer */
-  if(!cur.video){const L=nodeStates(mtReal());for(const mk of mkMissing(cur,L))await mkFind(cur,mk);return;}
-  for(let i=0;i<4;i++){const p=mkTrack(cur,nodeStates(mtReal()));if(!p)return;await p;}}
+  if(!cur.video){const L=nodeStates(mtReal());await visFind(cur,L);for(const mk of mkMissing(cur,L))await mkFind(cur,mk);return;}
+  for(let i=0;i<4;i++){const L=nodeStates(mtReal()),p=[mkTrack(cur,L),visTrack(cur,L)].filter(Boolean);if(!p.length)return;await Promise.all(p);}}
 /* Rangement sur l'ordinateur, par photo */
 const mkPend=new Map();let mkT=0;
 async function mkPack(a){if(!a)return null;try{return {z:await new Response(new Blob([a]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()};}catch(e){return {a};}}
@@ -2668,10 +2694,11 @@ function histGo(d){clearTimeout(histT);histPush();if(MT.on){mtHistGo(d);return;}
 let nodeT=0;
 const typing=t=>{const tg=t&&t.tagName;return tg==='TEXTAREA'||(tg==='INPUT'&&!/^(range|checkbox|color|button|file|radio)$/.test(t.type))||!!(t&&t.isContentEditable);};
 const baseHome=st=>{const ch=st.chain;if(!ch||!ch.nodes[ch.i].mk)return st;const n=ch.nodes.find(x=>!x.mk&&x.st);return n?n.st:null;}; /* là où sont les réglages de base de toute l'image : jamais dans un masque */
-const keepOwn=(dst,own)=>{dst.lock=own.lock;if(own.zone)dst.zone=clone(own.zone);if(own.vid)dst.vid=clone(own.vid);const a=baseHome(own),b=baseHome(dst);if(a&&a.base&&b)b.base=clone(a.base);return dst;}; // exposition, blancs et contraste de base restent propres à chaque image
-const TSHORT={vid:'Source vidéo',base:'Réglages de base',ref:'Référence',lens:'Objectif',prism:'Prisme',flick:'Flicker',diff:'Diffusion',glow:'Glow',hal:'Halation',film:'Pellicule',grain:'Grain',fin:'Finitions',col:'Couleur',zone:'Zone protégée',dmg:'Usure du film',net:'Netteté'};
+const keepOwn=(dst,own)=>{dst.lock=own.lock;if(own.zone)dst.zone=clone(own.zone);if(own.vid)dst.vid=clone(own.vid);if(own.vis&&!(dst.vis&&dst.vis.on))dst.vis=clone(own.vis);const a=baseHome(own),b=baseHome(dst);if(a&&a.base&&b)b.base=clone(a.base);return dst;}; // exposition, blancs et contraste de base restent propres à chaque image
+const TSHORT={vid:'Source vidéo',vis:'Visage',base:'Réglages de base',ref:'Référence',lens:'Objectif',prism:'Prisme',flick:'Flicker',diff:'Diffusion',glow:'Glow',hal:'Halation',film:'Pellicule',grain:'Grain',fin:'Finitions',col:'Couleur',zone:'Zone protégée',dmg:'Usure du film',net:'Netteté'};
 const ICO={vid:'<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 10.5l6-3v9l-6-3z"/>',
  base:'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/><path d="M12 1.2v1.3M12 21.5v1.3"/>',
+ vis:'<path d="M5.5 10.5a6.5 7.5 0 0 1 13 0c0 5.5-3.2 10.5-6.5 10.5S5.5 16 5.5 10.5z"/><path d="M9 10.7h.01M15 10.7h.01" stroke-width="2.4"/><path d="M9.5 15.8c1.5 1.2 3.5 1.2 5 0"/>',
  ref:'<rect x="3" y="4" width="11" height="9" rx="1.5"/><rect x="10" y="11" width="11" height="9" rx="1.5"/>',
  lens:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2"/>',
  prism:'<path d="M12 4l8 15H4z"/><path d="M1.5 13.5H8M14.5 11.5l7.5-2M15.5 14l6.5 .8M16 16.5l6 3"/>',
@@ -2704,7 +2731,7 @@ function nodeMove(j,d){const ch=state.chain;if(!ch)return;if(j==null)j=ch.i;cons
 function nodeToggle(j){const ch=nodeEnsure();if(j==null)j=ch.i;if(!ch.nodes[j]){nodeTidy();return;}ch.nodes[j].on=ch.nodes[j].on===false;nodeTidy();syncUI();changed();}
 function nodeReset(j){const ch=state.chain;if(MT.on)mtFxSel(-1);const z=clone(nodePull(NEUTRAL));if(!ch||j===ch.i){for(const k in z)state[k]=z[k];}else if(ch.nodes[j])ch.nodes[j].st=z;syncUI();changed();}
 function nodeLabel(k){const ch=state.chain,st=!ch||k===ch.i?state:ch.nodes[k].st;if(!st)return '';
-  const a=MODS.filter(M=>M.id!=='vid'&&M.id!=='zone'&&st[M.id]&&st[M.id].on&&(M.id!=='ref'||st.ref.sig)&&(M.id!=='flick'||(cur&&cur.video))).map(M=>TSHORT[M.id]);
+  const a=MODS.filter(M=>!NGLOB.includes(M.id)&&st[M.id]&&st[M.id].on&&(M.id!=='ref'||st.ref.sig)&&(M.id!=='flick'||(cur&&cur.video))).map(M=>TSHORT[M.id]);
   return !a.length?'vide':a.length<3?a.join(' + '):a[0]+' +'+(a.length-1);}
 function nodeMenu(e,k){const ch=state.chain,n=ch?ch.nodes.length:1,on=!ch||ch.nodes[k].on!==false,go=()=>{if(ch&&k!==ch.i)nodeSel(k,true);};
   window.ctxShow(e,[['Sélectionner ce nœud',()=>nodeSel(k),!ch||k===ch.i],[on?'Désactiver ce nœud':'Réactiver ce nœud',()=>nodeToggle(k)],null,
@@ -2721,7 +2748,7 @@ function nodeUI(){const row=$('#nRow');if(!row)return;const ch=state.chain,ns=ch
   $('#nTool').hidden=!ch;if(ch){const nm=$('#nName');if(document.activeElement!==nm)nm.value=ns[ci].n||'';$('#nPow').classList.toggle('on',ns[ci].on!==false);$('#nL').disabled=ci<=0;$('#nR').disabled=ci>=ns.length-1;$('#nDel').disabled=ns.length<2;$('#nDup').disabled=ns.length>=NMAX;}
   $('#nAll').hidden=!(MT.on&&MT.segs.length>1);}
 /* Ranger un effet dans un nœud (k = -1 : dans un nouveau nœud). S'il était actif dans le nœud affiché, il y est retiré : c'est un déplacement. */
-function modToNode(mod,k){if(mod==='vid'||mod==='zone'){toast('Ce réglage vaut pour toute l\'image : il ne se range pas dans un nœud.');return;}if(!state[mod])return;
+function modToNode(mod,k){if(NGLOB.includes(mod)){toast('Ce réglage vaut pour toute l\'image : il ne se range pas dans un nœud.');return;}if(!state[mod])return;
   if(MT.on)mtFxSel(-1);const c0=state.chain,ci=c0?c0.i:0;
   if(k===ci){state[mod].on=true;syncUI();changed();if(window.modOpen)modOpen(mod);return;}
   const p=clone(state[mod]),was=!!state[mod].on;p.on=true;
@@ -2729,8 +2756,8 @@ function modToNode(mod,k){if(mod==='vid'||mod==='zone'){toast('Ce réglage vaut 
   const ch=state.chain,src=ch.nodes[ci];if(was&&src&&src.st&&src.st[mod])src.st[mod].on=false;
   state[mod]=p;syncUI();changed();if(window.modOpen)modOpen(mod);
   toast('« '+(TSHORT[mod]||mod)+' » '+(was?'déplacé':'ajouté')+' dans le nœud '+(ch.i+1)+'. Ses réglages sont ouverts.',true);}
-/* Appliquer un look ou un preset : un look simple remplace le nœud affiché ; un look à plusieurs nœuds remplace toute la chaîne. La source vidéo, la zone et le verrou restent ceux de l'image. */
-function applyLook(s){if(MT.on)mtFxSel(-1);const ch=state.chain,own={lock:state.lock,vid:state.vid,zone:state.zone};if(s.chain){const a=baseHome(state),b=baseHome(s);if(a&&b)b.base=a.base;}else{own.base=state.base;if(ch)s.chain=ch;}state=Object.assign(s,own);if(brush.mod)setBrush(null);syncUI();changed();}
+/* Appliquer un look ou un preset : un look simple remplace le nœud affiché ; un look à plusieurs nœuds remplace toute la chaîne. La source vidéo, la zone, le visage et le verrou restent ceux de l'image. */
+function applyLook(s){if(MT.on)mtFxSel(-1);const ch=state.chain,own={lock:state.lock,vid:state.vid,zone:state.zone,vis:state.vis};if(s.chain){const a=baseHome(state),b=baseHome(s);if(a&&b)b.base=a.base;}else{own.base=state.base;if(ch)s.chain=ch;}state=Object.assign(s,own);if(brush.mod)setBrush(null);syncUI();changed();}
 /* Glisser-déposer à la souris ou au doigt (appui long sur un écran tactile) : une étiquette suit le pointeur jusqu'à la cible */
 function dragOut(src,label,targets,onDrop){let d=null,lp=0;const gh=$('#ghost');
   const at=(x,y)=>{const e=document.elementFromPoint(x,y);return e&&e.closest?e.closest(targets):null;};
@@ -2769,7 +2796,7 @@ function motSimple(t){return !SIMP()?t:[[/Nœud dupliqué/g,'Étape dupliquée']
 function tileHint(){const h=$('#tlh');if(h)h.textContent=SIMP()?'Touchez un effet pour le régler.':MT.on?'Touchez une pastille pour ouvrir ses réglages. Glissez-la sur l\'image (tout le clip), sur la ligne de montage (calque sur une durée) ou sur un nœud.':'Touchez une pastille pour ouvrir ses réglages. Vous pouvez aussi la glisser sur l\'image ou sur un nœud.';}
 function tileMenu(e,id){if(e.pointerType==='touch'||document.body.classList.contains('dragging')){e.preventDefault();return;}
   const on=!!state[id].on,it=[['Ouvrir les réglages',()=>modOpen(id)],[on?'Désactiver':'Activer',()=>{state[id].on=!on;syncUI();changed();}],['Réinitialiser',()=>{state[id]=Object.assign(clone(DEF[id]),{on});syncUI();changed();}]];
-  if(id!=='vid'&&id!=='zone'){it.push(null);if(MT.on&&FXN[id])it.push(['En calque à partir de la tête de lecture',()=>mtFxNew(id,mtGlobal()),!MT.segs.length]);it.push(['Dans un nouveau nœud',()=>modToNode(id,-1)]);}
+  if(!NGLOB.includes(id)){it.push(null);if(MT.on&&FXN[id])it.push(['En calque à partir de la tête de lecture',()=>mtFxNew(id,mtGlobal()),!MT.segs.length]);it.push(['Dans un nouveau nœud',()=>modToNode(id,-1)]);}
   if(MCH[id])it.push(null,['Gommer cet effet au pinceau…',()=>{if(!cur){toast('Ouvrez d\'abord une photo.');return;}modOpen(id);setBrush(id);}]);
   window.ctxShow(e,it);}
 function changed(){if(MT.on){if(MT.fs>=0&&MT.hold&&MT.fx[MT.fs])MT.fx[MT.fs].p=clone(state[MT.hold.mod]);mtSaveSoon();}dirty=true;invalidate();clearTimeout(nodeT);nodeT=setTimeout(nodeUI,220);if(!histMute){clearTimeout(histT);histT=setTimeout(histPush,300);}}
@@ -2803,16 +2830,17 @@ function buildUI(){
     sw.type='checkbox';sw.title='Activer / désactiver';rs.title='Réinitialiser ce groupe';back.title='Revenir à toutes les pastilles (Échap)';
     hd.append(back,h2,rs,sw);sec.append(hd);
     const body=el('div','body');sec.append(body);
-    if(M.id!=='vid'&&M.id!=='zone'){const act=el('div','mact'),bl=el('button',null,'✦ En calque sur une durée'),bn=el('button',null,'＋ Dans un nouveau nœud');
+    if(!NGLOB.includes(M.id)){const act=el('div','mact'),bl=el('button',null,'✦ En calque sur une durée'),bn=el('button',null,'＋ Dans un nouveau nœud');
       bl.title='Pose cet effet sur la ligne de montage à partir de la tête de lecture ; sa durée se règle en tirant ses bords';bn.title='Range cet effet dans un nouveau nœud, appliqué après les autres';
       bl.onclick=()=>mtFxNew(M.id,mtGlobal());bn.onclick=()=>modToNode(M.id,-1);act.append(bl,bn);body.append(act);syncers.push(()=>{bl.hidden=!(MT.on&&FXN[M.id]);});}
     if(M.id==='base')body.append(el('div','hint','Les réglages de l\'image elle-même, avant tous les effets, en photo comme en vidéo. Le contraste, les hautes lumières et les ombres tournent autour du gris moyen de l\'image : il ne bouge pas, votre exposition reste la vôtre. Le pivot déplace ce point d\'appui.'));
     if(M.id==='vid')body.append(el('div','hint','Choisissez le profil dans lequel la vidéo a été filmée. « Standard » ne touche à rien. Un profil log est converti en image normale avant la pellicule.'));
+    if(M.id==='vis')body.append(el('div','hint','Tous les visages de l\'image sont trouvés et suivis tout seuls, en photo comme en vidéo. Rien ne quitte l\'ordinateur.'));
     if(M.id==='flick')body.append(el('div','hint','La lumière vacille d\'une image à l\'autre, comme un vieux projecteur ou un néon. Se voit pendant la lecture ; l\'exposition moyenne reste la vôtre.'));
     back.addEventListener('click',()=>{if(MT.on&&MT.fs>=0)mtFxSel(-1);modOpen(null);});
     sw.addEventListener('change',()=>{state[M.id].on=sw.checked;syncUI();changed();});
     rs.addEventListener('click',()=>{const on=state[M.id].on;state[M.id]=clone(DEF[M.id]);state[M.id].on=on;syncUI();changed();});
-    syncers.push(()=>{const on=!!state[M.id].on,hide=vidOnly&&!(cur&&cur.video);sw.checked=on;sec.classList.toggle('off',!on);tile.classList.toggle('on',on);tile.style.display=hide?'none':'';
+    syncers.push(()=>{const on=!!state[M.id].on,hide=vidOnly&&!(cur&&cur.video)||M.id==='vis'&&!window.s8Visage;sw.checked=on;sec.classList.toggle('off',!on);tile.classList.toggle('on',on);tile.style.display=hide?'none':'';
       const sub=subOf(M.id);ts.textContent=sub||(on?'activé':'');h2.textContent=M.t;if(sub){const sm=el('small');sm.textContent=sub;h2.append(sm);}
       if(hide&&sec.classList.contains('open'))modOpen(null);});
     for(const C of M.c){
@@ -2843,6 +2871,7 @@ function buildUI(){
         cv.addEventListener('pointerup',()=>{dn=false;});cv.addEventListener('pointercancel',()=>{dn=false;});
         cv.addEventListener('dblclick',()=>{if(performance.now()-slid<1500)return;state.col[C.kg]=0;state.col[C.kt]=0;syncUI();changed();});cv.title='Glissez vers une couleur ; double-clic : neutre';
         syncers.push(draw);}
+      else if(C.type==='plus'){const b=el('button','ghost');b.style.width='100%';b.onclick=()=>{visPlus=!visPlus;syncUI();};box.append(b);syncers.push(()=>{b.textContent=visPlus?'− Moins de réglages':'＋ Plus de réglages';});}
       else if(C.type==='head'){box.innerHTML='<div class="hd2">'+C.l+'</div>';}
       else if(C.type==='lens'){
         const sb=el('select'),sm=el('select'),row=el('div','stock'),pv=el('button',null,'◀'),nx=el('button',null,'▶'),nt=el('div','hint');let br='';
@@ -4552,7 +4581,7 @@ async function rtInbox(){if(rtBusy||!DESK)return;rtBusy=true;
     if(got.length)s8Open(got);
   }catch(e){}finally{rtBusy=false;}}
 /* Le panneau du plugin Resolve reprend les volets de l'application (resolve/build.js) : mêmes réglages, un nom plat « u_volet_réglage » ; les listes voyagent par leur rang */
-function s8Ctls(){const L=[];for(const M of MODS){if(M.id==='vid')continue;L.push([M.id,'on','bool']);if(M.id==='zone')L.push(['zone','x','num'],['zone','y','num']);
+function s8Ctls(){const L=[];for(const M of MODS){if(M.id==='vid'||M.id==='vis')continue;L.push([M.id,'on','bool']);if(M.id==='zone')L.push(['zone','x','num'],['zone','y','num']);
   for(const C of M.c){if(!C.k||C.type==='refpick'||(M.id==='col'&&C.k==='fam'))continue;
     const o=C.type==='lens'?['perso',...LENSES.map(l=>l.id)]:C.type==='stock'?STOCKS.map(s=>s.id):C.type==='sel'||C.type==='chips'?(typeof C.opts==='function'?C.opts():C.opts).map(q=>q[0]):null;
     L.push([M.id,C.k,o?'list':C.type==='check'?'bool':C.type==='color'?'color':'num',o]);}}return L;}
@@ -4568,7 +4597,7 @@ function s8Look(it,P){try{ // l'image arrive avec le réglage du nœud ; si c'es
   const o=s8Unflat(P,own);delete o.chain;if(!o.ref.sig)o.ref.on=false;it.state=sanitize(o);}catch(e){console.warn(e);}}
 /* Réglage de l'application -> réglages du plugin Studio 8 de Resolve (mêmes noms que dans resolve/template.dctl) */
 function s8ToResolve(){const A=nodeStates(state),nm=noMask(A),all=nm?nm.map(k=>A[k]):A,st=dosed(all[all.length-1]),P={},miss=[],n=x=>+(+x||0).toFixed(5);
-  if(all.length>1)miss.push(all.length+' nœuds (seul le dernier est repris)');if(nm)miss.push('masques');
+  if(all.length>1)miss.push(all.length+' nœuds (seul le dernier est repris)');if(nm)miss.push('masques');if(visOn(all))miss.push('retouche du visage');
   P.p_Comp=0;P.p_Expo=0;P.p_Temp=0;P.p_Tint=0;P.p_Vig=0;P.p_Breath=0;P.p_LensAmt=1;P.p_S8Lock=n(cur&&cur.lockG||1);
   const f=st.film,PR=PRINTS.filter(q=>q.id!=='none');
   if(f.on&&argCle(f.stock))miss.push('pellicule argentique (Portra 400 classique à la place)');
@@ -4771,7 +4800,7 @@ function frame(){
     if(!calm){if(r.f){gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cw,ch);gl.clearColor(.047,.047,.047,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.SCISSOR_TEST);gl.scissor(r.f[0],ch-r.f[1]-r.f[3],r.f[2],r.f[3]);}
     try{draw(set,S,null,[0,0,cw,ch],Object.assign({uA:[1/r.dw,-1/r.dh],uB:[-r.x/r.dw,1+gy/r.dh],uBypass:view.before?1:0,uMSelA:msel[0],uMSelB:msel[1],uZShow:state.zone.on&&window.modPage&&modPage()==='zone'?1:0,uSplit:sx,uLockG:cur.lockG,uGrainRes:Math.max(r.dw,r.dh),uDither:1},EMB()?{uBg:[.0745,.0745,.0824]}:null,cur.video?{uSeed:11+fclk(cur)%4096}:null,REC?{uZShow:0,uSplit:-1,uBypass:0,uMSelA:[0,0,0,0],uMSelB:[0,0,0,0]}:null,r.f?{uBg:[0,0,0]}:null));}finally{if(r.f)gl.disable(gl.SCISSOR_TEST);}
     MT.fr=r.f||[r.x,r.y,Math.round(r.dw),Math.round(r.dh)];}
-    if(!calm)mkOverlay(r,cw,ch,gy);if(cur.video){if(!(REC&&REC.hq))mkTrack(cur,L);}else if(cur.mkOK&&!(REC&&REC.hq))mkNeed(cur,L);
+    if(!calm)mkOverlay(r,cw,ch,gy);if(!(REC&&REC.hq)){if(cur.video){mkTrack(cur,L);visTrack(cur,L);}else{if(cur.mkOK)mkNeed(cur,L);visNeed(cur,L);}}
     const at=[[[1/r.dw,-1/r.dh],[-r.x/r.dw,1+gy/r.dh]],null];
     if(XR){const G=MT.on?mtCur():null,all=G&&G.fill===0,cov=!all&&(XR.pf?XR.fit==='fill':!!mtFmt()),q=mtPlace(cur.W,cur.H,XR.w,XR.h,G,cov),{dw,dh}=q,k=XR.pf&&cov?XR.px:.5,rd=G&&G.kb?v=>v:Math.round,x=rd((XR.w-dw)*k),y=rd((XR.h-dh)*k),sd=cur.video?{uSeed:11+fclk(cur)%4096}:null,blur=XR.pf&&XR.fit==='blur'&&(x>1||y>1); // export : même image, à la taille du fichier, sans les repères d'écran
       at[1]=[[1/dw,1/dh],[-x/dw,-y/dh]];if(blur)xBlur(set,S,sd);
