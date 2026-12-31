@@ -6,6 +6,11 @@ import { confirmBox, h, isExportFolder, isExportsPlace, modal, plural, settings,
 const inside = (p: string, parent: string) => p === parent || p.startsWith(parent + (parent.includes("\\") ? "\\" : "/"));
 const openFolder = (p: string) => api.openDefault(p).catch(() => reveal(p)).catch((e) => toast("Impossible d'ouvrir le dossier : " + e, "err", 7000));
 
+/** Clic droit : ouvre le dossier (ou la photo) dans Capture One. */
+export const openInC1 = (p: string) => api.c1Open(p).then(
+  () => toast(`« ${basename(p)} » s'ouvre dans Capture One.`, "ok", 5000),
+  (e) => toast("Impossible d'ouvrir dans Capture One : " + e, "err", 8000));
+
 /** Branché par l'écran Trier : Ctrl+Z pour les déplacements faits ici, et rafraîchissement des écrans. */
 export const screens = {
   moved: (_moves: [string, string][]) => {},
@@ -68,9 +73,9 @@ export async function putInSelection(o: { chosen: string[]; starred: string[]; c
     }
     const name = basename(r.dest);
     const msg = r.copied
-      ? `${plural(r.copied, "photo copiée", "photos copiées")} dans ${name}${r.already ? ` (${r.already} y ${r.already > 1 ? "étaient" : "était"} déjà)` : ""}. Ouvrez ce dossier dans Capture One.`
+      ? `${plural(r.copied, "photo copiée", "photos copiées")} dans ${name}${r.already ? ` (${r.already} y ${r.already > 1 ? "étaient" : "était"} déjà)` : ""}.`
       : r.already ? `${r.already > 1 ? `Ces ${r.already} photos sont` : "Cette photo est"} déjà dans ${name}.` : `Aucune photo copiée dans ${name}.`;
-    toast(msg, r.failed.length ? "err" : "ok", 12000, { label: "Ouvrir le dossier", run: () => void openFolder(r.dest) });
+    toast(msg, r.failed.length ? "err" : "ok", 12000, { label: "Ouvrir dans Capture One", run: () => void openInC1(r.dest) });
     if (r.failed.length) {
       const m = modal("Certaines photos n'ont pas été copiées");
       m.body.append(h("p", r.failed.every((f) => f.includes("déjà retouchée")) ? "Les originaux n'ont pas bougé." : "Les originaux n'ont pas bougé. Vérifiez la place libre sur le disque, puis recommencez."),

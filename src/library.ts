@@ -19,7 +19,7 @@ import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./st
 import { attachLoupe, clipOverlay, focusOverlay, showOverlay } from "./viewtools";
 import { askName, contextMenu, MenuItem } from "./menu";
 import { openAssignClient, openNewClient } from "./client-dialog";
-import { guardExports, putInSelection, rekeyFolders, screens } from "./retouches";
+import { openInC1, guardExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, lasso, macRightClick } from "./ui";
 
 export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; remark?: import("./api").Remark; picked?: boolean; pair?: Item }
@@ -1342,6 +1342,7 @@ export class Library {
       one?.isDir ? { label: "Ouvrir", key: "Entrée", action: () => this.go(one.path) } : null,
       one && !one.isDir && isPlayable(one) ? { label: "Regarder", key: "Espace", action: () => this.quickLook(one) } : null,
       list.some(canLook) ? { label: "Ouvrir dans Looks", key: "D", action: () => this.toLooks() } : null,
+      one?.isDir ? { label: "Ouvrir dans Capture One", action: () => void openInC1(one.path) } : this.cwd && photos.length ? { label: "Ouvrir ce dossier dans Capture One", action: () => void openInC1(dirname(photos[0].path)) } : null,
       one && !one.isDir ? { label: "Ouvrir avec l'application", key: "Cmd/Ctrl+O", action: () => this.openDefault(one) } : null,
       one ? { label: navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder", action: () => reveal(one.path) } : null,
       one?.isDir ? { label: "Trier ce dossier", action: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: one.path })) } : null,
@@ -1394,6 +1395,7 @@ export class Library {
       { label: "Liste", key: "Cmd/Ctrl+2", action: () => this.setMode("list") },
       { label: "Colonnes", key: "Cmd/Ctrl+3", action: () => this.setMode("columns") },
       "-",
+      this.cwd ? { label: "Ouvrir dans Capture One", action: () => void openInC1(this.cwd!) } : null,
       { label: "Trier ce dossier", action: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) },
       { label: "Exporter en JPEG…", action: () => void this.exportJpeg([]) },
       { label: "Planche contact PDF…", action: () => this.contactSheet() },

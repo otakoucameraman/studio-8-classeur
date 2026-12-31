@@ -177,6 +177,7 @@ export const api = {
   folderStamp: (path: string, deep: boolean) => call<string>("folder_stamp", { path, deep }),
   listAll: (path: string) => call<unknown[]>("list_all", { path }),
   openDefault: (path: string) => call<void>("open_default", { path }),
+  c1Open: (path: string) => call<void>("c1_open", { path }),
   homeDirs: () => call<Dir[]>("home_dirs"),
   makeDir: (path: string) => call<void>("make_dir", { path }),
   setMeta: (paths: string[], rating: number | null, label: string | null) =>

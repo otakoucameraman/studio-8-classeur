@@ -19,7 +19,7 @@ import { delivered, openAlbum } from "./album";
 import { Who } from "./people";
 import { changeTypeDialog, untrackProject } from "./projects";
 import { openAssignClient } from "./client-dialog";
-import { exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
+import { openInC1, exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
   $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, finishedHint, hasExportsPlace, isExportsPlace, isUnfinished, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
   settings, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, lasso, macRightClick } from "./ui";
@@ -878,6 +878,7 @@ export class Browser {
     const items = [
       list.some(canLook) ? { label: "Ouvrir dans Looks", key: "D", action: () => this.toLooks() } : null,
       { label: n > 1 ? `Ouvrir (${n})` : "Ouvrir en grand", key: "Espace", action: () => this.openViewer(i) },
+      { label: "Ouvrir ce dossier dans Capture One", action: () => void openInC1(e.dir) },
       "-",
       { row: this.starsRow(list) },
       { row: this.labelRow(list) },
@@ -906,6 +907,7 @@ export class Browser {
   folderMenu(ev: MouseEvent, path: string) {
     const items: MenuItem[] = [
       { label: "Ouvrir", action: () => this.open(path) },
+      { label: "Ouvrir dans Capture One", action: () => void openInC1(path) },
       { label: "Nouveau dossier dedans…", key: "Ctrl+Maj+N", action: () => this.newFolderIn(path) },
       { row: this.toneRow(path) },
       { row: this.iconRow(path) },
@@ -939,6 +941,7 @@ export class Browser {
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(here, () => void this.reload([here])) },
       { label: "Tout sélectionner", key: "Ctrl+A", action: () => { this.view.forEach((x) => this.sel.add(x.path)); this.repaint(); } },
       { label: "Actualiser", key: "F5", action: () => this.open(here) },
+      { label: "Ouvrir dans Capture One", action: () => void openInC1(here) },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(here) },
       "-",
       { row: this.toneRow(here) },
