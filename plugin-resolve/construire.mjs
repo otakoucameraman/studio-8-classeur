@@ -67,7 +67,8 @@ fs.writeFileSync(path.join(sortie,'moteur_js.h'),'#pragma once\nstatic const uns
 /* La fenêtre : la page de Looks telle quelle, habillée comme dans l'application, plus src/page.js */
 const habit=/const SKIN = `([^`]*)`/.exec(lire('../src/looks.ts'));if(!habit)throw new Error("habillage de Looks introuvable");
 const fin='</body>',k=html.lastIndexOf(fin);if(k<0)throw new Error('fin de page introuvable');
-const page=html.slice(0,k)+`<style>${habit[1]}${lire('src/page.css')}</style>\n<script>${commun}${lire('src/page.js')}</script>\n`+html.slice(k),po=Buffer.from(page,'utf8');
+const dedans=h=>h.replace(/<script src="([\w.-]+\.js)"[^>]*><\/script>/g,(_,f)=>'<script>'+lire('../public/studio8/'+f).replace(/<\/script/g,'<\\/script')+'</script>'); // la fenêtre n'a qu'un fichier : les scripts de la page y entrent
+const page=dedans(html.slice(0,k))+`<style>${habit[1]}${lire('src/page.css')}</style>\n<script>${commun}${lire('src/page.js')}</script>\n`+html.slice(k),po=Buffer.from(page,'utf8');
 new vm.Script(commun+lire('src/page.js'));fs.writeFileSync(path.join(sortie,'page.html'),page);
 fs.writeFileSync(path.join(sortie,'page_html.h'),'#pragma once\nstatic const unsigned char PAGE_HTML[]={'+[...po].join()+',0};\nstatic const unsigned PAGE_HTML_N='+po.length+';\n');
 console.log(`${P.length} réglages, ${looks.length} looks, moteur ${(oct.length/1024).toFixed(0)} Ko`);

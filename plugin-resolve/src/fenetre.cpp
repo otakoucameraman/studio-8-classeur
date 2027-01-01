@@ -19,7 +19,7 @@
 #include "moteur.h"
 #include "page_html.h"
 namespace{
-struct Vue{std::vector<double> v;std::vector<float> px;int w,h;};std::list<Vue> vues;std::mutex mv; // la plus récente en tête
+struct Vue{std::vector<double> v;std::vector<float> px;int w,h,place;};std::list<Vue> vues;std::mutex mv; // la plus récente en tête
 struct Partage{std::mutex m;std::string cle,look,image,recu;int etat=0;DWORD fin=0;SOCKET s=INVALID_SOCKET;bool vue=false,stop=false;std::set<SOCKET> clients;}; // etat 1 : look reçu
 #ifdef _WIN32
 const int ENVOI=0;void preparer(SOCKET s){DWORD ms=10000;setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(char*)&ms,sizeof ms);setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,(char*)&ms,sizeof ms);}
@@ -91,11 +91,11 @@ INT_PTR attendre(Partage*P,HWND devant){std::vector<WORD> d;auto mot=[&](DWORD v
 unsigned short demi(float x){if(!(x>0))return 0;if(x>65000)x=65000;unsigned b;memcpy(&b,&x,4);int e=(int)(b>>23)-112;unsigned m=(b&0x7FFFFF)|0x800000;if(e<=0){if(e<-10)return 0;return (unsigned short)((m>>(14-e))+((m>>(13-e))&1));}return (unsigned short)(((unsigned)e<<10)+((b&0x7FFFFF)>>13)+((b>>12)&1));}
 }
 namespace fenetre{
-void garder(const float*src,ptrdiff_t rang,int w,int h,const std::vector<double>&v){if(std::max(w,h)<400)return; // les vignettes de Resolve ne servent pas
-  std::lock_guard<std::mutex> k(mv);auto i=std::find_if(vues.begin(),vues.end(),[&](const Vue&q){return q.v==v;});if(i==vues.end()&&vues.size()>2)i=std::prev(vues.end());if(i==vues.end())vues.emplace_front();else vues.splice(vues.begin(),vues,i);
-  Vue&q=vues.front();int p=std::max(1,(std::max(w,h)+1919)/1920);q.v=v;q.w=w/p;q.h=h/p;q.px.resize((size_t)q.w*q.h*4);
-  for(int y=0;y<q.h;y++){const float*s=(const float*)((const char*)src+(ptrdiff_t)y*p*rang);float*d=&q.px[(size_t)y*q.w*4];if(p==1)memcpy(d,s,(size_t)q.w*16);else for(int x=0;x<q.w;x++)memcpy(d+x*4,s+(size_t)x*p*4,16);}}
-bool source(const std::vector<double>&v,std::vector<float>&px,int&w,int&h){std::lock_guard<std::mutex> k(mv);if(vues.empty())return false;auto i=std::find_if(vues.begin(),vues.end(),[&](const Vue&q){return q.v==v;});if(i==vues.end())i=vues.begin();px=i->px;w=i->w;h=i->h;return true;}
+int garder(const float*src,ptrdiff_t rang,int w,int h,const std::vector<double>&v,int&gw,int&gh){if(std::max(w,h)<400)return -1; // les vignettes de Resolve ne servent pas
+  std::lock_guard<std::mutex> k(mv);auto i=std::find_if(vues.begin(),vues.end(),[&](const Vue&q){return q.v==v;});if(i==vues.end()&&vues.size()>2)i=std::prev(vues.end());if(i==vues.end()){vues.emplace_front();vues.front().place=(int)vues.size()-1;}else vues.splice(vues.begin(),vues,i);
+  Vue&q=vues.front();int p=std::max(1,(std::max(w,h)+1919)/1920);q.v=v;gw=q.w=w/p;gh=q.h=h/p;if(!src){q.px.clear();return q.place;}q.px.resize((size_t)q.w*q.h*4);
+  for(int y=0;y<q.h;y++){const float*s=(const float*)((const char*)src+(ptrdiff_t)y*p*rang);float*d=&q.px[(size_t)y*q.w*4];if(p==1)memcpy(d,s,(size_t)q.w*16);else for(int x=0;x<q.w;x++)memcpy(d+x*4,s+(size_t)x*p*4,16);}return -1;}
+bool source(const std::vector<double>&v,std::vector<float>&px,int&w,int&h){std::lock_guard<std::mutex> k(mv);if(vues.empty())return false;auto i=std::find_if(vues.begin(),vues.end(),[&](const Vue&q){return q.v==v;});if(i==vues.end())i=vues.begin();w=i->w;h=i->h;if(i->px.empty())return moteur::relire(i->place,w,h,px);px=i->px;return true;}
 std::string ouvrir(const std::string&look,const std::vector<float>&lin,int w,int h,std::string&err){
 #ifdef _WIN32
   HWND devant=GetForegroundWindow();DWORD pid=0;if(devant)GetWindowThreadProcessId(devant,&pid);if(pid!=GetCurrentProcessId())devant=GetActiveWindow();

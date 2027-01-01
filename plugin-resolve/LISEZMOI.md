@@ -17,4 +17,5 @@ des réglages, QuickJS l'exécute, OpenGL 3.3 calcule l'image. Un changement dan
 - Essais : `essais/hote.cpp` (petit hôte, sous wine), `essais/looks.cjs` + `essais/ecart.py` (écart avec Looks), `essais/etats.mjs` (looks et copier-coller).
 - Différence voulue avec l'application : « Garder l'exposition » est mesuré sur une charte de gris, pas sur chaque image, pour que le plan ne pompe pas.
 - Non repris : masques, image de référence.
+- Cartes NVIDIA : `src/cuda.h` reçoit les images de Resolve en mémoire CUDA et les passe à OpenGL sans revenir au processeur. Si le pont est refusé, l'image fait le tour par la mémoire ordinaire. `essais/nvcuda.cpp` est une fausse nvcuda.dll pour essayer ce chemin sans carte (`CUDA_HORS=1` : pont refusé) ; `hote.exe … @ cuda @` compare les deux chemins. Jamais essayé ici sur une vraie carte.
 - En cas de souci sur un PC : `%TEMP%\studio8-resolve.txt` donne la carte graphique et l'erreur.

@@ -12,6 +12,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <functional>
+#include <map>
 #include <cstring>
 #include <cstdio>
 #include "quickjs.h"
@@ -20,7 +21,7 @@
 #include "reglages.h"
 #include "moteur_js.h"
 #define GLF(X) X(ACTIVETEXTURE,ActiveTexture)X(ATTACHSHADER,AttachShader)X(BINDATTRIBLOCATION,BindAttribLocation)X(BINDBUFFER,BindBuffer)X(BINDFRAMEBUFFER,BindFramebuffer)X(BUFFERDATA,BufferData)\
- X(CHECKFRAMEBUFFERSTATUS,CheckFramebufferStatus)X(COMPILESHADER,CompileShader)X(CREATEPROGRAM,CreateProgram)X(CREATESHADER,CreateShader)X(DELETEFRAMEBUFFERS,DeleteFramebuffers)X(ENABLEVERTEXATTRIBARRAY,EnableVertexAttribArray)\
+ X(BLITFRAMEBUFFER,BlitFramebuffer)X(DELETEBUFFERS,DeleteBuffers)X(CHECKFRAMEBUFFERSTATUS,CheckFramebufferStatus)X(COMPILESHADER,CompileShader)X(CREATEPROGRAM,CreateProgram)X(CREATESHADER,CreateShader)X(DELETEFRAMEBUFFERS,DeleteFramebuffers)X(ENABLEVERTEXATTRIBARRAY,EnableVertexAttribArray)\
  X(FRAMEBUFFERTEXTURE2D,FramebufferTexture2D)X(GENBUFFERS,GenBuffers)X(GENFRAMEBUFFERS,GenFramebuffers)X(GENVERTEXARRAYS,GenVertexArrays)X(BINDVERTEXARRAY,BindVertexArray)X(GETACTIVEUNIFORM,GetActiveUniform)X(GETPROGRAMIV,GetProgramiv)X(GETPROGRAMINFOLOG,GetProgramInfoLog)\
  X(GETSHADERIV,GetShaderiv)X(GETSHADERINFOLOG,GetShaderInfoLog)X(GETUNIFORMLOCATION,GetUniformLocation)X(LINKPROGRAM,LinkProgram)X(SHADERSOURCE,ShaderSource)X(TEXIMAGE3D,TexImage3D)X(TEXSUBIMAGE3D,TexSubImage3D)\
  X(UNIFORM1F,Uniform1f)X(UNIFORM1I,Uniform1i)X(UNIFORM1FV,Uniform1fv)X(UNIFORM2FV,Uniform2fv)X(UNIFORM3FV,Uniform3fv)X(UNIFORM4FV,Uniform4fv)X(UNIFORMMATRIX3FV,UniformMatrix3fv)X(USEPROGRAM,UseProgram)X(VERTEXATTRIBPOINTER,VertexAttribPointer)
@@ -34,11 +35,12 @@ JSRuntime*rt=nullptr;C cx=nullptr;const Image*im=nullptr;std::string panneGL;
 #ifdef _WIN32
 HWND fen=nullptr;HGLRC glc=nullptr;
 HANDLE fil=nullptr,evF=nullptr,evR=nullptr;CRITICAL_SECTION cs;struct CsInit{CsInit(){InitializeCriticalSection(&cs);}}csi;const std::function<void()>*tache=nullptr;bool fin=false;
+void oublierGL();
 DWORD WINAPI boucle(void*){
   for(;;){DWORD r=MsgWaitForMultipleObjects(1,&evF,FALSE,INFINITE,QS_ALLINPUT);
     if(r==WAIT_OBJECT_0+1){MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}continue;}
     if(r!=WAIT_OBJECT_0||fin)break;try{(*tache)();}catch(...){moteur::journal("exception C++");}SetEvent(evR);}
-  if(cx){JS_FreeContext(cx);JS_FreeRuntime(rt);cx=nullptr;}if(glc){wglMakeCurrent(nullptr,nullptr);wglDeleteContext(glc);glc=nullptr;}if(fen)DestroyWindow(fen);fen=nullptr;return 0;}
+  if(cx){JS_FreeContext(cx);JS_FreeRuntime(rt);cx=nullptr;}if(glc){oublierGL();wglMakeCurrent(nullptr,nullptr);wglDeleteContext(glc);glc=nullptr;}if(fen)DestroyWindow(fen);fen=nullptr;return 0;}
 void faire(const std::function<void()>&f){EnterCriticalSection(&cs);
   if(!fil){evF=CreateEventW(nullptr,FALSE,FALSE,nullptr);evR=CreateEventW(nullptr,FALSE,FALSE,nullptr);fin=false;fil=CreateThread(nullptr,16u<<20,boucle,nullptr,STACK_SIZE_PARAM_IS_A_RESERVATION,nullptr);}
   if(fil){tache=&f;SetEvent(evF);WaitForSingleObject(evR,INFINITE);}LeaveCriticalSection(&cs);}
@@ -128,11 +130,27 @@ FN(gUse){pUseProgram(I(c,a[0]));NUL;}
 FN(gVert){pVertexAttribPointer(I(c,a[0]),I(c,a[1]),I(c,a[2]),GL_FALSE,I(c,a[4]),nullptr);NUL;}
 FN(gView){glViewport(I(c,a[0]),I(c,a[1]),I(c,a[2]),I(c,a[3]));NUL;}
 /* ---- image de Resolve ---- */
+/* Copies réduites de la source, gardées sur la carte pour la fenêtre de Looks (trois au plus) */
+struct Garde{GLuint t=0;int w=0,h=0;}gardes[3];GLuint fbG[2]={0,0};
+struct Fbo{GLint l=0,d=0;Fbo(){glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&l);glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&d);if(!fbG[0])pGenFramebuffers(2,fbG);}~Fbo(){pBindFramebuffer(GL_READ_FRAMEBUFFER,l);pBindFramebuffer(GL_DRAW_FRAMEBUFFER,d);}};
+void garderGL(GLuint t){Garde&g=gardes[im->garde];if(!g.t)glGenTextures(1,&g.t);const int p=im->w/im->gw;
+  if(g.w!=im->gw||g.h!=im->gh){g.w=im->gw;g.h=im->gh;glBindTexture(GL_TEXTURE_2D,g.t);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,g.w,g.h,0,GL_RGBA,GL_FLOAT,nullptr);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,0);glBindTexture(GL_TEXTURE_2D,t);}
+  Fbo f;pBindFramebuffer(GL_READ_FRAMEBUFFER,fbG[0]);pFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,t,0);pBindFramebuffer(GL_DRAW_FRAMEBUFFER,fbG[1]);pFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,g.t,0);
+  pBlitFramebuffer(0,0,g.w*p,g.h*p,0,0,g.w,g.h,GL_COLOR_BUFFER_BIT,GL_NEAREST);}
+#ifdef _WIN32
+}
+#include "cuda.h"
+namespace{
+#define CUDA_PASSE(i) if(im->ctx){if(int r=cuda::passer(*im,i))return JS_ThrowInternalError(c,"CUDA a refusé l'image (erreur %d)",r);}else
+#else
+#define CUDA_PASSE(i)
+#endif
 FN(nEnvoi){glBindTexture(GL_TEXTURE_2D,I(c,a[0]));
+  CUDA_PASSE(0)
   if(im->srcRow>0&&im->srcRow%16==0){glPixelStorei(GL_UNPACK_ROW_LENGTH,(int)(im->srcRow/16));glTexSubImage2D(GL_TEXTURE_2D,0,0,0,im->w,im->h,GL_RGBA,GL_FLOAT,im->src);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);}
   else for(int y=0;y<im->h;y++)glTexSubImage2D(GL_TEXTURE_2D,0,0,y,im->w,1,GL_RGBA,GL_FLOAT,(const char*)im->src+y*im->srcRow);
-  NUL;}
-FN(nRetour){glReadPixels(0,0,im->w,im->h,GL_RGBA,GL_FLOAT,im->dst);NUL;}
+  if(im->garde>=0)garderGL(I(c,a[0]));NUL;}
+FN(nRetour){CUDA_PASSE(1) glReadPixels(0,0,im->w,im->h,GL_RGBA,GL_FLOAT,im->dst);NUL;}
 FN(nLog){std::string s;for(int i=0;i<n;i++)s+=S(c,a[i])+" ";moteur::journal(s);NUL;}
 struct Fn{const char*n;JSCFunction*f;int l;};
 const Fn GLJS[]={{"activeTexture",gActive,1},{"attachShader",gAttach,2},{"bindAttribLocation",gBindAttr,3},{"bindBuffer",gBindBuf,2},{"bindFramebuffer",gBindFb,2},{"bindTexture",gBindTex,2},{"bufferData",gBufData,3},{"checkFramebufferStatus",gCheckFb,1},{"compileShader",gCompile,1},{"createBuffer",gNewBuf,0},{"createFramebuffer",gNewFb,0},{"createProgram",gNewProg,0},{"createShader",gNewSh,1},{"createTexture",gNewTex,0},{"deleteFramebuffer",gDelFb,1},{"deleteTexture",gDelTex,1},{"disable",gDisable,1},{"drawArrays",gDraw,3},{"enableVertexAttribArray",gEnVert,1},{"framebufferTexture2D",gFbTex,5},{"getActiveUniform",gActU,2},{"getError",gErr,0},{"getExtension",gExt,1},{"getParameter",gParam,1},{"getProgramInfoLog",gProgLog,1},{"getProgramParameter",gProgP,2},{"getShaderInfoLog",gShLog,1},{"getShaderParameter",gShP,2},{"getUniformLocation",gULoc,2},{"linkProgram",gLink,1},{"pixelStorei",gStorei,2},{"readPixels",gRead,7},{"shaderSource",gSrc,2},{"texParameteri",gTexP,3},{"texStorage2D",gStor2,5},{"texStorage3D",gStor3,6},{"texSubImage2D",gSub2,9},{"texSubImage3D",gSub3,11},{"uniform1f",gU1f,2},{"uniform1i",gU1i,2},{"uniform1fv",gU1fv,2},{"uniform2fv",gU2fv,2},{"uniform3fv",gU3fv,2},{"uniform4fv",gU4fv,2},{"uniformMatrix3fv",gUM3,3},{"useProgram",gUse,1},{"vertexAttribPointer",gVert,6},{"viewport",gView,4}};
@@ -167,6 +185,9 @@ bool appel(const char*nom,std::vector<double>*v,int posV,std::vector<JSValue> a,
   if(v){JSValue ab=JS_NewArrayBufferCopy(cx,(const uint8_t*)v->data(),v->size()*8);ta=typee(cx,ab,JS_TYPED_ARRAY_FLOAT64);JS_FreeValue(cx,ab);a.insert(a.begin()+posV,JS_DupValue(cx,ta));}
   JSValue r=JS_Call(cx,f,s8,(int)a.size(),a.data());bool ok=!JS_IsException(r);if(!ok)err=erreurJS();else{if(res)res(r);if(v){size_t n;const void*p=octets(cx,ta,n);if(p)memcpy(v->data(),p,std::min(n,v->size()*8));}}
   JS_FreeValue(cx,r);for(auto&x:a)JS_FreeValue(cx,x);JS_FreeValue(cx,ta);JS_FreeValue(cx,f);JS_FreeValue(cx,s8);JS_FreeValue(cx,g);return ok;}
+#ifdef _WIN32
+void oublierGL(){cuda::ponts.clear();for(auto&g:gardes)g=Garde();fbG[0]=fbG[1]=0;} // le contexte OpenGL s'en va avec ses objets
+#endif
 JSValue T(const std::string&s){return JS_NewStringLen(cx,s.data(),s.size());}
 }
 namespace moteur{
@@ -179,8 +200,17 @@ static bool calcul(const char*nom,const std::vector<double>&v,const std::string*
   if(!demarrerJS(err))return;
   if(!glc&&panneGL.empty()){panneGL=demarrerGL();if(panneGL.empty())appel("init",nullptr,0,{},nullptr,panneGL);if(!panneGL.empty())journal(panneGL);}
   if(!panneGL.empty()){err=panneGL;return;}
+#ifdef _WIN32
+  struct Actif{void*c;~Actif(){void*x;if(c)cuda::pCtxPop(&x);}}actif{i.ctx};if(i.ctx)if(int r=cuda::pCtxPush(i.ctx)){actif.c=nullptr;err="CUDA ne répond pas (erreur "+std::to_string(r)+")";return;}
+#endif
   while(glGetError()){}im=&i;auto w=v;std::vector<JSValue> a;if(b)a={T(*b)};a.push_back(JS_NewInt32(cx,i.w));a.push_back(JS_NewInt32(cx,i.h));if(b){a.push_back(JS_NewFloat64(cx,i.temps));a.push_back(JS_NewFloat64(cx,i.fps));}
   DWORD t0=GetTickCount();ok=appel(nom,&w,0,a,nullptr,err);im=nullptr;JS_RunGC(rt);static bool vu=false;if(ok&&!vu){vu=true;journal("première image "+std::to_string(i.w)+"x"+std::to_string(i.h)+" : "+std::to_string(GetTickCount()-t0)+" ms");}});return ok;}
+void*contexteCuda(const void*p){void*c=nullptr;
+#ifdef _WIN32
+  if(cuda::charger()&&(cuda::pCtxGetCurrent(&c)||!c)&&cuda::pPtrAttr(&c,1,(cuda::Ptr)p))c=nullptr;
+#endif
+  (void)p;return c;}
+bool relire(int k,int w,int h,std::vector<float>&px){bool ok=false;faire([&]{const Garde&g=gardes[k];if(!glc||!g.t||g.w!=w||g.h!=h)return;px.resize((size_t)w*h*4);Fbo f;pBindFramebuffer(GL_READ_FRAMEBUFFER,fbG[0]);pFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,g.t,0);glReadPixels(0,0,w,h,GL_RGBA,GL_FLOAT,px.data());ok=true;});return ok;}
 bool image(const std::vector<double>&v,const std::string&b,const Image&i,std::string&err){return calcul("image",v,&b,i,err);}
 bool source(const std::vector<double>&v,const Image&i,std::string&err){return calcul("source",v,nullptr,i,err);}
 static bool simple(const char*n,std::vector<double>&v,int pos,int arg,std::string&err){bool ok=false;faire([&]{if(!demarrerJS(err))return;std::vector<JSValue> a;if(pos)a.push_back(JS_NewInt32(cx,arg));ok=appel(n,&v,pos,a,nullptr,err);});return ok;}

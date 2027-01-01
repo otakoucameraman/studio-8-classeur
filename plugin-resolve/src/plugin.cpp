@@ -16,12 +16,13 @@
 #include <mutex>
 #include <set>
 #include "ofxImageEffect.h"
+#include "ofxGPURender.h"
 #include "ofxParam.h"
 #include "ofxMessage.h"
 #include "moteur.h"
 #include "fenetre.h"
 #include "reglages.h"
-#define VERSION "1.4"
+#define VERSION "1.5"
 #define ID_PLUGIN "com.sixtine.studio8.looks"
 namespace{
 OfxHost*hote=nullptr;const OfxPropertySuiteV1*pr=nullptr;const OfxImageEffectSuiteV1*fx=nullptr;const OfxParameterSuiteV1*pa=nullptr;const OfxMessageSuiteV2*ms=nullptr;
@@ -49,7 +50,11 @@ OfxStatus decrire(OfxImageEffectHandle e,int f){const std::string nom=f?std::str
   chaine(p,kOfxPropPluginDescription,"Les pellicules, tirages, halation, grain, objectifs et couleurs de Sixtine Studio 8.");
   pr->propSetString(p,kOfxImageEffectPropSupportedContexts,0,kOfxImageEffectContextFilter);pr->propSetString(p,kOfxImageEffectPropSupportedContexts,1,kOfxImageEffectContextGeneral);
   chaine(p,kOfxImageEffectPropSupportedPixelDepths,kOfxBitDepthFloat);pr->propSetInt(p,kOfxImageEffectPropSupportsTiles,0,0);pr->propSetInt(p,kOfxImageEffectPropSupportsMultiResolution,0,0);pr->propSetInt(p,kOfxImageEffectPropTemporalClipAccess,0,0);
-  pr->propSetInt(p,kOfxImageEffectPluginPropHostFrameThreading,0,0);chaine(p,kOfxImageEffectPluginRenderThreadSafety,kOfxImageEffectRenderInstanceSafe);return kOfxStatOK;}
+  pr->propSetInt(p,kOfxImageEffectPluginPropHostFrameThreading,0,0);chaine(p,kOfxImageEffectPluginRenderThreadSafety,kOfxImageEffectRenderInstanceSafe);
+#ifdef _WIN32
+  chaine(p,kOfxImageEffectPropCudaRenderSupported,"true");chaine(p,kOfxImageEffectPropCudaStreamSupported,"true"); // NVIDIA : Resolve laisse l'image sur la carte
+#endif
+  return kOfxStatOK;}
 
 OfxStatus reglages(OfxImageEffectHandle e,int f){
   for(const char*n:{kOfxImageEffectOutputClipName,kOfxImageEffectSimpleSourceClipName}){OfxPropertySetHandle c;fx->clipDefine(e,n,&c);chaine(c,kOfxImageEffectPropSupportedComponents,kOfxImageComponentRGBA);}
@@ -129,15 +134,21 @@ OfxStatus change(OfxImageEffectHandle e,OfxPropertySetHandle in){
 struct Img{OfxPropertySetHandle h=nullptr;char*d=nullptr;int b[4]={0,0,0,0},row=0;
   bool prendre(OfxImageClipHandle c,double t){if(fx->clipGetImage(c,t,nullptr,&h)!=kOfxStatOK||!h)return false;void*p=nullptr;pr->propGetPointer(h,kOfxImagePropData,0,&p);d=(char*)p;pr->propGetIntN(h,kOfxImagePropBounds,4,b);pr->propGetInt(h,kOfxImagePropRowBytes,0,&row);char*z=nullptr,*k=nullptr;pr->propGetString(h,kOfxImageEffectPropPixelDepth,0,&z);pr->propGetString(h,kOfxImageEffectPropComponents,0,&k);return d&&z&&k&&!strcmp(z,kOfxBitDepthFloat)&&!strcmp(k,kOfxImageComponentRGBA);}
   ~Img(){if(h)fx->clipReleaseImage(h);}};
+OfxStatus refus(OfxImageEffectHandle e,const std::string&err){if(ms)ms->setPersistentMessage(e,kOfxMessageError,"",("Sixtine Studio 8 : "+err).c_str());moteur::journal("rendu : "+err);return kOfxStatFailed;}
 OfxStatus rendre(OfxImageEffectHandle e,OfxPropertySetHandle in){
   double t=0,fps=24;pr->propGetDouble(in,kOfxPropTime,0,&t);int w[4];pr->propGetIntN(in,kOfxImageEffectPropRenderWindow,4,w);Inst*s=inst(e);if(!s)return kOfxStatFailed;
   OfxImageClipHandle cs,cd;OfxPropertySetHandle cp;if(fx->clipGetHandle(e,kOfxImageEffectSimpleSourceClipName,&cs,&cp)!=kOfxStatOK||fx->clipGetHandle(e,kOfxImageEffectOutputClipName,&cd,nullptr)!=kOfxStatOK)return kOfxStatFailed;
   pr->propGetDouble(cp,kOfxImageEffectPropFrameRate,0,&fps);if(!(fps>1&&fps<1000))fps=24;
   Img S,D;if(!S.prendre(cs,t)||!D.prendre(cd,t))return fx->abort(e)?kOfxStatOK:kOfxStatFailed;
-  int W=S.b[2]-S.b[0],H=S.b[3]-S.b[1];if(W<1||H<1)return kOfxStatFailed;auto v=valeurs(s,t);fenetre::garder((const float*)S.d,S.row,W,H,v);
+  int W=S.b[2]-S.b[0],H=S.b[3]-S.b[1];if(W<1||H<1)return kOfxStatFailed;auto v=valeurs(s,t);
+  int cu=0;pr->propGetInt(in,kOfxImageEffectPropCudaEnabled,0,&cu);static std::atomic<int> mode{-1};if(mode.exchange(cu)!=cu)moteur::journal(cu?"Resolve donne ses images en CUDA":"Resolve donne ses images par la mémoire ordinaire");
+  if(cu){Image im={(const float*)S.d,S.row,(float*)D.d,W,H,t/fps,fps};std::string err;im.dstRow=D.row;im.ctx=moteur::contexteCuda(S.d);pr->propGetPointer(in,kOfxImageEffectPropCudaStream,0,&im.flux);
+    if(memcmp(S.b,D.b,sizeof S.b)||S.row<W*16||D.row<W*16)err="image de sortie d'une autre taille";else if(!im.ctx)err="CUDA ne répond pas";else{im.garde=fenetre::garder(nullptr,0,W,H,v,im.gw,im.gh);moteur::image(v,blob(s),im,err);}
+    if(!err.empty())return refus(e,err);if(ms)ms->clearPersistentMessage(e);return kOfxStatOK;}
+  int gw,gh;fenetre::garder((const float*)S.d,S.row,W,H,v,gw,gh);
   static thread_local std::vector<float> tampon;bool direct=D.row==W*16&&!memcmp(S.b,D.b,sizeof S.b);if(!direct)tampon.resize((size_t)W*H*4);
   Image im={(const float*)S.d,S.row,direct?(float*)D.d:tampon.data(),W,H,t/fps,fps};std::string err;
-  if(!moteur::image(v,blob(s),im,err)){if(ms)ms->setPersistentMessage(e,kOfxMessageError,"",("Sixtine Studio 8 : "+err).c_str());moteur::journal("rendu : "+err);return kOfxStatFailed;}
+  if(!moteur::image(v,blob(s),im,err))return refus(e,err);
   if(ms)ms->clearPersistentMessage(e);
   if(!direct){int x0=std::max({w[0],D.b[0],S.b[0]}),x1=std::min({w[2],D.b[2],S.b[2]});for(int y=std::max(w[1],D.b[1]);y<std::min(w[3],D.b[3]);y++){char*l=D.d+(ptrdiff_t)(y-D.b[1])*D.row;if(y<S.b[1]||y>=S.b[3]||x1<=x0){memset(l,0,(size_t)(D.b[2]-D.b[0])*16);continue;}memcpy(l+(x0-D.b[0])*16,tampon.data()+((size_t)(y-S.b[1])*W+(x0-S.b[0]))*4,(size_t)(x1-x0)*16);}}
   return kOfxStatOK;}
@@ -160,7 +171,7 @@ template<int F>OfxStatus principal(const char*a,const void*hd,OfxPropertySetHand
   return kOfxStatReplyDefault;}
 void poserHote(OfxHost*h){hote=h;}
 std::string ids[NFAM];OfxPlugin plug[NFAM];
-template<int F>void remplir(){ids[F]=F?std::string(ID_PLUGIN ".")+FAMILLES[F].id:ID_PLUGIN;plug[F]={kOfxImageEffectPluginApi,1,ids[F].c_str(),1,3,poserHote,principal<F>};if constexpr(F>0)remplir<F-1>();}
+template<int F>void remplir(){ids[F]=F?std::string(ID_PLUGIN ".")+FAMILLES[F].id:ID_PLUGIN;plug[F]={kOfxImageEffectPluginApi,1,ids[F].c_str(),1,4,poserHote,principal<F>};if constexpr(F>0)remplir<F-1>();}
 }
 OfxExport int OfxGetNumberOfPlugins(void){return NFAM;}
 OfxExport OfxPlugin*OfxGetPlugin(int i){static const bool pret=(remplir<NFAM-1>(),true);(void)pret;return i>=0&&i<NFAM?&plug[i]:nullptr;}

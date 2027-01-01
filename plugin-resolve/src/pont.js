@@ -4,7 +4,7 @@ const FS_SORTIE=`uniform sampler2D uR,uS,uA;uniform int uO;uniform float uK,uP;
 float e(float x){if(uO==2)return x<=.0031308?x*12.92:1.055*pow(x,1./2.4)-.055;if(uO==3)return x>.00262409?(log2(x+.0075)+7.)*.07329248:x*10.44426855;return pow(x,uO==1?1./2.2:1./2.4);}
 vec3 enc3(vec3 c){if(uO==4)return c;if(uO==3)c=mat3(.5116583,.0940236,.0338957,.3318665,.8071225,.1662977,.1564752,.0988539,.7998066)*c;else c=clamp(c,0.,1.);return vec3(e(c.r),e(c.g),e(c.b));}
 void main(){vec2 q=vec2(vUV.x,1.-vUV.y);if(uP>.5){o=texture(uA,vUV);return;}o=vec4(mix(enc3(texture(uS,q).rgb),enc3(texture(uR,q).rgb),uK),texture(uA,vUV).a);}`;
-const mkVer=()=>'',mkBlend=()=>{}; /* les nœuds à masque ne passent pas dans Resolve */
+const mkVer=()=>'',mkBlend=()=>{},visKey=()=>'',visRun=()=>null; /* les nœuds à masque et la retouche du visage ne passent pas dans Resolve */
 argLut=N.argLut; /* même calcul, écrit en C++ */
 const S8={sets:new Map(),
   init(){if(!initGL({getContext:()=>N.gl}))throw new Error('OpenGL');PR.entree=mkProg(FS_ENTREE);PR.sortie=mkProg(FS_SORTIE);if(!GLX.float)throw new Error('Carte graphique sans calcul en virgule flottante');},
@@ -18,7 +18,7 @@ const S8={sets:new Map(),
   look(i,v){const l=LOOKS.find(l=>l.n===LOOKN[i]);S8.vals(merge(DEF,l.s),v);return '';},
   neutre(v){S8.vals(NEUTRAL,v);v[PARAMS.find(p=>p.k==='lock').o]=0;return '';},
   lire(t,v){let o;try{o=JSON.parse(t);}catch(e){throw new Error('Ce n\'est pas un look de Sixtine Studio 8.');}const s=o&&o.state&&typeof o.state==='object'?o.state:o;if(!s||typeof s!=='object'||!s.film)throw new Error('Ce n\'est pas un look de Sixtine Studio 8.');
-    const st=sanitize(s),L=nodeStates(st),m=[];S8.vals(st,v);if(noMask(L))m.push('les masques');if(L.some(n=>n.ref&&n.ref.on))m.push('la référence');
+    const st=sanitize(s),L=nodeStates(st),m=[];S8.vals(st,v);if(noMask(L))m.push('les masques');if(L.some(n=>n.ref&&n.ref.on))m.push('la référence');if(L.some(n=>n.vis&&n.vis.on))m.push('la retouche du visage');
     return {b:st.chain||st.film.stock?JSON.stringify(st):'',m:m.length?'Look appliqué, sans '+m.join(' ni ')+'.':'Look appliqué.'};},
   ecrire(v,b){return JSON.stringify({app:'studio-8-vision',version:1,state:S8.etat(v,b).st});},
   objectif(v){const p=PARAMS.find(p=>p.nom==='lens_preset'),id=p.ids[v[p.o]];if(id&&id!=='perso'){const st=S8.etat(v,'').st;Object.assign(st.lens,lensV(id));S8.vals(st,v);}return '';},
