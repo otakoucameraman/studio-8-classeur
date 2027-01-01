@@ -23,13 +23,14 @@ jobs:
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'iPad Pro' in d['name'] or 'iPad Air' in d['name']][-1])")
           xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b | tail -1
           xcrun simctl install "$id" sortie/simulateur/Payload/Studio8.app
-          xcrun simctl spawn "$id" log stream --predicate 'eventMessage BEGINSWITH "ESSAI"' > essai.txt & j=$!
-          sleep 3; xcrun simctl launch "$id" com.sixtinestudio8.ipad
-          for i in $(seq 100); do grep -q "ESSAI [R{]" essai.txt && break; sleep 3; done
-          sleep 4; xcrun simctl io "$id" screenshot sortie/essai.png || true
-          kill $j; cat essai.txt; cp essai.txt sortie/
-          xcrun simctl list devices | grep "$id"
-          grep -q "ESSAI {" essai.txt
+          xcrun simctl launch "$id" com.sixtinestudio8.ipad
+          f="$(xcrun simctl get_app_container "$id" com.sixtinestudio8.ipad data)/Documents/essai.txt"
+          for i in $(seq 80); do grep -qE "^(FINI|RATÉ)" "$f" 2>/dev/null && break; sleep 3; done
+          sleep 3; xcrun simctl io "$id" screenshot sortie/essai.png || true
+          cp "$f" sortie/essai.txt || true; echo "=== ESSAI"; cat "$f" || true; echo "=== FIN"
+          sips -Z 1100 -s format jpeg -s formatOptions 45 sortie/essai.png --out essai.jpg >/dev/null && echo "=== IMAGE" && base64 -b 3000 -i essai.jpg && echo "=== FIN IMAGE"
+          xcrun simctl spawn "$id" launchctl list | grep sixtine || echo "l'application s'est fermée"
+          grep -q "^FINI" "$f" && ! grep -q '"erreur"' "$f"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -45,6 +45,9 @@ final class Ecran: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownl
         // La page sait alors qu'elle est une application : marges de l'écran, pas de conseil « Sur l'écran d'accueil ».
         c.userContentController.addUserScript(WKUserScript(
             source: "Object.defineProperty(navigator,'standalone',{value:true})", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #if ESSAI
+        c.userContentController.add(self, name: "essai")
+        #endif
         vue = WKWebView(frame: view.bounds, configuration: c)
         vue.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         vue.isOpaque = false
@@ -119,12 +122,23 @@ final class Ecran: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownl
     }
 
     #if ESSAI
+    func noter(_ t: String) {
+        let f = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("essai.txt")
+        let avant = (try? String(contentsOf: f, encoding: .utf8)) ?? ""
+        try? (avant + t + "\n").write(to: f, atomically: true, encoding: .utf8)
+    }
+
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { noter("\(m.body)") }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { noter("RATÉ page : \(e)") }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        noter("page ouverte")
         let js = try! String(contentsOf: Bundle.main.url(forResource: "essai", withExtension: "js")!, encoding: .utf8)
         webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r in
             switch r {
-            case .success(let v): NSLog("ESSAI %@", "\(v)")
-            case .failure(let e): NSLog("ESSAI RATÉ %@", "\(e as NSError) \((e as NSError).userInfo)")
+            case .success(let v): self.noter("FINI \(v)")
+            case .failure(let e): self.noter("RATÉ \((e as NSError).userInfo)")
             }
         }
     }
@@ -144,3 +158,7 @@ final class App: UIResponder, UIApplicationDelegate {
         return true
     }
 }
+
+#if ESSAI
+extension Ecran: WKScriptMessageHandler {}
+#endif
