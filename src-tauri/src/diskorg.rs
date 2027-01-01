@@ -1009,7 +1009,7 @@ fn retouch_filler(w: &str) -> bool {
 /// Grand dossier de retouches ou de livraison (« PHOTO RETOUCHE », « LIVRAISON CLIENTS », « LIVRABLE
 /// JOSEY ») : ce qu'il contient, sauf les RAW, va dans le dossier à part. « À retoucher » n'en est
 /// pas un. « Final », « Master » avec un autre mot (« Finale Miss CI ») sont des noms de shooting.
-fn retouch_dir(name: &str) -> bool {
+pub(crate) fn retouch_dir(name: &str) -> bool {
     if export_place(name, false).is_none() {
         return false;
     }

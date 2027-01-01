@@ -17,6 +17,7 @@ import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, 
 import { rekeyFolders as followMoves } from "./retouches";
 import { rolePicker } from "./settings-view";
 import { openDedupe } from "./dedupe";
+import { openMenage } from "./menage";
 
 // ---------- types (mêmes noms que le moteur, en camelCase) ----------
 
@@ -445,6 +446,7 @@ export function diskOrganizerMenuItems(root: string, news?: DkNews | null): Menu
   return [
     { label: "✨ Ranger tout le disque avec Claude…", disabled: !!card, action: () => void openDiskOrganizer(root) },
     { label: news?.count ? `Ranger les nouveautés (${fmtN(news.count)})…` : "Ranger les nouveautés…", disabled: !!card || !news?.harmonized, action: () => void openDiskOrganizer(root, { incremental: true }) },
+    { label: "🔭 Faire de la place…", disabled: !!card, action: () => { if (showOpened(root)) toast("Fermez d'abord la fenêtre de rangement de ce disque."); else void openMenage(root); } },
     { label: "🧹 Supprimer les doublons…", disabled: !!card, action: () => { if (showOpened(root)) toast("Fermez d'abord la fenêtre de rangement de ce disque."); else openDedupe(root); } },
     ...(news?.canUndo ? [{ label: "↩ Revenir au disque d'origine…", action: () => void undoLastDiskRun(root, true) }] : []),
     ...(news?.canUndo && (news.runs ?? 1) > 1 ? [{ label: "Annuler seulement le dernier rangement…", action: () => void undoLastDiskRun(root) }] : []),

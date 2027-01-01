@@ -1,4 +1,5 @@
 // Écran « Trier » : dossiers, grille de vignettes, visionneuse, étoiles et couleurs.
+import { openMenage } from "./menage";
 import { hasLook } from "./looks";
 import { canLook } from "./looks-page";
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
@@ -162,13 +163,14 @@ export class Browser {
             { label: (v.config?.role === "baladeur" ? "✓ " : "") + "C'est un baladeur (disque de travail)", action: () => setDriveRole(v, "baladeur") },
             { label: (v.config?.role === "archive" ? "✓ " : "") + "C'est une archive", action: () => setDriveRole(v, "archive") },
             "-",
+            { label: "🔭 Faire de la place…", disabled: v.isCard, action: () => void openMenage(v.path) },
             { label: "Supprimer les dossiers vides…", disabled: !v.config, action: () => cleanUnused(v) },
           ]); } },
           h("span.ico", v.isCard ? "▣" : v.config?.role === "archive" ? "⛁" : "⛀"),
           h("span.grow", v.config?.name ?? v.name),
           v.config ? h("span.tag." + v.config.role, v.config.role === "archive" ? "Archive" : "Baladeur") : v.isCard ? h("span.tag.carte", "Carte") : h("span.tag.carte", { title: "Clic droit pour choisir" }, "Rôle ?"),
         )) : h("div.muted.small", "Aucun disque externe"));
-    const folders = h("div.side-sec", h("h3", "Dossiers", h("button.mini", { title: "Ouvrir un dossier…", onclick: async () => { const p = await pickFolder("Ouvrir un dossier"); if (p) { this.openTree(p); this.open(p); } } }, "＋")), this.tree);
+    const folders = h("div.side-sec", h("h3", "Dossiers", h("button.mini", { title: "Ouvrir un dossier…", onclick: async () => { const p = await pickFolder("Ouvrir un dossier"); if (p) { this.openTree(p); this.open(p); } } }, "＋")), this.tree, h("button.small.mn-side", { title: "Voir ce qui prend de la place, et supprimer ce qu'on a oublié", onclick: () => void openMenage() }, "🔭 Faire de la place…"));
     const favs = h("div.side-sec", h("h3", "Favoris", this.folder ? h("button.mini", { title: "Ajouter le dossier courant", onclick: () => this.toggleFavorite() }, settings.favorites.includes(this.folder) ? "★" : "☆") : null),
         settings.favorites.length ? settings.favorites.map((f) => h("div.node", { onclick: () => this.open(f), title: f }, h("span.ico", "★"), h("span.grow", basename(f))))
           : h("div.muted.small", "☆ pour garder un dossier ici"));

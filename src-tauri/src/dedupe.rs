@@ -72,18 +72,18 @@ struct Progress<'a> {
     current: String,
 }
 
-struct Prog<'a> {
+pub(crate) struct Prog<'a> {
     app: Option<&'a AppHandle>,
     job: &'a str,
     last: Instant,
 }
 
 impl<'a> Prog<'a> {
-    fn new(app: Option<&'a AppHandle>, job: &'a str) -> Self {
+    pub(crate) fn new(app: Option<&'a AppHandle>, job: &'a str) -> Self {
         let now = Instant::now();
         Prog { app, job, last: now.checked_sub(Duration::from_secs(1)).unwrap_or(now) }
     }
-    fn emit(&mut self, phase: &str, done: usize, total: usize, current: &str, force: bool) {
+    pub(crate) fn emit(&mut self, phase: &str, done: usize, total: usize, current: &str, force: bool) {
         let Some(app) = self.app else { return };
         if !force && self.last.elapsed() < Duration::from_millis(150) {
             return;
@@ -830,7 +830,7 @@ fn trash_paths(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 /// Met à la corbeille ; rend les chemins qui y sont vraiment partis.
-fn trash_checked(paths: &[PathBuf]) -> (Vec<PathBuf>, Option<String>) {
+pub(crate) fn trash_checked(paths: &[PathBuf]) -> (Vec<PathBuf>, Option<String>) {
     if paths.is_empty() {
         return (vec![], None);
     }
@@ -893,7 +893,7 @@ fn listing(dir: &Path) -> Result<BTreeMap<String, (PathBuf, u64)>, String> {
 }
 
 /// Chemin relatif sûr (pas de « .. », pas vide) -> chemin sur le disque.
-fn safe_abs(root: &Path, rel: &str) -> Option<PathBuf> {
+pub(crate) fn safe_abs(root: &Path, rel: &str) -> Option<PathBuf> {
     if rel.is_empty() || rel.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
         return None;
     }

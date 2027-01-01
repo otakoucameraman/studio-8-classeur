@@ -1,0 +1,359 @@
+// « Faire de la place » : la carte d'un disque ou d'un dossier (ce qui prend de la place), les dossiers
+// oubliés, les gros fichiers et les caches. Des vignettes et les visages les plus vus disent ce qu'il y a
+// dedans. Le photographe coche ce qui part ou garde ; tout va à la corbeille, rien n'est effacé pour de bon.
+import { api, isTauri, listen, pickFolder, fileUrl, PersonCard, reveal } from "./api";
+import { openDedupe } from "./dedupe";
+import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast } from "./ui";
+
+type What = "dir" | "file" | "raws";
+interface Row { what: What; rel: string; bytes: number; files: number; photos: number; newest: number; kinds: number[]; lock: string | null; open: string | null; safe: string | null; note: string | null; samples: string[] }
+interface View { rel: string; bytes: number; files: number; rows: Row[]; more: number; moreBytes: number }
+interface List { rows: Row[]; total: number; bytes: number }
+interface Lists { old: List; big: List; safe: List }
+interface Report { bytes: number; files: number; free: number | null }
+interface Trashed { done: number[]; files: number; bytes: number; skipped: { path: string; reason: string }[]; cancelled: boolean }
+type Tab = "carte" | "old" | "big" | "safe";
+
+const last = (rel: string) => rel.split("/").pop() || rel;
+const up = (rel: string) => rel.split("/").slice(0, -1).join("/");
+const keyOf = (r: { what: What; rel: string }) => r.what + ":" + r.rel;
+const YEAR = 365 * 86_400_000;
+const since = (t: number) => {
+  const d = (Date.now() - t) / 86_400_000, y = Math.round(d / 36.525) / 10;
+  return d < 31 ? "récent" : "pas touché depuis " + (d < 365 ? `${Math.round(d / 30.44)} mois` : y < 2 ? "plus d'un an" : `${Math.floor(y)} ans`);
+};
+const wedding = (rel: string) => /mariage|wedding|mari[ée]e?s/i.test(rel);
+function put(el: Element, ...kids: (Node | string | null | undefined | false)[]) {
+  el.replaceChildren(...kids.filter((k): k is Node | string => k !== null && k !== undefined && k !== false));
+}
+
+// ---------- ce que le photographe garde ----------
+
+const KEEP = "s8.menage.garder";
+const keeps = (): Record<string, string[]> => { try { return JSON.parse(localStorage.getItem(KEEP) ?? "{}"); } catch { return {}; } };
+
+// ---------- moteur ----------
+
+async function call<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+  if (!isTauri) return (await demo(cmd, args)) as T;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(cmd, args);
+}
+
+/** Les visages d'un dossier, du plus vu au moins vu. Un dossier à la fois, et jamais deux fois. */
+const faces = new Map<string, Promise<PersonCard[]>>();
+let line: Promise<unknown> = Promise.resolve();
+function facesOf(root: string, r: Row, still: () => boolean): Promise<PersonCard[]> {
+  const k = root + "|" + keyOf(r);
+  let p = faces.get(k);
+  if (!p) {
+    p = line.then(async () => {
+      if (!still()) throw new Error("fermé");
+      if (!isTauri) return demoFaces(r.rel);
+      const paths = await call<string[]>("menage_samples", { root, item: { what: r.what, rel: r.rel } });
+      const all = (await api.peopleMeet(paths)).persons.filter((c) => c.face);
+      const often = all.filter((c) => c.name || c.count > 1);
+      return (often.length ? often : all).sort((a, b) => b.count - a.count).slice(0, wedding(r.rel) ? 2 : 4);
+    });
+    faces.set(k, p);
+    line = p.catch(() => faces.delete(k));
+  }
+  return p;
+}
+
+// ---------- bulles ----------
+
+/** Place des cercles serrés autour du centre, du plus gros au plus petit. */
+export function pack(radii: number[]): { x: number; y: number; r: number }[] {
+  const out: { x: number; y: number; r: number }[] = [];
+  for (const r of radii) {
+    if (!out.length) { out.push({ x: 0, y: 0, r }); continue; }
+    if (out.length === 1) { out.push({ x: out[0].r + r, y: 0, r }); continue; }
+    let best: { x: number; y: number; r: number } | null = null, far = Infinity;
+    // Posé contre deux cercles déjà là : on garde la place la plus proche du centre.
+    for (const a of out) for (const b of out) {
+      if (a === b) continue;
+      const da = a.r + r, db = b.r + r, dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+      if (d > da + db || d < 1e-6) continue;
+      const t = (da * da - db * db + d * d) / (2 * d), k = Math.sqrt(Math.max(0, da * da - t * t));
+      const x = a.x + (t * dx - k * dy) / d, y = a.y + (t * dy + k * dx) / d, dist = Math.hypot(x, y) + r;
+      if (dist < far && out.every((c) => Math.hypot(c.x - x, c.y - y) >= c.r + r - 1e-3)) { best = { x, y, r }; far = dist; }
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+
+// ---------- fenêtre ----------
+
+let opened = false;
+
+/** Sans disque choisi : on demande d'abord où regarder. */
+export async function openMenage(root?: string): Promise<void> {
+  if (opened) { toast("« Faire de la place » est déjà ouvert."); return; }
+  if (root) return show(root);
+  const m = modal("Faire de la place");
+  const go = (p: string) => { m.close(); show(p); };
+  const homes = (await api.homeDirs().catch(() => [])).filter((d) => d.name !== "Accueil");
+  const spot = (ic: string, name: string, path: string) => h("button.find-row", { onclick: () => go(path), title: path }, h("span.mn-ic", ic), h("b.grow", name));
+  m.body.append(h("p", "Où voulez-vous regarder ? Je montre ce qui prend de la place ; rien n'est supprimé sans votre accord."),
+    h("div.find-list", ...app.disks().map((v) => spot("⛀", v.config?.name ?? v.name, v.path)), ...homes.map((d) => spot("🗀", d.name, d.path))));
+  m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), h("div.grow"),
+    h("button", { onclick: async () => { const p = await pickFolder("Quel dossier regarder ?"); if (p) go(p); } }, "Un autre dossier…"));
+}
+
+function show(root: string): void {
+  const vol = app.volumes.find((v) => v.path === root);
+  const name = vol?.config?.name ?? vol?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+  const sep = root.includes("\\") ? "\\" : "/";
+  const abs = (rel: string) => root.replace(/[\\/]$/, "") + sep + rel.split("/").join(sep);
+  let busy = false, job = "", closed = false, tab: Tab = "carte", months = 12, showKept = false;
+  let rep: Report, view: View, lists: Lists;
+  const picked = new Map<string, Row>();
+  const kept = new Set(keeps()[root] ?? []);
+  opened = true;
+
+  const m = modal(`Faire de la place · ${name}`, { wide: true, onClose: () => { opened = false; closed = true; seen.disconnect(); } });
+  m.el.classList.add("dk-modal", "mn-modal");
+  m.beforeClose = () => { if (busy) toast("Travail en cours : arrêtez-le ou attendez la fin."); return !busy; };
+  const tabs = h("div.mn-tabs"), main = h("div.mn-main"), sum = h("div.mn-sum"), go = h("button.danger.dk-cta") as HTMLButtonElement;
+
+  // Les visages ne se cherchent que pour les lignes qu'on a sous les yeux.
+  const seen = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); (e.target as HTMLElement & { see?: () => void }).see?.(); } }, { rootMargin: "80px" });
+
+  async function work<T>(title: string, note: string, cmd: string, args: Record<string, unknown>, tell: (done: number, total: number) => string): Promise<T> {
+    const prog = progressBar(), p = h("p.small.muted", note);
+    put(m.body, h("div.card.dk-big", h("b", title), prog.el, p));
+    const stop = h("button", { onclick: () => { stop.setAttribute("disabled", ""); void (isTauri ? call("diskorg_cancel", { job }) : 0); } }, "Arrêter");
+    put(m.foot, stop);
+    busy = true; job = "mn-" + Date.now().toString(36);
+    const un = await listen<{ job: string; done: number; total: number; current: string }>("dedupe-progress", (x) => {
+      if (x.job !== job) return;
+      prog.set(x.done, x.total, last(x.current)); p.textContent = tell(x.done, x.total);
+    });
+    try { return await call<T>(cmd, { root, job, ...args }); } finally { un(); busy = false; }
+  }
+
+  // ----- 1. Lire le disque -----
+  async function look() {
+    picked.clear();
+    try {
+      rep = await work<Report>("Je regarde ce qui prend de la place…", "Rien n'est modifié.", "menage_scan", {}, (n) => `${n.toLocaleString("fr-FR")} dossiers lus… Rien n'est modifié.`);
+      [view, lists] = await Promise.all([call<View>("menage_dir", { root, rel: "" }), call<Lists>("menage_lists", { root, months })]);
+    } catch (e) {
+      const stop = /arrêt/i.test(String(e));
+      put(m.body, h("div.card" + (stop ? ".soft" : ".err"), stop ? "Arrêté. Rien n'a été modifié." : String(e)));
+      put(m.foot, h("button", { onclick: () => m.close() }, "Fermer"), h("button.primary", { onclick: () => void look() }, "Recommencer"));
+      return;
+    }
+    put(m.body, tabs, main);
+    put(m.foot, sum, h("div.grow"), h("button", { onclick: () => m.close() }, "Fermer"), go);
+    draw();
+  }
+
+  async function enter(rel: string) {
+    try { view = await call<View>("menage_dir", { root, rel }); tab = "carte"; draw(); main.scrollTop = 0; } catch (e) { toast(String(e), "err", 7000); }
+  }
+
+  // ----- 2. Choisir -----
+  const inside = (r: Row): boolean => [...picked.values()].some((p) => p.what === "dir" && (r.rel.startsWith(p.rel + "/") || (r.what === "raws" && r.rel === p.rel)));
+  const chosen = () => [...picked.values()].filter((r) => !inside(r));
+  const free = (r: Row) => !r.lock && !r.open && !kept.has(keyOf(r));
+
+  function foot() {
+    const l = chosen(), b = l.reduce((s, r) => s + r.bytes, 0);
+    put(sum, l.length ? h("b", `${plural(l.length, "élément choisi", "éléments choisis")} · ${fmtSize(b)}`) : h("span.muted", "Cochez ce qui doit partir."),
+      l.length ? h("button.linkish", { onclick: () => { picked.clear(); draw(); } }, "Tout décocher") : null);
+    go.textContent = l.length ? `Mettre à la corbeille (${fmtSize(b)})` : "Mettre à la corbeille";
+    go.disabled = !l.length;
+  }
+  const pick = (r: Row, on: boolean) => { if (on) picked.set(keyOf(r), r); else picked.delete(keyOf(r)); draw(); };
+  const keep = (r: Row, on: boolean) => {
+    if (on) { kept.add(keyOf(r)); picked.delete(keyOf(r)); } else kept.delete(keyOf(r));
+    localStorage.setItem(KEEP, JSON.stringify({ ...keeps(), [root]: [...kept] }));
+    draw();
+  };
+
+  const faceRow = (l: PersonCard[], rel: string) => l.length ? [h("span.small.muted", wedding(rel) && l.length > 1 ? "Sûrement les mariés" : "Les plus vus"),
+    h("span.mn-faces", ...l.map((c) => h("span", { title: `${c.name ?? "Sans nom"} · sur ${plural(c.count, "photo")} de l'échantillon` }, h("img", { src: c.face ?? fileUrl("thumb", c.cover), draggable: false, alt: c.name ?? "" }), c.name ? h("i", c.name) : null)))]
+    : [h("span.small.muted", "Aucun visage vu")];
+  function who(r: Row): HTMLElement | null {
+    if (!settings.recognize || r.what === "file" || r.photos < 3 || r.safe || r.open?.startsWith("Grand")) return null;
+    const box = h("div.mn-who", h("span.small.muted", "Je cherche les visages…")) as HTMLElement & { see?: () => void };
+    box.see = () => void facesOf(root, r, () => !closed).then((l) => put(box, ...faceRow(l, r.rel)), (e) => put(box, /fermé/.test(String(e)) ? null : h("span.small.muted", { title: String(e) }, "Visages non lus")));
+    seen.observe(box);
+    return box;
+  }
+
+  /** Voir dedans : quarante photos et les visages, pour décider. */
+  async function peek(r: Row) {
+    const p = modal(r.what === "raws" ? `RAW de « ${last(r.rel)} »` : last(r.rel), { wide: true });
+    const grid = h("div.mn-grid", h("p.muted", "J'ouvre…")), heads = h("div.mn-who.big");
+    p.body.append(h("p.muted", about(r)), heads, grid);
+    p.foot.append(h("button", { onclick: () => void reveal(abs(r.rel)) }, "Montrer le dossier"), h("div.grow"),
+      free(r) ? h("button", { onclick: () => { p.close(); keep(r, true); } }, "✓ Je garde") : null,
+      free(r) ? h("button.danger", { onclick: () => { p.close(); pick(r, true); } }, "Choisir pour la corbeille") : h("button", { onclick: () => p.close() }, "Fermer"));
+    const l = r.what === "file" ? r.samples : await call<string[]>("menage_samples", { root, item: { what: r.what, rel: r.rel } }).catch(() => [] as string[]);
+    put(grid, ...(l.length ? l.map((x) => h("img", { src: fileUrl("thumb", x), draggable: false, loading: "lazy", title: last(x) })) : [h("p.muted", "Ni photo ni vidéo dedans.")]));
+    if (r.photos < 3 || r.what === "file") return;
+    const find = () => { put(heads, h("span.small.muted", "Je cherche les visages…")); void facesOf(root, r, () => !closed).then((f) => put(heads, ...faceRow(f, r.rel)), (e) => put(heads, h("span.small.muted", String(e)))); };
+    if (settings.recognize) find(); else put(heads, h("button", { onclick: () => { turnOn(); find(); } }, "Voir les visages"));
+  }
+  const turnOn = () => { settings.recognize = true; saveSettings(); draw(); };
+
+  function about(r: Row): string {
+    const k = r.kinds, top = k.indexOf(Math.max(...k)), part = r.bytes ? k[top] / r.bytes : 0;
+    return [r.what === "file" ? null : r.photos ? plural(r.photos, r.what === "raws" ? "RAW" : "photo", r.what === "raws" ? "RAW" : undefined) : plural(r.files, "fichier"),
+      r.what === "dir" && part > .6 ? ["surtout des RAW", "surtout des images", "surtout des vidéos", null][top] : null,
+      r.newest ? since(r.newest) : "date inconnue", r.note].filter(Boolean).join(" · ");
+  }
+
+  function rowEl(r: Row, where: boolean): HTMLElement {
+    const k = keyOf(r), isKept = kept.has(k), covered = inside(r), ok = free(r);
+    const title = r.what === "raws" ? `Les ${r.files} RAW de « ${last(r.rel) || name} »` : last(r.rel);
+    const into = r.what === "dir" && !r.safe ? () => void enter(r.rel) : null;
+    return h("div.mn-row" + (picked.has(k) || covered ? ".on" : "") + (isKept ? ".kept" : ""),
+      ok ? h("input", { type: "checkbox", checked: picked.has(k) || covered, disabled: covered, "aria-label": `Choisir ${title}`, onchange: (e: Event) => pick(r, (e.target as HTMLInputElement).checked) }) : h("span.mn-lock", { title: r.lock ?? r.open ?? "Vous le gardez" }, r.open && !r.lock ? "›" : "✓"),
+      h("button.mn-pics" + (r.samples.length ? "" : ".none"), { title: "Voir ce qu'il y a dedans", onclick: () => void peek(r) }, ...(r.samples.length ? r.samples.slice(0, 4).map((x) => h("img", { src: fileUrl("thumb", x), draggable: false, loading: "lazy" })) : [r.what === "file" ? "🗎" : "🗀"])),
+      h("div.mn-txt",
+        h("div.dk-ellip", { title: abs(r.rel) }, into ? h("button.linkish.mn-name", { onclick: into }, title) : h("b", title)),
+        where && up(r.rel) ? h("div.small.muted.dk-ellip", "dans " + up(r.rel)) : null,
+        h("div.small.muted", r.safe ?? about(r)),
+        r.lock ? h("div.small.dd-keep", "Gardé : " + r.lock.toLowerCase()) : r.open ? h("div.small.accent", r.open) : null),
+      who(r),
+      h("b.mn-size", fmtSize(r.bytes)),
+      ok ? h("button.small", { title: "Ne plus le proposer", onclick: () => keep(r, true) }, "Garder") : isKept ? h("button.small", { onclick: () => keep(r, false) }, "Ne plus garder") : h("span.mn-vide"));
+  }
+
+  function bubbles(): HTMLElement {
+    const big = view.rows.slice(0, 16), rest = view.bytes - big.reduce((s, r) => s + r.bytes, 0);
+    const all: [Row | null, number][] = big.filter((r) => r.bytes).map((r) => [r, r.bytes]);
+    if (rest > view.bytes * .004) all.push([null, rest]);
+    all.sort((a, b) => b[1] - a[1]);
+    const max = Math.sqrt(all[0]?.[1] ?? 1);
+    const c = pack(all.map(([, b]) => Math.max(.1, Math.sqrt(b) / max) * 100 + 2));
+    const x0 = Math.min(...c.map((b) => b.x - b.r)), x1 = Math.max(...c.map((b) => b.x + b.r)), y0 = Math.min(...c.map((b) => b.y - b.r)), y1 = Math.max(...c.map((b) => b.y + b.r));
+    const s = Math.max(x1 - x0, y1 - y0, 1), box = h("div.mn-map");
+    const now = Date.now();
+    c.forEach((b, i) => {
+      const r = all[i][0], d = ((b.r - 2) * 2 / s) * 100;
+      const tone = !r ? ".autres" : picked.has(keyOf(r)) || inside(r) ? ".part" : r.lock || kept.has(keyOf(r)) ? ".garde" : r.safe ? ".cache" : r.newest && now - r.newest > YEAR ? ".vieux" : "";
+      const label = !r ? "Le reste" : r.what === "raws" ? "RAW" : last(r.rel);
+      const el = h("button.mn-bub" + tone, { title: `${label} · ${fmtSize(all[i][1])}`, onclick: () => { if (r) { if (r.what === "dir" && !r.safe) void enter(r.rel); else void peek(r); } } },
+        d > 11 ? h("b", label) : null, d > 15 ? h("span", fmtSize(all[i][1])) : null);
+      // Une petite disposition (un ou deux cercles) reste centrée dans le carré.
+      Object.assign(el.style, { left: `${50 + ((b.x - (x0 + x1) / 2) / s) * 100}%`, top: `${50 + ((b.y - (y0 + y1) / 2) / s) * 100}%`, width: `${d}%`, height: `${d}%`, fontSize: `${Math.max(10, Math.min(17, d / 2.4))}px` });
+      box.append(el);
+    });
+    return box;
+  }
+
+  const hidden = (l: Row[]) => l.filter((r) => kept.has(keyOf(r)));
+  function listEl(l: List, empty: string): HTMLElement {
+    const mine = hidden(l.rows), rows = showKept ? l.rows : l.rows.filter((r) => !kept.has(keyOf(r)));
+    const can = rows.filter(free), full = can.length > 0 && can.every((r) => picked.has(keyOf(r)) || inside(r));
+    return h("div",
+      can.length > 1 || mine.length ? h("div.row.mn-all", can.length > 1 ? h("button.small", { onclick: () => { for (const r of can) if (full) picked.delete(keyOf(r)); else picked.set(keyOf(r), r); draw(); } }, full ? "Tout décocher" : "Tout cocher") : null,
+        mine.length ? h("button.small", { onclick: () => { showKept = !showKept; draw(); } }, showKept ? "Cacher ce que je garde" : `Voir ce que je garde (${mine.length})`) : null) : null,
+      rows.length ? h("div.mn-list", ...rows.map((r) => rowEl(r, true))) : h("div.card.soft", empty),
+      l.total > l.rows.length ? h("p.small.muted", `… et ${plural(l.total - l.rows.length, "autre, plus petit", "autres, plus petits")}.`) : null);
+  }
+
+  function draw() {
+    const at = main.scrollTop;
+    seen.disconnect();
+    const t = (id: Tab, label: string, l?: List) => h("button" + (tab === id ? ".on" : ""), { onclick: () => { tab = id; draw(); main.scrollTop = 0; } }, h("b", label), h("span.small.muted", l ? (l.total ? `${l.total.toLocaleString("fr-FR")} · ${fmtSize(l.bytes)}` : "rien") : `${fmtSize(rep.bytes)}${rep.free !== null ? `, ${fmtSize(rep.free)} libres` : ""}`));
+    put(tabs, t("carte", "Vue d'ensemble"), t("old", "Oubliés", lists.old), t("big", "Gros fichiers", lists.big), t("safe", "Sans risque", lists.safe),
+      vol && !vol.isCard ? h("button", { onclick: () => { m.close(); openDedupe(root); } }, h("b", "Doublons"), h("span.small.muted", "les chercher")) : null);
+    const ask = settings.recognize ? null : h("div.card.soft.mn-ask", h("span.grow", "Je peux montrer les visages les plus vus dans chaque dossier : pour un mariage, ce sont les mariés. Tout reste sur cet ordinateur ; 53 Mo à télécharger la première fois."), h("button.primary", { onclick: turnOn }, "Montrer les visages"));
+    if (tab === "carte") {
+      const parts = view.rel ? view.rel.split("/") : [];
+      put(main, ask, h("div.mn-crumbs", h("button.linkish", { onclick: () => void enter("") }, name), ...parts.flatMap((p, i) => [h("span.muted", "›"), h("button.linkish", { onclick: () => void enter(parts.slice(0, i + 1).join("/")) }, p)]), h("span.grow"), h("span.muted", fmtSize(view.bytes))),
+        view.rows.length ? h("div.mn-cols", h("div", bubbles(), h("div.mn-leg.small", ...([["part", "à supprimer"], ["garde", "gardé"], ["vieux", "plus d'un an"], ["", "récent"], ["cache", "sans risque"]] as const).map(([c, n]) => h("span", h("i" + (c ? "." + c : "")), n)))),
+          h("div.mn-list", ...view.rows.map((r) => rowEl(r, false)), view.more ? h("p.small.muted", `… et ${plural(view.more, "autre, plus petit", "autres, plus petits")} (${fmtSize(view.moreBytes)}).`) : null)) : h("div.card.soft", "Ce dossier est vide."));
+    } else if (tab === "old") {
+      put(main, ask, h("div.row", h("span", "Plus touchés depuis"), h("select", { onchange: async (e: Event) => { months = +(e.target as HTMLSelectElement).value; lists = await call<Lists>("menage_lists", { root, months }); draw(); } },
+        ...([[6, "6 mois"], [12, "1 an"], [24, "2 ans"], [36, "3 ans"]] as const).map(([v, n]) => h("option", { value: String(v), selected: v === months }, n)))), listEl(lists.old, "Rien d'oublié ici."));
+    } else if (tab === "big") put(main, ask, h("p.muted", "Les fichiers de plus de 300 Mo, du plus gros au plus petit."), listEl(lists.big, "Aucun gros fichier."));
+    else put(main, h("p.muted", "Des aperçus et des caches que vos logiciels refont tout seuls, et des téléchargements jamais finis. Fermez d'abord Capture One, Lightroom, DaVinci et Premiere."), listEl(lists.safe, "Rien à nettoyer ici."));
+    main.scrollTop = at;
+    foot();
+  }
+
+  // ----- 3. Corbeille -----
+  go.onclick = async () => {
+    const l = chosen(), bytes = l.reduce((s, r) => s + r.bytes, 0);
+    go.disabled = true;
+    // Des photos finies mêlées aux photos brutes, hors d'un dossier de retouches : on le dit avant.
+    let finished = 0, unsure = 0;
+    for (const r of l.filter((x) => x.what === "dir" && !x.safe)) await api.exportsInside(abs(r.rel)).then((x) => { finished += x.files; }, () => { unsure++; });
+    go.disabled = false;
+    const open = l.filter((r) => r.note === "Projet pas marqué livré").length;
+    const text = `${plural(l.length, "élément part", "éléments partent")} à la corbeille : ${fmtSize(bytes)}. Vous pouvez tout récupérer tant qu'elle n'est pas vidée.`
+      + (finished ? ` Attention : ${plural(finished, "photo retouchée ou vidéo finie est", "photos retouchées ou vidéos finies sont")} dedans, sans copie dans votre dossier de retouches.` : "")
+      + (unsure ? ` Attention : je n'ai pas pu vérifier s'il reste des retouches dans ${plural(unsure, "dossier")}.` : "")
+      + (open ? ` Attention : ${plural(open, "projet n'est pas marqué livré", "projets ne sont pas marqués livrés")}.` : "");
+    if (!(await confirmBox("Mettre à la corbeille ?", text, "Mettre à la corbeille", true))) return;
+    let r: Trashed;
+    try { r = await work<Trashed>("Je mets à la corbeille…", "Chaque élément est relu avant de partir.", "menage_trash", { items: l.map((x) => ({ what: x.what, rel: x.rel })) }, (d, n) => `${d} sur ${n}. Chaque élément est relu avant de partir.`); } catch (e) {
+      window.dispatchEvent(new Event("planche:fs-changed"));
+      put(m.body, h("div.card.err", String(e)));
+      put(m.foot, h("button", { onclick: () => m.close() }, "Fermer"), h("button.primary", { onclick: () => void look() }, "Relancer l'analyse"));
+      return;
+    }
+    window.dispatchEvent(new Event("planche:fs-changed"));
+    for (const i of r.done) picked.delete(keyOf(l[i]));
+    for (const x of [...picked.values()]) if (l.some((y, i) => r.done.includes(i) && y.what === "dir" && x.rel.startsWith(y.rel + "/"))) picked.delete(keyOf(x));
+    rep = { ...rep, bytes: rep.bytes - r.bytes };
+    // Le dossier ouvert a pu partir : on remonte jusqu'à un dossier qui existe.
+    let rel = view.rel;
+    for (;;) { try { view = await call<View>("menage_dir", { root, rel }); break; } catch (e) { if (!rel) { toast(String(e), "err"); break; } rel = up(rel); } }
+    lists = await call<Lists>("menage_lists", { root, months });
+    put(m.body, tabs, main);
+    put(m.foot, sum, h("div.grow"), h("button", { onclick: () => m.close() }, "Fermer"), go);
+    draw();
+    main.prepend(h("div.card.soft.mn-fin", h("b", r.cancelled ? "Arrêté. " : r.done.length ? "✓ C'est fait. " : "Rien n'est parti. "), r.done.length ? `${fmtSize(r.bytes)} dans la corbeille. Videz-la pour libérer la place ; avant, tout se récupère.` : "",
+      r.skipped.length ? h("details", h("summary", `${plural(r.skipped.length, "élément laissé", "éléments laissés")} en place`), ...r.skipped.slice(0, 50).map((s) => h("div.small", h("b", last(s.path.replace(/\\/g, "/"))), " : ", s.reason))) : null));
+    main.scrollTop = 0;
+  };
+
+  void look();
+}
+
+// ---------- démonstration (navigateur seul) ----------
+
+const GO = 1e9, demoGone = new Set<string>();
+// chemin, Go, photos, années, genre (0 RAW, 1 image, 2 vidéo, 3 autre), gardé, ouvrir, sans risque, note
+const DEMO: [string, number, number, number, number, string?, string?, string?, string?][] = [
+  ["PHOTOS", 612, 21400, .1, 0, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"], ["WEDDING", 388, 9800, 1.4, 0], ["VIDEOS", 274, 0, .2, 2, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"],
+  ["PHOTOS RETOUCHEES", 96, 6200, .1, 1, "Retouches ou livraison"], ["Sauvegarde 2022", 141, 4100, 3.6, 0], ["Lightroom", 62, 0, 2.2, 3, , "Un catalogue ou une application est dedans : ouvrez-le"], ["Vrac", 47, 320, 1.2, 3], ["Logiciels", 18, 0, 2.8, 3],
+  ["WEDDING/Mariage Sarah et Koné", 128, 3100, 2.3, 0, , , , "Projet livré"], ["WEDDING/Mariage Aïcha et Yao", 117, 2900, 1.6, 0, , , , "Projet livré"], ["WEDDING/Mariage Grâce et Serge", 143, 3800, .3, 0, , , , "Projet pas marqué livré"],
+  ["Sauvegarde 2022/Shooting Awa", 58, 1600, 3.9, 0], ["Sauvegarde 2022/Défilé Plateau", 83, 2500, 3.6, 0],
+  ["Vrac/interview-brute.mov", 31, 0, 1.9, 2], ["Vrac/Captures", 4, 320, 1.2, 1], ["Vrac/installeur-capture-one.dmg", 1.2, 0, 2.1, 3], ["Lightroom/Previews.lrdata", 54, 0, 2.2, 3, , , "Aperçus de Lightroom, refaits tout seuls"], ["Lightroom/Studio.lrcat", 3, 0, 2.2, 3, "Catalogue ou séance d'un logiciel"],
+  ["VIDEOS/CLIENTS", 274, 0, .2, 2, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"], ["VIDEOS/CLIENTS/clip-final-prores.mov", 88, 0, .9, 2],
+];
+/** Têtes dessinées, pour la démonstration. */
+function demoFaces(rel: string): PersonCard[] {
+  let n = [...rel].reduce((x, c) => (x * 31 + c.charCodeAt(0)) >>> 0, 7);
+  return Array.from({ length: wedding(rel) ? 2 : 1 + (n % 3) }, (_, i) => {
+    n = (n * 1103515245 + 12345) >>> 0;
+    const skin = ["#8d5a3c", "#6f4630", "#a9714b", "#5a3825"][n % 4], veil = wedding(rel) && !i, hue = (n >> 4) % 360;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="hsl(${hue},30%,72%)"/>${veil ? '<path d="M14 80Q12 14 40 12Q68 14 66 80Z" fill="#fff" opacity=".9"/>' : ""}<path d="M12 84Q14 58 40 58Q66 58 68 84Z" fill="${veil ? "#fdfdfd" : `hsl(${hue},35%,26%)`}"/><path d="M22 36Q20 14 40 14Q60 14 58 36Z" fill="#1d1512"/><ellipse cx="40" cy="39" rx="16" ry="20" fill="${skin}"/><path d="M24 34Q28 21 40 21Q52 21 56 34Q48 27 40 27Q32 27 24 34Z" fill="#1d1512"/><circle cx="34" cy="38" r="1.8"/><circle cx="46" cy="38" r="1.8"/><path d="M34 48Q40 53 46 48" stroke="#2b1710" stroke-width="2" fill="none"/></svg>`;
+    return { id: rel + i, name: null, count: 24 - i * 5, face: "data:image/svg+xml;utf8," + encodeURIComponent(svg), cover: "" };
+  });
+}
+async function demo(cmd: string, a: Record<string, unknown>): Promise<unknown> {
+  await new Promise((r) => setTimeout(r, cmd === "menage_scan" ? 500 : 30));
+  const live = DEMO.filter((d) => ![...demoGone].some((g) => d[0] === g || d[0].startsWith(g + "/")));
+  const less = (p: string) => DEMO.filter((d) => demoGone.has(d[0]) && d[0].startsWith(p + "/")).reduce((s, d) => s + d[1], 0);
+  const row = ([rel, go, photos, y, k, lock, open, safe, note]: (typeof DEMO)[0]): Row => ({ what: /\.(mov|dmg|lrcat)$/.test(rel) ? "file" : "dir", rel, bytes: (go - less(rel)) * GO, files: photos || 12, photos, newest: Date.now() - y * YEAR, kinds: [0, 1, 2, 3].map((i) => (i === k ? go * GO * .9 : 0)), lock: lock ?? null, open: open ?? null, safe: safe ?? null, note: note ?? null, samples: photos ? [1, 2, 3, 4].map((i) => `/demo/${rel}/IMG_${i}.NEF`) : k === 2 ? [`/demo/${rel}`] : [] });
+  const list = (f: (r: Row) => boolean): List => { const rows = live.map(row).filter(f).sort((x, y) => y.bytes - x.bytes); return { rows, total: rows.length, bytes: rows.reduce((s, r) => s + r.bytes, 0) }; };
+  switch (cmd) {
+    case "menage_scan": return { bytes: 1638 * GO, files: 48210, free: 92 * GO };
+    case "menage_dir": { const rows = list((r) => up(r.rel) === a.rel).rows, bytes = rows.reduce((s, r) => s + r.bytes, 0); return { rel: a.rel, bytes, files: 1, rows, more: 0, moreBytes: 0 }; }
+    case "menage_lists": { const old = Date.now() - ((a.months as number) / 12) * YEAR; return { old: list((r) => !r.lock && !r.open && !r.safe && r.newest < old && (r.rel.includes("/") || r.rel === "Logiciels")), big: list((r) => r.what === "file" && !r.lock), safe: list((r) => !!r.safe) }; }
+    case "menage_samples": return Array.from({ length: 40 }, (_, i) => `/demo/${(a.item as Row).rel}/IMG_${i}.NEF`);
+    case "menage_trash": { const it = a.items as Row[]; it.forEach((x) => demoGone.add(x.rel)); return { done: it.map((_, i) => i), files: it.length, bytes: DEMO.filter((d) => it.some((x) => x.rel === d[0])).reduce((s, d) => s + d[1], 0) * GO, skipped: [], cancelled: false }; }
+  }
+  return null;
+}

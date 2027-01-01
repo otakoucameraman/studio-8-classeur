@@ -21,6 +21,7 @@ mod raw;
 mod diskorg;
 mod online;
 mod looks;
+mod menage;
 mod organize;
 mod people;
 mod pool;
@@ -1440,6 +1441,11 @@ pub fn run() {
             diskorg::diskorg_duplicates,
             dedupe::dedupe_scan,
             dedupe::dedupe_apply,
+            menage::menage_scan,
+            menage::menage_dir,
+            menage::menage_lists,
+            menage::menage_samples,
+            menage::menage_trash,
             load_settings,
             save_settings,
             ecran::ecran_ouvrir,
