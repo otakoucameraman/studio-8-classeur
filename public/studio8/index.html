@@ -3307,14 +3307,24 @@ function probeFps(img,calm){ // cadence réelle de la vidéo : on lit une cinqua
     v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.preload='auto';const h=$('#vhold');if(h)h.append(v);
     const cb=(n,m)=>{const w=performance.now();if(!t1)t1=w;ts.push([m.mediaTime,m.presentedFrames||0]);if(ts.length>=48||(w-t1>4500&&ts.length>=8))end();else{arm(2500);v.requestVideoFrameCallback(cb);}};
     v.requestVideoFrameCallback(cb);v.onerror=v.onended=end;v.src=img.video.currentSrc||img.url;v.play().catch(end);arm(12000);});}
+/* Un encodeur peut se dire prêt et ne jamais rendre une image (puce occupée, session perdue) : trois images d'essai avant de lui confier le film */
+const HQT=new Map(),FIGE='l\'encodeur vidéo de l\'appareil ne répond plus. Fermez les autres applications vidéo, puis relancez l\'export';
+/* Vide l'encodeur, sans attendre pour toujours s'il n'avance plus */
+function hqFin(e,pos){return new Promise((res,rej)=>{let p=pos(),w=0;const iv=setInterval(()=>{const q=pos();if(q!==p){p=q;w=0;}else if(++w>80){clearInterval(iv);rej(new Error(FIGE));}},250);e.flush().then(()=>{clearInterval(iv);res();},x=>{clearInterval(iv);rej(x);});});}
+async function hqTry(cfg){const k=JSON.stringify(cfg);if(HQT.has(k))return HQT.get(k);let e=null,to=0,ok=false;
+  try{let n=0,bad=null;e=new VideoEncoder({output:()=>n++,error:x=>{bad=x;}});e.configure(cfg);const d=new Uint8Array(cfg.width*cfg.height*3/2).fill(128);
+    for(let i=0;i<3;i++){const f=new VideoFrame(d,{format:'I420',codedWidth:cfg.width,codedHeight:cfg.height,timestamp:Math.round(i*1e6/cfg.framerate)});e.encode(f,{keyFrame:!i});f.close();}
+    await Promise.race([e.flush(),new Promise((_,j)=>{to=setTimeout(()=>j(new Error('aucune réponse')),4000);})]);ok=n>0&&!bad;}
+  catch(x){console.warn('encodeur écarté',cfg.codec,cfg.hardwareAcceleration||'',x);}
+  clearTimeout(to);try{if(e&&e.state!=='closed')e.close();}catch(x){}if(ok)HQT.set(k,ok);return ok;}
 async function hqPlan(W,H,fps){ // encodeur disponible pour cette taille : H.264 d'abord (lisible partout), VP9 sinon
   const mbs=Math.ceil(W/16)*Math.ceil(H/16),rate=mbs*fps,lv=[['28',8192,245760],['2A',8704,522240],['32',22080,589824],['33',36864,983040],['34',36864,2073600]];
   let i0=lv.findIndex(l=>mbs<=l[1]&&rate<=l[2]);if(i0<0)i0=lv.length-1;
   const P=xpf(),hi=fps>33?1:0,br=Math.round(Math.min(15e7,P.yt?ytBr(Math.max(W,H),hi)*1e6:P.br?P.br[hi]*1e6:Math.max(2e6,W*H*fps*([.09,.16,.26][P.vq??XS.vq]||.16))));
-  for(const pf of ['6400','4D40','42E0'])for(let i=i0;i<lv.length;i++){const cfg={codec:'avc1.'+pf+lv[i][0],width:W,height:H,bitrate:br,framerate:fps,avc:{format:'avc'}};
-    try{if((await VideoEncoder.isConfigSupported(cfg)).supported)return {cfg,mux:'avc',label:'H.264'};}catch(e){}}
-  for(const c of ['vp09.00.51.08','vp09.00.41.08']){const cfg={codec:c,width:W,height:H,bitrate:br,framerate:fps};
-    try{if((await VideoEncoder.isConfigSupported(cfg)).supported)return {cfg,mux:'vp9',label:'VP9'};}catch(e){}}
+  const ok=async cfg=>{try{return (await VideoEncoder.isConfigSupported(cfg)).supported&&await hqTry(cfg);}catch(e){return false;}};
+  for(const hw of ['no-preference','prefer-software'])for(const pf of ['6400','4D40','42E0'])for(let i=i0;i<lv.length;i++){const cfg={codec:'avc1.'+pf+lv[i][0],width:W,height:H,bitrate:br,framerate:fps,avc:{format:'avc'},hardwareAcceleration:hw};
+    try{if(!(await VideoEncoder.isConfigSupported(cfg)).supported)continue;}catch(e){continue;}if(await hqTry(cfg))return {cfg,mux:'avc',label:'H.264'};break;}
+  for(const c of ['vp09.00.51.08','vp09.00.41.08']){const cfg={codec:c,width:W,height:H,bitrate:br,framerate:fps};if(await ok(cfg))return {cfg,mux:'vp9',label:'VP9'};}
   return null;}
 const APPLE_WEB=IOS||(/AppleWebKit/.test(navigator.userAgent)&&!/Chrome|Chromium|CriOS|Android|Edg/.test(navigator.userAgent));
 async function hqAudioCfg(){if(!window.AudioEncoder||!window.AudioData)return null;
@@ -3675,12 +3685,12 @@ async function hqOne(job,j,jobs,msg){ // un fichier : la vidéo affichée (job n
       pass(PR.yuv,X.pk,{uTex:X.rt.tex,uSz:[EW,EH],uCW:CW8});gl.bindBuffer(gl.PIXEL_PACK_BUFFER,q.b);gl.readPixels(0,0,TW,TH,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
       q.s=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);q.gi=gi;q.on=true;gl.flush();await turn();
       {const lim=Math.min((gi+1)/fps+.5,g?g.t0+g.len:p<segs.length?segs[p].t0:total);await musPrep(lim);feedTo(lim,g);if(apass&&g)await feedPass(g,g.t0,lim);}if(err)throw err;
-      while(venc.encodeQueueSize>3&&!REC.cancel&&!err)await new Promise(r=>{const to=setTimeout(r,250);venc.addEventListener('dequeue',()=>{clearTimeout(to);r();},{once:true});});
+      for(let w=0,o=oN;venc.encodeQueueSize>3&&!REC.cancel&&!err;){await new Promise(r=>{const to=setTimeout(r,250);venc.addEventListener('dequeue',()=>{clearTimeout(to);r();},{once:true});});if(oN!==o){o=oN;w=0;}else if(++w>80)throw new Error(FIGE);}
       if(gi%2===0){const left=(performance.now()-t0)/1000/(gi+1)*(N-gi-1);msg.textContent=pre+'Export image par image : '+Math.round(100*(gi+1)/N)+' %'+(gi>6?' — reste environ '+(left>90?Math.round(left/60)+' min':Math.max(1,Math.round(left))+' s'):'')+' — gardez l\'application à l\'écran';}
     }
     if(REC.cancel)return null;
     for(;p<segs.length;p++)await close(p);await musPrep(total);feedTo(total,null);
-    msg.textContent=pre+'Finalisation du fichier…';for(const q of PB.filter(q=>q.on).sort((a,b)=>a.gi-b.gi))await enc(q);await venc.flush();if(aenc)await aenc.flush();if(err)throw err;muxer.finalize();
+    msg.textContent=pre+'Finalisation du fichier…';for(const q of PB.filter(q=>q.on).sort((a,b)=>a.gi-b.gi))await enc(q);await hqFin(venc,()=>oN);if(aenc)await hqFin(aenc,()=>aenc.encodeQueueSize);if(err)throw err;muxer.finalize();
     const blob=new Blob(parts.map(q=>q.b),{type:'video/mp4'}),chk=await vidProof(blob,EW,EH,total);if(chk)note+=' '+chk;
     return {blob,nm:name0+(safeName(XS.suf)||'_S8V')+(xpf().s||'')+'.mp4',note,info:EW+'×'+EH+' px, '+String(fps).replace('.',',')+' images/s'+(plan.mux==='vp9'?', codec VP9 (lisible dans Chrome et VLC ; H.264 indisponible sur cet appareil)':'')+', '+(blob.size>=1e9?(blob.size/1e9).toFixed(2).replace('.',',')+' Go':Math.max(1,Math.round(blob.size/1e6))+' Mo')};
   }finally{XR=XF=XT=null;if(F)F.close();if(MT.ta){const H=MT.ta;if(H.F)H.F.close();if(H.fz)freeRT(H.fz);MT.ta=null;}for(const q of PB){if(q.on)gl.deleteSync(q.s);gl.deleteBuffer(q.b);}try{if(venc&&venc.state!=='closed')venc.close();}catch(e){}try{if(aenc&&aenc.state!=='closed')aenc.close();}catch(e){}if(X){freeRT(X.rt);freeRT(X.pk);xBgFree(X);}}

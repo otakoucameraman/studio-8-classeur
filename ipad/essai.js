@@ -16,17 +16,7 @@ try {
   await attendre(() => cat.length >= 3, 60); note('images importées'); for (let i = 0; i < 3; i++) await mtAdd(i); note('posées sur le montage'); await mtIdle(); note('aperçus prêts');
   MT.segs.forEach((s, i) => { s.a = 0; s.b = 1; s.t0 = i; }); MT.segs[1].tr = { fx: 'portail', d: .8 }; mtSort(); changed(); mtRender();
   await new Promise(z => setTimeout(z, 1500)); mtSeek(1.4, false); note('transition posée');
-  // L'encodeur seul, sans rien de l'application : s'il se bloque ici aussi, c'est le simulateur.
-  const seul = async (codec, acc) => {
-    let n = 0, e = null; const v = new VideoEncoder({ output: () => n++, error: x => { e = x; } }), k = document.createElement('canvas'); k.width = 1280; k.height = 720; k.getContext('2d').fillRect(0, 0, 9, 9);
-    const c = { codec, width: 1280, height: 720, bitrate: 8e6, framerate: 30, hardwareAcceleration: acc };
-    try {
-      if (!(await VideoEncoder.isConfigSupported(c)).supported) return 'refusé';
-      v.configure(c); for (let i = 0; i < 20; i++) { const f = new VideoFrame(k, { timestamp: i * 33333 }); v.encode(f, { keyFrame: !i }); f.close(); }
-      return await Promise.race([v.flush().then(() => n + '/20'), new Promise(z => setTimeout(() => z('bloqué à ' + n + '/20, ' + e), 12000))]);
-    } catch (x) { return String(x); }
-  };
-  for (const [c, a] of [['avc1.640028', 'no-preference'], ['avc1.640028', 'prefer-software'], ['avc1.42001f', 'prefer-software'], ['vp09.00.31.08', 'no-preference']]) note('encodeur seul ' + c + ' ' + a + ' : ' + await seul(c, a));
+  note('encodeur retenu : ' + JSON.stringify(await hqPlan(1920, 1080, 30)));
   note('export');
   let o = null; const ex = exportVideoHQ({ where: '', put: async b => { o = b; return 'x'; }, done: async () => {} });
   await Promise.race([ex, new Promise(z => setTimeout(z, 90000))]);
