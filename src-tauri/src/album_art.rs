@@ -4,10 +4,9 @@
 
 use crate::models;
 use anthropic::types::beta::messages::{
-    BetaBase64ImageSourceMediaType, BetaContentBlockParam, BetaEffortLevel, BetaFallbacksParam, BetaImageBlockParam, BetaJsonOutputFormat, BetaMessageParam,
+    BetaBase64ImageSourceMediaType, BetaContentBlockParam, BetaEffortLevel, BetaFallbacksParam, BetaImageBlockParam, BetaMessageParam,
     BetaOutputConfig, BetaStopReason, MessageCreateParams,
 };
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 
@@ -24,7 +23,7 @@ const FIN: [&str; 3] = ["eventail", "pile", "fil"];
 const SEMIS: [&str; 3] = ["seme", "rangs", "diagonale"];
 const COIN: [u32; 4] = [4, 14, 22, 38];
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Motif {
     /// Ce que c'est, en un à trois mots.
@@ -34,30 +33,19 @@ pub struct Motif {
 }
 
 /// Le caractère d'un album. Une valeur vide (ou inconnue) est tirée au sort.
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Style {
-    #[schemars(extend("enum" = LETTRES))]
     pub lettres: String,
-    #[schemars(extend("enum" = FOND))]
     pub fond: String,
-    #[schemars(extend("enum" = TEINTE))]
     pub teinte: String,
-    #[schemars(extend("enum" = FORME))]
     pub forme: String,
-    #[schemars(extend("enum" = LEVER))]
     pub lever: String,
-    #[schemars(extend("enum" = RUBAN))]
     pub ruban: String,
-    #[schemars(extend("enum" = ARRIVEE))]
     pub arrivee: String,
-    #[schemars(extend("enum" = TOUCHER))]
     pub toucher: String,
-    #[schemars(extend("enum" = FIN))]
     pub fin: String,
-    #[schemars(extend("enum" = SEMIS))]
     pub semis: String,
-    #[schemars(extend("enum" = COIN))]
     pub coin: u32,
     pub motifs: Vec<Motif>,
 }
@@ -70,7 +58,7 @@ pub struct Row {
     pub say: String,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Design {
     /// L'idée de cet album en une phrase simple, pour le photographe.
@@ -81,14 +69,10 @@ pub struct Design {
     pub thanks: String,
     pub style: Style,
     /// Graine de l'application : le même tirage dans l'aperçu, en ligne et à chaque visite.
-    #[schemars(skip)]
     pub seed: String,
     /// Albums dessinés avant le style : leur propre feuille de style, leurs traits et leurs rangées. Affichés tels quels.
-    #[schemars(skip)]
     pub motif: Vec<String>,
-    #[schemars(skip)]
     pub rows: Vec<Row>,
-    #[schemars(skip)]
     pub css: String,
 }
 
@@ -136,7 +120,17 @@ Jamais une personne, un visage, une marque, un texte.
 message et thanks : français simple et chaleureux, vouvoiement, sans cliché ni emoji. Si le photographe a écrit ses mots, recopie-les exactement.
 concept : une phrase simple que le photographe comprend, sans les noms techniques ci-dessus.
 
-Jamais deux fois le même album : écarte-toi nettement des derniers albums cités (lettres, fond, forme, mouvements et sujets des dessins).";
+Jamais deux fois le même album : écarte-toi nettement des derniers albums cités (lettres, fond, forme, mouvements et sujets des dessins).
+
+Réponds uniquement par un objet JSON complet, sans un mot autour, de cette forme :
+{\"concept\":\"…\",\"message\":\"…\",\"thanks\":\"…\",\"style\":{\"lettres\":\"Bodoni\",\"fond\":\"nuit\",\"teinte\":\"photo\",\"forme\":\"carte\",\"lever\":\"rideau\",\"ruban\":\"tourne\",\"arrivee\":\"monte\",\"toucher\":\"eclat\",\"fin\":\"eventail\",\"semis\":\"seme\",\"coin\":14,\"motifs\":[{\"nom\":\"…\",\"d\":\"M…\"}]}}";
+
+/// La réponse, même entourée d'un mot ou de ```json. Pas de schéma imposé : Claude refuse celui-ci (« Schema is too complex »),
+/// et `clean` vérifie déjà chaque valeur.
+fn read(said: &str) -> Result<Design, String> {
+    let json = said.find('{').zip(said.rfind('}')).filter(|(a, b)| a < b).map(|(a, b)| &said[a..=b]).ok_or("pas de dessin dans la réponse")?;
+    serde_json::from_str(json).map_err(|e| e.to_string())
+}
 
 fn cut(s: &str, n: usize) -> String {
     s.trim().chars().take(n).collect()
@@ -205,7 +199,7 @@ pub async fn draw(key: &str, a: Ask) -> Result<Drawn, String> {
     }
     let params = MessageCreateParams::new(models::OPUS, [BetaMessageParam::user(content)], 16000)
         .system(SYSTEM)
-        .output_config(BetaOutputConfig::new().format(BetaJsonOutputFormat::for_type::<Design>()).effort(BetaEffortLevel::Medium))
+        .output_config(BetaOutputConfig::new().effort(BetaEffortLevel::Medium))
         .add_beta(models::FALLBACK_BETA)
         .fallbacks(BetaFallbacksParam::Default);
     let client = anthropic::Client::new(key.trim()).map_err(|e| e.to_string())?;
@@ -219,7 +213,7 @@ pub async fn draw(key: &str, a: Ask) -> Result<Drawn, String> {
     }
     let (i, o) = models::price_per_mtok(models::OPUS);
     let usd = (m.usage.input_tokens as f64 * i + m.usage.output_tokens as f64 * o) / 1e6;
-    let d = m.parse_output::<Design>().map_err(|e| format!("réponse de Claude inutilisable : {e}"))?;
+    let d = read(&m.text()).map_err(|e| format!("réponse de Claude inutilisable, réessayez ({e})"))?;
     Ok(Drawn { design: clean(d), usd })
 }
 
@@ -241,11 +235,13 @@ mod tests {
         assert!(types.matches(": [").count() == LETTRES.len() && LETTRES.iter().all(|t| (types.contains(&format!("{t}: [")) || types.contains(&format!("\"{t}\": ["))) && SYSTEM.contains(t)));
     }
 
-    /// Ce que Claude doit rendre : le style, jamais la graine ni une feuille de style.
+    /// L'exemple donné à Claude se relit et passe entier, même entouré de mots ; une réponse sans dessin est dite.
     #[test]
-    fn claude_is_asked_for_a_style_only() {
-        let f = serde_json::to_string(&BetaJsonOutputFormat::for_type::<Design>()).unwrap();
-        assert!(f.contains("Big Shoulders") && f.contains("38") && f.contains("motifs") && !f.contains("css") && !f.contains("seed") && !f.contains("rows"), "{f}");
+    fn the_example_is_read() {
+        let d = read(&format!("Voici :\n```json\n{}\n```", &SYSTEM[SYSTEM.find("{\"concept").unwrap()..])).unwrap();
+        let style = d.style.clone();
+        assert_eq!((clean(d).style, style.motifs.len()), (Style { motifs: vec![], ..style }, 1));
+        assert!(read("Je ne peux pas.").is_err() && read("} {").is_err());
     }
 
     #[test]
