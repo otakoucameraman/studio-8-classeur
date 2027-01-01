@@ -59,6 +59,10 @@
    Do instead: tenir compte aussi de l'intensité (saturation / lumière) et vérifier le visage en gros plan sur une peau foncée.
 6. **[2027-01-01] Montage : transitions, mouvements, titres et polices sont dans `public/studio8/mouvement.js` (même espace de noms que la page)**
    Do instead: avant d'y ajouter une fonction, chercher son nom dans `index.html` (`ttAnim` en double rendait les animations muettes) ; un effet = une ligne dans `TRX`, `MVX`, `TTIN`, `TTLP`, `TTST` ou `TTM2` ; vérifier aperçu = fichier exporté.
+7. **[2027-01-01] `public/studio8/clip.js` : effets de plan et transitions façon clip ; dans un programme graphique, `pow()` d'un nombre négatif change selon la carte**
+   Do instead: multiplier (`a*a*a`) ; un effet « who » a besoin de la silhouette (`s8Suivi`, ordinateur seulement) et doit laisser l'image intacte sans elle.
+8. **[2027-01-01] Un encodeur vidéo peut réussir l'essai puis lâcher en plein export**
+   Do instead: garder la relance automatique (`REC.cf`, `HQT`) et lire la taille du fichier rendu avant de dire que l'export marche.
 
 ## User Directives
 1. **[2026-12-31] Tout en français, niveau débutant, une question à la fois, expliqué EN AUDIO : lire fatigue l'utilisateur**
