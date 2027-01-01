@@ -65,8 +65,8 @@
    Do instead: garder la relance automatique (`REC.cf`, `HQT`) et lire la taille du fichier rendu avant de dire que l'export marche.
 
 ## User Directives
-1. **[2026-12-31] Tout en français, niveau débutant, une question à la fois, expliqué EN AUDIO : lire fatigue l'utilisateur**
-   Do instead: à chaque réponse, envoyer un MP3 (voix rapide et vivante, ton parlé : Piper fr_FR-tom, `--length-scale 0.78 --sentence-silence 0.12`), puis une ou deux phrases écrites au plus, avec les liens utiles.
+1. **[2027-01-01] Tout en français, niveau débutant, une question à la fois, SANS note vocale : lire fatigue l'utilisateur, qui préfère l'appel vocal en direct**
+   Do instead: ne plus envoyer de MP3 (consigne du 1er janvier, remplace celle du 31 décembre) ; répondre en quelques phrases courtes et parlées, avec les liens utiles. Appel : bouton « Parler à Claude » de la session, c'est l'utilisateur qui le lance.
 2. **[2026-12-23] Économiser le crédit : modèle le plus coûteux seulement quand c'est nécessaire**
    Do instead: confier les tâches routinières (relectures, inventaires, corrections cadrées) à des assistants moins coûteux ; garder le modèle principal pour la science des couleurs et les décisions.
 3. **[2027-01-01] Améliorer l'application de soi-même, sans attendre la demande ; proposer les nouveautés qui sortent**
