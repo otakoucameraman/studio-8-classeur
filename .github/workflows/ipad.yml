@@ -25,12 +25,12 @@ jobs:
           xcrun simctl install "$id" sortie/simulateur/Payload/Studio8.app
           xcrun simctl launch "$id" com.sixtinestudio8.ipad
           f="$(xcrun simctl get_app_container "$id" com.sixtinestudio8.ipad data)/Documents/essai.txt"
-          for i in $(seq 80); do grep -qE "^(FINI|RATÉ)" "$f" 2>/dev/null && break; sleep 3; done
+          for i in $(seq 110); do grep -qE "^(FINI|RATÉ)" "$f" 2>/dev/null && break; sleep 3; done
           sleep 3; xcrun simctl io "$id" screenshot sortie/essai.png || true
           cp "$f" sortie/essai.txt || true; echo "=== ESSAI"; cat "$f" || true; echo "=== FIN"
           sips -Z 1100 -s format jpeg -s formatOptions 45 sortie/essai.png --out essai.jpg >/dev/null && echo "=== IMAGE" && base64 -b 3000 -i essai.jpg && echo "=== FIN IMAGE"
           xcrun simctl spawn "$id" launchctl list | grep sixtine || echo "l'application s'est fermée"
-          grep -q "^FINI" "$f" && ! grep -q '"erreur"' "$f"
+          grep -q "^FINI" "$f" && ! grep -qE '"erreur"|ÉCHEC' "$f"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

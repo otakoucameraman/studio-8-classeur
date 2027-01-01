@@ -19,8 +19,9 @@ try {
   note('encodeur retenu : ' + JSON.stringify(await hqPlan(1920, 1080, 30)));
   note('export');
   let o = null; const ex = exportVideoHQ({ where: '', put: async b => { o = b; return 'x'; }, done: async () => {} });
-  await Promise.race([ex, new Promise(z => setTimeout(z, 90000))]);
-  r.export = o ? o.type + ' ' + o.size : document.querySelector('#mMsg').textContent; note('export : ' + r.export);
+  const suivi = setInterval(() => note(document.querySelector('#mMsg').textContent), 4000);
+  await Promise.race([ex, new Promise(z => setTimeout(z, 200000))]); clearInterval(suivi);
+  r.export = o ? o.type + ' ' + o.size : 'ÉCHEC ' + document.querySelector('#toast').textContent; note('export : ' + r.export);
   for (const s of MT.segs) s.b = 5; MT.segs.forEach((s, i) => { s.t0 = i * 5; }); changed(); mtRender(); mtSeek(5.45, false);
 } catch (x) { r.erreur = String(x && x.stack || x).slice(0, 500); }
 return JSON.stringify(r);

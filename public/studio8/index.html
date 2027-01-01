@@ -3311,10 +3311,10 @@ function probeFps(img,calm){ // cadence réelle de la vidéo : on lit une cinqua
 /* Un encodeur peut se dire prêt et ne jamais rendre une image (puce occupée, session perdue) : trois images d'essai avant de lui confier le film */
 const HQT=new Map(),FIGE='l\'encodeur vidéo de l\'appareil ne répond plus. Fermez les autres applications vidéo, puis relancez l\'export';
 /* Vide l'encodeur, sans attendre pour toujours s'il n'avance plus */
-function hqFin(e,pos){return new Promise((res,rej)=>{let p=pos(),w=0;const iv=setInterval(()=>{const q=pos();if(q!==p){p=q;w=0;}else if(++w>80){clearInterval(iv);rej(new Error(FIGE));}},250);e.flush().then(()=>{clearInterval(iv);res();},x=>{clearInterval(iv);rej(x);});});}
+function hqFin(e,pos){return new Promise((res,rej)=>{let p=pos(),w=0;const iv=setInterval(()=>{const q=pos();if(q!==p){p=q;w=0;}else if(++w>48){clearInterval(iv);rej(new Error(FIGE));}},250);e.flush().then(()=>{clearInterval(iv);res();},x=>{clearInterval(iv);rej(x);});});}
 async function hqTry(cfg){const k=JSON.stringify(cfg);if(HQT.has(k))return HQT.get(k);let e=null,to=0,ok=false;
   try{let n=0,bad=null;e=new VideoEncoder({output:()=>n++,error:x=>{bad=x;}});e.configure(cfg);const d=new Uint8Array(cfg.width*cfg.height*3/2).fill(128);
-    for(let i=0;i<3;i++){const f=new VideoFrame(d,{format:'I420',codedWidth:cfg.width,codedHeight:cfg.height,timestamp:Math.round(i*1e6/cfg.framerate)});e.encode(f,{keyFrame:!i});f.close();}
+    for(let i=0;i<8;i++){for(let j=i*977;j<cfg.width*cfg.height;j+=61)d[j]=j*(i+3)&255;const f=new VideoFrame(d,{format:'I420',codedWidth:cfg.width,codedHeight:cfg.height,timestamp:Math.round(i*1e6/cfg.framerate)});e.encode(f,{keyFrame:!i});f.close();}
     await Promise.race([e.flush(),new Promise((_,j)=>{to=setTimeout(()=>j(new Error('aucune réponse')),4000);})]);ok=n>0&&!bad;}
   catch(x){console.warn('encodeur écarté',cfg.codec,cfg.hardwareAcceleration||'',x);}
   clearTimeout(to);try{if(e&&e.state!=='closed')e.close();}catch(x){}if(ok)HQT.set(k,ok);return ok;}
@@ -3564,7 +3564,7 @@ async function exportVideoHQ(sink){
     if(!seq&&dirty)frame(); // un réglage pas encore affiché : il est d'abord appliqué sur l'image à l'écran
     REC={c:cur,cancel:false,hq:true};lockUI();bStop.hidden=false;bSave.hidden=true;hide.forEach(h=>$(h).hidden=true);msg.textContent='Préparation de l\'export…';
     if(seq)await mtCheckAll();
-    for(let j=0;j<nj&&!REC.cancel;j++){const r=await hqOne(jobs[j],j,jobs,msg);if(!r)break;if(r.note)note=r.note;info=r.info;
+    for(let j=0;j<nj&&!REC.cancel;j++){let r;try{r=await hqOne(jobs[j],j,jobs,msg);}catch(e){if(e.message!==FIGE||!REC.cf||REC.cancel||REC.re>6)throw e;HQT.set(REC.cf,false);REC.cf=null;REC.re=(REC.re||0)+1;console.warn('export : encodeur figé, essai du suivant');msg.textContent='L\'encodeur s\'est arrêté : nouvel essai avec un autre…';j--;continue;}if(!r)break;if(r.note)note=r.note;info=r.info;
       if(nj>1&&!via){r.w=await sink.put(r.blob,r.nm,null);r.blob=null;} // plan par plan : chaque fichier est enregistré dès qu'il est prêt
       out.push(r);}
   }catch(e){console.error(e);failed=true;toast('Export image par image impossible : '+(/M.moire GPU|OUT_OF_MEMORY/i.test(e.message||'')?'mémoire graphique insuffisante pour cette taille. Choisissez une taille plus petite.':(e.message||e)));}
@@ -3616,7 +3616,7 @@ async function hqOne(job,j,jobs,msg){ // un fichier : la vidéo affichée (job n
     const CS={primaries:'bt709',transfer:'iec61966-2-1',matrix:'bt709',fullRange:false}; // couleurs : celles de l'écran (sRVB), rangées en BT.709
     let oB=0,oN=0,b0=0,n0=0,mul=1; // octets et images déjà encodés
     venc=new VideoEncoder({output:(c,m)=>{oB+=c.byteLength;oN++;try{muxer.addVideoChunk(c,m&&m.decoderConfig?{decoderConfig:Object.assign({},m.decoderConfig,{colorSpace:CS})}:m);}catch(e){err=err||e;}},error:e=>{err=err||e;}});
-    venc.configure(plan.cfg);
+    venc.configure(plan.cfg);REC.cf=JSON.stringify(plan.cfg);
     if(audio&&!apass){aenc=new AudioEncoder({output:(c,m)=>{try{muxer.addAudioChunk(c,m);}catch(e){err=err||e;}},error:e=>{err=err||e;}});aenc.configure(acfg);}
     // cibles : image finale 8 bits, puis ses plans Y, U, V rangés pour une seule lecture
     const CW8=Math.ceil(EW/8),TW=2*CW8,TH=EH+EH/2,st=TW*4,cw=EW/2,chh=EH/2;
@@ -3630,7 +3630,7 @@ async function hqOne(job,j,jobs,msg){ // un fichier : la vidéo affichée (job n
       if(st===EW)Y.set(B.subarray(0,uo));else for(let r=0;r<EH;r++)Y.set(B.subarray(r*st,r*st+EW),r*EW);
       for(let r=0;r<chh;r++){const o=(EH+r)*st;Y.set(B.subarray(o,o+cw),uo+r*cw);Y.set(B.subarray(o+CW8*4,o+CW8*4+cw),vo+r*cw);}
       const vf=new VideoFrame(Y,{format:'I420',codedWidth:EW,codedHeight:EH,timestamp:Math.round(q.gi*1e6/fps),duration:Math.round(1e6/fps),colorSpace:CS});
-      if(APPLE_WEB&&q.gi&&q.gi%gop===0&&oN>n0+gop/2){ // l'encodeur d'Apple règle son débit sur l'horloge : nourri plus vite que le temps réel, il livre jusqu'à deux fois moins que demandé. On compare et on corrige à chaque seconde de film.
+      if(APPLE_WEB&&!REC.re&&q.gi&&q.gi%gop===0&&oN>n0+gop/2){ // l'encodeur d'Apple règle son débit sur l'horloge : nourri plus vite que le temps réel, il livre jusqu'à deux fois moins que demandé. On compare et on corrige à chaque seconde de film.
         const got=(oB-b0)*8*fps/(oN-n0),all=oB*8*fps/oN,want=plan.cfg.bitrate;mul=all>want*1.1?Math.max(.8,mul*.75):Math.min(3,Math.max(1,mul*Math.min(1.7,Math.max(.6,want/got))**.8));b0=oB;n0=oN;venc.configure(Object.assign({},plan.cfg,{bitrate:Math.round(Math.min(24e7,want*mul))}));}
       venc.encode(vf,{keyFrame:q.gi%gop===0});vf.close();};
     let aDone=0,pFirst=true;const aEnd=Math.round(total*48000);
@@ -3686,7 +3686,7 @@ async function hqOne(job,j,jobs,msg){ // un fichier : la vidéo affichée (job n
       pass(PR.yuv,X.pk,{uTex:X.rt.tex,uSz:[EW,EH],uCW:CW8});gl.bindBuffer(gl.PIXEL_PACK_BUFFER,q.b);gl.readPixels(0,0,TW,TH,gl.RGBA,gl.UNSIGNED_BYTE,0);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
       q.s=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);q.gi=gi;q.on=true;gl.flush();await turn();
       {const lim=Math.min((gi+1)/fps+.5,g?g.t0+g.len:p<segs.length?segs[p].t0:total);await musPrep(lim);feedTo(lim,g);if(apass&&g)await feedPass(g,g.t0,lim);}if(err)throw err;
-      for(let w=0,o=oN;venc.encodeQueueSize>3&&!REC.cancel&&!err;){await new Promise(r=>{const to=setTimeout(r,250);venc.addEventListener('dequeue',()=>{clearTimeout(to);r();},{once:true});});if(oN!==o){o=oN;w=0;}else if(++w>80)throw new Error(FIGE);}
+      for(let w=0,o=oN;venc.encodeQueueSize>3&&!REC.cancel&&!err;){await new Promise(r=>{const to=setTimeout(r,250);venc.addEventListener('dequeue',()=>{clearTimeout(to);r();},{once:true});});if(oN!==o){o=oN;w=0;}else if(++w>48)throw new Error(FIGE);}
       if(gi%2===0){const left=(performance.now()-t0)/1000/(gi+1)*(N-gi-1);msg.textContent=pre+'Export image par image : '+Math.round(100*(gi+1)/N)+' %'+(gi>6?' — reste environ '+(left>90?Math.round(left/60)+' min':Math.max(1,Math.round(left))+' s'):'')+' — gardez l\'application à l\'écran';}
     }
     if(REC.cancel)return null;
