@@ -102,7 +102,7 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   /** Coups de cœur et petites notes du client (noms en ligne). */
   notes?: Record<string, Remark>;
   /** Album de livraison : occasion et textes choisis. */
-  theme?: string; message?: string; thanks?: string; cover?: string; until?: number; design?: Design | null;
+  theme?: string; message?: string; thanks?: string; date?: string; cover?: string; until?: number; design?: Design | null;
   /** Album à solder : le client regarde (photos réduites), sans pouvoir télécharger ; `days` : jours de téléchargement à partir du solde. */
   locked?: boolean; days?: number; /** Reste à payer, en FCFA. */ due?: number; /** Vidéos, en plus des `count` photos. */ videos?: number }
 /** Le caractère d'un album (listes CHOICE et TYPE de cloud/album.html) ; ce qui manque est tiré au sort par la page. */

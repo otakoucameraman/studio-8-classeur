@@ -84,6 +84,8 @@ function guessTheme(p: Project, where: string): string {
 
 /** Un envoi à la fois : deux envois du même dossier en même temps se mélangeraient. */
 let sending = false;
+/** La page du client se met en ligne à part : sans cela, il ne voit pas ce que montre l'aperçu. */
+const OLD_PAGE = "La page en ligne du studio n'est pas à jour : le client ne verra pas les animations de l'aperçu, et les vidéos peuvent ne pas partir. Mettez-la à jour avant d'envoyer.";
 /** « DIAWARA - 24 décembre » : le nom, et la date écrite à la suite (l'année vient des dossiers au-dessus). */
 function nameAndDate(name: string, dir: string): [string, string] {
   const m = /^(.*\S)\s+[-–]\s+(\d{1,2}(?:er)?\s+\p{L}+)(\s+20\d\d)?$/u.exec(name.normalize("NFC"));
@@ -98,17 +100,18 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   let at = src.at ?? "";
   const o = settings.online, who = personLabel(p.category).toLowerCase();
   const m = modal(edit ? `Modifier l'album · ${p.client || p.name}` : `Nouvel album pour le ${who} · ${p.name}`, { wide: true, onClose: () => live.stop() });
-  let list: Entry[] = [], films: Film[] = [], reading = 0, cover = "";
+  let list: Entry[] = [], films: Film[] = [], reading = 0, cover = "", online = 0;
   const grid = h("div.alb-grid"), count = h("div.strong", "Recherche des photos…"), room = h("div.small.muted"), stale = h("div.small.warn-text"), warn = h("div.small.warn-text");
   const input = (value: string, placeholder = "") => h("input", { type: "text", value, placeholder, spellcheck: false }) as HTMLInputElement;
   const area = (value: string, rows: number) => h("textarea", { rows }, value) as HTMLTextAreaElement;
   const [short, day] = nameAndDate(p.name, dir);
-  const name = input(p.client || (!own && !edit && isExportFolder(p.name) ? "" : short.charAt(0).toUpperCase() + short.slice(1)), "Ex. Awa Koné"), date = input(p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : day), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
+  const name = input(p.client || (!own && !edit && isExportFolder(p.name) ? "" : short.charAt(0).toUpperCase() + short.slice(1)), "Ex. Awa Koné"), date = input(p.album?.date || (p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : day)), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
   const g = p.album?.url ? p.album : null, words = (id: string) => { const t = THEMES.find((x) => x[0] === id)!; const one = !list.length && films.length === 1; return [films.length ? t[2].replace("vos photos", one ? "votre vidéo" : list.length ? "vos photos et vos vidéos" : "vos vidéos").replace("de les regarder", one ? "de la regarder" : "de les regarder") : t[2], t[3] || o.thanks]; };
   let theme = g?.theme ?? guessTheme(p, dir);
   const message = area(g?.message || words(theme)[0], 2), thanks = area(g?.thanks || words(theme)[1], 4);
   // Le dessin, nouveau pour chaque album : choisi par Claude, ou tiré au sort. Les deux sont gardés tant que la fenêtre est ouverte.
-  let art: Design | null = g?.design?.concept ? g.design : null, luck: Design | null = !g || art ? null : g.design ?? { concept: "", message: "", thanks: "", seed: g.id, style: {}, motif: [], rows: [], css: "" };
+  const drawn = g?.design?.css ? null : g?.design; // dessiné avant les animations : il en reçoit de nouvelles
+  let art: Design | null = drawn?.concept ? drawn : null, luck: Design | null = !g || art ? null : drawn ?? { concept: "", message: "", thanks: "", seed: g.id, style: {}, motif: [], rows: [], css: "" };
   let artOf = "", byClaude = edit ? !!art : o.claude && !!settings.claudeKey;
   const said = (el: HTMLTextAreaElement, i: 0 | 1) => { const v = el.value.trim(); return [words(theme)[i], [art?.message, art?.thanks][i]].includes(v) ? "" : v; };
   const artSeg = h("div.seg"), artHint = h("span.hint");
@@ -206,6 +209,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const send = async (design: Design) => {
     if (!name.value.trim()) { toast(`Écrivez le nom du ${who} : il est sur la couverture de l'album`); return name.focus(); }
     const order = [cover, ...list.map((e) => e.path).filter((x) => x !== cover)].filter(Boolean);
+    if (online && online < 9 && !(await confirmBox("Votre page en ligne est ancienne", OLD_PAGE, "Envoyer quand même"))) return;
     if (sending) return toast("Un album est déjà en cours d'envoi. Attendez qu'il soit fini.");
     sending = go.disabled = true; prog.el.style.display = "";
     o.studio = studio.value.trim(); if (!theme && !design.concept) o.thanks = thanks.value.trim(); o.dlDays = days; if (locked) { o.wave = wave.value.trim(); o.payPhone = payPhone.value.trim(); } saveSettings();
@@ -246,7 +250,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   dropZone(m.body, async (l) => add(await entries(l)));
   const dirOf = () => (list[0] ?? films[0]?.e)?.dir ?? dir;
   let used = -1; const paintRoom = () => { if (used >= 0) room.textContent = `Votre espace en ligne : ${fmtSize(used)} utilisés sur ${Math.max(10, o.maxGo)} Go${o.maxGo > 10 ? "" : " gratuits"}.`; };
-  api.onlineUsage(cfg()).then((u) => { used = u.used; paintRoom(); stale.textContent = (u.album ?? 0) < 8 ? "Votre page en ligne n'est pas encore à jour : en attendant, les vidéos ne partent pas" + ((u.album ?? 0) < 7 ? " et le client verra l'ancien album simple, sans les animations." : ".") : ""; autoHint.textContent = u.wave ? "Paiement Wave relié : dès que le montant est payé, l'album se débloque tout seul." : "Quand le client dit avoir payé, l'application vous prévient : vérifiez dans Wave, puis débloquez en un clic."; }, () => {});
+  api.onlineUsage(cfg()).then((u) => { used = u.used; online = u.album ?? 1; paintRoom(); stale.textContent = online < 9 ? OLD_PAGE : ""; autoHint.textContent = u.wave ? "Paiement Wave relié : dès que le montant est payé, l'album se débloque tout seul." : "Quand le client dit avoir payé, l'application vous prévient : vérifiez dans Wave, puis débloquez en un clic."; }, () => {});
   if (files.length) await add(await entries(files));
   else await load(own && dir === own ? await api.deliveryFolder(own).catch(() => dir) : dir);
 }

@@ -126,18 +126,15 @@ h1.short{font-size:clamp(104px,20vw,320px)}
 .gate input{font:inherit;font-size:22px;letter-spacing:.2em;text-align:center;width:190px;padding:13px;border:1px solid var(--ink);border-radius:0;background:none;color:inherit}
 .gate .e{color:#a3222c;min-height:1.6em;margin:12px 0 0}
 
-@media (prefers-reduced-motion:no-preference){
- .cover .im img{animation:z 2.4s cubic-bezier(.16,.8,.24,1) both}
- .cover .tx{animation:f 1.3s .25s ease both}
- @keyframes z{from{transform:scale(1.07)}}@keyframes f{from{opacity:0}}
-}
+.cover .im img{animation:z 2.4s cubic-bezier(.16,.8,.24,1) both}
+.cover .tx{animation:f 1.3s .25s ease both}
+@keyframes z{from{transform:scale(1.07)}}@keyframes f{from{opacity:0}}
 /* Album à solder : la photo ne s'enregistre pas d'un appui long, ne s'imprime pas, et se voile quand la page n'est plus au premier plan. */
 .locked{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .locked img{pointer-events:none}
 .locked main img,.locked dialog img{-webkit-user-drag:none}
 .veil main img,.veil dialog img,.veil dialog canvas{filter:blur(40px)!important}
 @media print{.locked body{display:none!important}}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.pl img{transition:none}}
 </style>
 <style>
 /* ---------- la photo en grand, pour tous les albums ---------- */
@@ -262,22 +259,20 @@ html:has(.neo){background:var(--ink)}
 .films figcaption{margin-top:12px;font:500 15px/1.4 var(--ui);opacity:.8;overflow-wrap:anywhere}
 .lire{position:absolute;left:50%;top:50%;width:clamp(64px,8vw,104px);aspect-ratio:1;translate:-50% -50%;display:grid;place-items:center;border-radius:50%;color:#fff;background:rgba(20,20,24,.42);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.34);transition:scale .5s cubic-bezier(.3,1.7,.5,1),background .3s;pointer-events:none}
 .lire svg{width:40%;fill:currentColor;translate:6% 0}button:hover>.lire{scale:1.12;background:rgba(20,20,24,.62)}button:active>.lire{scale:.92}
-@media (prefers-reduced-motion:no-preference){.films .lire::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 2px rgba(255,255,255,.5);animation:onde 2.8s ease-out infinite}@keyframes onde{from{scale:1;opacity:.8}70%,to{scale:1.7;opacity:0}}}
+.films .lire::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 2px rgba(255,255,255,.5);animation:onde 2.8s ease-out infinite}@keyframes onde{from{scale:1;opacity:.8}70%,to{scale:1.7;opacity:0}}
 .duree{position:absolute;right:12px;bottom:12px;padding:3px 10px;border-radius:99px;color:#fff;background:rgba(0,0,0,.55);font:600 14px var(--ui);pointer-events:none}
 #cine{position:absolute;left:0;top:0;z-index:3;background:#000;border-radius:4px;touch-action:manipulation}
 .vid{list-style:none;margin:26px 0 0;padding:0;display:grid;gap:14px}.vid li{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px}.vid img{width:112px;height:72px;object-fit:cover;border-radius:8px}.vid div{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}.vid small{display:block;font-size:14px;opacity:.7}.vid .big{margin:0}
 @media (hover:hover){.neo .pl,.ruban button.la,.hero .carte{cursor:none}}
 
-@media (prefers-reduced-motion:no-preference){
- .hero .carte{animation:rideau 1.5s var(--ease) both}@keyframes rideau{from{clip-path:inset(46% 30% round 60px);scale:1.12}60%{clip-path:inset(0 round var(--rc))}to{clip-path:inset(0 round var(--rc))}}
- [data-lever=iris] .hero .carte{animation-name:iris}@keyframes iris{from{clip-path:circle(0 at 50% 34%)}to{clip-path:circle(120% at 50% 34%)}}
- [data-lever=envol] .hero .carte{animation:envol 1.3s var(--pop) both}@keyframes envol{from{translate:0 105vh;rotate:-24deg;scale:.6}}
- [data-lever=volet] .hero .carte{animation-name:volet}@keyframes volet{from{clip-path:inset(0 0 100% 0 round var(--rc))}to{clip-path:inset(0 round var(--rc))}}
- .hero .carte img{animation:zoome 2.2s var(--ease) both}@keyframes zoome{from{scale:1.35}}
- .hero h1 u{animation:lettre 1.1s calc(.45s + var(--i)*.055s) var(--pop) both}@keyframes lettre{from{transform:translateY(.7em) rotate(9deg);opacity:0}}
- .hero .pied,.hero .haut{animation:lettre .9s 1s var(--ease) both}
-}
-@media (prefers-reduced-motion:reduce){.neo *,dialog *{transition:none!important;animation:none!important}}
+/* Toujours animé, choix du studio : un téléphone en économie de batterie demande lui aussi « moins de mouvements ». */
+.hero .carte{animation:rideau 1.5s var(--ease) both}@keyframes rideau{from{clip-path:inset(46% 30% round 60px);scale:1.12}60%{clip-path:inset(0 round var(--rc))}to{clip-path:inset(0 round var(--rc))}}
+[data-lever=iris] .hero .carte{animation-name:iris}@keyframes iris{from{clip-path:circle(0 at 50% 34%)}to{clip-path:circle(120% at 50% 34%)}}
+[data-lever=envol] .hero .carte{animation:envol 1.3s var(--pop) both}@keyframes envol{from{translate:0 105vh;rotate:-24deg;scale:.6}}
+[data-lever=volet] .hero .carte{animation-name:volet}@keyframes volet{from{clip-path:inset(0 0 100% 0 round var(--rc))}to{clip-path:inset(0 round var(--rc))}}
+.hero .carte img{animation:zoome 2.2s var(--ease) both}@keyframes zoome{from{scale:1.35}}
+.hero h1 u{animation:lettre 1.1s calc(.45s + var(--i)*.055s) var(--pop) both}@keyframes lettre{from{transform:translateY(.7em) rotate(9deg);opacity:0}}
+.hero .pied,.hero .haut{animation:lettre .9s 1s var(--ease) both}
 </style>
 </head>
 <body>
@@ -328,7 +323,7 @@ async function load() {
   if (r.status === 401) return askPin(j.error);
   if (!r.ok || j.kind !== "album") return tell("Album introuvable", "Il a peut-être expiré. Écrivez au studio pour recevoir un nouveau lien.");
   try { if (pin) sessionStorage.setItem("pin-" + id, pin); } catch {}
-  G = j; if (G.hd === undefined) G.hd = true; if (G.locked) guard(); await dress();
+  G = j; G.design = null; /* dessiné avant les animations : le lien s'anime comme les autres */ if (G.hd === undefined) G.hd = true; if (G.locked) guard(); await dress();
 }
 /** Photos pas encore soldées. Aucune page web ne peut interdire une capture d'écran : ce qui protège, c'est que l'image reçue est petite (et signée, si le studio le veut). Ceci gêne seulement les gestes simples. */
 function guard() {
@@ -538,7 +533,7 @@ function show() {
 const sheet = (l) => G.design || G.photos.length < 2 ? l : el("details", {}, el("summary", {}, "Choisir photo par photo"), l);
 
 // ---------- le dessin animé ----------
-const calm = matchMedia("(prefers-reduced-motion:reduce)"), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const svg = (d, cls) => { const s = lines([d], "0 0 24 24"); s.setAttribute("class", cls || ""); return s; };
 const PLAY = "M8 5l11 7-11 7z", DOWN = "M12 4v11M7 11l5 5 5-5M5 20h14";
 const petals = [0, 1, 2, 3, 4].map((i) => { const a = i * 1.2566 - 1.57, p = (r, t) => `${(12 + r * Math.cos(a + t)).toFixed(1)} ${(12 + r * Math.sin(a + t)).toFixed(1)}`; return `M${p(2.4, 0)}C${p(7, -.75)} ${p(11.5, -.5)} ${p(10, 0)}C${p(11.5, .5)} ${p(7, .75)} ${p(2.4, 0)}`; }).join("") + "M12 9.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 0 0 0-4.8z";
@@ -616,13 +611,13 @@ let awake = null;
 /** Tout ce qui bouge avec le défilement, la souris et le doigt. */
 function wake() {
   awake?.abort(); awake = new AbortController(); const { signal } = awake;
-  const A = $("album"), one = (s) => A.querySelector(s), all = (s) => [...A.querySelectorAll(s)], still = calm.matches;
+  const A = $("album"), one = (s) => A.querySelector(s), all = (s) => [...A.querySelectorAll(s)];
   const sol = one(".sol"), [soft, vif] = sol.children, box = one(".mosa"), hero = one(".hero"), carte = one(".carte"), bas = one(".bas"), words = all(".mot span"), track = one(".ruban div"), fan = one(".eventail"), quai = one(".quai"), end = one(".dl");
   // les photos arrivent une par une ; chaque rangée donne sa couleur au fond
   const ground = (t) => { const h = muddy(F.teinte === "photo" ? t.H : F.teinte === "seconde" ? t.K : (t.H + 180) % 360); return `hsl(${h} ${F.fond === "clair" ? Math.round(34 + 30 * t.s) : Math.round(30 + (F.fond === "vif" ? 46 : 26) * t.s)}% ${F.fond === "clair" ? 85 : F.fond === "vif" ? 30 : 18}%)`; };
   const tone = new WeakMap(), base = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim();
   const paint = (im) => { if (!im?.complete || !im.naturalWidth) return; if (!tone.has(im)) { let t = null; try { t = hues(im); } catch {} tone.set(im, t ? ground(t) : F.fond === "clair" ? "#e4e2de" : "#26262a"); } sol.style.setProperty("--fond", tone.get(im)); };
-  const eye = "IntersectionObserver" in window && !still ? new IntersectionObserver((l) => l.filter((e) => e.isIntersecting).forEach((e, i) => { eye.unobserve(e.target); e.target.style.transitionDelay = i * 90 + "ms"; e.target.classList.remove("cache"); setTimeout(() => e.target.style.transitionDelay = "", 900 + i * 90); }), { rootMargin: "0px 0px -6% 0px" }) : null;
+  const eye = "IntersectionObserver" in window ? new IntersectionObserver((l) => l.filter((e) => e.isIntersecting).forEach((e, i) => { eye.unobserve(e.target); e.target.style.transitionDelay = i * 90 + "ms"; e.target.classList.remove("cache"); setTimeout(() => e.target.style.transitionDelay = "", 900 + i * 90); }), { rootMargin: "0px 0px -6% 0px" }) : null;
   const lay = () => { mosaic(box); if (eye) all(".pl").forEach((c, i) => { if (c.getBoundingClientRect().top < innerHeight) return; c.style.setProperty("--a", (i % 2 ? 4 : -4) + "deg"); c.style.setProperty("--c", i % 2 ? 1 : -1); c.classList.add("cache"); eye.observe(c); }); };
   /** Le nom prend toute la place possible, jamais plus. */
   const h1 = one("h1"), name = () => { h1.style.setProperty("--k", 1); const w = Math.max(...[...h1.children].map((b) => b.offsetWidth)), side = hero.classList.contains("port") && innerWidth > innerHeight, pad = h1.getBoundingClientRect(), room = side ? innerWidth - carte.offsetWidth - 2 * Math.min(carte.offsetLeft, innerWidth - carte.offsetLeft - carte.offsetWidth) + -20 : innerWidth - 2 * Math.max(20, F.forme === "miroir" ? 24 : pad.left); h1.style.setProperty("--k", Math.min(1, room / (w * 1.02)).toFixed(3)); h1.style.maxWidth = room + "px"; carte.style.bottom = F.forme === "tirage" && hero.classList.contains("port") && !side ? bas.offsetHeight + 54 + "px" : ""; };
@@ -631,25 +626,23 @@ function wake() {
   let due = 0; const ask = () => { due ||= requestAnimationFrame(move); };
   function move() {
     due = 0; const y = scrollY, H = innerHeight, p = clamp(y / H, 0, 1);
-    if (!still) {
-      soft.style.transform = vif.style.transform = `translateY(${-(y * .12) % parseFloat(sol.style.getPropertyValue("--pas"))}px)`;
-      if (p < 1) { carte.style.transform = `translateY(${p * 14}vh) scale(${1 - p * .16}) rotate(${p * -3}deg)`; bas.style.transform = `translateY(${p * -22}vh)`; }
-      if (words.length) { const r = words[0].parentElement.getBoundingClientRect(), q = (H * .86 - r.top) / (r.height + H * .34) * words.length; words.forEach((w, i) => w.style.setProperty("--o", clamp(q - i, .16, 1))); }
-      if (fan) { const r = fan.getBoundingClientRect(), q = clamp((H - r.top) / (H * .8), 0, 1), e = 1 - (1 - q) ** 3, m = (fan.children.length - 1) / 2; [...fan.children].forEach((c, i) => { const d = i - m; c.style.zIndex = 9 - Math.abs(d); const x = Math.min(17, 2000 / innerWidth + 8);
-        c.style.transform = F.fin === "pile" ? `translate(${d * e * 5}vw,${(i * 53 % 7 - 3) * e}vh) rotate(${(i * 37 % 23 - 11) * e}deg)` : F.fin === "fil" ? `translate(${d * e * x * 1.15}vw,${(1 - d * d / 4) * 7 * e - 16}vh) rotate(${-d * 3 * e}deg) scale(.66)` : `translateX(${d * e * x}vw) rotate(${d * e * 7}deg) scale(${1 - Math.abs(d) * .07})`; }); }
-    }
+    soft.style.transform = vif.style.transform = `translateY(${-(y * .12) % parseFloat(sol.style.getPropertyValue("--pas"))}px)`;
+    if (p < 1) { carte.style.transform = `translateY(${p * 14}vh) scale(${1 - p * .16}) rotate(${p * -3}deg)`; bas.style.transform = `translateY(${p * -22}vh)`; }
+    if (words.length) { const r = words[0].parentElement.getBoundingClientRect(), q = (H * .86 - r.top) / (r.height + H * .34) * words.length; words.forEach((w, i) => w.style.setProperty("--o", clamp(q - i, .16, 1))); }
+    if (fan) { const r = fan.getBoundingClientRect(), q = clamp((H - r.top) / (H * .8), 0, 1), e = 1 - (1 - q) ** 3, m = (fan.children.length - 1) / 2; [...fan.children].forEach((c, i) => { const d = i - m; c.style.zIndex = 9 - Math.abs(d); const x = Math.min(17, 2000 / innerWidth + 8);
+      c.style.transform = F.fin === "pile" ? `translate(${d * e * 5}vw,${(i * 53 % 7 - 3) * e}vh) rotate(${(i * 37 % 23 - 11) * e}deg)` : F.fin === "fil" ? `translate(${d * e * x * 1.15}vw,${(1 - d * d / 4) * 7 * e - 16}vh) rotate(${-d * 3 * e}deg) scale(.66)` : `translateX(${d * e * x}vw) rotate(${d * e * 7}deg) scale(${1 - Math.abs(d) * .07})`; }); }
     quai.classList.toggle("bas", y < H * .6 || end.getBoundingClientRect().top < H * .75);
     const mid = document.elementsFromPoint(innerWidth / 2, H / 2).find((e) => e.dataset?.k); if (mid) paint(mid.firstElementChild); else if (y < H * .5) sol.style.setProperty("--fond", tone.get(carte.firstElementChild) || base);
   }
   addEventListener("scroll", ask, { passive: true, signal }); const c0 = carte.firstElementChild; c0.complete ? (paint(c0), ask()) : c0.addEventListener("load", () => { paint(c0); ask(); }); ask();
-  if (track) reel(track, still, signal);
+  if (track) reel(track, signal);
   // la souris : le papier peint s'allume, la photo s'incline vers elle
   const mouse = el("div", { className: "suit", "aria-hidden": "true" }, "Ouvrir"); A.append(mouse);
   let mx = 0, my = 0, x = 0, yy = 0, run = 0, sur = null; const glow = (e) => { vif.style.setProperty("--x", e.clientX + "px"); vif.style.setProperty("--y", e.clientY + 420 + (scrollY * .12) % parseFloat(sol.style.getPropertyValue("--pas")) + "px"); vif.classList.add("on"); };
   const leave = () => { if (sur) { sur.classList.remove("sur"); sur.style.transform = ""; sur = null; } };
   const chase = () => { x += (mx - x) * .2; yy += (my - yy) * .2; mouse.style.transform = `translate(${x}px,${yy}px)`; run = Math.abs(mx - x) + Math.abs(my - yy) > .3 ? requestAnimationFrame(chase) : 0; };
   A.onpointermove = ((e) => {
-    if (e.pointerType !== "mouse" || still) return; mx = e.clientX; my = e.clientY; glow(e); run ||= requestAnimationFrame(chase);
+    if (e.pointerType !== "mouse") return; mx = e.clientX; my = e.clientY; glow(e); run ||= requestAnimationFrame(chase);
     const c = e.target.closest?.(".pl:not(.cache)"), on = !!e.target.closest?.(".pl,.carte,.ruban .la"); mouse.classList.toggle("on", on);
     if (c !== sur) leave(); if (!c) return; if (!sur) { sur = c; c.classList.add("sur"); }
     const r = c.getBoundingClientRect(), u = (mx - r.left) / r.width, v = (my - r.top) / r.height; c.style.setProperty("--sx", u * 100 + "%"); c.style.setProperty("--sy", v * 100 + "%");
@@ -657,12 +650,12 @@ function wake() {
   });
   A.onpointerleave = (() => { leave(); mouse.classList.remove("on"); vif.classList.remove("on"); });
   // le doigt : le papier peint s'allume et des petits dessins sautent sous le toucher
-  A.onpointerdown = ((e) => { if (still) return; if (e.pointerType !== "mouse") { glow(e); setTimeout(() => vif.classList.remove("on"), 420); } });
+  A.onpointerdown = ((e) => { if (e.pointerType !== "mouse") { glow(e); setTimeout(() => vif.classList.remove("on"), 420); } });
   A.onclick = ((e) => { if (e.detail && !e.target.closest("a,.dl,.quai")) burst(e.clientX, e.clientY, A); });
 }
 /** Une poignée de petits dessins qui sautent. */
 function burst(x, y, where) {
-  if (calm.matches || !F) return; const l = F.motifs, n = F.toucher === "anneau" ? 12 : 10, R = Math.random;
+  if (!F) return; const l = F.motifs, n = F.toucher === "anneau" ? 12 : 10, R = Math.random;
   for (let i = 0; i < n; i++) {
     const s = svg(l[i % l.length], "eclat"), a = i / n * 6.283 + (F.toucher === "anneau" ? 0 : R() * .5), t = `translate(${x}px,${y}px)`; where.append(s);
     const to = F.toucher === "pluie" ? [(R() - .5) * 260, 160 + R() * 180, (R() - .5) * 120, -70 - R() * 50] : F.toucher === "bulles" ? [(R() - .5) * 170, -190 - R() * 170, (R() - .5) * 110, -60 - R() * 50] : F.toucher === "anneau" ? [Math.cos(a) * 150, Math.sin(a) * 150, Math.cos(a) * 125, Math.sin(a) * 125] : ((d) => [Math.cos(a) * d * 1.15, Math.sin(a) * d * 1.15 + 70, Math.cos(a) * d, Math.sin(a) * d])(70 + R() * 90), w = R() * 200 - 100;
@@ -670,15 +663,15 @@ function burst(x, y, where) {
   }
 }
 /** Le ruban : la photo du milieu est devant, les autres pivotent. À la souris, on tire. */
-function reel(t, still, signal) {
+function reel(t, signal) {
   const l = [...t.children]; if (F.ruban === "roue") { t.style.perspective = "none"; t.style.setProperty("--dessous", "26svh"); }
-  const turn = () => { const m = t.scrollLeft + t.clientWidth / 2; l.forEach((c) => { const d = clamp((c.offsetLeft + c.offsetWidth / 2 - m) / c.offsetWidth, -2, 2), a = Math.min(1, Math.abs(d)); c.classList.toggle("la", a < .5); if (still) return; const b = clamp(d, -1, 1); c.style.zIndex = 9 - Math.round(Math.abs(d) * 3);
+  const turn = () => { const m = t.scrollLeft + t.clientWidth / 2; l.forEach((c) => { const d = clamp((c.offsetLeft + c.offsetWidth / 2 - m) / c.offsetWidth, -2, 2), a = Math.min(1, Math.abs(d)); c.classList.toggle("la", a < .5); const b = clamp(d, -1, 1); c.style.zIndex = 9 - Math.round(Math.abs(d) * 3);
     c.style.transform = F.ruban === "paquet" ? `translateX(${d * -46}%) scale(${1 - Math.min(2, Math.abs(d)) * .13}) rotate(${b * 5}deg)` : F.ruban === "roue" ? `translateY(${d * d * 9}%) rotate(${d * 9}deg)` : `rotateY(${b * -34}deg) translateZ(${-a * 90}px) scale(${1 - a * .1})`; }); };
   let run = 0; t.addEventListener("scroll", () => run ||= requestAnimationFrame(() => { run = 0; turn(); }), { passive: true });
   const start = () => { const c = l[Math.min(2, l.length - 1)]; t.scrollTo({ left: c.offsetLeft + c.offsetWidth / 2 - t.clientWidth / 2, behavior: "instant" }); turn(); }; start(); addEventListener("resize", turn, { signal });
   let from = null, moved = 0; t.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && !e.button) { from = { x: e.clientX, s: t.scrollLeft, v: 0, p: e.clientX }; moved = 0; } });
   addEventListener("pointermove", (e) => { if (!from) return; moved = Math.max(moved, Math.abs(e.clientX - from.x)); if (moved > 5) { t.classList.add("tire"); from.v = from.v * .6 + (e.clientX - from.p) * .4; from.p = e.clientX; t.scrollLeft = from.s - (e.clientX - from.x); } }, { signal });
-  addEventListener("pointerup", () => { if (!from) return; const v = from.v; from = null; if (moved <= 5) return; const m = t.scrollLeft + t.clientWidth / 2 - v * 14, c = l.reduce((a, b) => Math.abs(b.offsetLeft + b.offsetWidth / 2 - m) < Math.abs(a.offsetLeft + a.offsetWidth / 2 - m) ? b : a); t.scrollTo({ left: c.offsetLeft + c.offsetWidth / 2 - t.clientWidth / 2, behavior: still ? "instant" : "smooth" }); setTimeout(() => t.classList.remove("tire"), 600); }, { signal });
+  addEventListener("pointerup", () => { if (!from) return; const v = from.v; from = null; if (moved <= 5) return; const m = t.scrollLeft + t.clientWidth / 2 - v * 14, c = l.reduce((a, b) => Math.abs(b.offsetLeft + b.offsetWidth / 2 - m) < Math.abs(a.offsetLeft + a.offsetWidth / 2 - m) ? b : a); t.scrollTo({ left: c.offsetLeft + c.offsetWidth / 2 - t.clientWidth / 2, behavior: "smooth" }); setTimeout(() => t.classList.remove("tire"), 600); }, { signal });
   t.addEventListener("click", (e) => { if (moved > 5) { e.stopPropagation(); e.preventDefault(); moved = 0; } }, true);
 }
 
@@ -773,7 +766,7 @@ const lb = $("lb"), stage = $("stage"), strip = $("strip"), lbg = $("lbg"), cine
 let halt = () => {};
 /** Un ressort : la valeur va de `x` à `to` en gardant l'élan `v`. */
 function spring(x, to, v, on, end, k = 210, c = 25) {
-  halt(); if (calm.matches) { on(to); end?.(); return; }
+  halt();
   let t = 0, id = requestAnimationFrame(function step(now) {
     const dt = Math.min(.034, (now - (t || now - 16)) / 1000) / 4; t = now;
     for (let i = 0; i < 4; i++) { v += (-k * (x - to) - c * v) * dt; x += v * dt; }

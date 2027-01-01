@@ -59,6 +59,8 @@ pub struct Gallery {
     pub design: Option<crate::album_art::Design>,
     pub message: String,
     pub thanks: String,
+    /// Date écrite sur la couverture.
+    pub date: String,
     /// Photo de couverture (nom en ligne).
     pub cover: String,
     /// Album : fin du téléchargement en haute définition (0 = sans fin) ; l'album reste visible ensuite.
@@ -835,7 +837,7 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
     check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
     g.url = format!("{base}/a/{}", g.id);
     // Gardés pour la prochaine mise à jour de l'album.
-    (g.theme, g.message, g.thanks) = (req.theme.clone(), req.message.clone(), req.thanks.clone());
+    (g.theme, g.message, g.thanks, g.date) = (req.theme.clone(), req.message.clone(), req.thanks.clone(), req.date.clone());
     g.design = req.design.clone();
     g.published = projects::now();
     g.count = total as u32;

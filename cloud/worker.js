@@ -175,9 +175,9 @@ async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "", ask = new URL(req.url).searchParams;
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 8 });
+  if (parts[0] === "ping") return json({ ok: true, album: 9 });
   // Place prise sur le stockage gratuit.
-  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY, album: 8 });
+  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY, album: 9 });
   // /api/admin/g/<id>/...
   const [g, id, what, name] = parts;
   if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
