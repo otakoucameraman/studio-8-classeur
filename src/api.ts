@@ -104,7 +104,12 @@ export interface Gallery { id: string; url: string; published: number; count: nu
   /** Album de livraison : occasion et textes choisis. */
   theme?: string; message?: string; thanks?: string; date?: string; cover?: string; until?: number; design?: Design | null;
   /** Album à solder : le client regarde (photos réduites), sans pouvoir télécharger ; `days` : jours de téléchargement à partir du solde. */
-  locked?: boolean; days?: number; /** Reste à payer, en FCFA. */ due?: number; /** Vidéos, en plus des `count` photos. */ videos?: number }
+  locked?: boolean; days?: number; /** Reste à payer, en FCFA. */ due?: number; /** Vidéos, en plus des `count` photos. */ videos?: number;
+  /** Espace du client où l'album est rangé, et son lien : le même à chaque séance. */
+  space?: string; spaceUrl?: string }
+export interface Space { slug: string; url: string; name: string; visits: number; at: number }
+/** Carte de fidélité du studio (`every` : 0 = pas de carte), et les espaces des clients. */
+export interface Loyalty { every: number; gift: string; phone: string; list?: Space[] }
 /** Le caractère d'un album (listes CHOICE et TYPE de cloud/album.html) ; ce qui manque est tiré au sort par la page. */
 export interface Style { lettres: string; fond: string; teinte: string; forme: string; lever: string; ruban: string; arrivee: string; toucher: string; fin: string; semis: string; coin: number; motifs: { nom: string; d: string }[] }
 /** Le dessin d'un album, choisi par Claude (`concept` : son idée) ou tiré au sort. `css`, `motif` et `rows` : les albums dessinés avant, affichés tels quels. */
@@ -310,6 +315,11 @@ export const api = {
   /** Le client a soldé : le même lien s'ouvre au téléchargement. */
   albumUnlock: (cfg: OnlineCfg, project: string) => call<Gallery>("album_unlock", { cfg, project }),
   albumRemove: (cfg: OnlineCfg, project: string) => call<void>("album_remove", { cfg, project }),
+  spaces: (cfg: OnlineCfg) => call<Loyalty>("spaces", { cfg }),
+  loyaltySave: (cfg: OnlineCfg, card: Loyalty) => call<void>("loyalty_save", { cfg, card }),
+  /** Range des albums déjà en ligne dans l'espace du client ; `slug` vide : un nouvel espace à ce nom. */
+  spaceAdd: (cfg: OnlineCfg, albums: string[], slug: string, name: string) => call<Space>("space_add", { cfg, albums, slug, name }),
+  spaceDrop: (cfg: OnlineCfg, project: string) => call<Gallery>("space_drop", { cfg, project }),
   onlineUsage: (cfg: OnlineCfg) => call<{ used: number; free: number; wave?: boolean; album?: number }>("online_usage", { cfg }),
   albumDesign: (key: string, ask: Record<string, unknown>) => call<{ design: Design; usd: number }>("album_design", { key, ask }),
   aiPlaces: (key: string, covers: string[]) => call<{ places: { index: number; name: string }[] }>("ai_places", { key, covers }),

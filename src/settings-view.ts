@@ -4,6 +4,7 @@ import { FCFA_PER_USD } from "./diskorg";
 import { forgetAll, learned, learning, setLearning } from "./learn";
 import { appVersion, checkForUpdate } from "./updates";
 import { api, Category, COLORS, DriveConfig, setAutostart, Volume } from "./api";
+import { waNumber } from "./online";
 import { app, CATEGORY_LABEL, exportFolderPath, fmtSize, h, layoutTree, modal, MONTHS, saveSettings, sendAiPrefs, settings, shootFolderPath, toast, accessHelp } from "./ui";
 
 export async function refreshVolumes() {
@@ -298,8 +299,28 @@ function online(): HTMLElement {
       try { await api.onlinePing({ url: o.url, token: o.token }); status.textContent = "✓ Connexion réussie"; status.className = "ok-text small"; }
       catch (e) { status.textContent = "✕ " + e; status.className = "err-text small"; }
     } }, "Tester la connexion"), status),
-    roomField(),
+    roomField(), loyalty(),
     h("p.muted.small", "Ensuite : Projets → « En ligne » pour faire choisir le client, « Livrer au client » pour envoyer les photos finies."));
+}
+
+/** La carte de fidélité que chaque client voit dans son espace. Elle est gardée en ligne : la même sur tous les ordinateurs du studio. */
+function loyalty(): HTMLElement {
+  const o = settings.online, box = h("div.field.fidelite", h("span", "Carte de fidélité des clients"));
+  if (!o.url || !o.token) return box;
+  void api.spaces({ url: o.url, token: o.token }).then((c) => {
+    const said = h("span.small.muted");
+    const save = async () => {
+      const card = { every: +every.value, gift: gift.value.trim() || "5 photos offertes", phone: waNumber(phone.value) };
+      line.style.display = card.every ? "" : "none";
+      try { await api.loyaltySave({ url: o.url, token: o.token }, card); said.textContent = "✓ Enregistré : tous vos clients voient cette carte"; } catch (e) { said.textContent = "Non enregistré : " + e; }
+    };
+    const every = h("select", { onchange: save }, h("option", { value: 0, selected: !c.every }, "Pas de carte"), ...[2, 3, 4, 5, 6, 8, 10].map((n) => h("option", { value: n, selected: n === c.every }, `Un cadeau au ${n}e passage`))) as HTMLSelectElement;
+    const gift = h("input", { type: "text", value: c.gift, maxlength: 120, placeholder: "5 photos offertes", onchange: save }) as HTMLInputElement, phone = h("input", { type: "tel", value: c.phone ? "+" + c.phone : "", placeholder: "Ex. 07 08 09 10 11", onchange: save }) as HTMLInputElement;
+    const line = h("label.field", { style: c.every ? "" : "display:none" }, h("span", "Le cadeau"), gift);
+    box.append(every, h("span.hint", "Chaque client a son espace : un seul lien à son nom, avec toutes ses séances et sa carte. Une séance compte pour un passage."), line,
+      h("label.field", h("span", "Votre WhatsApp, pour le bouton « Réserver ma prochaine séance » (facultatif)"), phone), said);
+  }, (e) => box.append(h("span.hint", /404/.test(String(e)) ? "Elle arrive avec la nouvelle page en ligne du studio, à mettre à jour d'abord." : "Impossible de la lire pour l'instant : " + e)));
+  return box;
 }
 
 /** Place achetée chez Cloudflare : dans les réglages et dans la fenêtre d'un album. */

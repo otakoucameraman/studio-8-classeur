@@ -1,0 +1,8 @@
+# L'adresse au nom du studio : sixtine-studio-8.….workers.dev. Elle passe tout à « planche-selection »,
+# sans clé ni réglage à elle ; les liens déjà envoyés avec l'ancienne adresse marchent toujours.
+# Déploiement, après celui du dossier au-dessus : npx wrangler deploy -c facade/wrangler.toml
+name = "sixtine-studio-8"
+main = "facade.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+services = [{ binding = "APP", service = "planche-selection" }]

@@ -9,6 +9,8 @@
 //   g/<id>/full/<nom>.jpg  album de livraison : photos en haute définition, sans filigrane
 //   g/<id>/film/<code>.mp4 album : la vidéo d'origine, à télécharger ; play/ : sa version légère, à regarder ; low/ : très réduite,
 //                          la seule que reçoit le client d'un album à solder ; poster/<code>.jpg : son image fixe
+//   c/<nom-code>.json     espace d'un client : son nom et ses séances [{ id de l'album, v : la séance, at, label }]
+//   studio.json            ce que tous les espaces montrent : numéro du studio et carte de fidélité { phone, every, gift }
 //   g/<id>/lock/<nom>.jpg  album à solder : la même photo, réduite (et signée, au choix) ; c'est la seule que le client reçoit
 //
 // Un album de livraison (/a/<code>) est une galerie dont le manifeste porte kind: "album" :
@@ -17,6 +19,7 @@
 // Album verrouillé (`locked`) : le client n'a pas encore soldé. Ni img/ ni full/ ne sortent d'ici avant que le studio débloque.
 import PAGE from "./gallery.html";
 import ALBUM from "./album.html";
+import SPACE from "./client.html";
 import BODONI from "./fonts/bodoni.woff2";
 import BODONI_I from "./fonts/bodoni-italique.woff2";
 import CORMORANT from "./fonts/cormorant.woff2";
@@ -36,6 +39,8 @@ import { zipParts, zipSize, zipStream } from "./zip.js";
 
 const FONTS = { droit: BODONI, italique: BODONI_I, cormorant: CORMORANT, "cormorant-italique": CORMORANT_ITALIQUE, garamond: GARAMOND, "garamond-italique": GARAMOND_ITALIQUE, gloock: GLOOCK, italiana: ITALIANA, pinyon: PINYON, jost: JOST, "jost-italique": JOST_ITALIQUE, dmsans: DMSANS, syne: SYNE, fredoka: FREDOKA, bigshoulders: BIGSHOULDERS };
 
+/** L'espace d'un client : /awa-kone-k7mq2x. Le nom se lit, le code au bout empêche de deviner celui d'un autre. */
+const SLUG = /^[a-z0-9-]{1,48}-[a-z2-9]{6}$/;
 const ID = /^[A-Za-z0-9]{10,40}$/;
 /** Lien de paiement du studio : rien d'autre que Wave ne peut être proposé au client. */
 const WAVE_LINK = /^https:\/\/([a-z0-9-]+\.)*wave\.com\/\S*$/i;
@@ -134,13 +139,13 @@ async function listAll(env, prefix, include) {
 
 /** Modifie selection.json : `edit(s)` rend le nouveau contenu, ou rien pour ne pas écrire. Si un autre téléphone
  *  a écrit entre-temps, on recommence avec ce qu'il a enregistré. */
-async function change(env, id, edit) {
-  const key = `g/${id}/selection.json`;
+const change = (env, id, edit) => rewrite(env, `g/${id}/selection.json`, (s) => edit(s || { picked: [], validated: false, updated: 0, comment: "" }));
+async function rewrite(env, key, edit, label) {
   for (let i = 1; ; i++) {
     const o = await env.BUCKET.get(key);
-    const out = edit(o ? await o.json() : { picked: [], validated: false, updated: 0, comment: "" });
+    const out = edit(o ? await o.json() : null);
     if (!out) return null;
-    const ok = await env.BUCKET.put(key, JSON.stringify(out), { onlyIf: o ? { etagMatches: o.etag } : { etagDoesNotMatch: "*" } }).catch((e) => { if (i > 5) throw e; });
+    const ok = await env.BUCKET.put(key, JSON.stringify(out), { ...(label ? { customMetadata: label(out) } : {}), onlyIf: o ? { etagMatches: o.etag } : { etagDoesNotMatch: "*" } }).catch((e) => { if (i > 5) throw e; });
     if (ok) return out;
     if (i > 5) throw new Error("enregistrement impossible, réessayez");
     await new Promise((r) => setTimeout(r, 200 * i + Math.random() * 200));
@@ -168,6 +173,61 @@ function character(s) {
   return out;
 }
 
+// ---------- espace client ----------
+/** Une séance compte une fois, même envoyée en deux albums (`v` : la séance). */
+const visits = (s) => new Set(s.sessions.map((x) => x.v)).size;
+/** « Awa N'Guessan » -> « awa-nguessan-k7mq2x » */
+function newSlug(name) {
+  const abc = "abcdefghjkmnpqrstuvwxyz23456789", code = [...crypto.getRandomValues(new Uint32Array(6))].map((n) => abc[n % abc.length]).join("");
+  const own = name.normalize("NFD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
+  return (own || "client") + "-" + code;
+}
+/** La fiche d'un espace, avec ce que la liste des clients montre sans ouvrir chaque fichier. */
+const saveSpace = (env, slug, edit) => rewrite(env, `c/${slug}.json`, edit, (s) => ({ name: encodeURIComponent(s.name).slice(0, 900), visits: String(visits(s)), at: String(Math.max(0, ...s.sessions.map((x) => x.at))) }));
+const sessions = (l) => (Array.isArray(l) ? l : []).filter((x) => x && ID.test(x.id || "")).slice(0, 200).map((x) => ({ id: x.id, v: String(x.v || x.id).slice(0, 80), at: +x.at || Date.now(), label: String(x.label || "").slice(0, 60) }));
+
+async function spaces(req, env, slug) {
+  if (!slug && req.method === "GET") return json({ ...(await card(env)), list: (await listAll(env, "c/", ["customMetadata"])).map((o) => ({ slug: o.key.slice(2, -5), name: safe(o.customMetadata?.name || ""), visits: +(o.customMetadata?.visits || 0), at: +(o.customMetadata?.at || 0) })).sort((a, b) => b.at - a.at) });
+  if (slug && !SLUG.test(slug)) return json({ error: "espace introuvable" }, 404);
+  if (req.method === "POST" && !slug) {
+    const b = await req.json().catch(() => null), name = String(b?.name || "").trim().slice(0, 120);
+    if (!name) return json({ error: "nom du client manquant" }, 400);
+    const at = newSlug(name), s = await saveSpace(env, at, (old) => (old ? null : { name, created: Date.now(), sessions: sessions(b.add) }));
+    return s ? json({ slug: at, visits: visits(s) }) : json({ error: "réessayez" }, 409);
+  }
+  const s = slug && (await readJson(env, `c/${slug}.json`));
+  if (!s) return json({ error: "espace introuvable" }, 404);
+  if (req.method === "GET") return json({ slug, ...s, visits: visits(s) });
+  if (req.method === "PUT") {
+    const b = await req.json().catch(() => null), add = sessions(b?.add), gone = new Set(Array.isArray(b?.drop) ? b.drop : []);
+    // Un album corrigé puis renvoyé garde sa place et sa date : il ne compte pas deux fois.
+    const out = await saveSpace(env, slug, (s) => s && { ...s, sessions: [...s.sessions.filter((x) => !gone.has(x.id)).map((x) => { const y = add.find((y) => y.id === x.id); return y ? { ...y, at: x.at } : x; }), ...add.filter((y) => !s.sessions.some((x) => x.id === y.id))] });
+    if (out && !out.sessions.length) await env.BUCKET.delete(`c/${slug}.json`);
+    return out ? json({ slug, visits: visits(out) }) : json({ error: "espace introuvable" }, 404);
+  }
+  return json({ error: "action inconnue" }, 404);
+}
+/** La carte de fidélité du studio, la même pour tous ; `every` : 0 = pas de carte. */
+const card = async (env) => ({ phone: "", every: 3, gift: "5 photos offertes", ...(await readJson(env, "studio.json")) });
+const safe = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+/** Ce que le client voit dans son espace. Un album avec code garde sa couverture pour lui ; un album effacé reste compté. */
+async function space(env, slug) {
+  const s = SLUG.test(slug) ? await readJson(env, `c/${slug}.json`) : null;
+  if (!s) return null;
+  const list = [...s.sessions].sort((a, b) => b.at - a.at), st = await card(env);
+  const seen = await Promise.all(list.slice(0, 60).map(async ({ id, at, label }) => {
+    const m = await manifest(env, id);
+    if (!m || m.kind !== "album") return { at, date: label };
+    const v = m.videos || [], open = !m.pinHash;
+    return { id, at, date: m.date || label, photos: m.photos.length, videos: v.length, pin: !open, locked: !!m.locked, until: hd(m) ? m.until || 0 : -1, studio: m.studio,
+      pics: open ? (m.photos.length ? m.photos.slice(0, 4).map((p) => ({ u: `/img/${id}/${encodeURIComponent(p.n)}`, r: p.w / p.h || 1 })) : v.slice(0, 4).map((x) => ({ u: `/poster/${id}/${poster(x.n)}`, r: x.w / x.h || 1.78 }))) : [] };
+  }));
+  return { name: s.name, studio: seen.find((x) => x.studio)?.studio || "", phone: st.phone, every: st.every, gift: st.gift, visits: visits(s), sessions: seen };
+}
+/** L'adresse que voient les clients : celle au nom du studio (cloud/facade), quand elle existe. */
+const home = (env, url) => (env.FACADE && url.hostname.endsWith(".workers.dev") ? url.origin.replace(/\/\/[^.]+\./, `//${env.FACADE}.`) : url.origin);
+
 /** Le studio a répondu : la demande de temps du client est close. */
 const answered = (env, id) => change(env, id, ({ keep, ...s }) => (keep ? s : null));
 
@@ -175,9 +235,16 @@ async function admin(req, env, parts) {
   const auth = req.headers.get("authorization") || "", ask = new URL(req.url).searchParams;
   if (!env.ADMIN_TOKEN || !sameText(auth, "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
   // /api/admin/ping
-  if (parts[0] === "ping") return json({ ok: true, album: 9 });
+  if (parts[0] === "ping") return json({ ok: true, album: 10, home: home(env, new URL(req.url)) });
+  if (parts[0] === "c") return await spaces(req, env, parts[1]);
+  if (parts[0] === "studio" && req.method === "PUT") {
+    const b = await req.json().catch(() => null), every = Math.max(0, Math.min(20, b?.every | 0));
+    if (!b) return json({ error: "contenu invalide" }, 400);
+    await env.BUCKET.put("studio.json", JSON.stringify({ phone: String(b.phone || "").replace(/[^\d+ .-]/g, "").slice(0, 30), every: every < 2 ? 0 : every, gift: String(b.gift || "").trim().slice(0, 120) }));
+    return json({ ok: true });
+  }
   // Place prise sur le stockage gratuit.
-  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY, album: 9 });
+  if (parts[0] === "usage") return json({ used: (await listAll(env, "g/")).reduce((n, o) => n + o.size, 0), free: FREE, wave: !!env.WAVE_KEY, album: 10 });
   // /api/admin/g/<id>/...
   const [g, id, what, name] = parts;
   if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
@@ -324,6 +391,9 @@ async function admin(req, env, parts) {
 async function client(req, env, parts, url) {
   // /api/g/<id>            -> galerie + sélection
   // /api/g/<id>/selection  -> enregistre la sélection
+  // /api/c/<nom-code>      -> espace du client ; /api/hello : cette adresse répond
+  if (parts[0] === "hello") return json({ ok: true });
+  if (parts[0] === "c") { const s = await space(env, parts[1] || ""); return s ? json(s) : json({ error: "introuvable" }, 404); }
   const [g, id, what] = parts;
   if (g !== "g" || !ID.test(id || "")) return json({ error: "introuvable" }, 404);
   let m = await manifest(env, id);
@@ -475,6 +545,12 @@ async function albumPage(env, id, url) {
   return ALBUM.replace("<title>Album</title>", () => `<title>${esc(t)}</title>\n<meta property="og:title" content="${esc(t)}">\n<meta property="og:description" content="${ready}">\n${img}`);
 }
 
+/** L'espace client : même aperçu dans WhatsApp, avec la couverture de la dernière séance. */
+async function spacePage(env, slug, url) {
+  const s = await space(env, slug), t = s ? [s.name, s.studio].filter(Boolean).join(" · ") : "Espace client", pic = s?.sessions.find((x) => x.pics?.length)?.pics[0].u;
+  return new Response(SPACE.replace("<title>Espace client</title>", () => `<title>${esc(t)}</title>\n<meta property="og:title" content="${esc(t)}">\n<meta property="og:description" content="Vos séances, vos photos et votre carte de fidélité.">\n${pic ? `<meta property="og:image" content="${esc(url.origin + pic)}">` : ""}`), { status: s ? 200 : 404, headers: PAGE_HEADERS });
+}
+
 const PAGE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
   "cache-control": "no-cache",
@@ -507,7 +583,8 @@ export default {
         if (!Object.hasOwn(FONTS, f)) return new Response("police introuvable", { status: 404 });
         return new Response(FONTS[f], { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable" } });
       }
-      return new Response("Planche · sélection client", { headers: { "content-type": "text/plain; charset=utf-8" } });
+      if (parts.length === 1 && SLUG.test(parts[0])) return await spacePage(env, parts[0], url);
+      return new Response("Espace client", { headers: { "content-type": "text/plain; charset=utf-8" } });
     } catch (e) {
       return json({ error: "Erreur du serveur : " + (e && e.message) }, 500);
     }

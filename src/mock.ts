@@ -111,6 +111,7 @@ const projects = [
   project(7, "Anniversaire Koffi", "client", 15, 7, "livre", true),
 ];
 (projects[0] as Record<string, unknown>).gallery = { id: "k7Qm2xPa9TzR4wHn", url: "https://planche-selection.studio8.workers.dev/g/k7Qm2xPa9TzR4wHn", published: now - 2 * DAY, count: 86, pin: "4821", expires: now + 58 * DAY, files: Object.fromEntries(Array.from({ length: 86 }, (_, i) => [`DSC_${1200 + i}.jpg`, `DSC_${1200 + i}.NEF`])), appliedAt: null, appliedCount: 0 };
+const mockSpaces = { every: 3, gift: "5 photos offertes", phone: "", list: [{ slug: "awa-kone-k7mq2x", url: "https://sixtine-studio-8.studio8.workers.dev/awa-kone-k7mq2x", name: "Awa Koné", visits: 2, at: Date.now() - 30 * 86400000 }, { slug: "awa-toure-p3xw8n", url: "https://sixtine-studio-8.studio8.workers.dev/awa-toure-p3xw8n", name: "Awa Touré", visits: 1, at: Date.now() - 90 * 86400000 }] };
 const freeAlbums = new Map<string, Record<string, unknown>>();
 function source() {
   const out = [];
@@ -534,7 +535,17 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "album_keep": { const f = freeAlbums.get(String(args.project)) ?? projects.find((x) => x.path === args.project) as Record<string, unknown>; return (f.album = { ...(f.album as object), [args.until ? "until" : "expires"]: args.date }); }
     case "album_new": { const dir = String(args.dir), at = "/app/albums/" + (freeAlbums.size + 1), f = projects.find((x) => x.path === args.project) as Record<string, unknown> | undefined; freeAlbums.set(at, { id: at, name: f?.name ?? dir.split("/").pop(), client: "", category: f?.category ?? "", media: "album", exports: dir, albumOf: f ? args.project : "", status: "", album: null }); return [at, { ...freeAlbums.get(at) }]; }
     case "albums_free": return [...freeAlbums].filter(([, p]) => p.album).reverse();
-    case "online_usage": return { used: 1.3e9, free: 10 * 1024 ** 3, album: 8 };
+    case "online_usage": return { used: 1.3e9, free: 10 * 1024 ** 3, album: 10 };
+    case "spaces": if (location.search.includes("vieille-page")) throw "serveur de sélection : erreur 404"; return structuredClone(mockSpaces);
+    case "loyalty_save": Object.assign(mockSpaces, args.card); return null;
+    case "space_add": {
+      const l = args.albums as string[]; let s = mockSpaces.list.find((x) => x.slug === args.slug);
+      if (!s) { const slug = String(args.name).toLowerCase().replace(/[^a-z]+/g, "-") + "-d3m" + "abc"; mockSpaces.list.push((s = { slug, url: "https://sixtine-studio-8.studio8.workers.dev/" + slug, name: String(args.name), visits: 0, at: now })); }
+      s.visits += l.length;
+      for (const a of l) { const f = freeAlbums.get(a) ?? projects.find((x) => x.path === a) as Record<string, unknown>; Object.assign(f.album as object, { space: s.slug, spaceUrl: s.url }); }
+      return { ...s };
+    }
+    case "space_drop": { const f = freeAlbums.get(String(args.project)) ?? projects.find((x) => x.path === args.project) as Record<string, unknown>; return Object.assign(f.album as object, { space: "", spaceUrl: "" }); }
     case "gallery_notes": case "gallery_mark": case "gallery_reopen": case "gallery_remove": return null;
     case "team_publish": return null;
     case "team_read": return [

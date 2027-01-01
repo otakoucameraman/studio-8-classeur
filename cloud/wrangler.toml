@@ -19,6 +19,10 @@ type = "Data"
 globs = ["**/*.woff2"]
 fallthrough = true
 
+# Le nom que voient les clients dans leurs liens : voir facade/.
+[vars]
+FACADE = "sixtine-studio-8"
+
 # Ménage quotidien : galeries expirées.
 [triggers]
 crons = ["17 3 * * *"]

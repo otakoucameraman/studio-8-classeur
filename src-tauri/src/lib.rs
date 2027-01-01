@@ -847,6 +847,34 @@ async fn album_remove(cfg: online::Cfg, project: String) -> R<()> {
 }
 
 #[tauri::command]
+async fn spaces(cfg: online::Cfg) -> R<online::Loyalty> {
+    blocking(move || online::spaces(&cfg)).await
+}
+
+#[tauri::command]
+async fn loyalty_save(cfg: online::Cfg, card: online::Loyalty) -> R<()> {
+    blocking(move || online::save_loyalty(&cfg, &card)).await
+}
+
+#[tauri::command]
+async fn space_add(cfg: online::Cfg, albums: Vec<String>, slug: String, name: String) -> R<online::Space> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&albums.iter().collect::<Vec<_>>())?;
+        online::space_add(&cfg, &albums, &slug, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn space_drop(cfg: online::Cfg, project: String) -> R<online::Gallery> {
+    blocking(move || {
+        let _use = diskorg::use_guard(&[&project])?;
+        online::space_drop(&cfg, &project)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn online_usage(cfg: online::Cfg) -> R<online::Usage> {
     blocking(move || online::usage(&cfg)).await
 }
@@ -1361,6 +1389,10 @@ pub fn run() {
             album_unlock,
             finished_place,
             online_usage,
+            spaces,
+            loyalty_save,
+            space_add,
+            space_drop,
             gallery_selection,
             gallery_apply,
             gallery_mark,

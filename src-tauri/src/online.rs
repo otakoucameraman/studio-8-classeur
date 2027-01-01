@@ -73,6 +73,31 @@ pub struct Gallery {
     pub due: u64,
     /// Vidéos de l'album, en plus des `count` photos ; elles sont aussi dans `files`.
     pub videos: u32,
+    /// Espace du client où cet album est rangé (« awa-kone-k7mq2x »), son lien, et la séance qu'il y compte.
+    pub space: String,
+    pub space_url: String,
+    pub visit: String,
+}
+
+/// L'espace d'un client, et la carte de fidélité du studio (`every` : 0 = pas de carte).
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Space {
+    pub slug: String,
+    pub url: String,
+    pub name: String,
+    pub visits: u32,
+    pub at: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Loyalty {
+    pub every: u32,
+    pub gift: String,
+    pub phone: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub list: Vec<Space>,
 }
 
 /// Ce que le client dit d'une photo.
@@ -397,7 +422,7 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
     check(client.put(format!("{base}/api/admin/g/{}/manifest", g.id)).bearer_auth(cfg.token.trim()).json(&m).send())
         .map_err(|e| if cut.files.is_empty() { e } else { format!("{e}. Réessayez : seules les photos manquantes repartiront.") })?;
 
-    g.url = format!("{base}/g/{}", g.id);
+    g.url = format!("{}/g/{}", shown(cfg).unwrap_or_else(|_| base.clone()), g.id);
     g.published = projects::now();
     g.count = files.len() as u32;
     g.files = files;
@@ -418,6 +443,82 @@ pub fn publish(app: Option<&AppHandle>, cfg: &Cfg, req: PublishReq) -> Result<Pu
 /// L'envoi coupé `t` peut-il continuer ? `published` : son début ; le serveur efface à 7 jours les envois abandonnés.
 fn resumable(t: &Gallery, id: &str, look: &str, now: u64) -> bool {
     (id.is_empty() || t.id == id) && t.theme == look && now.saturating_sub(t.published) < 6 * 86_400_000
+}
+
+/// Les espaces des clients et la carte du studio. Erreur si la page en ligne est plus ancienne.
+pub fn spaces(cfg: &Cfg) -> Result<Loyalty, String> {
+    let base = cfg.base()?;
+    check(http_for(30)?.get(format!("{base}/api/admin/c")).bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())
+}
+
+pub fn save_loyalty(cfg: &Cfg, card: &Loyalty) -> Result<(), String> {
+    let base = cfg.base()?;
+    check(http_for(30)?.put(format!("{base}/api/admin/studio")).bearer_auth(cfg.token.trim()).json(card).send()).map(|_| ())
+}
+
+/// L'adresse au nom du studio si elle répond (cloud/facade), sinon celle des réglages.
+fn shown(cfg: &Cfg) -> Result<String, String> {
+    static KNOWN: Mutex<Option<(String, String)>> = Mutex::new(None);
+    let base = cfg.base()?;
+    if let Some((b, home)) = &*KNOWN.lock().unwrap() {
+        if *b == base { return Ok(home.clone()); }
+    }
+    let client = http_for(15)?;
+    let ping: serde_json::Value = check(client.get(format!("{base}/api/admin/ping")).bearer_auth(cfg.token.trim()).send())?.json().unwrap_or_default();
+    let home = ping["home"].as_str().filter(|h| h.starts_with("https://")).unwrap_or(&base).to_string();
+    if home == base { return Ok(base); }
+    let answers = client.get(format!("{home}/api/hello")).send().ok().and_then(|r| r.json::<serde_json::Value>().ok()).is_some_and(|v| v["ok"] == true);
+    if !answers { return Ok(base); }
+    *KNOWN.lock().unwrap() = Some((base, home.clone()));
+    Ok(home)
+}
+
+/// La séance d'un album : deux envois du même projet n'en font qu'une.
+fn visit_of(p: &projects::Project) -> String {
+    let own = || if p.album_of.is_empty() { None } else { projects::load(Path::new(&p.album_of)).map(|o| o.id) };
+    p.album.as_ref().map(|g| g.visit.clone()).filter(|v| !v.is_empty()).or_else(own).filter(|v| !v.is_empty())
+        .or_else(|| Path::new(&p.album_of).file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| p.id.clone())
+}
+
+/// Range ces albums déjà en ligne dans l'espace du client : `slug` connu, ou vide pour en ouvrir un nouveau à ce nom.
+pub fn space_add(cfg: &Cfg, albums: &[String], slug: &str, name: &str) -> Result<Space, String> {
+    let (base, home) = (cfg.base()?, shown(cfg)?);
+    let mut list = Vec::new();
+    for a in albums {
+        let (root, p, mut g) = album_of(a)?;
+        g.visit = visit_of(&p);
+        list.push((root, p, g));
+    }
+    let add: Vec<_> = list.iter().map(|(_, _, g)| serde_json::json!({ "id": g.id, "v": g.visit, "at": g.published, "label": g.date })).collect();
+    let client = http_for(30)?;
+    let url = format!("{base}/api/admin/c");
+    let req = if slug.is_empty() { client.post(url).json(&serde_json::json!({ "name": name, "add": add })) } else { client.put(format!("{url}/{slug}")).json(&serde_json::json!({ "add": add })) };
+    let s: Space = check(req.bearer_auth(cfg.token.trim()).send())?.json().map_err(|e| e.to_string())?;
+    for (root, mut p, mut g) in list {
+        // Changé d'espace : l'album quitte l'ancien, sinon deux clients le verraient.
+        if !g.space.is_empty() && g.space != s.slug { drop_from(&client, &base, cfg, &g)?; }
+        (g.space, g.space_url) = (s.slug.clone(), format!("{home}/{}", s.slug));
+        p.album = Some(g);
+        projects::save(&root, &p)?;
+    }
+    Ok(Space { name: name.into(), url: format!("{home}/{}", s.slug), ..s })
+}
+
+fn drop_from(client: &reqwest::blocking::Client, base: &str, cfg: &Cfg, g: &Gallery) -> Result<(), String> {
+    let r = client.put(format!("{base}/api/admin/c/{}", g.space)).bearer_auth(cfg.token.trim()).json(&serde_json::json!({ "drop": [g.id] })).send();
+    if matches!(&r, Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND) { return Ok(()); }
+    check(r).map(|_| ())
+}
+
+/// Sort l'album de l'espace : la séance n'y compte plus ; le lien de l'album marche toujours.
+pub fn space_drop(cfg: &Cfg, project: &str) -> Result<Gallery, String> {
+    let (base, (root, mut p, mut g)) = (cfg.base()?, album_of(project)?);
+    if !g.space.is_empty() { drop_from(&http_for(30)?, &base, cfg, &g)?; }
+    (g.space, g.space_url) = (String::new(), String::new());
+    p.album = Some(g.clone());
+    projects::save(&root, &p)?;
+    Ok(g)
 }
 
 pub fn usage(cfg: &Cfg) -> Result<Usage, String> {
@@ -835,7 +936,7 @@ pub fn publish_album(app: Option<&AppHandle>, cfg: &Cfg, req: AlbumReq) -> Resul
         "message": req.message, "thanks": req.thanks, "theme": req.theme, "design": old, "seed": req.design.as_ref().map(|d| &d.seed), "style": req.design.as_ref().filter(|_| old.is_none()).map(|d| &d.style), "photos": photos, "videos": videos, "until": until, "locked": req.locked, "signed": req.mark.is_some(), "due": req.due, "days": req.days, "wave": req.wave.trim(), "phone": req.phone.trim(), "pin": req.pin.trim(),
     });
     check(client.put(format!("{here}/manifest")).bearer_auth(cfg.token.trim()).json(&m).send())?;
-    g.url = format!("{base}/a/{}", g.id);
+    g.url = format!("{}/a/{}", shown(cfg).unwrap_or_else(|_| base.clone()), g.id);
     // Gardés pour la prochaine mise à jour de l'album.
     (g.theme, g.message, g.thanks, g.date) = (req.theme.clone(), req.message.clone(), req.thanks.clone(), req.date.clone());
     g.design = req.design.clone();
@@ -1268,6 +1369,24 @@ mod tests {
         assert_eq!(a.len(), 16);
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn two_sendings_of_one_shoot_are_one_visit() {
+        let t = std::env::temp_dir().join(format!("planche-visite-{}", new_id().unwrap()));
+        let shoot = t.join("Awa - 3 décembre");
+        fs::create_dir_all(&shoot).unwrap();
+        projects::save(&shoot, &projects::Project { id: "seance".into(), ..Default::default() }).unwrap();
+        let sent = |id: &str, of: &Path| projects::Project { id: id.into(), album_of: of.to_string_lossy().into_owned(), album: Some(Gallery::default()), ..Default::default() };
+        assert_eq!(visit_of(&sent("a", &shoot)), visit_of(&sent("b", &shoot)));
+        // Disque débranché : même dossier, même séance. Sans projet : chaque envoi est la sienne.
+        assert_eq!(visit_of(&sent("a", &t.join("ailleurs"))), visit_of(&sent("b", &t.join("ailleurs"))));
+        assert_ne!(visit_of(&sent("a", Path::new(""))), visit_of(&sent("b", Path::new(""))));
+        // Déjà compté : la séance garde son nom, disque branché ou non.
+        let mut p = sent("a", &shoot);
+        p.album.as_mut().unwrap().visit = "avant".into();
+        assert_eq!(visit_of(&p), "avant");
+        fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]

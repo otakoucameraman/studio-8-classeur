@@ -1,6 +1,6 @@
 // Album de livraison en ligne : les photos finies d'un shooting, présentées comme un catalogue,
 // que le client télécharge en haute définition depuis un lien. Même serveur que la sélection en ligne.
-import { api, basename, copyText, Design, dirname, Entry, fileUrl, Gallery, join, listen, notify, openUrl, pickFolder, pickPhotos, Project, ProjectEntry } from "./api";
+import { api, basename, copyText, Design, dirname, Entry, fileUrl, Gallery, join, listen, Loyalty, notify, openUrl, pickFolder, pickPhotos, Project, ProjectEntry, Space } from "./api";
 import { preview, trace, type Trace } from "./album-art";
 import { livePreview } from "./live-preview";
 import { watermarkBox } from "./watermark-box";
@@ -52,7 +52,7 @@ export async function openAlbums() {
   const some = async () => { const l = await pickPhotos("Photos à livrer"); if (l.length) { m.close(); void openAlbum(dirname(l[0]), l); } };
   const film = async () => { const l = await pickPhotos("Vidéos à livrer", undefined, true); if (l.length) { m.close(); void openAlbum(dirname(l[0]), l); } };
   dropZone(m.body, (l) => { m.close(); void openAlbum(dirname(l[0]), l); });
-  m.body.append(h("p", "Choisissez vos photos et vos vidéos finies, ou déposez-les ici, n'importe où sur l'ordinateur ou un disque. Chaque envoi crée un nouveau lien : ceux déjà envoyés ne changent pas."),
+  m.body.append(h("p", "Choisissez vos photos et vos vidéos finies, ou déposez-les ici, n'importe où sur l'ordinateur ou un disque. Chaque client a son espace : un seul lien à son nom, où toutes ses séances arrivent."),
     h("div.row.wrap", h("button.primary", { onclick: () => void pick() }, "Choisir un dossier…"), h("button", { onclick: () => void some() }, "Choisir des photos…"), h("button", { onclick: () => void film() }, "Choisir des vidéos…")), sent);
   m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Fermer"));
   const l = await sentAlbums();
@@ -83,6 +83,46 @@ function guessTheme(p: Project, where: string): string {
 }
 
 /** Un envoi à la fois : deux envois du même dossier en même temps se mélangeraient. */
+// ---------- l'espace du client ----------
+const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+/** Même personne, peut-être : « Awa » et « Awa Koné », dans n'importe quel ordre. */
+export function sameName(a: string, b: string) {
+  const [x, y] = [plain(a), plain(b)].sort((p, q) => p.length - q.length);
+  return x.length > 0 && x.every((w) => y.includes(w));
+}
+const rank = (n: number) => (n === 1 ? "1er" : n + "e");
+/** Ce passage donne-t-il droit au cadeau ? */
+const won = (c: Loyalty | null, visits: number) => !!c?.every && visits > 0 && visits % c.every === 0;
+/** Reconnaît un client déjà venu et demande si c'est bien lui : jamais deux clients du même nom dans le même espace sans un « oui ». `at` : la fiche en cours, `mine` : son espace. */
+function whoBox(name: HTMLInputElement, at: () => string, mine: string) {
+  const el = h("div.field.qui-est", { style: "display:none" }), names = h("datalist", { id: "clients-connus" });
+  let card: Loyalty | null = null, past: Sent[] = [], pick: string | null = mine || null, last = "", seen: [string, string, string][] = [];
+  const paint = () => {
+    const now = plain(name.value).join(" ");
+    if (now !== last) { last = now; if (!mine) pick = null; }
+    const old = past.filter(([path, p]) => path !== at() && !p.album!.space && plain(p.client).join(" ") === now);
+    seen = !card || mine || !now ? [] : [...card.list!.filter((s) => sameName(s.name, name.value)).slice(0, 4).map((s): [string, string, string] => [s.slug, s.name, `${plural(s.visits, "passage")}, le dernier le ${fmtDate(s.at)}`]),
+      ...(old.length ? [["old", old[0][1].client, `${plural(old.length, "album")} déjà envoyé${old.length > 1 ? "s" : ""} à ce nom, le dernier le ${fmtDate(old[0][1].album!.published)}`] as [string, string, string]] : [])];
+    el.style.display = seen.length ? "" : "none";
+    if (!seen.length) return el.replaceChildren();
+    const s = card!.list!.find((x) => x.slug === pick), next = s ? s.visits + 1 : pick === "old" ? old.length + 1 : 0;
+    el.replaceChildren(h("span", `${name.value.trim()} est peut-être déjà venu. C'est bien cette personne ?`),
+      ...([...seen, ["", "Non, c'est quelqu'un d'autre", "Un nouvel espace sera créé"]] as [string, string, string][]).map(([v, t, d]) => h("label.check", h("input", { type: "radio", name: "qui-est", checked: pick === v, onchange: () => { pick = v; paint(); } }), h("span", v ? `Oui, c'est ${t}` : t, h("span.hint", d)))),
+      next && card!.every ? h("div.card." + (won(card, next) ? "ok-box" : "soft"), won(card, next) ? h("strong", `C'est son ${rank(next)} passage : ${card!.gift} ! Ajoutez-les à cet album.`) : `Ce sera son ${rank(next)} passage.`) : "");
+  };
+  name.setAttribute("list", names.id); name.addEventListener("input", paint);
+  const ready = Promise.all([api.spaces(cfg()).catch(() => null), sentAlbums().catch(() => [] as Sent[])]).then(([c, l]) => { card = c && { ...c, list: c.list ?? [] }; past = l; names.replaceChildren(...(card?.list ?? []).map((s) => h("option", { value: s.name }))); paint(); });
+  return { el: h("div", names, el), ready,
+    /** Une question reste sans réponse ? */
+    asks: () => { paint(); if (!seen.length || pick !== null) return false; toast("Dites d'abord si c'est bien la même personne", "err"); el.scrollIntoView({ block: "center" }); return true; },
+    /** Range l'album envoyé dans l'espace choisi, ou dans un nouveau. Rien si la page en ligne ne connaît pas encore les espaces. */
+    add: async (path: string, g: Gallery): Promise<Space | null> => {
+      if (!card) return null;
+      const s = await api.spaceAdd(cfg(), [path, ...(pick === "old" ? past.filter(([x, p]) => x !== path && !p.album!.space && plain(p.client).join(" ") === last).map(([x]) => x) : [])], pick && pick !== "old" ? pick : "", name.value.trim());
+      g.space = s.slug; g.spaceUrl = s.url; return s;
+    } };
+}
+
 let sending = false;
 /** La page du client se met en ligne à part : sans cela, il ne voit pas ce que montre l'aperçu. */
 const OLD_PAGE = "La page en ligne du studio n'est pas à jour : le client ne verra pas les animations de l'aperçu, et les vidéos peuvent ne pas partir. Mettez-la à jour avant d'envoyer.";
@@ -106,6 +146,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const area = (value: string, rows: number) => h("textarea", { rows }, value) as HTMLTextAreaElement;
   const [short, day] = nameAndDate(p.name, dir);
   const name = input(p.client || (!own && !edit && isExportFolder(p.name) ? "" : short.charAt(0).toUpperCase() + short.slice(1)), "Ex. Awa Koné"), date = input(p.album?.date || (p.shootDate ? new Date(p.shootDate + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : day)), studio = input(o.studio || settings.watermark.text.replace(/^©\s*/, ""));
+  const known = whoBox(name, () => at, p.album?.space || (edit ? "" : src.before?.find(([path, x]) => own && (path === own || x.albumOf === own) && x.album?.space)?.[1].album?.space) || "");
   const g = p.album?.url ? p.album : null, words = (id: string) => { const t = THEMES.find((x) => x[0] === id)!; const one = !list.length && films.length === 1; return [films.length ? t[2].replace("vos photos", one ? "votre vidéo" : list.length ? "vos photos et vos vidéos" : "vos vidéos").replace("de les regarder", one ? "de la regarder" : "de les regarder") : t[2], t[3] || o.thanks]; };
   let theme = g?.theme ?? guessTheme(p, dir);
   const message = area(g?.message || words(theme)[0], 2), thanks = area(g?.thanks || words(theme)[1], 4);
@@ -192,8 +233,9 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const paintDays = () => daySeg.replaceChildren(...([[14, "2 semaines"], [30, "1 mois"], [0, "Toujours"]] as const).map(([v, t]) => h("button" + (days === v ? ".on" : ""), { onclick: () => { days = v; paintDays(); } }, t)));
   paintDays();
   const prog = progressBar(); prog.el.style.display = "none";
-  const look = () => {
+  const look = async () => {
     if (!payReady()) return;
+    await known.ready; if (known.asks()) return;
     if (!name.value.trim()) { toast(`Écrivez le nom du ${who} : il est sur la couverture de l'album`); return name.focus(); }
     const photos = [...list.filter((e) => e.path === cover), ...list.filter((e) => e.path !== cover)], now = photos.map((e) => e.path).join("\n");
     // Photos changées depuis le dessin : il garde son style, la page les range elle-même.
@@ -209,7 +251,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   const send = async (design: Design) => {
     if (!name.value.trim()) { toast(`Écrivez le nom du ${who} : il est sur la couverture de l'album`); return name.focus(); }
     const order = [cover, ...list.map((e) => e.path).filter((x) => x !== cover)].filter(Boolean);
-    if (online && online < 9 && !(await confirmBox("Votre page en ligne est ancienne", OLD_PAGE, "Envoyer quand même"))) return;
+    if (online && online < 10 && !(await confirmBox("Votre page en ligne est ancienne", OLD_PAGE, "Envoyer quand même"))) return;
     if (sending) return toast("Un album est déjà en cours d'envoi. Attendez qu'il soit fini.");
     sending = go.disabled = true; prog.el.style.display = "";
     o.studio = studio.value.trim(); if (!theme && !design.concept) o.thanks = thanks.value.trim(); o.dlDays = days; if (locked) { o.wave = wave.value.trim(); o.payPhone = payPhone.value.trim(); } saveSettings();
@@ -221,6 +263,8 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
       rec.album = await api.albumPublish(cfg(), { project: at, files: order, client: name.value.trim(), date: date.value.trim(), studio: o.studio, message: message.value.trim(), thanks: thanks.value.trim(), theme, design, pin: pin.value.trim(), days, locked, mark: locked && o.lockWm ? mark() : null, due: owed(), wave: wave.value.trim(), phone: payPhone.value.trim(), maxGo: o.maxGo, videos: await forSend(films) }, job);
       if (rec.media === "album") rec.client = name.value.trim();
       if (own) delivered.add(own);
+      await known.ready;
+      await known.add(at, rec.album).catch((e) => toast("Album envoyé, mais pas rangé dans l'espace du client : " + e, "err", 12000));
       if (design.style.lettres) { o.looks = [trace(design), ...o.looks.filter((x) => typeof x === "object" && x.seed !== design.seed)].slice(0, 60); saveSettings(); }
       m.close(); onChange(); void status(at, rec, onChange, edit ? "edit" : "new");
     } catch (e) { toast("Album non envoyé : " + e, "err", 12000); go.disabled = false; prog.el.style.display = "none"; }
@@ -229,8 +273,8 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
 
   const prev = src.before ?? [];
   m.body.append(
-    edit ? h("div.card.soft", `Le lien reste le même : ${p.client || `le ${who}`} verra ce contenu à la place de l'ancien. Pour un autre envoi, fermez et utilisez « Livrer au client » : il aura son propre lien.`)
-      : prev.length ? h("div.card.soft", h("div.recent", h("strong.small", "Déjà envoyé d'ici. Ce nouvel envoi aura son propre lien, les anciens ne changent pas."), ...prev.slice(0, 3).map((x) => sentRow(x, () => m.close(), onChange)))) : null,
+    edit ? h("div.card.soft", `Le lien reste le même : ${p.client || `le ${who}`} verra ce contenu à la place de l'ancien. Pour un autre envoi, fermez et utilisez « Livrer au client ».`)
+      : prev.length ? h("div.card.soft", h("div.recent", h("strong.small", "Déjà envoyé d'ici. Ce nouvel envoi s'ajoute, les anciens ne changent pas."), ...prev.slice(0, 3).map((x) => sentRow(x, () => m.close(), onChange)))) : null,
     h("p.muted", `Le ${who} reçoit un lien vers une page à son nom, comme un catalogue : ses photos en grand, ses vidéos à regarder, votre mot de remerciement, puis le téléchargement en qualité d'origine, sans filigrane.`),
     h("div.grid2.alb",
       h("div", count, h("div.row.wrap", h("button.small", { onclick: async () => { const d = await pickFolder("Dossier des photos et des vidéos finies", dirOf()); if (d) void load(d); } }, "Changer de dossier…"),
@@ -239,7 +283,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
         warn, h("div.small.muted", "Déposez ici des photos ou des vidéos (MP4, MOV). Cliquez sur une photo pour la mettre en couverture."), grid, room, stale, roomField(() => paintRoom())),
       h("div",
         h("div.field", h("span", `Le ${who} a tout payé ?`), lockSeg, lockHint), lockBox,
-        h("label.field", h("span", "Nom sur la couverture"), name), h("label.field", h("span", "Date"), date),
+        h("label.field", h("span", "Nom sur la couverture"), name), known.el, h("label.field", h("span", "Date"), date),
         h("div.field", h("span", "Dessin de l'album"), artSeg, artHint), h("div.field", h("span", "Occasion"), themeSeg, h("span.hint", "Elle change le dessin et les mots.")),
         h("label.field", h("span", "Mot d'ouverture"), message), h("label.field", h("span", "Après « Merci »"), thanks),
         h("label.field", h("span", "Nom du studio"), studio),
@@ -250,7 +294,7 @@ async function form(src: { dir: string; own: string; p: Project; before?: Sent[]
   dropZone(m.body, async (l) => add(await entries(l)));
   const dirOf = () => (list[0] ?? films[0]?.e)?.dir ?? dir;
   let used = -1; const paintRoom = () => { if (used >= 0) room.textContent = `Votre espace en ligne : ${fmtSize(used)} utilisés sur ${Math.max(10, o.maxGo)} Go${o.maxGo > 10 ? "" : " gratuits"}.`; };
-  api.onlineUsage(cfg()).then((u) => { used = u.used; online = u.album ?? 1; paintRoom(); stale.textContent = online < 9 ? OLD_PAGE : ""; autoHint.textContent = u.wave ? "Paiement Wave relié : dès que le montant est payé, l'album se débloque tout seul." : "Quand le client dit avoir payé, l'application vous prévient : vérifiez dans Wave, puis débloquez en un clic."; }, () => {});
+  api.onlineUsage(cfg()).then((u) => { used = u.used; online = u.album ?? 1; paintRoom(); stale.textContent = online < 10 ? OLD_PAGE : ""; autoHint.textContent = u.wave ? "Paiement Wave relié : dès que le montant est payé, l'album se débloque tout seul." : "Quand le client dit avoir payé, l'application vous prévient : vérifiez dans Wave, puis débloquez en un clic."; }, () => {});
   if (files.length) await add(await entries(files));
   else await load(own && dir === own ? await api.deliveryFolder(own).catch(() => dir) : dir);
 }
@@ -317,12 +361,32 @@ export async function watchAlbums(list: ProjectEntry[]) {
 async function status(path: string, p: Project, onChange: () => void, fresh: "" | "new" | "edit" | "paid" = "") {
   const g = p.album!, who = personLabel(p.category).toLowerCase(), own = p.media === "album" ? p.albumOf || "" : path;
   const m = modal(`Album en ligne · ${p.media === "album" ? p.client || p.name : p.name}`, { wide: true });
-  const text = g.locked ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, ${theirs(g)} ${g.count + (g.videos ?? 0) > 1 ? "sont prêtes" : "est prête"} ! Vous pouvez déjà tout regarder ici :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${g.due ? `Reste à payer : ${fcfa(g.due)} FCFA. ` : ""}Dès que votre solde est réglé, ce même lien vous permet de tout télécharger en haute qualité.`
-    : fresh === "paid" ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, votre solde est bien reçu, merci ! Le téléchargement est débloqué, avec le même lien :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`
-    : `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, ${theirs(g)} ${g.count + (g.videos ?? 0) > 1 ? "sont prêtes" : "est prête"}. Merci pour votre confiance !\nVotre album, à regarder et à télécharger :\n${g.url}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`;
+  const link = g.spaceUrl || g.url;
+  const text = g.locked ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, ${theirs(g)} ${g.count + (g.videos ?? 0) > 1 ? "sont prêtes" : "est prête"} ! Vous pouvez déjà tout regarder ici :\n${link}${g.pin ? `\nCode : ${g.pin}` : ""}\n${g.due ? `Reste à payer : ${fcfa(g.due)} FCFA. ` : ""}Dès que votre solde est réglé, ce même lien vous permet de tout télécharger en haute qualité.`
+    : fresh === "paid" ? `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, votre solde est bien reçu, merci ! Le téléchargement est débloqué, avec le même lien :\n${link}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`
+    : `${p.client ? `Bonjour ${p.client}` : "Bonjour"}, ${theirs(g)} ${g.count + (g.videos ?? 0) > 1 ? "sont prêtes" : "est prête"}. Merci pour votre confiance !\n${g.spaceUrl ? "Votre espace, avec toutes vos séances, toujours au même lien" : "Votre album, à regarder et à télécharger"} :\n${link}${g.pin ? `\nCode : ${g.pin}` : ""}\n${lasts(g)}`;
   const phone = h("input", { type: "tel", placeholder: "Ex. 07 08 09 10 11", value: settings.clientPhones[path] ?? settings.clientPhones[own] ?? "",
     onchange: () => { const v = phone.value.trim(); if (v) settings.clientPhones[path] = v; else delete settings.clientPhones[path]; saveSettings(); } }) as HTMLInputElement;
   const state = h("div.card.soft", h("span.muted", "Lecture…"));
+  // L'espace du client : où il en est de sa carte, ou y ranger cet album.
+  const place = h("div");
+  if (g.space) void api.spaces(cfg()).then((c) => {
+    const s = c.list?.find((x) => x.slug === g.space); if (!s) return;
+    place.append(h("div.card." + (won(c, s.visits) ? "ok-box" : "soft"), h("div.strong", won(c, s.visits) ? `${s.name} en est à son ${rank(s.visits)} passage : ${c.gift} !` : `Espace de ${s.name} : ${plural(s.visits, "passage")}`),
+      h("div.small", won(c, s.visits) ? "Le cadeau est annoncé sur sa page. Ajoutez les photos offertes avec « Modifier cet album… »." : c.every ? `Cadeau au ${rank((Math.floor(s.visits / c.every) + 1) * c.every)} passage : ${c.gift}.` : ""),
+      h("button.small", { onclick: async () => {
+        if (!(await confirmBox("Sortir cet album de l'espace ?", `Il ne sera plus dans l'espace de ${s.name} et ne comptera plus comme un passage. L'album garde son propre lien.`, "Sortir de l'espace"))) return;
+        try { p.album = await api.spaceDrop(cfg(), path); m.close(); onChange(); void status(path, p, onChange); } catch (e) { toast("Non changé : " + e, "err", 9000); }
+      } }, "Ce n'est pas le bon client…")));
+  }, () => {});
+  else {
+    const name = h("input", { type: "text", value: p.client, placeholder: "Nom du client", spellcheck: false }) as HTMLInputElement, known = whoBox(name, () => path, "");
+    void api.spaces(cfg()).then(() => place.append(h("details.imp-plus", h("summary", "Ranger dans l'espace du client"), h("p.small.muted", "Un seul lien à son nom, avec toutes ses séances et sa carte de fidélité."), name, known.el, h("button", { onclick: async () => {
+      if (!name.value.trim()) return name.focus();
+      await known.ready; if (known.asks()) return;
+      try { await known.add(path, g); m.close(); onChange(); void status(path, p, onChange); } catch (e) { toast("Non rangé : " + e, "err", 9000); }
+    } }, "Ranger"))), () => {});
+  }
   const over = !!g.until && g.until < Date.now();
   const keep = async (date: number, until: boolean) => {
     try { p.album = await api.albumKeep(cfg(), path, date, until); toast(until ? `Téléchargement possible jusqu'au ${fmtDate(date)}` : "Album gardé pour toujours", "ok"); m.close(); onChange(); void status(path, p, onChange); }
@@ -339,16 +403,17 @@ async function status(path: string, p: Project, onChange: () => void, fresh: "" 
     m.close(); void form({ dir: p.exports && p.media === "album" ? p.exports : path, own, p, at: path }, onChange, f);
   };
   m.body.append(
-    ...(fresh ? [h("div.card.ok-box", h("strong", fresh === "new" ? "Le nouveau lien est prêt. " : fresh === "paid" ? "L'album est débloqué. " : "L'album est à jour. "), fresh === "new" ? `Il reste à l'envoyer au ${who}.` : fresh === "paid" ? `Prévenez le ${who} : le lien est le même.` : "Le lien n'a pas changé.")] : []),
+    ...(fresh ? [h("div.card.ok-box", h("strong", fresh === "new" ? (g.spaceUrl ? `C'est en ligne, dans l'espace du ${who}. ` : "Le nouveau lien est prêt. ") : fresh === "paid" ? "L'album est débloqué. " : "L'album est à jour. "), fresh === "new" ? `Il reste à l'envoyer au ${who}.` : fresh === "paid" ? `Prévenez le ${who} : le lien est le même.` : "Le lien n'a pas changé.")] : []),
     g.locked ? h("div.card.soft", h("div.strong", g.due ? `Album à solder : reste ${fcfa(g.due)} FCFA` : "Album à solder"), h("p.small.muted", `Le ${who} voit ${theirs(g, "ses")} en petite taille, sans pouvoir télécharger.`), h("button.primary", { onclick: () => void unlock() }, "Solde reçu : débloquer")) : null,
-    h("div.share", h("div.share-url", g.url), g.pin ? h("div.small", "Code d'accès : ", h("strong", g.pin)) : null,
+    h("div.share", h("div.share-url", link), g.pin ? h("div.small", "Code d'accès : ", h("strong", g.pin)) : null,
       h("label.wa-phone", `Numéro WhatsApp du ${who} (facultatif) `, phone),
       h("div.row.wrap",
         h("button.primary", { onclick: async () => toast((await copyText(text)) ? "Message et lien copiés : collez-les dans WhatsApp ou un SMS" : "Copie impossible", "ok") }, "Copier le message"),
         h("button.wa", { onclick: () => sendWhatsApp(phone.value, text, who) }, "Envoyer par WhatsApp"),
-        h("button", { onclick: () => openUrl(g.url + "?apercu") }, `Voir comme le ${who}`)),
+        h("button", { onclick: () => openUrl(link + "?apercu") }, `Voir comme le ${who}`)),
+      g.spaceUrl ? h("div.small.muted", "Pour partager cette séance seule : ", h("button.small", { onclick: async () => toast((await copyText(g.url)) ? "Lien de cette séance copié" : "Copie impossible", "ok") }, "Copier son lien")) : null,
       h("div.small.muted", `${goods(g.count, g.videos)} en ligne depuis le ${fmtDate(g.published)}`, g.expires ? ` · jusqu'au ${fmtDate(g.expires)}` : " · pour toujours", g.until ? (over ? ` · téléchargement terminé le ${fmtDate(g.until)}` : ` · téléchargement jusqu'au ${fmtDate(g.until)}`) : "")),
-    state,
+    state, place,
     h("div.row.wrap",
       h("button", { title: "Changer les photos ou les textes de ce lien", onclick: change }, "Modifier cet album…"),
       g.until ? (over ? h("button", { title: "Renvoie les fichiers en haute définition, avec le même lien", onclick: change }, "Remettre le téléchargement…")
