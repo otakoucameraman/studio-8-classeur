@@ -224,12 +224,12 @@ void main(){vec2 u=vec2(vUV.x,uFlip>.5?1.-vUV.y:vUV.y),c=u-.5,q=vec2(c.x*uAR,c.y
 
 /* ---------- Mouvements d'un plan, pendant toute sa durée ---------- */
 const MVX=(()=>{const o={};[['bat','Battement',0],['punch','Zoom en rythme',1],['trem','Tremblement',2],['camera','Caméra à l\'épaule',3],['balance','Balancement',4],['rebond','Rebond',5],['derive','Dérive lente',6],['zoomin','Zoom avant lent',14],['zoomout','Zoom arrière lent',15],['penche','Carte 3D',7],['glitch','Glitch par moments',8],['rvb','Couleurs décalées',9],['vhs','Vieille cassette',10],['strobe','Flashs',11],['vagues','Sous l\'eau',12],['miroir','Miroir',13],['kaleido','Kaléidoscope',16],['tunnel','Écho',17]].forEach(([k,n,K])=>{o[k]={k,n,K};});return o;})();
-const FS_MV=`uniform sampler2D uA;uniform float uT,uL,uAR,uF;uniform int uK;
+const FS_MV=`uniform sampler2D uA;uniform float uT,uL,uAR,uF,uFlip;uniform int uK;
 const float PI=3.14159265;float h1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float n1(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h1(vec2(i,.5)),h1(vec2(i+1.,.5)),f)*2.-1.;}
 vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(c*p.x-s*p.y,s*p.x+c*p.y);}
 vec3 A(vec2 p){return texture(uA,1.-abs(mod(p,2.)-1.)).rgb;}
-void main(){vec2 u=vUV,c=u-.5,q=vec2(c.x*uAR,c.y);float t=uT,F=uF,z=1.,a=0.;vec2 d=vec2(0);vec3 x;int K=uK;float beat=pow(max(0.,1.-fract(t*1.9)*2.2),2.),pr=clamp(t/max(uL,.01),0.,1.);
+void main(){vec2 u=vec2(vUV.x,uFlip>.5?1.-vUV.y:vUV.y),c=u-.5,q=vec2(c.x*uAR,c.y);float t=uT,F=uF,z=1.,a=0.;vec2 d=vec2(0);vec3 x;int K=uK;float beat=pow(max(0.,1.-fract(t*1.9)*2.2),2.),pr=clamp(t/max(uL,.01),0.,1.);
   if(K==0)z=1.+.16*F*beat;else if(K==1)z=1.+.3*F*floor(mod(t*1.9,4.))/3.;
   else if(K==2){float s=floor(t*24.);d=(vec2(h1(vec2(s,1.)),h1(vec2(s,2.)))-.5)*.05*F;z=1.+.06*F;}
   else if(K==3){d=vec2(n1(t*1.1),n1(t*1.3+40.))*.03*F;a=n1(t*.8+80.)*.02*F;z=1.+.09*F;}
@@ -367,32 +367,32 @@ function trAt(g,T){if(!g)return null;const len=mtLen(g),t=T-g.t0,u=mtEnd(g)-T;
   return null;}
 const trLive=T=>{const g=mtCur();return !!g&&(!!g.mv||!!trAt(g,T));};
 /* Un programme graphique par effet, fabriqué à la première utilisation : rien à attendre à l'ouverture */
-const trProg=(P,mv,K)=>{const k=(mv?'mv':'tr')+K;if(P[k])return P[k];if(mv)return P[k]=mkProg(FS_MV.replace('uniform int uK;','const int uK='+K+';'));
+const trProg=(P,mv,K)=>{const k=(mv?'mv':'tr')+K;if(P[k])return P[k];if((mv?CL_MV:CL_TR)[K])return P[k]=clProg(mv,K);if(mv)return P[k]=mkProg(FS_MV.replace('uniform int uK;','const int uK='+K+';'));
   const L=FS_TR.split(/\n  (?=else if\(K==)/),head=L[0],i=L.length-1,tail=L[i].slice(L[i].indexOf('\n  o=vec4('));L[i]=L[i].slice(0,-tail.length);
   const b=L.slice(1).find(x=>x.slice(0,x.indexOf(')')+1).match(/\d+/g).includes(String(K)));return P[k]=mkProg(head.replace('uniform int uK;','const int uK='+K+';')+'\n  '+b+tail);};
-const trVals=(X,p,A,B,w,h)=>({uA:A,uB:B,uT:p,uAR:w/h,uFlip:0,uS:X.S,uN:X.N,uD:X.D,uC:X.C});
-const mvVals=(m,g,T,A,w,h)=>({uA:A,uT:T,uL:g?mtLen(g):4,uAR:w/h,uF:m.f});
+const trVals=(X,p,A,B,w,h)=>({uA:A,uB:B,uT:p,uAR:w/h,uFlip:0,uS:X.S,uN:X.N,uD:X.D,uC:X.C,uM:null,uW:0});
+const mvVals=(m,g,T,A,w,h)=>({uA:A,uT:T,uL:g?mtLen(g):4,uAR:w/h,uF:m.f,uFlip:0,uM:null,uP:MVX[m.fx].P,uQ:MVX[m.fx].Q,uC:MVX[m.fx].C});
 const TRG={X:null};
 const trRT=(X,n)=>{const S=X.tr||(X.tr={});let r=S[n];if(r&&(r.w!==X.w||r.h!==X.h)){freeRT(r);r=null;}return r||(S[n]=mkRT(X.w,X.h,true));};
 const trFree=X=>{for(const k in X.tr||{})freeRT(X.tr[k]);X.tr=null;};
 const trFill=r=>{gl.bindFramebuffer(gl.FRAMEBUFFER,r.fbo);gl.viewport(0,0,r.w,r.h);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);return r;};
 /* Mouvement du plan (battement, tremblement…) posé sur son image */
-function mvOn(X,g,r,T,n){const m=g&&g.mv;if(!m||!MVX[m.fx])return r;const o=trRT(X,n);pass(trProg(PR,1,MVX[m.fx].K),o,mvVals(m,g,T,r.tex,X.w,X.h));return o;}
+function mvOn(X,g,r,T,n,im,at){const m=g&&g.mv;if(!m||!MVX[m.fx])return r;const w=MVX[m.fx].who?clMask(X,im,at,n+'w'):null;if(MVX[m.fx].who&&!w)return r;const o=trRT(X,n);pass(trProg(PR,1,MVX[m.fx].K),o,Object.assign(mvVals(m,g,T,r.tex,X.w,X.h),{uM:w&&w.tex}));return o;}
 /* Image du plan qui part : ses réglages, son zoom lent, ses calques, à l'instant de sa coupe */
 function trOther(TX,X){const H=MT.ta,A=TX.A,r=trRT(X,'a');if(!A)return trFill(r);if(!H||H.g!==A)return null;if(H.fz)return H.fz;
   const im=H.im;if(!im||!im.pv||!(im.still||im.video)||(im.video&&!H.f&&im.video.readyState<2))return null;
   const s=[cur,state,MT.k,MT.T,MT.fs,XF,XT],nf=im.nfit,lk=[im.lockG,im.lockM,im.lockGA],same=im===s[0];
   try{cur=im;state=H.st;MT.k=MT.segs.indexOf(A);MT.T=mtEnd(A)-.001;MT.fs=-1;XF=H.f||null;XT=H.f?H.ft:null;if(H.nf||same)im.nfit=H.nf||null;
     if(im.video)vidDecode();const L=nodeStates(state);L[L.length-1]=mtFx(L[L.length-1]);
-    const fit=!im.nfit||im.nfit.length!==L.length||(!H.nf&&im.fk!==A.id),S=chainRun(im,im.pv,L,fit,true);im.fk=A.id;if(H.nf||same)H.nf=im.nfit;im.lockG=im.nfit[L.length-1].g;xDraw(X,im.pv,S,r);
+    const fit=!im.nfit||im.nfit.length!==L.length||(!H.nf&&im.fk!==A.id),S=chainRun(im,im.pv,L,fit,true);im.fk=A.id;if(H.nf||same)H.nf=im.nfit;im.lockG=im.nfit[L.length-1].g;H.at=xDraw(X,im.pv,S,r);
   }finally{[cur,state,MT.k,MT.T,MT.fs,XF,XT]=s;if(same){im.nfit=nf;im.fk=(mtCur()||{}).id;dirty=true;}else im.fullDirty=true;[im.lockG,im.lockM,im.lockGA]=lk;}
-  return mvOn(X,A,r,mtLen(A)+TX.t,'a2');}
+  return mvOn(X,A,r,mtLen(A)+TX.t,'a2',im,H.at);}
 /* Dans frame() : si une transition ou un mouvement est en cours, compose l'image et la pose à l'écran (calm : non) et dans le fichier. Rend le repère de l'image dans le fichier, ou null s'il n'y a rien à faire */
 function trGo(set,S,calm){const g=mtCur();if(!MT.on||!g)return null;let TX=XR&&XR.noTr?null:trAt(g,MT.T);const mv=g.mv&&!(view.split||view.before||brush.mod||view.mode!=='fit');if(!TX&&!mv)return null;
   let X=XR;const b=MT.fr;if(!X){if(!b||b[2]<8||b[3]<8)return null;const k=Math.min(1,2560/Math.max(b[2],b[3]));X=TRG.X||(TRG.X={pf:false,fit:'fit',px:.5});X.w=Math.round(b[2]*k);X.h=Math.round(b[3]*k);}
-  const r=trRT(X,'b'),at=xDraw(X,set,S,r),me=mv?mvOn(X,g,r,MT.T-g.t0,'b2'):r;let A=null,B=null;
+  const r=trRT(X,'b'),at=xDraw(X,set,S,r),me=mv?mvOn(X,g,r,MT.T-g.t0,'b2',cur,at):r;let A=null,B=null;
   if(TX){if(TX.out){A=me;B=trFill(trRT(X,'a'));}else{A=trOther(TX,X);B=me;if(!A){if(!mv&&!XR)return null;TX=null;}}}
-  const o=XR?XR.rt:trRT(X,'o');if(TX)pass(trProg(PR,0,TX.X.K),o,trVals(TX.X,TX.p,A.tex,B.tex,X.w,X.h));else mvCopy(me,o);
+  const o=XR?XR.rt:trRT(X,'o');if(TX){const H=MT.ta,w=!TX.X.who?null:TX.out?(TX.X.who==='A'?clMask(X,cur,at,'w'):null):TX.X.who==='B'?clMask(X,cur,at,'w'):H&&(H.fm||(H.im&&!H.fz?clMask(X,H.im,H.at,'w'):null));pass(trProg(PR,0,TX.X.K),o,Object.assign(trVals(TX.X,TX.p,A.tex,B.tex,X.w,X.h),w?{uM:w.tex,uW:1}:null));}else mvCopy(me,o);
   if(!calm&&b&&Math.abs(b[2]/b[3]/(X.w/X.h)-1)<.02){blitProg();pass(PR.blit,null,{uTex:o.tex,uFlip:1,uBk:0,uM:null,uMA:[0,0],uMB:[0,0]},[b[0],canvas.height-b[1]-b[3],b[2],b[3]]);}
   return at;}
 const mvCopy=(r,o)=>{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,r.fbo);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,o.fbo);gl.blitFramebuffer(0,0,r.w,r.h,0,0,o.w,o.h,gl.COLOR_BUFFER_BIT,gl.NEAREST);};
@@ -408,11 +408,11 @@ function trPick(g,T,im,play){const TX=trAt(g,T),A=TX&&!TX.out?TX.A:null;if(!A){t
   if(MT.ta&&MT.ta.im!==a)trEnd();const it=mtItem(A);MT.ta={g:A,im:a,play,st:A.state?sanitize(A.state):clone(it&&it.state?sanitize(it.state):DEF)};return im;}
 async function trRun(g,T,play){const H=MT.ta;if(!H)return;const A=H.g,it=mtItem(A),TX=trAt(g,T);if(!TX||TX.A!==A){trEnd();return;}
   if(!H.im){if(!it||mtKo.has(A))return;try{const im=await plOpen(it);if(MT.ta!==H)return;H.im=im;}catch(e){if(!e.quiet)console.warn(e);return;}}
-  const im=H.im,v=im.video;im.t=performance.now();if(!v){invalidate();return;}
-  const sp=A.sp||1,t=Math.min(A.b+(MT.T-g.t0)*sp,(v.duration||1e9)-.04);v.loop=false;v.muted=true;
+  const im=H.im,v=im.video;im.t=performance.now();if(!v){if(TX.X.who==='A')clLast(H);invalidate();return;}
+  const gel=!!TX.X.gel,sp=A.sp||1,t=Math.min(gel?A.b-.02:A.b+(MT.T-g.t0)*sp,(v.duration||1e9)-.04);v.loop=false;v.muted=true;
   if(Math.abs(v.currentTime-t)>(play&&!v.paused?.12:.01))await new Promise(r=>{const to=setTimeout(r,2500);v.addEventListener('seeked',()=>{clearTimeout(to);r();},{once:true});try{v.currentTime=t;}catch(e){clearTimeout(to);r();}});
-  if(MT.ta!==H||H.im!==im)return;try{const r=sp*(shut.dir>0?shut.spd:1);if(v.playbackRate!==r)v.playbackRate=r;}catch(e){}
-  if(play&&MT.play&&t<(v.duration||1e9)-.06){if(v.paused)v.play().catch(()=>{});}else if(!v.paused)v.pause();dirty=true;invalidate();}
+  if(MT.ta!==H||H.im!==im)return;if(TX.X.who==='A')clLast(H);try{const r=sp*(shut.dir>0?shut.spd:1);if(v.playbackRate!==r)v.playbackRate=r;}catch(e){}
+  if(play&&MT.play&&!gel&&t<(v.duration||1e9)-.06){if(v.paused)v.play().catch(()=>{});}else if(!v.paused)v.pause();dirty=true;invalidate();}
 
 /* ---------- Cartes animées des panneaux ---------- */
 const MVC={raf:0,t:0,sets:[]};
@@ -433,26 +433,26 @@ function thPic(i,thumb){const c=document.createElement('canvas');c.width=216;c.h
   x.fillStyle=K[2];x.globalAlpha=.9;if(i){x.beginPath();x.moveTo(20,104);x.lineTo(78,40);x.lineTo(112,78);x.lineTo(140,52);x.lineTo(196,104);x.fill();}else{x.beginPath();x.arc(108,61,32,0,7);x.fill();}return c;}
 async function thSet(a,b){const key=(a||'')+'|'+(b||'');if(THM.gl&&THM.key===key)return;THM.key=key;const im=u=>new Promise(r=>{if(!u){r(null);return;}const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);i.src=u;}),L=await Promise.all([im(a),im(b)]);if(THM.key!==key)return;
   if(!THM.gl){THM.cv=document.createElement('canvas');THM.cv.width=216;THM.cv.height=122;THM.gl=THM.cv.getContext('webgl2',{antialias:false,alpha:false,preserveDrawingBuffer:true});if(!THM.gl)return;thSwap(()=>{const q=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,q);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);});}
-  thSwap(()=>{for(let i=0;i<2;i++){let t=THM.tex[i];if(!t){t=THM.tex[i]=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);for(const p of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.LINEAR);for(const p of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);}gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,thPic(i,L[i]));}});
+  thSwap(()=>{for(let i=0;i<2;i++){let t=THM.tex[i];if(!t){t=THM.tex[i]=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);for(const p of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.LINEAR);for(const p of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);}gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,thPic(i,L[i]));}clThumb();});
   for(const s of MVC.sets)for(const q of s.L)q.done=false;}
 /* shader : u.y = 0 en haut ; les images envoyées telles quelles ont leur haut en v = 0, l'écran a son haut en vUV.y = 1 */
 function thDraw(x,w,h,prog,vals){if(!THM.gl||!THM.tex[1])return;thSwap(()=>pass(prog(),null,vals,[0,0,216,122]));x.drawImage(THM.cv,0,0,w,h);}
 
 /* ---------- Panneau « Transition » ---------- */
-const TRP={id:0,side:'tr',tab:'tr',fam:''};
+const TRP={id:0,side:'tr',tab:'tr',fam:'',mf:'Mouvements'};
 const trG=()=>MT.segs.find(g=>g.id===TRP.id)||null;
-function trOpen(g,side,tab){if(REC||!MT.on||!g)return;ttSel(-1);mtFxSel(-1);TRP.id=g.id;TRP.side=side||'tr';TRP.tab=tab||'tr';const t=g[TRP.side];TRP.fam=t&&TRX[t.fx]?TRX[t.fx].f:TRP.fam||TRF[0];$('#panel').classList.add('trOn');$('#trPan').hidden=false;$('#panel').scrollTop=0;trUI();}
+function trOpen(g,side,tab){if(REC||!MT.on||!g)return;ttSel(-1);mtFxSel(-1);TRP.id=g.id;TRP.side=side||'tr';TRP.tab=tab||'tr';const t=g[TRP.side];TRP.fam=t&&TRX[t.fx]?TRX[t.fx].f:TRP.fam||TRF[0];if(g.mv&&MVX[g.mv.fx])TRP.mf=MVX[g.mv.fx].f;$('#panel').classList.add('trOn');$('#trPan').hidden=false;$('#panel').scrollTop=0;trUI();}
 function trClose(){if($('#trPan').hidden)return;TRP.id=0;$('#panel').classList.remove('trOn');$('#trPan').hidden=true;trJn();}
 function trUI(){const g=trG();if(!g){trClose();return;}const A=TRP.side==='to'?g:trMate(g),B=TRP.side==='to'?null:g,mv=TRP.tab==='mv',k=MT.segs.indexOf(g)+1,n=h=>MT.segs.indexOf(h)+1,th=h=>{const it=h&&mtItem(h);return it&&it.thumb||'';};
-  $('#trT').textContent=mv?'Mouvement du plan '+k:TRP.side==='to'?'Fin du plan '+k:A?'Transition '+n(A)+' → '+k:'Début du plan '+k;
-  for(const b of $('#trTabs').children)b.classList.toggle('on',b.dataset.t===TRP.tab);$('#trFam').hidden=mv;
-  if(!mv){const f=$('#trFam');f.textContent='';for(const q of TRF){const b=el('button');b.textContent=q;b.classList.toggle('on',q===TRP.fam);b.onclick=()=>{TRP.fam=q;trUI();};f.append(b);}}
+  $('#trT').textContent=mv?'Effet du plan '+k:TRP.side==='to'?'Fin du plan '+k:A?'Transition '+n(A)+' → '+k:'Début du plan '+k;
+  for(const b of $('#trTabs').children)b.classList.toggle('on',b.dataset.t===TRP.tab);
+  const ok=q=>!CLWHO.has(q)||!!(window.s8Suivi&&window.s8Masque),fk=mv?'mf':'fam',F=(mv?MVG:TRF).filter(ok);if(!F.includes(TRP[fk]))TRP[fk]=F[0];{const f=$('#trFam');f.textContent='';for(const q of F){const b=el('button');b.textContent=q;b.classList.toggle('on',q===TRP[fk]);b.onclick=()=>{TRP[fk]=q;trUI();};f.append(b);}}
   thSet(th(A),th(B));const none={n:mv?'Aucun':'Coupe nette',on:()=>{const h=trG();return !!h&&!(mv?h.mv:h[TRP.side]);},pick:()=>trPut(null),still:1,draw:(x,t,w,h)=>{x.clearRect(0,0,w,h);x.strokeStyle='#777';x.lineWidth=4;x.beginPath();x.arc(w/2,h/2,22,0,7);x.moveTo(w/2-15,h/2+15);x.lineTo(w/2+15,h/2-15);x.stroke();}};
-  const L=mv?Object.values(MVX).map(X=>({n:X.n,heavy:1,on:()=>{const h=trG();return !!h&&!!h.mv&&h.mv.fx===X.k;},pick:()=>trPut(X.k),draw:(x,t,w,h)=>thDraw(x,w,h,()=>trProg(THM.P,1,X.K),{...mvVals({f:1},null,t%4,THM.tex[1],216,122),uFlip:1})}))
-    :Object.values(TRX).filter(X=>X.f===TRP.fam).map(X=>({n:X.n,heavy:1,on:()=>{const h=trG(),q=h&&h[TRP.side];return !!q&&q.fx===X.k;},pick:()=>trPut(X.k),draw:(x,t,w,h)=>{const c=X.d*1.5,u=t%(c+1.1),p=u<.45?0:Math.min(1,(u-.45)/c);thDraw(x,w,h,()=>trProg(THM.P,0,X.K),{...trVals(X,p,THM.tex[0],THM.tex[1],216,122),uFlip:1});}}));
+  const L=mv?Object.values(MVX).filter(X=>X.f===TRP.mf).map(X=>({n:X.n,heavy:1,on:()=>{const h=trG();return !!h&&!!h.mv&&h.mv.fx===X.k;},pick:()=>trPut(X.k),draw:(x,t,w,h)=>thDraw(x,w,h,()=>trProg(THM.P,1,X.K),{...mvVals({f:1,fx:X.k},null,X.lp?t%X.lp:t%4,X.who&&THM.who?THM.who[1]:THM.tex[1],216,122),uFlip:1,uM:X.who&&THM.who?THM.who[2]:null})}))
+    :Object.values(TRX).filter(X=>X.f===TRP.fam).map(X=>({n:X.n,heavy:1,on:()=>{const h=trG(),q=h&&h[TRP.side];return !!q&&q.fx===X.k;},pick:()=>trPut(X.k),draw:(x,t,w,h)=>{const c=X.d*1.5,u=t%(c+1.1),p=u<.45?0:Math.min(1,(u-.45)/c);thDraw(x,w,h,()=>trProg(THM.P,0,X.K),{...trVals(X,p,...(X.who&&THM.who?X.who==='A'?[THM.who[1],THM.who[0]]:THM.who:THM.tex).slice(0,2),216,122),uFlip:1,...(X.who&&THM.who?{uM:THM.who[2],uW:1}:null)});}}));
   mvCards($('#trGrid'),[none,...L]);trSync();trJn();}
 function trSync(){const g=trG();if(!g)return;const mv=TRP.tab==='mv',q=mv?g.mv:g[TRP.side],s=$('#trD');$('#trDr').hidden=!q;$('#trDl').textContent=mv?'Force':'Durée';if(q){s.min=mv?.2:.1;s.max=mv?1.5:Math.max(.2,Math.min(3,mtLen(g)));s.step=.05;s.value=mv?q.f:q.d;$('#trDv').textContent=mv?Math.round(q.f*100)+' %':q.d.toFixed(1).replace('.',',')+' s';}
-  $('#trAll').textContent=mv?'Mettre ce mouvement partout':'Mettre cette transition partout';$('#trAll').disabled=!q||MT.segs.length<2;$('#trNone').textContent=mv?'Retirer tous les mouvements':'Retirer toutes les transitions';$('#trNone').disabled=!MT.segs.some(h=>mv?h.mv:h.tr||h.to);}
+  $('#trAll').textContent=mv?'Mettre cet effet partout':'Mettre cette transition partout';$('#trAll').disabled=!q||MT.segs.length<2;$('#trNone').textContent=mv?'Retirer tous les effets':'Retirer toutes les transitions';$('#trNone').disabled=!MT.segs.some(h=>mv?h.mv:h.tr||h.to);}
 /* Rejoue le passage : un peu avant la coupe, jusqu'à un peu après la transition */
 function trSee(){const g=trG();if(!g)return;if(TRP.tab==='mv'){MT.end=Math.min(mtEnd(g),g.t0+4);mtSeek(g.t0+.001,true);return;}
   const q=g[TRP.side],d=q?q.d:.5,t=TRP.side==='to'?mtEnd(g)-d:g.t0;MT.end=Math.min(mtTotal(),t+d+.7);mtSeek(Math.max(0,t-.8),true);}
@@ -460,7 +460,7 @@ function trPut(fx){const g=trG();if(!g||REC)return;const k=TRP.tab==='mv'?'mv':T
 function trInit(){
   $('#trX').onclick=()=>trClose();$('#trSee').onclick=()=>trSee();for(const b of $('#trTabs').children)b.onclick=()=>{TRP.tab=b.dataset.t;trUI();};
   $('#trD').addEventListener('input',()=>{const g=trG();if(!g)return;const mv=TRP.tab==='mv',q=mv?g.mv:g[TRP.side];if(!q)return;if(mv)q.f=+$('#trD').value;else q.d=+$('#trD').value;changed();trSync();trJn();});$('#trD').addEventListener('change',()=>trSee());
-  $('#trAll').onclick=()=>{const g=trG();if(!g)return;const mv=TRP.tab==='mv',q=mv?g.mv:g[TRP.side];if(!q)return;let n=0;for(const h of MT.segs){if(mv)h.mv={...q};else if(trMate(h)){h.tr={fx:q.fx,d:Math.min(q.d,Math.max(.1,mtLen(h)))};n++;}}changed();trSync();trJn();toast(mv?'Mouvement posé sur tous les plans.':n+(n>1?' transitions posées':' transition posée')+', une à chaque coupe.',true);};
+  $('#trAll').onclick=()=>{const g=trG();if(!g)return;const mv=TRP.tab==='mv',q=mv?g.mv:g[TRP.side];if(!q)return;let n=0;for(const h of MT.segs){if(mv)h.mv={...q};else if(trMate(h)){h.tr={fx:q.fx,d:Math.min(q.d,Math.max(.1,mtLen(h)))};n++;}}changed();trSync();trJn();toast(mv?'Effet posé sur tous les plans.':n+(n>1?' transitions posées':' transition posée')+', une à chaque coupe.',true);};
   $('#trNone').onclick=()=>{const mv=TRP.tab==='mv';for(const h of MT.segs){if(mv)delete h.mv;else{delete h.tr;delete h.to;}}changed();mvMark();trSync();trJn();mtSeek(MT.T,false);};
   $('#mTrAdd').onclick=()=>{if(!MT.segs.length){toast('Posez d\'abord des clips sur la ligne de montage.');return;}let b=null,bd=1e9;for(const g of MT.segs)if(trMate(g)){const d=Math.abs(g.t0-MT.T);if(d<bd){bd=d;b=g;}}trOpen(b||MT.segs[0],'tr');};}
 /* Petits boutons posés sur la ligne de montage, à chaque coupe (et au tout début, à la toute fin) */

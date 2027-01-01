@@ -579,7 +579,7 @@ body.simple #ttPan:not(.reg) .treg{display:none!important}body.simple #ttPan :is
     </div>
     <div id="trPan" hidden>
       <div class="tth"><b id="trT">Transition</b><span class="msp" style="flex:1"></span><button id="trSee" title="Rejoue le passage">▶ Voir</button><button id="trX">Fermer</button></div>
-      <div id="trTabs" class="mvt"><button data-t="tr" class="on">Transition</button><button data-t="mv">Mouvement du plan</button></div>
+      <div id="trTabs" class="mvt"><button data-t="tr" class="on">Transition</button><button data-t="mv">Effets du plan</button></div>
       <div id="trFam" class="mvf"></div>
       <div class="row" id="trDr" hidden><label for="trD" id="trDl">Durée</label><input type="range" id="trD" min="0.1" max="3" step="0.05"><span id="trDv" class="mvv"></span></div>
       <div id="trGrid" class="mvg"></div>
@@ -720,6 +720,7 @@ body.simple #ttPan:not(.reg) .treg{display:none!important}body.simple #ttPan :is
 <input type="file" id="fLook" accept=".json,application/json" hidden>
 <input type="file" id="fRef" accept=".jpg,.jpeg,.png,.tif,.tiff,image/jpeg,image/png,image/tiff" hidden>
 <script src="mouvement.js"></script>
+<script src="clip.js"></script>
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
 <script>
 /*! mp4-muxer 5.2.2 — https://github.com/Vanilagy/mp4-muxer — MIT License — Copyright (c) 2023 Vanilagy
@@ -2599,7 +2600,7 @@ function mkNeed(img,L){ /* pendant l'affichage : les zones manquantes se calcule
 /* ----- Vidéo : la zone suit le mouvement. Chaque image reçue part au calcul (à côté : l'écran n'attend pas) ; en lecture, une image sur quelques-unes ; à l'arrêt et à l'export, chaque image a la sienne. Rien ici pour une vidéo sans masque. ----- */
 const TTM={id:'titre',k:'sil',soft:0,a:1},MKV={img:null,clip:0,t:0};
 const ttBack=()=>MT.on&&MT.tt.some(t=>t.r.back&&MT.T>=t.t0-(REC?1e-4:.6)&&MT.T<t.t1); /* un titre passe derrière la personne (cherchée un peu d'avance en lecture) */
-const mkWant=L=>{const o=L.map(s=>s.mk).filter(m=>m&&mkAuto(m.k));if(ttBack())o.push(TTM);return o;};
+const mkWant=L=>{const o=L.map(s=>s.mk).filter(m=>m&&mkAuto(m.k));if(ttBack()||clWho())o.push(TTM);return o;};
 function mkTrack(img,L){const W=mkWant(L);if(!W.length||!img.video)return null;const K=img.tk||(img.tk={v:-1,sig:'',p:null,told:''}),v=img.vN|0,sig=JSON.stringify(W.map(m=>[m.id,mkKey(m),m.soft]));
   if(K.p)return K.p;if(K.v===v&&K.sig===sig)return K.err&&REC&&REC.hq?Promise.reject(K.err):null;if(!window.s8Suivi){K.v=v;K.sig=sig;K.err=new Error('Les masques intelligents se calculent dans l\'application Sixtine Studio 8.');if(!K.told){K.told='1';toast(K.err.message);}return REC&&REC.hq?Promise.reject(K.err):null;}
   if(!XF&&(img.video.seeking&&!(REC&&REC.hq)||img.video.readyState<2))return null;
@@ -3664,9 +3665,9 @@ async function hqOne(job,j,jobs,msg){ // un fichier : la vidéo affichée (job n
         if(TK.get(g.it))F=vidReader(TK.get(g.it),g.a+Math.min(.5/fps*g.sp,.5/sf));}
       shown=i;lastF=-1;};
     /* Le plan qui part reste disponible pour la transition : sa lecture continue ; s'il ne peut pas être relu (ou s'il a des masques qui suivent), sa dernière image est gardée */
-    let H=null;const hEnd=()=>{if(H){if(H.F)H.F.close();if(H.fz)freeRT(H.fz);H=null;}MT.ta=null;},after=async i=>{const g=segs[i],n=segs[i+1];if(X.noTr||!g.g||!n||!n.g||!n.g.tr||trMate(n.g)!==g.g||shown!==i)return;hEnd();
+    let H=null;const hEnd=()=>{if(H){if(H.F)H.F.close();if(H.fz)freeRT(H.fz);if(H.fm)freeRT(H.fm);H=null;}MT.ta=null;},after=async i=>{const g=segs[i],n=segs[i+1];if(X.noTr||!g.g||!n||!n.g||!n.g.tr||trMate(n.g)!==g.g||shown!==i)return;hEnd();
       H={g:g.g,im:cur,st:mtReal(),sp:g.sp,b:g.b,nf:cur.nfit&&cur.nfit.map(q=>Object.assign({},q))};const L=nodeStates(H.st),m=mkWant(L).length>0||Object.keys(cur.zm||{}).length>0||!!visKey(cur,L);
-      if(!cur.still&&(!F||m)||cur.still&&m){const T1=MT.T,sv=XR;XR=X;try{MT.T=mtEnd(g.g)-.001;MT.ta={g:g.g,im:cur,st:H.st,nf:H.nf,f:XF,ft:XT};const r=trOther({A:g.g,t:0},X);if(r){H.fz=mkRT(EW,EH,true);mvCopy(r,H.fz);}}finally{MT.T=T1;XR=sv;}H.im=null;}
+      const N2=TRX[n.g.tr.fx]||{};if(!cur.still&&(!F||m||N2.gel)||cur.still&&(m||N2.gel)){const T1=MT.T,sv=XR;XR=X;try{MT.T=mtEnd(g.g)-.001;MT.ta={g:g.g,im:cur,st:H.st,nf:H.nf,f:XF,ft:XT};const r=trOther({A:g.g,t:0},X);if(r){H.fz=mkRT(EW,EH,true);mvCopy(r,H.fz);const w=N2.who==='A'?clMask(X,cur,H.at,'w'):null;if(w){H.fm=mkRT(EW,EH,true);mvCopy(w,H.fm);}}}finally{MT.T=T1;XR=sv;}H.im=null;}
       else if(!cur.still){H.F=F;F=null;XF=XT=null;}MT.ta=H;};
     const close=async i=>{const g=segs[i];await after(i);if(F){F.close();F=XF=XT=null;}if(shown===i){await musPrep(g.t0+g.len);feedTo(g.t0+g.len,g);if(apass)await feedPass(g,g.t0,g.t0+g.len);}g.au=null;
       if(g.it&&!segs.slice(i+1).some(x=>x.it===g.it)&&!later(g.it))AUC.delete(g.it.id);}; // son de ce fichier libéré dès qu'il ne sert plus
@@ -3693,7 +3694,7 @@ async function hqOne(job,j,jobs,msg){ // un fichier : la vidéo affichée (job n
     msg.textContent=pre+'Finalisation du fichier…';for(const q of PB.filter(q=>q.on).sort((a,b)=>a.gi-b.gi))await enc(q);await hqFin(venc,()=>oN);if(aenc)await hqFin(aenc,()=>aenc.encodeQueueSize);if(err)throw err;muxer.finalize();
     const blob=new Blob(parts.map(q=>q.b),{type:'video/mp4'}),chk=await vidProof(blob,EW,EH,total);if(chk)note+=' '+chk;
     return {blob,nm:name0+(safeName(XS.suf)||'_S8V')+(xpf().s||'')+'.mp4',note,info:EW+'×'+EH+' px, '+String(fps).replace('.',',')+' images/s'+(plan.mux==='vp9'?', codec VP9 (lisible dans Chrome et VLC ; H.264 indisponible sur cet appareil)':'')+', '+(blob.size>=1e9?(blob.size/1e9).toFixed(2).replace('.',',')+' Go':Math.max(1,Math.round(blob.size/1e6))+' Mo')};
-  }finally{XR=XF=XT=null;if(F)F.close();if(MT.ta){const H=MT.ta;if(H.F)H.F.close();if(H.fz)freeRT(H.fz);MT.ta=null;}for(const q of PB){if(q.on)gl.deleteSync(q.s);gl.deleteBuffer(q.b);}try{if(venc&&venc.state!=='closed')venc.close();}catch(e){}try{if(aenc&&aenc.state!=='closed')aenc.close();}catch(e){}if(X){freeRT(X.rt);freeRT(X.pk);xBgFree(X);}}
+  }finally{XR=XF=XT=null;if(F)F.close();if(MT.ta){const H=MT.ta;if(H.F)H.F.close();if(H.fz)freeRT(H.fz);if(H.fm)freeRT(H.fm);MT.ta=null;}for(const q of PB){if(q.on)gl.deleteSync(q.s);gl.deleteBuffer(q.b);}try{if(venc&&venc.state!=='closed')venc.close();}catch(e){}try{if(aenc&&aenc.state!=='closed')aenc.close();}catch(e){}if(X){freeRT(X.rt);freeRT(X.pk);xBgFree(X);}}
 }
 async function exportVideo(sink){
   $('#dlg').close();if(MT.on){mtFxSel(-1);ttSel(-1);trClose();if(MT.tt.length)await mvFontes();}const seq=MT.on&&MT.segs.length>0;

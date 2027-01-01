@@ -1,9 +1,9 @@
 /* Studio 8 — ouverture hors connexion et mise à jour de la page (adresse directe, hors de Claude).
    Réseau d'abord ; si le réseau ne répond pas en 3 secondes, la dernière version gardée s'ouvre, et la nouvelle est rangée pour la fois suivante. */
-const C = 's8-2';
+const C = 's8-3';
 const ROOT = new URL('./', self.location).pathname; // dossier de l'application
 self.addEventListener('install', e => { self.skipWaiting();
-  e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'mouvement.js', 'ipad.js', 'ipad.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'].map(u => new Request(u, { cache: 'reload' })))).catch(() => {})); });
+  e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'mouvement.js', 'clip.js', 'ipad.js', 'ipad.css', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'].map(u => new Request(u, { cache: 'reload' })))).catch(() => {})); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C && /^s8-/.test(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => { const r = e.request; if (r.method !== 'GET') return; const u = new URL(r.url);
   if (u.origin !== location.origin || /\/version\.json$/.test(u.pathname)) return;
