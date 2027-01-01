@@ -65,8 +65,8 @@
    Do instead: à chaque réponse, envoyer un MP3 (voix rapide et vivante, ton parlé : Piper fr_FR-tom, `--length-scale 0.78 --sentence-silence 0.12`), puis une ou deux phrases écrites au plus, avec les liens utiles.
 2. **[2026-12-23] Économiser le crédit : modèle le plus coûteux seulement quand c'est nécessaire**
    Do instead: confier les tâches routinières (relectures, inventaires, corrections cadrées) à des assistants moins coûteux ; garder le modèle principal pour la science des couleurs et les décisions.
-3. **[2026-12-23] Tous les outils de Studio 8 doivent être revus et améliorés, sans exception**
-   Do instead: suivre la liste des 16 outils + masques, un par un, avec capture avant/après.
+3. **[2027-01-01] Améliorer l'application de soi-même, sans attendre la demande ; proposer les nouveautés qui sortent**
+   Do instead: à chaque séance, relire un morceau du code et corriger ce qui cloche (branche de travail), regarder ce qui sort ailleurs (montage, photo, IA) et proposer une nouveauté en une phrase. Revoir ainsi TOUS les outils de Looks, sans exception. Publier sur `main` reste soumis au feu vert, version par version.
 4. **[2026-12-25] Plugin DaVinci Resolve commencé à la demande de l'utilisateur, Windows d'abord (`plugin-resolve/`)**
    Do instead: le moteur vient de Looks sans copie ; après un changement de Looks, refabriquer avec `construire.sh`, puis comparer (`essais/`). Menus : `ordre.json`, ajouts à la fin seulement. L'inspecteur de Resolve doit réagir comme Looks : toucher un réglage allume l'outil, jamais de réglage grisé, titres de Looks = dossiers, chaque famille aussi en effet séparé. Mac et Premiere Pro ensuite. Mac : `construire-mac.sh` depuis Linux (zig). Copier les deux installeurs dans `plugin-resolve/telecharger/` et mettre à jour la page « Nos logiciels Studio 8 » à chaque version.
 5. **[2026-12-23] Prévenir dès qu'une version est en ligne**
