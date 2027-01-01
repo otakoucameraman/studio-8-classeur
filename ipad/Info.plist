@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.sixtinestudio8.ipad</string>
+<key>CFBundleName</key><string>Studio 8</string>
+<key>CFBundleDisplayName</key><string>Studio 8</string>
+<key>CFBundleExecutable</key><string>Studio8</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleDevelopmentRegion</key><string>fr</string>
+<key>CFBundleLocalizations</key><array><string>fr</string></array>
+<key>LSRequiresIPhoneOS</key><true/>
+<key>MinimumOSVersion</key><string>16.4</string>
+<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+<key>UILaunchScreen</key><dict/>
+<key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array></dict></dict>
+<key>CFBundleIcons~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string></array></dict></dict>
+<key>NSCameraUsageDescription</key><string>Pour filmer ou photographier directement dans votre projet.</string>
+<key>NSMicrophoneUsageDescription</key><string>Pour enregistrer le son quand vous filmez.</string>
+<key>NSPhotoLibraryAddUsageDescription</key><string>Pour enregistrer vos photos et vos montages dans Photos.</string>
+</dict></plist>

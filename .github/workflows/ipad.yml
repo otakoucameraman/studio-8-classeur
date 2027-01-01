@@ -1,0 +1,40 @@
+name: Application iPad
+
+# Fabrique l'application et l'essaie dans le simulateur. Ne publie rien.
+on:
+  push:
+    branches: [claude/corriger-classement]
+    paths: ["ipad/**", "cloud/ipad/**", ".github/workflows/ipad.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipad:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fabriquer
+        run: ipad/construire.sh sortie && ipad/construire.sh sortie simulateur && ls -l sortie
+      - name: Essayer sur un iPad simulé
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'iPad Pro' in d['name'] or 'iPad Air' in d['name']][-1])")
+          xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b | tail -1
+          xcrun simctl install "$id" sortie/simulateur/Payload/Studio8.app
+          xcrun simctl spawn "$id" log stream --predicate 'eventMessage BEGINSWITH "ESSAI"' > essai.txt & j=$!
+          sleep 3; xcrun simctl launch "$id" com.sixtinestudio8.ipad
+          for i in $(seq 100); do grep -q "ESSAI [R{]" essai.txt && break; sleep 3; done
+          sleep 4; xcrun simctl io "$id" screenshot sortie/essai.png || true
+          kill $j; cat essai.txt; cp essai.txt sortie/
+          xcrun simctl list devices | grep "$id"
+          grep -q "ESSAI {" essai.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ipad
+          path: |
+            sortie/Studio-8-iPad.ipa
+            sortie/essai.png
+            sortie/essai.txt
