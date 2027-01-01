@@ -1,0 +1,12 @@
+# Looks et Montage sur l'iPad : la même page que dans l'application, ouverte dans Safari puis posée sur l'écran d'accueil.
+# Rien n'est envoyé : photos et vidéos restent sur l'appareil. Aucune clé ici.
+# Déploiement, depuis cloud/ : npx wrangler deploy -c ipad/wrangler.toml
+name = "sixtine-montage"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[build]
+command = "node ipad/assembler.mjs"
+
+[assets]
+directory = "./site"
