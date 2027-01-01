@@ -57,6 +57,8 @@
    Do instead: Nikon a deux réglages de destination (`capturetarget` pour le déclenchement à distance, `recordingmedia` pour le bouton du boîtier) : régler les deux ; pas de `--filename` avec `%C`, il fait refuser la visée ; tester sur l'appareil réel. Visée noire en studio = l'appareil simule l'exposition sans le flash (`unblind` dans tether.rs). Ne jamais refuser de démarrer parce que Capture One ou Lightroom est ouvert : essayer, puis proposer « Prendre l'appareil ». Les habitudes du photographe passent par `src/learn.ts` (copies, exports) et `habits.rs` (place des imports).
 5. **[2026-12-23] Un outil de couleur par teinte emporte la peau et les lèvres**
    Do instead: tenir compte aussi de l'intensité (saturation / lumière) et vérifier le visage en gros plan sur une peau foncée.
+6. **[2027-01-01] Montage : transitions, mouvements, titres et polices sont dans `public/studio8/mouvement.js` (même espace de noms que la page)**
+   Do instead: avant d'y ajouter une fonction, chercher son nom dans `index.html` (`ttAnim` en double rendait les animations muettes) ; un effet = une ligne dans `TRX`, `MVX`, `TTIN`, `TTLP`, `TTST` ou `TTM2` ; vérifier aperçu = fichier exporté.
 
 ## User Directives
 1. **[2026-12-31] Tout en français, niveau débutant, une question à la fois, expliqué EN AUDIO : lire fatigue l'utilisateur**

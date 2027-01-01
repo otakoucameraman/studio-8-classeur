@@ -9,7 +9,8 @@ const change=(a,b)=>{const n=page.split(a).length-1;if(n!==1)throw new Error(`re
 const js=['src/base64.js','src/icc.js','src/page.js'].map(lire).join('\n');new vm.Script(js);new vm.Script(lire('src/pont.js'));
 change("<script>try{parent.__s8pont&&parent.__s8pont(window)}catch(e){console.error(e)}</script>",`<script>${lire('src/pont.js')}</script>`);
 change("<script>try{if(self===top)document.documentElement.classList.add('solo');}catch(e){}</script>",'');
-const n=page.split('\n<script>\n').length-1;if(n!==2)throw new Error(`${n} scripts au lieu de 2`);page=page.split('\n<script>\n').join('\n<script type="text/s8">\n');
+change('<script src="mouvement.js"></script>',`<script>\n${lire('../public/studio8/mouvement.js')}</script>`); // un seul fichier : le catalogue du montage est recopié dans la page
+const n=page.split('\n<script>\n').length-1;if(n!==3)throw new Error(`${n} scripts au lieu de 3`);page=page.split('\n<script>\n').join('\n<script type="text/s8">\n');
 const k=page.lastIndexOf('</body>');page=page.slice(0,k)+`<style>${habit[1]}${lire('src/page.css')}</style>\n<script type="text/s8">\n${js}</script>\n`+page.slice(k);
 fs.mkdirSync(path.join(dest,'icons'),{recursive:true});
 fs.writeFileSync(path.join(dest,'page.html'),page);
