@@ -60,6 +60,11 @@ pub fn sanitize(name: &str) -> String {
 }
 
 fn hash_file(p: &Path) -> std::io::Result<u64> {
+    hash_watched(p, &mut |_| true)
+}
+
+/// Empreinte d'un fichier. `tick` reçoit les octets lus et rend faux pour arrêter.
+pub(crate) fn hash_watched(p: &Path, tick: &mut dyn FnMut(u64) -> bool) -> std::io::Result<u64> {
     let mut f = File::open(p)?;
     let mut h = Xxh3::new();
     let mut buf = vec![0; 4 << 20];
@@ -69,14 +74,26 @@ fn hash_file(p: &Path) -> std::io::Result<u64> {
             break;
         }
         h.update(&buf[..n]);
+        if !tick(n as u64) {
+            return Err(std::io::Error::other(STOPPED));
+        }
     }
     Ok(h.digest())
 }
+
+/// Ce que disent `hash_watched` et `copy_watched` quand `tick` a demandé l'arrêt.
+pub(crate) const STOPPED: &str = "arrêté";
 
 /// Copie puis relit la destination pour comparer les empreintes.
 /// On écrit d'abord dans un fichier temporaire : un fichier déjà présent n'est
 /// remplacé qu'une fois la copie vérifiée.
 pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
+    copy_watched(src, dst, &mut |_| true).map(|r| r.0)
+}
+
+/// Pareil, pour un long travail : `tick` reçoit les octets lus (à la copie, puis à la relecture) et rend
+/// faux pour arrêter. Rend la taille et l'empreinte.
+pub(crate) fn copy_watched(src: &Path, dst: &Path, tick: &mut dyn FnMut(u64) -> bool) -> Result<(u64, u64), String> {
     // Un nom à soi : deux copies en même temps n'écrivent jamais dans le même fichier temporaire.
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let part = {
@@ -84,7 +101,7 @@ pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
         n.push(format!(".{}.planche-part", NEXT.fetch_add(1, Ordering::Relaxed)));
         dst.with_file_name(n)
     };
-    let run = || -> std::io::Result<Result<u64, String>> {
+    let mut run = || -> std::io::Result<Result<(u64, u64), String>> {
         let meta = fs::metadata(src)?;
         let mut r = File::open(src)?;
         let mut w = File::create(&part)?;
@@ -97,17 +114,20 @@ pub fn copy_verified(src: &Path, dst: &Path) -> Result<u64, String> {
             }
             h.update(&buf[..n]);
             w.write_all(&buf[..n])?;
+            if !tick(n as u64) {
+                return Err(std::io::Error::other(STOPPED));
+            }
         }
         crate::fsops::flush(&w)?;
         if let Ok(t) = meta.modified() {
             let _ = w.set_modified(t);
         }
         drop(w);
-        if hash_file(&part)? != h.digest() {
+        if hash_watched(&part, tick)? != h.digest() {
             return Ok(Err("vérification échouée : la copie ne correspond pas à l'original".into()));
         }
         fs::rename(&part, dst)?;
-        Ok(Ok(meta.len()))
+        Ok(Ok((meta.len(), h.digest())))
     };
     match run() {
         Ok(Ok(n)) => Ok(n),

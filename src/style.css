@@ -1546,3 +1546,13 @@ body.simple .accueil .tuile > span:last-child { color: rgba(255, 255, 255, .8); 
 @media (max-width: 760px) { .tri-modal .modal-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .tri-nav { flex-direction: row; overflow-x: auto; } .tri-nav h3 { display: none; } .tri-nav button { white-space: nowrap; } .tri-line { grid-template-columns: 1fr; gap: 6px; } }
 .arc-list { max-height: 300px; overflow-y: auto; margin: 6px 0 10px; } .arc-list .check { display: flex; gap: 9px; align-items: center; padding: 7px 4px; border-top: 1px solid var(--line); }
 .arc-fini { grid-template-columns: 1fr; } .arc-fini .choice:disabled { opacity: .6; }
+
+/* Sauvegarde progressive (sauvegarde.ts) */
+.sv-page { max-width: 820px; margin: 0 auto; padding: 24px 22px 40px; } .sv-page h1 { margin: 0 0 6px; }
+.sv-carte { margin: 18px 0; padding: 18px; } .sv-carte .row h2 { font-size: 19px; } .sv-carte .choices { margin: 0 0 22px; }
+.sv-etat { padding: 3px 11px; border-radius: 99px; font-size: 13px; font-weight: 600; white-space: nowrap; background: color-mix(in srgb, currentColor 14%, transparent); } .sv-etat.ok { color: #58c98b; } .sv-etat.attente { color: #f0a030; }
+.sv-actions { gap: 10px; flex-wrap: wrap; margin: 12px 0; } .sv-prop { display: flex; gap: 9px; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.sv-go { margin-top: 6px; padding: 12px 22px; } .sv-chemin { flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.sv-liste { height: 46vh; overflow-y: auto; } .sv-ligne { display: flex; align-items: center; gap: 12px; padding: 6px 2px; border-top: 1px solid var(--line); }
+.sv-nom { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; } .sv-nom:disabled { opacity: 1; color: inherit; }
+.sv-rate { display: flex; flex-direction: column; padding: 7px 4px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

@@ -452,6 +452,8 @@ export interface Settings {
   archiveNon: string[];
   /** « Avez-vous terminé ? » : par projet, quand le redemander. */
   rappelFini: Record<string, number>;
+  /** Sauvegardes progressives, par disque protégé (id) : ne plus proposer, et dernier jour où on l'a proposé. */
+  sauvegardes: Record<string, { non?: boolean; vu?: string }>;
   ignoredDrives: string[];
   defaultDrive: string;
   claudeKey: string;
@@ -542,7 +544,7 @@ export const DEFAULTS: Settings = {
   notify: true,
   autostart: false,
   autostartName: "",
-  notified: {}, aArchiver: [], archiveNon: [], rappelFini: {},
+  notified: {}, aArchiver: [], archiveNon: [], rappelFini: {}, sauvegardes: {},
   ignoredDrives: [],
   defaultDrive: "",
   claudeKey: "",
@@ -670,16 +672,16 @@ export function daysLeft(created: number, deadlineDays: number): number {
 }
 
 /** Barre de progression liée aux évènements « copy-progress ». */
-export function progressBar(): { el: HTMLElement; set: (done: number, total: number, name?: string) => void } {
+export function progressBar(): { el: HTMLElement; set: (done: number, total: number, name?: string, octets?: boolean) => void } {
   const fill = h("div.fill");
   const label = h("div.progress-label", "Préparation…");
   const el = h("div.progress", h("div.bar", fill), label);
   return {
     el,
-    set(done, total, name) {
+    set(done, total, name, octets) {
       const pct = total ? Math.round((done / total) * 100) : 0;
       fill.style.width = pct + "%";
-      label.textContent = total ? `${done} / ${total} · ${pct} %${name ? " · " + name : ""}` : "";
+      label.textContent = total ? `${octets ? `${fmtSize(done)} / ${fmtSize(total)}` : `${done} / ${total}`} · ${pct} %${name ? " · " + name : ""}` : "";
     },
   };
 }

@@ -55,7 +55,7 @@ fn same_size(dir: &Path, skip: &Path, sizes: &HashMap<u64, Vec<usize>>, depth: u
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if scan::is_hidden(&n) || n.starts_with('$') {
+        if scan::is_hidden(&n) || n.starts_with('$') || n == crate::sauvegarde::HOME {
             continue;
         }
         let ext = Path::new(&n).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();

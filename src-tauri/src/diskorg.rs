@@ -1297,6 +1297,9 @@ pub fn use_guard<P: AsRef<Path>>(paths: &[P]) -> Result<UseGuard, String> {
     if paths.iter().any(|p| busy.iter().any(|b| overlap(p, Path::new(b)))) {
         return Err(ORGANIZING.into());
     }
+    if paths.iter().any(|p| crate::sauvegarde::inside(p)) {
+        return Err(crate::sauvegarde::KEEP.into());
+    }
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     USES.lock().unwrap_or_else(|e| e.into_inner()).extend(paths.iter().map(|p| (id, p.to_path_buf())));
     Ok(UseGuard(id))

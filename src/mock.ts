@@ -22,6 +22,12 @@ const volumes = [
   { name: "Kobayashi", path: "/Volumes/Kobayashi", isCard: false, config: { id: "k", name: "Kobayashi", role: "archive", layout, created: now } },
   { name: "NIKON Z 6_2", path: "/Volumes/NIKON Z 6_2", isCard: true, config: null },
 ];
+// Sauvegarde progressive. ?sauvegarde : deux passages déjà faits ; ?sauvegarde=coupee : le dernier n'est pas allé au bout.
+const passage = (id: string, date: number, n: number, changed: number, moved: number, complete = true) => ({ id, date, files: 31_204, bytes: 1.18e12, new: n, changed, moved, gone: 0, copied: n * 38e6, ms: 9e6, complete, bad: 0 });
+const sauvegarde = (id: string, name: string, source: string, archive: string, runs: ReturnType<typeof passage>[]) => ({ home: `${archive}/SAUVEGARDES/${name}`, archive, id, name, source, open: false, running: false, runs });
+const sauves = location.search.includes("sauvegarde") ? [sauvegarde("b1", "Baladeur 1", "/Volumes/Baladeur 1", "/Volumes/Kobayashi", [passage("2026-12-20 19h12", now - 12 * DAY, 30_790, 0, 0), passage("2026-12-29 21h05", now - 4 * DAY, 414, 12, 2140)])] : [];
+if (location.search.includes("sauvegarde=coupee")) sauves[0].open = true;
+let sauveStop = "";
 const colors = ["red", "yellow", "green", "blue", "purple", null, null, null, null, null];
 function entries(dir: string) {
   return Array.from({ length: 240 }, (_, i) => {
@@ -247,6 +253,32 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return ["Capture", "Selects", "Output"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
     case "home_dirs": return [{ name: "Accueil", path: "/Users/moi" }, { name: "Images", path: "/Users/moi/Pictures" }];
     case "volumes": return volumes;
+    case "sauvegarde_list": return structuredClone(sauves);
+    case "sauvegarde_plan":
+      for (let n = 4000; n <= 31_200; n += 6800) { emit("copy-progress", { job: args.job, step: "regarde", octets: true, files: n, totalFiles: 0, done: 0, total: 0, name: "" }); await new Promise((r) => setTimeout(r, 120)); }
+      // ?plein : le disque d'archive n'a pas assez de place.
+      return { first: !sauves.length, files: 31_204, bytes: 1.18e12, todo: sauves.length ? 412 : 31_204, todoBytes: sauves.length ? 12.6e9 : 1.18e12, changed: sauves.length ? 9 : 0, moved: sauves.length ? 2140 : 0, free: location.search.includes("plein") ? 1.05e12 : 2.9e12, missing: location.search.includes("plein") ? 0.13e12 : 0, unread: 0, links: 0, speed: null };
+    case "sauvegarde_run": {
+      const v = volumes.find((x) => x.path === args.source)!, job = String(args.job), first = !sauves.length;
+      const s = sauves.find((x) => x.id === v.config!.id) ?? sauvegarde(v.config!.id, v.name, String(args.source), String(args.archive), []);
+      if (!sauves.includes(s)) sauves.push(s);
+      sauveStop = ""; s.open = s.running = true;
+      const files = first ? 31_204 : 412, total = first ? 1.18e12 : 12.6e9; let i = 0;
+      for (; i <= 60 && sauveStop !== job; i++) { emit("copy-progress", { job, octets: true, step: i < 8 ? "regarde" : "copie", files: Math.round(i < 8 ? i * 4000 : (files * (i - 8)) / 52), totalFiles: files, done: i < 8 ? 0 : (total * (i - 8)) / 52, total: i < 8 ? 0 : total, name: `CLIENTS/Awa/PHOTOS/Shooting 1/RAW/Awa_${String(i).padStart(4, "0")}.NEF` }); await new Promise((r) => setTimeout(r, 100)); }
+      const paused = sauveStop === job; s.running = false; s.open = paused;
+      const head = passage(String(args.when), Date.now(), first ? 31_204 : 403, first ? 0 : 9, 0, !paused); s.runs.push(head);
+      return { head, paused, failed: location.search.includes("echec") ? [["VIDEOS/Montage.drp", "ouvert dans un autre logiciel"]] : [], links: 0 };
+    }
+    case "sauvegarde_stop": sauveStop = String(args.job); return null;
+    case "sauvegarde_browse": {
+      const path = String(args.path), up = path ? path + "/" : "", depth = up.split("/").length - 1, d = (n: string, files: number, size: number) => ({ name: n, path: up + n, dir: true, files, size, time: now });
+      if (!depth) return [d("CLIENTS", 21_040, 7.9e11), d("EVENEMENTS", 1200, 4e10), d("MARIAGES", 7900, 3e11), d("MODELES", 1064, 5e10)];
+      if (depth === 1) return ["Awa", "Binta", "Koffi", "Stella"].map((n, i) => d(n, 420 + i * 97, 1.4e10 + i * 2e9));
+      if (depth === 2) return [d("PHOTOS", 410, 1.1e10), d("VIDEOS", 10, 3e9)];
+      if (depth === 3) return [d("Shooting 1", 410, 1.1e10)];
+      return Array.from({ length: 24 }, (_, i) => ({ name: `Awa_${String(i + 1).padStart(4, "0")}.NEF`, path: `${up}Awa_${i}.NEF`, dir: false, files: 1, size: 28e6, time: now - i * 60_000 }));
+    }
+    case "sauvegarde_restore": await fakeProgress(String(args.job), 24, 1200); return { copied: 22, there: 1, beside: ["Awa_0003 (2).NEF"], failed: [], bytes: 6e8, dest: args.dest ?? "/Volumes/Baladeur 1" };
     // Examen rapide au branchement : l'archive « Kobayashi » n'est pas rangée (?rangé : tout est en ordre).
     case "disk_quick_check": return String(args.path).endsWith("Kobayashi") && !location.search.includes("range")
       ? { photos: 15_872, videos: 412, misplacedPhotos: 1240, misplacedVideos: 86, videosInPhotos: 31, photosInVideos: 0, loose: 57, mixedProjects: 12, oldFormat: 9, partial: false, registered: true, role: "archive", name: "Kobayashi" }

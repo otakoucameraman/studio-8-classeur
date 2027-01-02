@@ -7,6 +7,7 @@ import { Importer } from "./importer";
 import { Projects } from "./projects";
 import { Studio } from "./studio";
 import { type LookHost, LooksPage } from "./looks-page";
+import { SauvegardePage, veillerSauvegardes } from "./sauvegarde";
 import { Team } from "./team";
 import { Assistant } from "./assistant";
 import { afterUpdate, setBusyCheck, setTabCheck, startUpdateChecks, updateButton } from "./updates";
@@ -22,7 +23,7 @@ import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, 
 import { boutonPlus, contextMenu } from "./menu";
 import { app, h, loadSettings, saveSettings, settings, toast, touchesPage } from "./ui";
 
-type Tab = "accueil" | "projets" | "bibliotheque" | "trier" | "looks" | "importer" | "studio" | "equipe" | "assistant";
+type Tab = "accueil" | "projets" | "bibliotheque" | "trier" | "looks" | "importer" | "studio" | "sauvegarde" | "equipe" | "assistant";
 
 /** Une phrase par écran, en affichage simple : la première chose à savoir. */
 const AIDE: Record<Tab, string> = {
@@ -33,6 +34,7 @@ const AIDE: Record<Tab, string> = {
   projets: "Une ligne par shooting. Le bouton à droite fait la prochaine étape.",
   bibliotheque: "Double-cliquez sur un dossier pour l'ouvrir. Espace montre la photo en grand.",
   studio: "Branchez l'appareil avec son câble, écrivez le nom, puis « Démarrer le shooting ».",
+  sauvegarde: "Une copie de tout votre disque sur un autre. La première fois est longue ; ensuite, seulement ce qui a changé.",
   equipe: "Qui fait quoi, et pour quand.",
   assistant: "Écrivez ou dites ce que vous voulez, avec vos mots. Rien n'est supprimé sans votre accord.",
 };
@@ -40,7 +42,7 @@ const AIDE_MONTAGE = "Ajoutez vos vidéos avec « + Importer », coupez avec « 
 
 async function main() {
   await loadSettings();
-  const views = { accueil: h("main.view"), projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), looks: h("main.view"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
+  const views = { accueil: h("main.view"), projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), looks: h("main.view"), importer: h("main.view"), studio: h("main.view"), sauvegarde: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
   const show = (t: Tab) => {
     // En quittant Looks, l'onglet d'où viennent les photos se place sur celle qu'on y regardait.
@@ -55,16 +57,17 @@ async function main() {
     if (t === "trier" || t === "bibliotheque") source = t;
     if (t === "looks") void looks.show(hosts[source]);
     if (t === "studio") studio.show(); else studio.hide();
+    if (t === "sauvegarde") void sauvegarde.show();
     if (t === "equipe") team.show();
     if (t === "assistant") assistant.show();
     if (t === "trier") setTimeout(() => { browser.layout(); browser.render(true); browser.repaint(); browser.scrollIntoView(browser.cur); browser.grid.focus(); }, 0);
   };
   const drivesBox = h("div.drives.av", { "data-g": "Voir un disque" });
   /** Onglets rangés dans « Menu » en affichage simple, avec le nom qu'ils y prennent. */
-  const RANGES: Partial<Record<Tab, string>> = { bibliotheque: "Bibliothèque (tous mes fichiers)", studio: "Shooter branché (En connecté)", equipe: "Équipe", assistant: "Assistant Claude" };
+  const RANGES: Partial<Record<Tab, string>> = { bibliotheque: "Bibliothèque (tous mes fichiers)", studio: "Shooter branché (En connecté)", sauvegarde: "Sauvegarde (copier tout un disque)", equipe: "Équipe", assistant: "Assistant Claude" };
   const top = h("header.top.zone",
     h("div.brand", h("span.logo"), "Sixtine Studio 8"),
-    h("nav.tabs", ...([["accueil", "Accueil", "Que voulez-vous faire ?"], ["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["looks", "Looks", "Pellicules, tirages, objectifs et grain sur les photos et vidéos choisies dans Trier ou dans la Bibliothèque"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
+    h("nav.tabs", ...([["accueil", "Accueil", "Que voulez-vous faire ?"], ["projets", "Mes projets", "Délais et livraisons"], ["bibliotheque", "Bibliothèque", "Parcourir, regarder et ranger tous les fichiers"], ["trier", "Trier", "Regarder, noter et ranger les photos"], ["looks", "Looks", "Pellicules, tirages, objectifs et grain sur les photos et vidéos choisies dans Trier ou dans la Bibliothèque"], ["importer", "Importer", "Copier une carte ou un dossier"], ["studio", "En connecté", "Shooter avec l'appareil branché"], ["sauvegarde", "Sauvegarde", "Garder une copie de tout un disque, et reprendre un fichier d'avant"], ["equipe", "Équipe", "Les projets de toute l'équipe"], ["assistant", "Assistant", "Claude trie, vérifie, range et fait le point"]] as [Tab, string, string][]).map(([k, label, tip]) => {
       const b = h("button.tab-" + k + (k === "accueil" ? ".si" : RANGES[k] ? ".av" : ""), { onclick: () => show(k), title: tip, "data-g": "Aller à", "data-nom": RANGES[k] }, icon(k), h("span", label)); tabBtns.set(k, b); return b;
     })),
     h("div.grow"), findButton(), drivesBox,
@@ -77,7 +80,7 @@ async function main() {
   const aider = (t: Tab) => { aide.textContent = t === "looks" && looks.monte ? AIDE_MONTAGE : AIDE[t]; };
   window.addEventListener("planche:aide", () => { if (views.looks.classList.contains("active")) aider("looks"); });
   const annuler = () => views.looks.classList.contains("active") ? looks.annuler() : void browser.undoLast().then(() => { if (library.visible) library.refresh(); });
-  document.body.append(top, h("div.aide-bar.si", h("span.ampoule", "💡"), aide, h("button", { title: "Annule la dernière chose faite (Cmd/Ctrl + Z)", onclick: annuler }, "↶ Annuler")), views.accueil, views.projets, views.bibliotheque, views.trier, views.looks, views.importer, views.studio, views.equipe, views.assistant);
+  document.body.append(top, h("div.aide-bar.si", h("span.ampoule", "💡"), aide, h("button", { title: "Annule la dernière chose faite (Cmd/Ctrl + Z)", onclick: annuler }, "↶ Annuler")), views.accueil, views.projets, views.bibliotheque, views.trier, views.looks, views.importer, views.studio, views.sauvegarde, views.equipe, views.assistant);
 
   addEventListener("keydown", touchesPage, true);
   const projects = new Projects(views.projets);
@@ -127,6 +130,7 @@ async function main() {
     return { cur: one, sel: choix.size > 1 ? list.filter((e) => choix.has(e.path)) : l, liste: list, direct: false, montage: false, aller: (p) => host.point(p), noter: (n) => void host.rate(l, n), colorer: (c) => void host.label(l, c) };
   };
   ecran.brancher(regard);
+  const sauvegarde = new SauvegardePage(views.sauvegarde);
   const team = new Team(views.equipe);
   const assistant = new Assistant(views.assistant, () => {
     if (lastTab === "bibliotheque") return library.context();
@@ -252,7 +256,7 @@ async function main() {
     if (!initial) projects.refresh();
     // Un disque rebranché avec un rangement pas terminé : on propose de le reprendre.
     if (!initial && added.length) void checkPendingDiskPlans();
-    if (added.length) void examineThenCleanup(added, !initial);
+    if (added.length) { void examineThenCleanup(added, !initial); veillerSauvegardes(); }
   };
   await listen<{ added: string[]; initial: boolean }>("volumes-changed", (p) => onVolumes(p.added, p.initial));
 
@@ -261,6 +265,9 @@ async function main() {
   void checkPendingDiskPlans();
   // Disques déjà branchés au démarrage : examinés une fois, puis le nettoyage des dossiers vides.
   void examineThenCleanup(app.volumes.map((v) => v.path), false);
+  veillerSauvegardes();
+  // Disques restés branchés plusieurs jours : proposé chaque jour, une fois.
+  setInterval(() => veillerSauvegardes(), 3600_000);
   // Rappels : toutes les heures. Aucun dossier n'est créé d'avance : seulement à l'import.
   setInterval(() => projects.refresh(), 3600_000);
   // La sélection d'un client arrive dans les 5 minutes qui suivent sa validation.

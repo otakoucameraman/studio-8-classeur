@@ -13,6 +13,8 @@ const LONGTEMPS = 30;
 const racine = (v: Volume) => v.path.replace(/[\\/]+$/, "");
 export const disque = (p: string): Volume | undefined => app.volumes.filter((v) => p === v.path || p.startsWith(racine(v) + "/") || p.startsWith(racine(v) + "\\")).sort((a, b) => b.path.length - a.path.length)[0];
 const surBaladeur = (p: string) => disque(p)?.config?.role === "baladeur";
+/** Son disque a déjà sa sauvegarde complète (sauvegarde.ts) : une seule question, pas deux. */
+const suivi = (p: string) => { const s = settings.sauvegardes[disque(p)?.config?.id ?? ""]; return !!s && !s.non; };
 const nomDe = (v: Volume) => v.config?.name ?? v.name;
 const oublier = (dirs: string[]) => { settings.aArchiver = settings.aArchiver.filter((x) => !dirs.includes(x.dir)); };
 
@@ -127,7 +129,7 @@ async function demander(list: ProjectEntry[], refresh: () => void) {
     // À chaque branchement de l'archive, une fois.
     if (arch && arch !== branchees) {
       branchees = arch;
-      const cs = pasArchives(list), pris = new Set(cs.flatMap((c) => c.here.map((p) => p.path))), extra = settings.aArchiver.filter((x) => surBaladeur(x.dir) && !pris.has(x.dir));
+      const cs = pasArchives(list).filter((c) => !suivi(c.main.path)), pris = new Set(cs.flatMap((c) => c.here.map((p) => p.path))), extra = settings.aArchiver.filter((x) => surBaladeur(x.dir) && !pris.has(x.dir) && !suivi(x.dir));
       if (cs.length + extra.length) return await proposerListe(cs, extra, refresh);
     }
     if (!arch) branchees = "";

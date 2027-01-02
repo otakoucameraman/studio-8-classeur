@@ -33,6 +33,12 @@ export interface DeliveryCheck {
 }
 export interface C1Summary { total: number; edited: number; exported: number; selected: number; selEdited: number; selExported: number }
 export interface Dir { name: string; path: string }
+/** Un passage de la sauvegarde progressive d'un disque (sauvegarde.rs). */
+export interface Passage { id: string; date: number; files: number; bytes: number; new: number; changed: number; moved: number; gone: number; copied: number; ms: number; complete: boolean; bad: number }
+export interface Sauvegarde { home: string; archive: string; id: string; name: string; source: string | null; open: boolean; running: boolean; runs: Passage[] }
+export interface SauvePlan { first: boolean; files: number; bytes: number; todo: number; todoBytes: number; changed: number; moved: number; free: number | null; missing: number; unread: number; links: number; speed: number | null }
+export interface SauveItem { name: string; path: string; dir: boolean; files: number; size: number; time: number }
+export interface Rendu { copied: number; there: number; beside: string[]; failed: [string, string][]; bytes: number; dest: string }
 /** Recherche par nom ; `rank` : 0 = exactement ce nom, 4 = une partie des mots est dans le chemin. */
 export interface FindHit { path: string; name: string; isDir: boolean; kind: Kind | null; rank: number }
 /** Photo retrouvée par sa description ; `path` vide : son disque est débranché. */
@@ -242,6 +248,12 @@ export const api = {
   cacheInfo: () => call<number>("cache_info"),
   clearCache: () => call<void>("clear_cache"),
   volumes: () => call<Volume[]>("volumes"),
+  sauvegardes: () => call<Sauvegarde[]>("sauvegarde_list"),
+  sauvegardePlan: (source: string, archive: string, job: string) => call<SauvePlan>("sauvegarde_plan", { source, archive, job }),
+  sauvegarder: (source: string, archive: string, when: string, job: string) => call<{ head: Passage; paused: boolean; failed: [string, string][]; links: number }>("sauvegarde_run", { source, archive, when, job }),
+  sauvegardeStop: (job: string) => call<void>("sauvegarde_stop", { job }),
+  sauvegardeVoir: (home: string, run: string, path: string) => call<SauveItem[]>("sauvegarde_browse", { home, run, path }),
+  sauvegardeRendre: (home: string, run: string, path: string, dest: string | null, job: string) => call<Rendu>("sauvegarde_restore", { home, run, path, dest, job }),
   unusedDirs: (path: string) => call<string[]>("unused_dirs", { path }),
   removeUnusedDirs: (path: string, dirs: string[]) => call<number>("remove_unused_dirs", { path, dirs }),
   registerDrive: (path: string, name: string, role: string) => call<DriveConfig>("register_drive", { path, name, role }),
