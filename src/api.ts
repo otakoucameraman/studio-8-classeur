@@ -140,7 +140,7 @@ export interface ProjectEntry extends Project {
 export interface RepairSummary { retired: string[]; flagged: string[] }
 export interface SourceFile { path: string; name: string; kind: Kind; size: number; mtime: number; taken: string | null }
 export interface Report { copied: number; skipped: number; failed: [string, string][]; dest: string; bytes: number }
-export interface ImportResult { /** Tous les shootings remplis (une carte, plusieurs personnes). */ dirs?: string[]; rawDir?: string | null; photoDir: string | null; videoDir: string | null; report: Report }
+export interface ImportResult { /** Tous les shootings remplis (une carte, plusieurs personnes). */ dirs?: string[]; rawDir?: string | null; /** Les photos de chaque personne de la carte. */ rawDirs?: string[]; photoDir: string | null; videoDir: string | null; report: Report }
 /** Photo reçue en prise de vue connectée. */
 export interface TetherShot { path: string; name: string; kind: Entry["kind"]; size: number; mtime: number; count: number; backup: boolean | null; error: string | null }
 /** Infos de prise de vue d'une photo (lues dans l'EXIF). */
@@ -185,6 +185,17 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
 export interface ImportPlace { dir: string; how: "choisi" | "appris" | "vu" | "studio" }
 export interface ImportPlaces { photo: ImportPlace | null; video: ImportPlace | null; habit: boolean }
 export interface SourceDouble { path: string; at: string; onSource: boolean }
+
+/** « Réunir par personne » (diskorg/reunir.rs). `why` : pourquoi je ne suis pas sûr ; vide, je le suis. */
+export interface ReunirRow { rel: string; date: string; photos: number; cover: string; why: string; /** Client de la fiche, qui sera remplacé. */ client: string }
+export interface ReunirPerson { id: string; name: string | null; hint: string | null; face: string | null; root: string; drive: string; category: "client" | "perso"; rows: ReunirRow[] }
+export interface ReunirMove { from: string; to: string }
+/** `other` : ce dossier contient surtout les photos de quelqu'un d'autre ; `unseen` : je n'y ai pas vu ce visage ;
+ *  `films` : vidéos qui resteraient dans l'ancien dossier. */
+export interface ReunirPlan { folder: string; exists: boolean; moves: ReunirMove[]; stay: string[]; other: boolean; unseen: boolean; films: string[] }
+/** Un déplacement coupé : ce qui avait déjà bougé. `last` : on peut l'annuler tout de suite. */
+export interface ReunirCut { root: string; drive: string; moves: [string, string][]; last: boolean }
+export interface ReunirHome { root: string; drive: string; role: string; category: "client" | "perso"; name: string; folder: string; shoots: number }
 
 export const api = {
   listFolder: (path: string, recursive: boolean) => call<Entry[]>("list_folder", { path, recursive }),
@@ -319,6 +330,13 @@ export const api = {
   /** Regarde des disques entiers ; suivi par « copy-progress ». */
   peopleScan: (roots: string[], job: string) => call<{ photos: number; new: number; unread: number; stopped: boolean; error: string | null }>("people_scan", { roots, job }),
   peopleScanStop: () => call<void>("people_scan_stop"),
+  reunirFind: () => call<{ persons: ReunirPerson[]; photos: number; loose: number }>("reunir_find"),
+  reunirPlan: (root: string, id: string, name: string, category: string, dirs: string[], films: string[]) => call<ReunirPlan>("reunir_plan", { root, id, name, category, dirs, films }),
+  reunirApply: (root: string, sets: { name: string; category: string; moves: ReunirMove[] }[], job: string) => call<{ done: number; failed: [string, string][]; moves: [string, string][]; archived: number }>("reunir_apply", { root, sets, job }),
+  /** Déplacements coupés (courant, fermeture) : terminés proprement, et dits une seule fois. */
+  reunirCuts: () => call<ReunirCut[]>("reunir_cuts"),
+  /** Les dossiers que cette personne a déjà sur les disques branchés. */
+  reunirHomes: (id: string) => call<ReunirHome[]>("reunir_homes", { id }),
   albumPublish: (cfg: OnlineCfg, req: Record<string, unknown>, job: string) => call<Gallery>("album_publish", { cfg, req, job }),
   albumNew: (dir: string, project: string) => call<[string, Project]>("album_new", { dir, project }),
   albumsFree: () => call<[string, Project][]>("albums_free"),

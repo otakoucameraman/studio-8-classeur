@@ -1208,6 +1208,8 @@ pub struct ImportResult {
     pub photo_dir: Option<String>,
     /// Là où sont les photos (le dossier du projet, ou son 01_RAW).
     pub raw_dir: Option<String>,
+    /// Le même dossier, pour chaque personne de la carte.
+    pub raw_dirs: Vec<String>,
     pub video_dir: Option<String>,
     pub report: Report,
 }
@@ -1228,6 +1230,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         let (photo, raw, video) = (res.photo_dir.take(), res.raw_dir.take(), res.video_dir.take());
         import_one(app, r, done, total, &mut res)?;
         res.dirs.extend([&res.photo_dir, &res.video_dir].into_iter().flatten().cloned().collect::<Vec<_>>());
+        res.raw_dirs.extend(res.raw_dir.clone());
         // Plusieurs personnes : on montre la première.
         res.photo_dir = photo.or(res.photo_dir);
         res.raw_dir = raw.or(res.raw_dir);
@@ -1455,6 +1458,14 @@ fn archive_place(dir: &Path, p: Option<&Project>, usual: PathBuf) -> PathBuf {
         .unwrap_or(usual)
 }
 
+/// La copie déjà faite sur cette archive, même si le projet a changé de dossier depuis. Le chemin a pu être écrit
+/// sur l'autre ordinateur (« E:\\… » ou « /Volumes/… ») : seule sa fin compte.
+fn archived_at(p: &Project, archive_root: &Path) -> Option<PathBuf> {
+    let c: Vec<&str> = p.archive_path.split(['/', '\\']).filter(|x| !x.is_empty()).collect();
+    (0..c.len()).map(|i| c[i..].iter().fold(archive_root.to_path_buf(), |d, x| d.join(x)))
+        .find(|d| !p.id.is_empty() && load(d).is_some_and(|q| q.id == p.id && q.media == p.media))
+}
+
 /// Photos et vidéos d'un dossier (nom, taille), pour reconnaître une séance sans fiche.
 fn shots_in(dir: &Path) -> std::collections::HashSet<(String, u64)> {
     let (mut out, mut todo) = (std::collections::HashSet::new(), vec![dir.to_path_buf()]);
@@ -1505,7 +1516,7 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
         files::copy_rest(app, dir, &dst, &shootings, &mut rep);
         return Ok(rep);
     }
-    let dst = archive_place(dir, sheet.as_ref(), archive_root.join(rel));
+    let dst = sheet.as_ref().and_then(|p| archived_at(p, archive_root)).unwrap_or_else(|| archive_place(dir, sheet.as_ref(), archive_root.join(rel)));
     let mut rep = Report::default();
     let apart = export_dir(dir);
     // L'ancien disque n'est plus là, mais les retouches sont aussi à leur place habituelle : rien ne bloque.
@@ -2384,6 +2395,8 @@ mod auto_tests {
         };
         let r = import(None, req).unwrap();
         assert_eq!((r.report.copied, r.report.failed.len(), r.dirs.len()), (4, 0, 4));
+        let raws: Vec<PathBuf> = ["Awa", "Lyne", "Séance de mars"].map(|n| ["MODELES", n, "PHOTOS", "Shooting 1", "RAW"].iter().fold(drive.clone(), |p, x| p.join(x))).into();
+        assert_eq!(r.raw_dirs.iter().map(PathBuf::from).collect::<Vec<_>>(), raws, "« Trier maintenant » ouvre les photos de tout le monde");
         for f in ["Awa/PHOTOS/Shooting 1/RAW/DSC_1.NEF", "Awa/VIDEOS/Tournage 1/RUSHES/C0001.MP4", "Lyne/PHOTOS/Shooting 1/RAW/DSC_2.NEF", "Séance de mars/PHOTOS/Shooting 1/RAW/DSC_3.NEF"] {
             assert!(drive.join("MODELES").join(f).is_file(), "{f}");
         }

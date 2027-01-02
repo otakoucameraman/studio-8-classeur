@@ -76,6 +76,16 @@ function whereIs(id: string) {
   }).filter((f) => f.count && looked);
   return { id, name: c?.name ?? null, folders, photos: folders.reduce((n, f) => n + f.count, 0), moved: 0 };
 }
+// « Réunir par personne » : Awa dans trois dossiers, et un visage sans nom dans deux.
+let together = false, cutTold = 0;
+const apart = () => {
+  const row = (rel: string, date: string, photos: number, why = "", client = "") => ({ rel, date, photos, why, client, cover: entries("/Volumes/Baladeur 1/" + rel)[photos % 5].path });
+  const one = (n: number, category: string, rows: ReturnType<typeof row>[]) => { const c = who.persons.find((x) => x.n === n); return { id: c?.id ?? "", name: c?.name ?? null, hint: c ? hint(c) : null, face: c?.face ?? null, root: "/Volumes/Baladeur 1", drive: "Baladeur 1", category, rows }; };
+  return [
+    one(0, "client", [row("CLIENTS/Awa/PHOTOS/Shooting 1", "2026-02-14", 86), row("MODELES/Awa K/PHOTOS/Shooting 1", "2026-05-03", 124), row("CLIENTS/Marque Soleil/PHOTOS/Shooting 2", "2026-09-20", 41, "« Marque Soleil » contient aussi d'autres personnes : c'est peut-être une marque.", "Marque Soleil")]),
+    one(1, "perso", [row("MODELES/Fatou/PHOTOS/Shooting 1", "2026-03-08", 60), row("MODELES/Studio dimanche/PHOTOS/Shooting 1", "2026-06-21", 75, "Ce dossier porte un autre nom, « Studio dimanche » : c'est peut-être votre client.")]),
+  ].filter((x) => x.id);
+};
 const CAMERAS = ["NIKON Z 6_2", "SONY ILCE-7M4"];
 const LENSES = ["NIKKOR Z 24-70mm f/4 S", "NIKKOR Z 50mm f/1.8 S", "FE 70-200mm F2.8 GM OSS II"];
 function shotOf(path: string) {
@@ -468,6 +478,27 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "people_where": await new Promise((r) => setTimeout(r, 200)); return whereIs(String(args.id));
     case "people_photos": { const w = whereIs(String(args.id)); return w.folders.filter((f) => f.path).flatMap((f) => entries(f.path).filter((e) => f.names.includes(e.name))); }
     case "people_scan": await fakeProgress(String(args.job), 354, 3000); { const n = looked ? 0 : 354; looked = true; return { photos: 354, new: n, unread: n && 1, stopped: false, error: null }; }
+    case "reunir_find": return { persons: together ? [] : apart(), photos: 354, loose: location.search.includes("loose") ? 3 : 0 };
+    case "reunir_plan": {
+      await new Promise((r) => setTimeout(r, 120));
+      const parent = (v: boolean) => `${args.category === "perso" ? "MODELES" : "CLIENTS"}/${args.name}/${v ? "VIDEOS" : "PHOTOS"}`, moves: { from: string; to: string }[] = [], stay: string[] = [];
+      let n = args.name === "Awa" && args.category === "client" || args.name === "Fatou" && args.category === "perso" ? 1 : 0;
+      for (const d of args.dirs as string[]) {
+        if (d.startsWith(parent(false) + "/")) { stay.push(d); continue; }
+        moves.push({ from: d, to: `${parent(false)}/Shooting ${++n}` });
+        if (d.includes("Awa K")) moves.push({ from: "MODELES/Awa K/VIDEOS/Tournage 1", to: `${parent(true)}/Tournage 1` });
+      }
+      const films = moves.some((m) => m.from.includes("Awa K")) ? ["MODELES/Awa K/VIDEOS/Tournage 2"] : [];
+      for (const f of films) if ((args.films as string[]).includes(f)) moves.push({ from: f, to: `${parent(true)}/Tournage 2` });
+      return { folder: parent(false).replace("/PHOTOS", ""), exists: n > moves.length || stay.length > 0, moves, stay, other: args.name === "Koffi" && args.category === "client", unseen: args.name === "Lyne", films };
+    }
+    case "reunir_apply": {
+      const sets = args.sets as { moves: { from: string; to: string }[] }[], l = sets.flatMap((x) => x.moves);
+      await fakeProgress(args.job as string, l.length, 600); together = true;
+      return { done: l.length, failed: [], moves: l.map((m) => [`${args.root}/${m.from}`, `${args.root}/${m.to}`]), archived: 1 };
+    }
+    case "reunir_cuts": return location.search.includes("coupure") && !cutTold++ ? [{ root: "/Volumes/Baladeur 1", drive: "Baladeur 1", moves: [["/Volumes/Baladeur 1/CLIENTS/Awa K/PHOTOS/Shooting 1", "/Volumes/Baladeur 1/CLIENTS/Awa/PHOTOS/Shooting 2"]], last: true }] : [];
+    case "reunir_homes": return args.id === "n1" ? [{ root: "/Volumes/Baladeur 1", drive: "Baladeur 1", role: "baladeur", category: "client", name: "Awa", folder: "CLIENTS/Awa", shoots: 3 }] : [];
     case "people_scan_stop": case "people_stop": case "find_stop": case "scene_stop": return null;
     case "find_names": {
       const r = args as { job: number; query: string }, p = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -608,7 +639,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       const r = args.req as Req & { files: string[] };
       ((window as unknown as { __imports?: unknown[] }).__imports ??= []).push(r);
       await fakeProgress(args.job as string, r.files.length, 300);
-      return { photoDir: clientDir(r, false).toString(), videoDir: null, report: { copied: r.files.length, skipped: 0, failed: [], dest: "", bytes: r.files.length * 3e7 } };
+      const gs = (args.req as { groups?: { folder: string }[] }).groups ?? [];
+      const dirs = gs.length ? gs.map((g) => clientDir({ ...r, name: g.folder }, false).toString()) : [clientDir(r, false).toString()];
+      return { dirs, rawDirs: dirs.map((d) => d + "/RAW"), rawDir: dirs[0] + "/RAW", photoDir: dirs[0], videoDir: null, report: { copied: r.files.length, skipped: 0, failed: [], dest: "", bytes: r.files.length * 3e7 } };
     }
       await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/CLIENTS/Awa/PHOTOS/Shooting 2", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
     case "ai_suggest_import": return { category: "client", projectName: "Shooting studio Awa", reason: "Fond uni et éclairage de studio, une seule personne : séance client en studio." };

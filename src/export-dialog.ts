@@ -61,7 +61,11 @@ function picker(pool: Photo[], chosen: Set<string>, changed: () => void) {
 }
 
 /** `pool` : les photos proposées ; `initial` : celles déjà cochées. */
-export function openExport(pool: Photo[], initial: string[], baseFolder: string, projectName: string) {
+/** Un dossier de photos (`dir`), le shooting où vont ses JPEG (`base`) et le nom de la personne. */
+export interface PhotoHome { dir: string; base: string; name: string }
+
+/** `homes` : plusieurs personnes ; les JPEG de chacune vont dans son dossier. */
+export function openExport(pool: Photo[], initial: string[], baseFolder: string, projectName: string, homes: PhotoHome[] = []) {
   if (!pool.length) return void toast("Aucune photo à exporter ici.");
   const chosen = new Set(initial);
   const m = modal("Exporter en JPEG", { wide: true, onClose: () => { pick.stop(); live.stop(); } });
@@ -85,6 +89,8 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
   const wmOn = h("input", { type: "checkbox", checked: st.useWm, onchange: (e: Event) => { st.useWm = (e.target as HTMLInputElement).checked; wmBox.show(st.useWm); drawOverlay(); } }) as HTMLInputElement;
   const wmBox = watermarkBox(wm, wm, drawOverlay); wmBox.show(st.useWm);
 
+  // Vrai tant que le photographe n'a pas choisi lui-même un seul dossier pour tous.
+  let apart = false;
   const destLabel = h("div.path", "…");
   const destHint = h("span.hint");
   // Les photos finies (« Haute qualité ») vont dans le dossier à part du projet, jamais dedans.
@@ -93,6 +99,8 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
     const d = await exportDest(baseFolder, p.folder).catch((e) => { toast("Dossier introuvable : " + e, "err", 7000); return ""; });
     if (st.preset !== p || st.dest) return; // autre réglage ou autre dossier choisi entre-temps
     setPath(d);
+    apart = homes.length > 1 && !!d;
+    if (apart) { destLabel.textContent = `Chacun dans son dossier : ${homes.map((x) => x.name).join(", ")}`; destHint.textContent = ""; }
   };
   const hintFor = (d: string) => (isExportsPlace(d) || isExportFolder(st.preset.folder) ? finishedHint(d) : "");
   const ready = () => { go.disabled = !st.dest || !chosen.size; go.textContent = chosen.size ? `Exporter ${plural(chosen.size, "photo")}` : "Exporter"; };
@@ -120,7 +128,7 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
         h("label.field", h("span", "Taille"), sizeSel),
         h("label.field", h("span", "Qualité JPEG ", qLabel), q),
         h("label.check", wmOn, "Filigrane"), wmBox.el,
-        h("div.field", h("span", "Destination"), destLabel, destHint, h("button.small", { onclick: async () => { const p = await pickFolder("Exporter vers…", baseFolder); if (p) setPath(p); } }, "Changer…")),
+        h("div.field", h("span", "Destination"), destLabel, destHint, h("button.small", { onclick: async () => { const p = await pickFolder("Exporter vers…", baseFolder); if (p) { apart = false; setPath(p); } } }, "Changer…")),
         h("label.field", h("span", "Renommer"), rename, h("span.hint", "{projet}_{n} → " + (projectName || "Projet") + "_001.jpg")),
       )),
     h("p.muted.small", "Les RAW sont exportés à partir de l'aperçu JPEG de l'appareil (rendu boîtier) : parfait pour une sélection. Pour une livraison retouchée, exportez depuis Lightroom ou Capture One."),
@@ -137,16 +145,21 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
     const files = pick.files();
     saveSettings();
     m.close();
-    try {
-      const r = await runJob(`Export JPEG · ${plural(files.length, "photo")}`, (job) => api.exportJpeg({
-        files, dest: st.dest, maxEdge: st.maxEdge, quality: st.quality, rename: rename.value || null, project: projectName,
+    const inside = (f: string, d: string) => f.startsWith(d + (d.includes("\\") ? "\\" : "/"));
+    const sets = apart ? homes.map((x) => ({ ...x, files: files.filter((f) => inside(f, x.dir)) })).filter((x) => x.files.length) : [{ base: "", name: projectName, files }];
+    let done = 0; const failed: [string, string][] = [];
+    for (const x of sets) try {
+      const dest = x.base ? await exportDest(x.base, st.preset.folder) : st.dest;
+      const r = await runJob(`Export JPEG · ${x.base ? x.name + " · " : ""}${plural(x.files.length, "photo")}`, (job) => api.exportJpeg({
+        files: x.files, dest, maxEdge: st.maxEdge, quality: st.quality, rename: rename.value || null, project: x.name,
         watermark: st.useWm ? { ...wm } : null,
-      }, job), (x) => plural(x.exported, "photo exportée", "photos exportées") + (x.failed.length ? ` · ${x.failed.length} en échec` : ""));
-      if (r.failed.length) toast(`${r.exported} exportées, ${r.failed.length} en échec : ${r.failed[0][1]}`, "err", 9000);
-      else toast(plural(r.exported, "photo exportée", "photos exportées"), "ok");
-      if (r.exported) noteExport(r.dest, projectName, r.exported);
-      reveal(r.dest);
-    } catch (e) { toast("Échec de l'export : " + e, "err"); }
+      }, job), (y) => plural(y.exported, "photo exportée", "photos exportées") + (y.failed.length ? ` · ${y.failed.length} en échec` : ""));
+      done += r.exported; failed.push(...r.failed);
+      if (r.exported) noteExport(r.dest, x.name, r.exported);
+      if (x === sets[0]) reveal(r.dest);
+    } catch (e) { failed.push([x.name, String(e)]); }
+    if (failed.length) toast(`${plural(done, "photo exportée", "photos exportées")}, ${failed.length} en échec : ${failed[0][1]}`, "err", 9000);
+    else toast(plural(done, "photo exportée", "photos exportées") + (sets.length > 1 ? `, chacun dans son dossier : ${sets.map((x) => x.name).join(", ")}` : ""), "ok");
   });
   m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), go);
   void setDest(st.preset);

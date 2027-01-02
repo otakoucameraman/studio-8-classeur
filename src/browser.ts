@@ -11,7 +11,7 @@ import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
 import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
 import { learnAct, unlearnMove, usual } from "./learn";
-import { openExport } from "./export-dialog";
+import { openExport, PhotoHome } from "./export-dialog";
 import { basculer, plier } from "./ecrans";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
@@ -27,7 +27,7 @@ import { openAssignClient } from "./client-dialog";
 import { openInC1, exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
   $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, finishedHint, hasExportsPlace, isExportsPlace, isUnfinished, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
-  settings, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, lasso, macRightClick, chiffre } from "./ui";
+  settings, shootTitle, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, lasso, macRightClick, chiffre } from "./ui";
 
 type Undo =
   | { t: "meta"; items: { path: string; rating: number; label: Color | null }[] }
@@ -86,7 +86,7 @@ export class Browser {
     together: (id, name) => void this.openTogether(id, name), tab: () => this.tabs.show(2),
     renamed: (from, id, name) => { if (this.together && from.includes(this.together.id)) { Object.assign(this.together, { id, name }); this.renderCrumbs(); } } });
   /** Toutes les photos d'une personne, venues de plusieurs dossiers (aucun dossier ouvert). */
-  together: { id: string; name: string } | null = null;
+  together: { id: string; name: string; homes?: PhotoHome[] } | null = null;
   tabs = sideTabs(this.side, this.sideBody, this.panel, () => this.renderPanel(), this.who.box);
   host: Host<Entry> = { f: this.f, pool: () => this.all, shot: (x) => this.shots.get(x), progress: () => this.shots.progress, change: () => this.refilter(), found: () => this.view.length };
   tree = h("div.tree");
@@ -359,8 +359,8 @@ export class Browser {
   }
 
   /** Toutes les photos de cette personne ensemble, d'où qu'elles viennent. */
-  async openTogether(id: string, name: string) {
-    const t = this.together = { id, name };
+  async openTogether(id: string, name: string, homes?: PhotoHome[]) {
+    const t = this.together = { id, name, homes };
     this.shots.stop(); this.f.clear();
     this.filter = { rejected: "all", c1: "all", kind: "all", picked: false, text: "" };
     this.folder = null; this.project = null; this.subdirs = []; this.hasC1 = this.hasPicked = false;
@@ -369,7 +369,7 @@ export class Browser {
     this.tree.querySelectorAll(".node.sel").forEach((n) => n.classList.remove("sel"));
     this.renderCrumbs(); this.renderFolders(); this.refilter(); this.buildSide();
     try {
-      const list = await api.peoplePhotos(id);
+      const list = homes ? (await Promise.all(homes.map((x) => api.listFolder(x.dir, false)))).flat() : await api.peoplePhotos(id);
       if (this.together !== t) return;
       this.all = list; this.loading = false;
       this.cur = this.anchor = -1;
@@ -379,6 +379,12 @@ export class Browser {
       api.warmCache(this.view.filter((e) => e.kind !== "video").map((e) => e.path));
       this.who.opened("personne:" + id);
     } catch (e) { toast(String(e), "err", 8000); } finally { if (this.together === t) { this.loading = false; this.showEmpty(); } }
+  }
+
+  /** Les photos de plusieurs dossiers ensemble (une carte, plusieurs personnes). Un seul : on l'ouvre. */
+  async openMany(homes: PhotoHome[]) {
+    if (homes.length < 2) { if (homes[0]) { this.openTree(dirname(homes[0].dir)); await this.open(homes[0].dir); } return; }
+    await this.openTogether("dossiers:" + homes.map((x) => x.dir).join("|"), homes.map((x) => x.name).join(", "), homes);
   }
 
   /** Les sous-dossiers en grandes icônes de couleur, au-dessus des photos. */
@@ -477,6 +483,7 @@ export class Browser {
 
   renderCrumbs() {
     const t = this.together;
+    if (t?.homes) return this.crumbs.replaceChildren(h("span.crumb", "Photos de"), ...t.homes.map((x) => h("button.small", { title: "Ne voir que ce dossier : " + x.dir, onclick: () => void this.open(x.dir) }, x.name)));
     if (t) return this.crumbs.replaceChildren(h("span.crumb", `Toutes les photos de ${t.name}`), h("button.small", { onclick: () => void this.who.person(t) }, "Voir ses dossiers"));
     if (!this.folder) { this.crumbs.replaceChildren(); return; }
     const parts = this.folder.split(/[\\/]/);
@@ -1018,7 +1025,7 @@ export class Browser {
       ...this.usualItems(list, paths),
       list.some((x) => x.kind !== "video") ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(list) } : null,
       { label: "C'est pour un client…", action: () => openAssignClient(paths) },
-      { label: "Livrer au client…", disabled: !list.some((e) => e.kind !== "video" || isFilm(e)), action: () => void openAlbum(list[0].dir, paths, () => this.afterSend()) },
+      { label: "Livrer au client…", disabled: !list.some((e) => e.kind !== "video" || isFilm(e)), action: () => void this.sendAlbum(list, list[0].dir) },
       ...this.who.menu(list),
       ...(this.who.data ? ["-"] : []),
       { label: "Renommer…", key: "F2", disabled: n !== 1, action: () => this.renameItem(e.path) },
@@ -1050,7 +1057,7 @@ export class Browser {
       } },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
       { label: "C'est pour un client…", action: () => openAssignClient([path]) },
-      { label: "Copier sur l'archive…", action: () => void proposerArchive([path], basename(path), true) },
+      { label: "Copier sur l'archive…", action: () => void proposerArchive([path], shootTitle(path), true) },
       { label: "Faire choisir le client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
       { label: "Livrer au client…", action: () => void openAlbum(path, [], () => this.afterSend()) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
@@ -1133,10 +1140,10 @@ export class Browser {
   private async doubler(paths: string[], dest: string, r: OpReport) {
     if (!r.done || r.failed.length || paths.every((p) => disque(p) === disque(dest))) return;
     const proj = await api.projectOf(dest).catch(() => null);
-    if (proj) { if (proj[1].category !== "perso") await proposerArchive([proj[0]], proj[1].name); return; }
+    if (proj) { if (proj[1].category !== "perso") await proposerArchive([proj[0]], shootTitle(proj[0]) === basename(proj[0]) ? proj[1].name : shootTitle(proj[0])); return; }
     // Renommé pour ne rien écraser, ou de simples fichiers : on ne devine pas quel dossier copier.
     const dirs = r.renamed.length ? [] : (await api.listDirs(dest).catch(() => [])).filter((d) => paths.some((p) => basename(p) === d.name)).map((d) => d.path);
-    if (dirs.length) await proposerArchive(dirs, dirs.length > 1 ? plural(dirs.length, "dossier") : basename(dirs[0]));
+    if (dirs.length) await proposerArchive(dirs, dirs.length > 1 ? plural(dirs.length, "dossier") : shootTitle(dirs[0]));
   }
 
   /** Les couleurs et icônes choisies suivent un dossier déplacé ou renommé. */
@@ -1220,7 +1227,7 @@ export class Browser {
         if (this.folder === f) { this.project = proj; this.markPicked(); this.repaint(); this.scheduleInfo(); this.buildSide(); }
       }
     }
-    else if (this.together) await this.openTogether(this.together.id, this.together.name);
+    else if (this.together) await this.openTogether(this.together.id, this.together.name, this.together.homes);
     window.dispatchEvent(new Event("planche:fs-changed"));
   }
 
@@ -1312,7 +1319,7 @@ export class Browser {
     if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
     if (k === "d" || k === "D") { e.preventDefault(); this.toLooks(); return; }
     if (k === "s" || k === "S") { e.preventDefault(); this.toSelection(this.viewer ? list : undefined); return; }
-    if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); else if (this.together) void this.openTogether(this.together.id, this.together.name); return; }
+    if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); else if (this.together) void this.openTogether(this.together.id, this.together.name, this.together.homes); return; }
     if (this.viewer) { this.viewer.onKey(e); return; }
     if (this.centre?.touche(e)) { e.preventDefault(); return; }
     const pas = this.film ? 1 : this.cols, page = this.film ? Math.max(1, Math.floor(this.grid.clientWidth / (this.cellW + GAP))) : this.cols * Math.max(1, Math.floor(this.grid.clientHeight / (this.cellH + GAP)));
@@ -1510,7 +1517,8 @@ export class Browser {
 
   copyDialog(list: Entry[], color?: Color) {
     if (!list.length) return toast("Rien à copier : sélectionnez des fichiers");
-    const base = this.baseFolder();
+    // Plusieurs personnes : une couleur va chez chacune ; un autre dossier, lui, est choisi pour tous.
+    const homes = this.byHome(list), many = homes.length > 1, base = homes[0]?.base ?? this.baseFolder();
     const m = modal(`Copier ${plural(list.length, "fichier")}`);
     let dest = "", asked: Color | null = null;
     const destLabel = h("div.path", "Choisissez une destination");
@@ -1529,7 +1537,7 @@ export class Browser {
     const pickColor = async (c: Color) => {
       asked = c; dest = ""; destLabel.textContent = "…"; show();
       const d = await exportDest(base, settings.labels[c].folder, c).catch((e) => { toast("Dossier introuvable : " + e, "err", 7000); return ""; });
-      if (asked === c) { dest = d; destLabel.textContent = d || "Choisissez une destination"; show(); }
+      if (asked === c) { dest = d; destLabel.textContent = d && many ? `Chacun dans son dossier : ${homes.map((x) => x.name).join(", ")}` : d || "Choisissez une destination"; show(); if (d && many) destHint.textContent = ""; }
     };
     if (color) void pickColor(color);
     const opts = COLORS.map((c) => h("button.choice" + (color === c ? ".on" : ""), { onclick: (ev: Event) => {
@@ -1537,13 +1545,13 @@ export class Browser {
       m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
     } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", colorApart(c) ? (hasExportsPlace(base) ? "Dossier à part" : "Hors de la séance") : settings.labels[c].folder)));
     const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { asked = null; dest = p; destLabel.textContent = p; show(); m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
-    const mine = usual("copie", base).map((d) => h("button.choice", { title: d, onclick: (ev: Event) => {
+    const mine = (many ? [] : usual("copie", base)).map((d) => h("button.choice", { title: d, onclick: (ev: Event) => {
       asked = null; dest = d; destLabel.textContent = d; show();
       m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
     } }, h("span", "★ " + basename(d)), h("span.muted.small", "Comme d'habitude")));
     const rename = h("input", { type: "text", placeholder: "Laisser vide pour garder les noms d'origine", value: settings.renamePattern }) as HTMLInputElement;
     m.body.append(
-      h("p.muted.small", this.project ? `Pour le projet « ${this.project[1].name} »` : "Dans le dossier courant"),
+      h("p.muted.small", this.project ? `Pour le projet « ${this.project[1].name} »` : many ? `Photos de ${homes.map((x) => x.name).join(", ")}` : "Dans le dossier courant"),
       h("div.choices", ...mine, ...opts, other), destLabel, destHint, leftOut,
       h("label.field", h("span", "Renommer (facultatif)"), rename,
         h("span.hint", "{projet} nom du projet · {n} numéro 001 · {date} date · {nom} nom d'origine. Exemple : {projet}_{n}")),
@@ -1555,14 +1563,19 @@ export class Browser {
       if (!files.length) return toast("Rien à copier ici : ce sont des photos brutes (RAW) ou des rushes. Exportez d'abord ces photos en JPEG.", "info", 7000);
       settings.renamePattern = rename.value; saveSettings();
       m.close();
-      const project = this.project;
+      const project = this.project, each = asked && many ? { color: asked, homes: homes.map((x) => ({ ...x, list: x.list.filter((e) => files.includes(e)) })).filter((x) => x.list.length) } : null;
       try {
-        const r = await runJob(`Copie${color ? ` du panier « ${settings.labels[color].name} »` : ""} de ${plural(files.length, "fichier")} → ${basename(dest)}`,
-          (job) => api.copyFiles(files.map((e) => e.path), dest, rename.value || null, project?.[1].name ?? basename(base), job),
-          (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
-        if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
-        else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");
-        if (!asked) learnAct("copie", base, dest, r.copied);
+        const sets = each ? await Promise.all(each.homes.map(async (x) => ({ base: x.base, name: x.name, files: x.list, dest: await exportDest(x.base, settings.labels[each.color].folder, each.color) }))) : [{ base, name: project?.[1].name ?? (homes.length ? homes[0].name : basename(base)), files, dest }];
+        let copied = 0, skipped = 0; const failed: [string, string][] = [];
+        for (const s of sets) try {
+          const r = await runJob(`Copie${color ? ` du panier « ${settings.labels[color].name} »` : ""} de ${plural(s.files.length, "fichier")} → ${each ? s.name + " › " : ""}${basename(s.dest)}`,
+            (job) => api.copyFiles(s.files.map((e) => e.path), s.dest, rename.value || null, s.name, job),
+            (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
+          copied += r.copied; skipped += r.skipped; failed.push(...r.failed);
+          if (!asked) learnAct("copie", s.base, s.dest, r.copied);
+        } catch (e) { if (!each) throw e; failed.push([s.name, String(e)]); }
+        if (failed.length) toast(`${copied} copiés, ${failed.length} en échec : ${failed[0][0]} (${failed[0][1]})`, "err", 9000);
+        else toast(`${plural(copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${skipped ? `, ${skipped} déjà présents` : ""}`, "ok");
         if (color === "green" && project && project[1].status !== "livre") {
           project[1].status = "a_livrer"; await api.updateProject(project[0], { status: "a_livrer" }).catch(() => {}); this.renderInfo();
         }
@@ -1574,10 +1587,22 @@ export class Browser {
   /** Album de livraison : les photos et vidéos choisies, sinon celles que le filtre montre (sans les rushs). */
   deliver() {
     const from = this.folder ?? this.view[0]?.dir;
-    if (!from) return;
+    if (!from) return toast("Rien à livrer ici.");
     const sel = this.view.filter((e) => (e.kind !== "video" || isFilm(e)) && this.sel.has(e.path) && e.path !== this.autoSel), pool = this.view.filter((e) => e.kind !== "video" || (isFilm(e) && !isUnfinished(e)));
     if (!pool.length && !sel.length) return toast("Rien à livrer dans ce dossier.");
-    void openAlbum(from, (sel.length ? sel : pool).map((e) => e.path), () => this.afterSend());
+    void this.sendAlbum(sel.length ? sel : pool, from);
+  }
+  /** Ces photos, personne par personne, quand plusieurs dossiers sont ouverts ensemble. */
+  private byHome(list: Entry[]) { return (this.together?.homes ?? []).map((x) => ({ ...x, list: list.filter((e) => e.dir === x.dir || isInside(e.dir, x.dir)) })).filter((x) => x.list.length); }
+  /** Un album va à une seule personne : les photos d'une autre ne partent jamais avec. */
+  private async sendAlbum(list: Entry[], from: string) {
+    const go = (dir: string, l: Entry[]) => void openAlbum(dir, l.map((e) => e.path), () => this.afterSend());
+    const homes = this.byHome(list);
+    if (homes.length < 2) return go(homes[0]?.dir ?? from, homes[0]?.list ?? list);
+    const m = modal("Livrer à qui ?");
+    m.body.append(h("p", "Ces photos sont à plusieurs personnes. Choisissez-en une : seules ses photos iront dans son album."),
+      h("div.choices", ...homes.map((x) => h("button.choice", { onclick: () => { m.close(); go(x.dir, x.list); } }, h("strong", x.name), h("span.muted.small", plural(x.list.length, "fichier"))))));
+    m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"));
   }
 
   exportSel() {
@@ -1585,7 +1610,7 @@ export class Browser {
     const pool = this.view.filter((e) => e.kind !== "video");
     const sel = (this.viewer?.targets() ?? this.targets()).filter((e) => e.kind !== "video" && e.path !== this.autoSel);
     const filtered = !this.viewer && this.view.length < this.all.length;
-    openExport(pool, (sel.length > 1 || !filtered ? sel : pool).map((e) => e.path), this.baseFolder(), this.project?.[1].name ?? basename(this.baseFolder()));
+    openExport(pool, (sel.length > 1 || !filtered ? sel : pool).map((e) => e.path), this.baseFolder(), this.project?.[1].name ?? shootTitle(this.baseFolder()), this.together?.homes);
   }
 
   // ---------- Claude ----------

@@ -533,7 +533,7 @@ fn unpack(b: &[u8]) -> Option<Seen> {
 // ---------- regroupement ----------
 
 /// Deux visages (en moyenne sur les groupes) au-dessus : la même personne. Entre les deux seuils, on demande.
-const SAME_FACE: f32 = 0.50;
+pub(crate) const SAME_FACE: f32 = 0.50;
 const MAYBE_FACE: f32 = 0.36;
 const SAME_PLACE: f32 = 0.70;
 const MAYBE_PLACE: f32 = 0.65;
@@ -1429,19 +1429,22 @@ pub struct Everyone {
     /// Photos déjà regardées, tous disques réunis.
     pub photos: usize,
 }
+const PORTRAIT: &str = "SELECT data FROM seen WHERE key=?1 AND v=?2";
+/// Le meilleur visage de cette personne, prêt à afficher.
+fn portrait(q: &mut rusqlite::Statement, w: &Whole) -> R<Option<String>> {
+    let Some((k, i)) = &w.best else { return Ok(None) };
+    Ok(q.query_row(params![k, VERSION], |r| r.get::<_, Vec<u8>>(0)).optional().map_err(s)?.as_deref().and_then(unpack).and_then(|x| x.faces.get(*i).map(|f| data_url(&f.pic))))
+}
 fn everyone(dir: &Path, vs: &[search::Vol]) -> R<Everyone> {
     let a = all(dir)?;
     let c = db(dir)?;
-    let mut q = c.prepare("SELECT data FROM seen WHERE key=?1 AND v=?2").map_err(s)?;
+    let mut q = c.prepare(PORTRAIT).map_err(s)?;
     let mut persons: Vec<Card> = Vec::new();
     let mut l: Vec<(usize, &Whole)> = a.who.iter().map(|w| (count(&a, &w.shots), w)).collect();
     l.sort_by(|x, y| x.1.name.is_none().cmp(&y.1.name.is_none()).then(y.0.cmp(&x.0)).then_with(|| x.1.id.cmp(&y.1.id)));
     let named = l.iter().filter(|x| x.1.name.is_some()).count();
     for (n, w) in l.into_iter().take(named + 60) {
-        let face = match &w.best {
-            Some((k, i)) => q.query_row(params![k, VERSION], |r| r.get::<_, Vec<u8>>(0)).optional().map_err(s)?.as_deref().and_then(unpack).and_then(|x| x.faces.get(*i).map(|f| data_url(&f.pic))),
-            None => None,
-        };
+        let face = portrait(&mut q, w)?;
         let cover = w.shots.iter().find_map(|i| spot(vs, &a.shots[*i])).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         persons.push(Card { id: w.id.clone(), name: w.name.clone(), hint: w.hint.clone(), count: n, face, cover });
     }
@@ -1728,9 +1731,177 @@ fn split(dir: &Path, files: &[OnCard], stop: &(dyn Fn() -> bool + Sync), progres
     Ok(out)
 }
 
+// ---------- une personne, un dossier (diskorg/reunir.rs) ----------
+
+pub(crate) struct Head {
+    pub id: String,
+    pub name: Option<String>,
+    pub hint: Option<String>,
+}
+/// Une séance et son visage principal.
+pub(crate) struct Seance {
+    pub vol: String,
+    /// Dossier de la séance, sur son disque.
+    pub rel: String,
+    /// Rang dans `Mains::heads`.
+    pub who: usize,
+    /// Photos où est ce visage, où est le deuxième visage le plus vu, et photos regardées.
+    pub photos: usize,
+    pub next: usize,
+    pub seen: usize,
+    /// Personnes différentes vues sur plusieurs photos de la séance.
+    pub crowd: usize,
+    /// Une photo où il est.
+    pub cover: String,
+    items: Vec<String>,
+}
+pub(crate) struct Mains {
+    pub heads: Vec<Head>,
+    pub seances: Vec<Seance>,
+    /// Dossiers de photos qui ne sont dans aucune séance (disque, dossier).
+    pub others: HashSet<(String, String)>,
+    /// Photos déjà regardées, en tout.
+    pub photos: usize,
+}
+/// Le visage principal de chaque séance. `seance` : dossier de la séance d'une photo (disque, dossier de la photo).
+pub(crate) fn mains(dir: &Path, seance: &dyn Fn(&str, &str) -> Option<String>) -> R<Mains> {
+    let a = all(dir)?;
+    let mut home: HashMap<(&str, &str), Option<String>> = HashMap::new();
+    let mut others = HashSet::new();
+    // RAW/DSC_1.NEF et SELECTION/DSC_1.NEF : une seule photo.
+    let mut seen: HashMap<(&str, &str), HashSet<String>> = HashMap::new();
+    for t in &a.shots {
+        if home.entry((&t.vol, &t.dir)).or_insert_with(|| seance(&t.vol, &t.dir)).is_none() {
+            others.insert((t.vol.clone(), t.dir.clone()));
+        }
+    }
+    for t in &a.shots {
+        if let Some(Some(r)) = home.get(&(t.vol.as_str(), t.dir.as_str())) {
+            seen.entry((&t.vol, r)).or_default().insert(search::stem(&t.name));
+        }
+    }
+    type Takes<'a> = HashMap<usize, (HashSet<String>, &'a Shot, HashSet<&'a str>)>;
+    let mut of: HashMap<(&str, &str), Takes> = HashMap::new();
+    for (w, x) in a.who.iter().enumerate() {
+        for t in x.shots.iter().map(|i| &a.shots[*i]) {
+            if let Some(Some(r)) = home.get(&(t.vol.as_str(), t.dir.as_str())) {
+                let e = of.entry((&t.vol, r)).or_default().entry(w).or_insert_with(|| (HashSet::new(), t, HashSet::new()));
+                e.0.insert(search::stem(&t.name));
+                e.2.insert(&t.key);
+            }
+        }
+    }
+    let mut seances = Vec::new();
+    for ((vol, rel), l) in &of {
+        let mut n: Vec<(usize, usize)> = l.iter().map(|(w, x)| (x.0.len(), *w)).collect();
+        n.sort_unstable_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
+        // Deux visages presque autant vus : on montre celui qu'on voit le plus ailleurs (et on dira qu'on n'est pas sûr).
+        let top = n[0].0;
+        let (photos, who) = n.iter().copied().filter(|x| x.0 * 5 > top * 4).max_by_key(|x| (a.who[x.1].shots.len(), x.0, usize::MAX - x.1)).unwrap_or(n[0]);
+        if photos < OFTEN {
+            continue;
+        }
+        let (_, t, keys) = &l[&who];
+        let items = a.who[who].items.iter().filter(|i| i[2..].rsplit_once('#').is_some_and(|(k, _)| keys.contains(k))).cloned().collect();
+        seances.push(Seance {
+            vol: vol.to_string(), rel: rel.to_string(), who, photos, next: n.iter().filter(|x| x.1 != who).map(|x| x.0).max().unwrap_or(0), crowd: n.iter().filter(|x| x.0 >= OFTEN).count(), seen: seen[&(*vol, *rel)].len(),
+            cover: format!("{}/{}", t.dir, t.name), items,
+        });
+    }
+    seances.sort_by(|x, y| (&x.vol, &x.rel).cmp(&(&y.vol, &y.rel)));
+    let heads = a.who.iter().map(|w| Head { id: w.id.clone(), name: w.name.clone(), hint: w.hint.clone() }).collect();
+    Ok(Mains { heads, seances, others, photos: a.shots.len() })
+}
+
+/// Ressemblance d'une séance avec les autres séances de la même personne.
+pub(crate) struct Like {
+    /// Moyenne des ressemblances ; None : rien à comparer.
+    pub same: Option<f32>,
+    /// Le photographe a donné lui-même ce nom à un visage de cette séance.
+    pub told: bool,
+    /// Visage sans nom : quelqu'un de déjà nommé lui ressemble, sans certitude (rang dans `heads`).
+    pub maybe: Option<usize>,
+}
+pub(crate) fn likes(dir: &Path, m: &Mains) -> R<Vec<Like>> {
+    let c = db(dir)?;
+    let Memo { links, apart, .. } = memo(&c)?;
+    let told: HashSet<&str> = links.iter().filter(|l| l.2).map(|l| l.0.as_str()).collect();
+    // « Ce n'est pas Awa » : déjà répondu, on ne le redemande pas.
+    let no: HashSet<(&str, i64)> = links.iter().filter(|l| !l.2).map(|l| (l.0.as_str(), l.1)).collect();
+    let mut q = c.prepare("SELECT v FROM face WHERE key=?1 AND n=?2").map_err(s)?;
+    // Somme des visages de chaque séance : leur produit donne la moyenne des ressemblances deux à deux.
+    let mut sums: Vec<(Vec<f32>, f32)> = Vec::new();
+    for x in &m.seances {
+        let (mut sum, mut n) = (Vec::new(), 0.0);
+        for i in &x.items {
+            let Some((k, i)) = i[2..].rsplit_once('#').and_then(|(k, i)| Some((k, i.parse::<i64>().ok()?))) else { continue };
+            let Some(b) = q.query_row(params![k, i], |r| r.get::<_, Vec<u8>>(0)).optional().map_err(s)? else { continue };
+            add(&mut sum, b.chunks_exact(2).map(|b| f16::from_le_bytes([b[0], b[1]]).to_f32()));
+            n += 1.0;
+        }
+        sums.push((sum, n));
+    }
+    let mut whole: HashMap<usize, (Vec<f32>, f32)> = HashMap::new();
+    for (x, (v, n)) in m.seances.iter().zip(&sums) {
+        let e = whole.entry(x.who).or_default();
+        add(&mut e.0, v.iter().copied());
+        e.1 += n;
+    }
+    let near = |a: &(Vec<f32>, f32), b: &(Vec<f32>, f32)| (a.1 > 0.0 && b.1 > 0.0 && a.0.len() == b.0.len()).then(|| dot(&a.0, &b.0) / (a.1 * b.1));
+    Ok(m.seances.iter().zip(&sums).map(|(x, me)| {
+        let all = &whole[&x.who];
+        let rest = (if me.0.is_empty() { all.0.clone() } else { all.0.iter().zip(&me.0).map(|(a, b)| a - b).collect() }, all.1 - me.1);
+        let differ = |y: &Seance| apart.iter().any(|(a, b)| (x.items.contains(a) && y.items.contains(b)) || (x.items.contains(b) && y.items.contains(a)));
+        let maybe = m.heads[x.who].name.is_none().then(|| {
+            whole.iter().filter(|(w, _)| m.heads[**w].name.is_some() && !named(&m.heads[**w].id).is_some_and(|g| x.items.iter().any(|i| no.contains(&(i.as_str(), g)))) && !m.seances.iter().any(|y| y.who == **w && differ(y)))
+                .filter_map(|(w, v)| Some((near(me, v)?, *w))).filter(|l| l.0 >= MAYBE_FACE).max_by(|a, b| a.0.total_cmp(&b.0)).map(|l| l.1)
+        }).flatten();
+        Like { same: near(me, &rest), told: x.items.iter().any(|i| told.contains(i.as_str())), maybe }
+    }).collect())
+}
+fn add(sum: &mut Vec<f32>, v: impl ExactSizeIterator<Item = f32>) {
+    if sum.is_empty() {
+        sum.resize(v.len(), 0.0);
+    }
+    sum.iter_mut().zip(v).for_each(|(a, b)| *a += b);
+}
+pub(crate) fn faces_of(dir: &Path, ids: &HashSet<&str>) -> R<HashMap<String, String>> {
+    let (a, c) = (all(dir)?, db(dir)?);
+    let mut q = c.prepare(PORTRAIT).map_err(s)?;
+    let mut out = HashMap::new();
+    for w in a.who.iter().filter(|w| ids.contains(w.id.as_str())) {
+        if let Some(f) = portrait(&mut q, w)? {
+            out.insert(w.id.clone(), f);
+        }
+    }
+    Ok(out)
+}
+
+/// Des dossiers ont changé de place (ancien chemin, nouveau chemin) : les visages suivent, sans nouvelle analyse.
+pub(crate) fn moved(dir: &Path, vs: &[search::Vol], moves: &[(String, String)]) -> R<()> {
+    if moves.is_empty() || !dir.join("personnes.db").exists() {
+        return Ok(());
+    }
+    let mut c = db(dir)?;
+    let t = c.transaction().map_err(s)?;
+    for (from, to) in moves {
+        let ((vol, _, a), (v2, disk, b)) = (search::place(vs, Path::new(from)), search::place(vs, Path::new(to)));
+        // « a0 » est juste après « a/… » dans l'ordre des noms : l'index sert, même avec 200 000 photos.
+        t.execute("UPDATE OR REPLACE photo SET vol=?1, disk=?2, rel=?3 || substr(rel, ?4) WHERE vol=?5 AND rel>?6 AND rel<?7",
+            params![v2, disk, b, a.chars().count() as i64 + 1, vol, format!("{a}/"), format!("{a}0")]).map_err(s)?;
+    }
+    t.commit().map_err(s)?;
+    changed();
+    Ok(())
+}
+pub(crate) fn follow(app: &AppHandle, moves: &[(String, String)]) {
+    // Un échec ne perd rien : « Chercher sur mes disques » retrouve les photos à leur nouvelle place.
+    let _ = home(app).and_then(|d| moved(&d, &search::vols(), moves));
+}
+
 // ---------- commandes ----------
 
-fn home(app: &AppHandle) -> R<PathBuf> {
+pub(crate) fn home(app: &AppHandle) -> R<PathBuf> {
     Ok(app.path().app_data_dir().map_err(s)?.join("reconnaissance"))
 }
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -1859,6 +2030,31 @@ pub async fn people_scan(app: AppHandle, roots: Vec<String>, job: String) -> R<S
 #[tauri::command]
 pub fn people_scan_stop() {
     SCAN_STOP.store(true, Ordering::SeqCst);
+}
+
+/// Photos inventées (le fichier doit exister) et les visages qu'on y voit : utile aussi aux essais de reunir.rs.
+#[cfg(test)]
+pub(crate) fn pretend(dir: &Path, vs: &[search::Vol], photos: &[(PathBuf, Vec<Vec<f32>>)]) {
+    let seen: Vec<(String, String, Seen)> = photos.iter().map(|(p, who)| {
+        let faces = who.iter().map(|v| { let mut v = v.clone(); unit(&mut v); Face { b: [0.1, 0.1, 0.2, 0.2], score: 0.9, v, pic: vec![1, 2, 3] } }).collect();
+        (p.to_string_lossy().into_owned(), key(p).unwrap(), Seen { faces, place: vec![0.0; 4] })
+    }).collect();
+    let c = db(dir).unwrap();
+    for (_, k, x) in &seen {
+        c.execute("INSERT OR REPLACE INTO seen(key,v,data) VALUES(?1,?2,?3)", params![k, VERSION, pack(x)]).unwrap();
+    }
+    index(dir, vs, &seen).unwrap();
+}
+/// « Ce n'est pas elle » sur ce visage de cette photo.
+#[cfg(test)]
+pub(crate) fn refuse(dir: &Path, photo: &Path, id: &str) {
+    tie(&db(dir).unwrap(), &face_id(&key(photo).unwrap(), 0), named(id).unwrap(), false).unwrap();
+    changed();
+}
+#[cfg(test)]
+pub(crate) fn call(dir: &Path, id: &str, n: &str) -> String {
+    // Un autre essai, avec sa propre base, peut prendre la mémoire commune entre les deux lignes.
+    (0..50).find_map(|_| { all(dir).unwrap(); name(dir, "p", &[id.to_string()], Some(n)).ok() }).unwrap()
 }
 
 #[cfg(test)]

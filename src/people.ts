@@ -6,6 +6,7 @@ import { background } from "./background";
 import { Filters, known } from "./filters";
 import { where } from "./find";
 import { askName, contextMenu, MenuItem } from "./menu";
+import { openReunir } from "./reunir";
 import { app, confirmBox, h, modal, plural, saveSettings, settings, toast } from "./ui";
 
 type Kind = "p" | "d";
@@ -88,7 +89,9 @@ export class Who {
       h("h3", `Mes personnes (${named.length})`),
       named.length ? h("div.who-grid.p", ...named.map((c) => this.face(c))) : none.cloneNode(true),
       ...(lost.length ? [h("h3", `À nommer (${lost.length})`), lost.some((c) => c.hint) ? this.keepBtn(lost) : null, h("div.who-grid.p", ...lost.map((c) => this.face(c)))] : []),
-      h("div.who-look", look(named.length ? "" : ".primary"), this.looked ? h("span.small.muted", `${plural(this.looked, "photo déjà regardée", "photos déjà regardées")}`) : null));
+      h("div.who-look", look(named.length ? "" : ".primary"),
+        this.all.length ? h("button.small", { title: "Le même visage dans plusieurs dossiers : un seul dossier à son nom. Vous voyez la liste avant que quelque chose bouge.", onclick: () => void openReunir(() => void this.loadAll(), () => this.scan()) }, "Réunir par personne…") : null,
+        this.looked ? h("span.small.muted", `${plural(this.looked, "photo déjà regardée", "photos déjà regardées")}`) : null));
   }
 
   private face(c: PersonCard): HTMLElement {

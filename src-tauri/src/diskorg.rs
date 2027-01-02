@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 mod noms;
+pub mod reunir;
 
 // Modèle : Fable 5.2 par défaut, Opus 5.5 au choix (réglage « Claude ») — voir models.rs.
 /// Blocs envoyés à Claude par appel.
@@ -181,6 +182,8 @@ pub struct Run {
     pub at: u64,
     pub units: usize,
     pub undone: bool,
+    /// « personne » : des shootings réunis chez la même personne (reunir.rs). Vide : un rangement du disque.
+    pub kind: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -211,7 +214,7 @@ struct JEntry {
     run: u64,
     unit: u32,
     /// move | mkdir | rmdir (dossier vide retiré) | dest | project | fiche (fiche modifiée : `from` =
-    /// anciennes valeurs) | fiche-out (fiche retirée : `from` = son contenu)
+    /// anciennes valeurs) | fiche-out (fiche retirée : `from` = son contenu) | personne (reunir.rs)
     op: String,
     from: String,
     to: String,
@@ -3933,6 +3936,8 @@ impl Ctx<'_> {
         crate::corbeille::patient(&fa, &ta).map_err(|e| {
             if e.raw_os_error() == Some(18) || e.raw_os_error() == Some(17) {
                 "déplacement impossible entre deux disques".to_string()
+            } else if crate::corbeille::busy(&fa, &ta, &e) {
+                format!("« {} » est ouvert dans un autre logiciel (Capture One ?). Fermez-le, puis recommencez", last_comp(from))
             } else {
                 format!("« {} » : {e}", last_comp(from))
             }
@@ -5005,7 +5010,7 @@ pub fn apply(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> R
         return Ok(ApplyReport { run: 0, ..Default::default() });
     }
     if !resuming {
-        st.runs.push(Run { id: run, at: now_ms(), units: 0, undone: false });
+        st.runs.push(Run { id: run, at: now_ms(), units: 0, undone: false, ..Default::default() });
     }
     st.phase = "applying".into();
     save_state(store, root, &st)?;
@@ -5200,6 +5205,7 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
                     let _ = projects::save(&d, &p);
                 }
             }
+            "personne" if !stuck.contains_key(&e.unit) => reunir::give_back(&came_back(root, &entries, &e.to), &e.from),
             "mkdir" => {
                 // Un dossier créé DANS un dossier déplacé entier (02_SELECTION, 02_MONTAGE ajoutés
                 // après « Mariage Kouamé/ » -> « …/Mariage Kouamé - 06 mai ») est revenu avec lui :
@@ -5279,11 +5285,14 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
         let only: HashSet<u32> = fixes.into_keys().collect();
         plan_dests_for(root, &layout_of(root), &mut st, Some(&only));
     }
-    if st.phase == "applying" || st.phase == "applied" {
+    // Des shootings réunis par personne : le plan du disque, lui, n'a pas bougé.
+    let plain = st.runs.iter().any(|r| r.id == run && r.kind.is_empty());
+    if plain && (st.phase == "applying" || st.phase == "applied") {
         st.phase = "classified".into();
     }
     save_state(store, root, &st)?;
-    if !st.runs.iter().any(|r| !r.undone) {
+    // (ce disque a pu être rangé sur un autre ordinateur : sa liste de rangements n'est pas ici)
+    if plain && !st.runs.iter().any(|r| !r.undone) {
         if let Some(mut s) = sidecar(root) {
             s.convention = false;
             write_sidecar(root, &s);
@@ -5635,7 +5644,8 @@ pub async fn diskorg_undo(app: AppHandle, root: String, job: Option<String>, all
         let _g = exclusive_guard(&r, Duration::from_secs(5))?;
         let job = job.unwrap_or_default();
         let res = if all.unwrap_or(false) { undo_all(Some(&app), &s, &r, &job) } else { undo(Some(&app), &s, &r, &job) };
-        if res.is_ok() {
+        if let Ok(x) = &res {
+            crate::people::follow(&app, &x.moves);
             let _ = app.emit("planche:fs-changed", serde_json::json!({ "path": root }));
         }
         res
@@ -5993,7 +6003,7 @@ mod tests {
         // (journal écrit), mais l'état n'a pas été enregistré.
         let mut st = load_state(&store, &root).unwrap();
         let run = 42;
-        st.runs.push(Run { id: run, at: 1, units: 0, undone: false });
+        st.runs.push(Run { id: run, at: 1, units: 0, undone: false, ..Default::default() });
         st.phase = "applying".into();
         save_state(&store, &root, &st).unwrap();
         let m = unit(&st, "dossier", "Nouveau dossier").clone();
@@ -6257,7 +6267,7 @@ mod tests {
         let v = st.units.iter().find(|u| u.kind == "vrac").unwrap().clone();
         // Premier passage interrompu par une erreur après IMG_1.
         let run = 7;
-        st.runs.push(Run { id: run, at: 1, units: 0, undone: false });
+        st.runs.push(Run { id: run, at: 1, units: 0, undone: false, ..Default::default() });
         {
             let mut j = Journal::open(&store, &root, run).unwrap();
             let mut cx = Ctx { root: &root, j: &mut j, prev: HashMap::new(), files: 0 };
@@ -6853,7 +6863,7 @@ mod tests {
         // Essais vides laissés par une ancienne version : sautés.
         let mut st = load_state(&store, &root).unwrap();
         for id in [u64::MAX - 1, u64::MAX] {
-            st.runs.push(Run { id, at: 1, units: 0, undone: false });
+            st.runs.push(Run { id, at: 1, units: 0, undone: false, ..Default::default() });
         }
         save_state(&store, &root, &st).unwrap();
         let r = undo(None, &store, &root, "").unwrap();

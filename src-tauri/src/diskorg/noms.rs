@@ -12,7 +12,7 @@ pub(super) fn on(l: &drives::Layout) -> bool {
 }
 
 /// Nom exact du dossier sur le disque (« LAPKA  » garde son espace).
-fn raw_name(d: &Path) -> String {
+pub(super) fn raw_name(d: &Path) -> String {
     d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
@@ -187,7 +187,7 @@ fn spelled(root: &Path, rel: &str, seen: &mut HashMap<String, Vec<String>>) -> S
 }
 
 /// Numéros des shootings déjà dans ce dossier.
-fn last_number(root: &Path, parent: &str) -> u32 {
+pub(super) fn last_number(root: &Path, parent: &str) -> u32 {
     shoots::subdirs(&abs(root, parent)).iter().filter_map(|d| drives::shoot_number(&raw_name(d))).max().unwrap_or(0)
 }
 

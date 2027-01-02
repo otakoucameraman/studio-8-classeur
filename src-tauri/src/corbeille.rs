@@ -45,7 +45,7 @@ pub(crate) fn rename(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Windows : ouvert ailleurs (32, 33), ou « accès refusé » (5) pour un dossier où un fichier est ouvert et
 /// pour un fichier à remplacer.
-fn busy(from: &Path, to: &Path, e: &std::io::Error) -> bool {
+pub(crate) fn busy(from: &Path, to: &Path, e: &std::io::Error) -> bool {
     cfg!(windows) && match e.raw_os_error() {
         Some(32 | 33) => true,
         Some(5) => from.is_dir() || to.exists(),

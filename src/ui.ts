@@ -393,6 +393,11 @@ export function inNamedExports(path: string): boolean {
   if (seg.slice(1, 4).some((s) => /^retouches - ./i.test(s))) return true;
   return seg.length > 4 && [l.photos, l.videos].some((s) => same(s, seg[2])) && /^(shooting|tournage) \d{1,4}( |$)/i.test(seg[3]) && (["jpeg", "tif"].includes(foldName(seg[4])) || isExportFolder(seg[4]));
 }
+/** Nom d'un dossier à l'écran : « …/Awa/PHOTOS/Shooting 1 » est « Awa » (shoots::title). */
+export function shootTitle(path: string): string {
+  const s = path.split(/[\\/]+/).filter(Boolean), n = s.length;
+  return n > 2 && /^(shooting|tournage) \d{1,4}( |$)/i.test(s[n - 1].trim()) && nameWords(s[n - 2]).some((w) => /^(photo|video)s?$/.test(w)) ? s[n - 3].trim() : s[n - 1] ?? path;
+}
 /** Vrai si le chemin est là où vont les retouches et les vidéos finales d'un disque enregistré. */
 export function isExportsPlace(path: string): boolean {
   return inNamedExports(path) || app.volumes.some((v) => v.config && [v.config.layout.photoExports || "PHOTOS RETOUCHEES", v.config.layout.videoExports || "VIDEOS EXPORTEES"].some((d) => {

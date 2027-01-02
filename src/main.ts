@@ -15,6 +15,7 @@ import { Accueil } from "./accueil";
 import { affichage, boutonFenetres, ecran, panneau, type Regard } from "./ecrans";
 import { findButton } from "./find";
 import { keepFresh, occupied } from "./fresh";
+import { checkCuts } from "./reunir";
 import { askDrive, cleanUnused, legacyEmptyDirs, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
 import { claudeWorking } from "./background";
@@ -168,6 +169,8 @@ async function main() {
   window.addEventListener("planche:looks", () => show("looks"));
   // Depuis Looks : la photo dans son dossier, dans l'un ou l'autre onglet.
   window.addEventListener("planche:reveal", (e) => { const { to, path } = (e as CustomEvent<{ to: "trier" | "bibliotheque"; path: string }>).detail; show(to); void (to === "trier" ? browser : library).reveal(path); });
+  // Une carte, plusieurs personnes : leurs photos ensemble, chacune restant dans son dossier.
+  window.addEventListener("planche:open-many", (e) => { show("trier"); void browser.openMany((e as CustomEvent<{ dir: string; base: string; name: string }[]>).detail); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 
   // Après la mise à jour (rangement Année › Mois › Jour › Client) : on propose UNE fois par disque
@@ -255,7 +258,7 @@ async function main() {
     }
     if (!initial) projects.refresh();
     // Un disque rebranché avec un rangement pas terminé : on propose de le reprendre.
-    if (!initial && added.length) void checkPendingDiskPlans();
+    if (!initial && added.length) { void checkPendingDiskPlans(); void checkCuts(); }
     if (added.length) { void examineThenCleanup(added, !initial); veillerSauvegardes(); }
   };
   await listen<{ added: string[]; initial: boolean }>("volumes-changed", (p) => onVolumes(p.added, p.initial));
@@ -263,6 +266,7 @@ async function main() {
   await refreshVolumes();
   projects.refresh();
   void checkPendingDiskPlans();
+  void checkCuts();
   // Disques déjà branchés au démarrage : examinés une fois, puis le nettoyage des dossiers vides.
   void examineThenCleanup(app.volumes.map((v) => v.path), false);
   veillerSauvegardes();
