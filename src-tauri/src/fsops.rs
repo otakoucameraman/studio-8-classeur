@@ -696,14 +696,20 @@ pub fn delete_dir(path: &str, permanent: bool) -> Result<(), String> {
     if !p.is_dir() {
         return Err("dossier introuvable".into());
     }
+    can_delete(p)?;
+    if permanent {
+        crate::corbeille::wipe(p, &mut || {}).map_err(|e| e.to_string())
+    } else {
+        trash::delete(p).map_err(|e| crate::files::because(&e))
+    }
+}
+
+/// Jamais un disque entier ni un dossier racine.
+pub(crate) fn can_delete(p: &Path) -> Result<(), String> {
     if p.ancestors().count() < 3 || crate::clients::is_disk(p) {
         return Err("par sécurité, un disque entier ou un dossier racine ne peut pas être supprimé".into());
     }
-    if permanent {
-        fs::remove_dir_all(p).map_err(|e| e.to_string())
-    } else {
-        trash::delete(p).map_err(|e| e.to_string())
-    }
+    Ok(())
 }
 
 /// Tous les fichiers d'un type sous ces dossiers (sous-dossiers compris).

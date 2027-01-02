@@ -120,7 +120,7 @@ export function openDedupe(root: string): void {
       review(rep);
     } catch (e) {
       setBusy(false);
-      put(body, h("div.card" + (stopped(e) ? ".soft" : ".err"), stopped(e) ? "Recherche arrêtée. Rien n'a été supprimé." : "La recherche a échoué : " + String(e)));
+      put(body, h("div.card" + (stopped(e) ? ".soft" : ".err"), stopped(e) ? "Recherche arrêtée. Rien n'a été enlevé." : "La recherche a échoué : " + String(e)));
       put(m.foot, closeBtn(), h("button.primary", { onclick: () => void search() }, "Recommencer"));
     }
   }
@@ -155,7 +155,7 @@ export function openDedupe(root: string): void {
       put(stats,
         stat(fmtN(c.folders), c.folders > 1 ? "dossiers en double" : "dossier en double", "identiques à un autre"),
         stat(fmtN(c.files), c.files > 1 ? "fichiers en trop" : "fichier en trop", "dossiers compris"),
-        stat(fmtSize(c.bytes || 1), "à libérer", "après avoir vidé la corbeille"));
+        stat(fmtSize(c.bytes || 1), "à libérer", "en supprimant pour de bon à la fin"));
       go.textContent = c.files ? `Supprimer les doublons (${fmtSize(c.bytes || 1)})` : "Rien de coché";
       go.disabled = !c.files;
     };
@@ -175,13 +175,13 @@ export function openDedupe(root: string): void {
     put(body,
       stats,
       h("div.card.soft", h("b", "Ce qui est sûr : "), "un exemplaire est toujours gardé. Juste avant de partir, chaque fichier est comparé ", h("b", "octet par octet"),
-        " avec l'exemplaire gardé. Tout va à la ", h("b", "corbeille"), " : vous pouvez tout récupérer tant qu'elle n'est pas vidée. Jamais touchés : les séances Capture One, les catalogues Lightroom, et vos dossiers de sélection, de retouches et de livraison."),
+        " avec l'exemplaire gardé. Ce qui part est d'abord ", h("b", "mis de côté"), " : vous pouvez tout remettre tant que vous ne supprimez pas pour de bon. Jamais touchés : les séances Capture One, les catalogues Lightroom, et vos dossiers de sélection, de retouches et de livraison."),
       ...rep.warnings.map((w) => h("div.card.err.small", w)),
-      section("Dossiers en double", "Ces dossiers contiennent exactement les mêmes fichiers qu'un autre. Le dossier barré part à la corbeille, l'autre reste.", rep.folders, rep.foldersTotal, offF, (f) => [
+      section("Dossiers en double", "Ces dossiers contiennent exactement les mêmes fichiers qu'un autre. Le dossier barré part, l'autre reste.", rep.folders, rep.foldersTotal, offF, (f) => [
         ...f.remove.map((r) => h("div.dk-ellip", { title: r }, h("span.dd-del", "🗑 " + relOf(root, r)))),
         h("div.dk-ellip.small", { title: f.keep }, h("span.dd-keep", "✓ gardé : "), relOf(root, f.keep), size(f.files * f.remove.length, f.bytes)),
       ]),
-      section("Photos et vidéos en double", "Ces fichiers existent ailleurs à l'identique. L'exemplaire du dossier barré part à la corbeille.", rep.batches, rep.batchesTotal, offB, (b) => [
+      section("Photos et vidéos en double", "Ces fichiers existent ailleurs à l'identique. L'exemplaire du dossier barré part.", rep.batches, rep.batchesTotal, offB, (b) => [
         h("div.dk-ellip", { title: b.dir }, h("span.dd-del", "🗑 " + plural(b.files, "fichier") + " de « " + relOf(root, b.dir) + " »"), size(b.files, b.bytes)),
         h("div.dk-ellip.small", { title: b.keepDir }, h("span.dd-keep", "✓ gardé" + (b.files > 1 ? "s" : "") + " dans : "), b.dir === b.keepDir ? "le même dossier (sous un autre nom)" : relOf(root, b.keepDir)),
         h("div.dk-ellip.small.muted", b.samples.join(", ") + (b.files > b.samples.length ? "…" : "")),
@@ -190,8 +190,8 @@ export function openDedupe(root: string): void {
     go.onclick = async () => {
       const c = count();
       if (!(await confirmBox("Supprimer les doublons ?",
-        `${plural(c.files, "fichier")}${c.folders ? ` (dont ${plural(c.folders, "dossier")} en double)` : ""} vont à la corbeille : ${fmtSize(c.bytes || 1)}. Un exemplaire de chaque fichier est gardé. Vous pouvez tout récupérer dans la corbeille tant qu'elle n'est pas vidée.`,
-        "Mettre à la corbeille", true))) return;
+        `${plural(c.files, "fichier")}${c.folders ? ` (dont ${plural(c.folders, "dossier")} en double)` : ""} seront enlevés : ${fmtSize(c.bytes || 1)}. Un exemplaire de chaque fichier est gardé, et vous pourrez tout remettre.`,
+        "Enlever les doublons", true))) return;
       void remove([...offF], [...offB], c.bytes);
     };
     refresh();
@@ -202,7 +202,7 @@ export function openDedupe(root: string): void {
   async function remove(skipFolders: number[], skipBatches: number[], bytes: number) {
     const prog = progressBar();
     const t0 = Date.now();
-    const note = h("p.small.muted", "Chaque fichier est comparé avec l'exemplaire gardé avant de partir à la corbeille.");
+    const note = h("p.small.muted", "Chaque fichier est comparé avec l'exemplaire gardé avant de partir.");
     put(body, h("div.card.dk-big", h("b", "Suppression des doublons…"), prog.el, note));
     const stop = h("button", { onclick: () => { stop.setAttribute("disabled", ""); cancel(root); } }, "Arrêter");
     put(m.foot, stop);
@@ -210,7 +210,7 @@ export function openDedupe(root: string): void {
     try {
       const r = await run<DdApply>(root, "dedupe_apply", { skipFolders, skipBatches }, (p) => {
         prog.set(p.total ? Math.round((p.done / p.total) * 100) : 0, 100, p.current ? base(p.current) : undefined);
-        if (p.done > 0 && p.total > p.done) note.textContent = `Vérification puis corbeille · encore ≈ ${Math.max(1, Math.ceil(((Date.now() - t0) / p.done) * (p.total - p.done) / 60000))} min. Vous pouvez arrêter : ce qui est déjà parti reste dans la corbeille.`;
+        if (p.done > 0 && p.total > p.done) note.textContent = `Vérification · encore ≈ ${Math.max(1, Math.ceil(((Date.now() - t0) / p.done) * (p.total - p.done) / 60000))} min. Vous pouvez arrêter : ce qui est déjà parti peut être remis.`;
       }, () => ({ folders: 3, files: 3154, bytes, emptied: 2, skipped: [{ path: `${root}/Vrac/DSC_0500.NEF`, reason: "gardé : ses réglages (« DSC_0500.xmp ») diffèrent de ceux de l'exemplaire conservé" }], skippedCount: 1, cancelled: false }));
       setBusy(false);
       fsChanged();
@@ -226,15 +226,36 @@ export function openDedupe(root: string): void {
   function done(r: DdApply) {
     put(body,
       h("div.card.soft.dk-big",
-        h("b", r.cancelled ? "Suppression arrêtée." : r.files ? "✓ Doublons supprimés." : "Rien n'a été supprimé."),
-        h("p", { style: "margin:6px 0 0" }, `${plural(r.files, "fichier")} mis à la corbeille`, r.folders ? ` (dont ${plural(r.folders, "dossier")} en double)` : "", ` : ${fmtSize(r.bytes || 1)}.`,
+        h("b", r.cancelled ? "Suppression arrêtée." : r.files ? "✓ Doublons enlevés." : "Rien n'a été enlevé."),
+        h("p", { style: "margin:6px 0 0" }, `${plural(r.files, "fichier")} mis de côté`, r.folders ? ` (dont ${plural(r.folders, "dossier")} en double)` : "", ` : ${fmtSize(r.bytes || 1)}.`,
           r.emptied ? ` ${plural(r.emptied, "dossier")} devenu${r.emptied > 1 ? "s" : ""} vide${r.emptied > 1 ? "s" : ""} ${r.emptied > 1 ? "sont partis" : "est parti"} aussi.` : ""),
-        r.files ? h("p.small.muted", { style: "margin:6px 0 0" }, "La place est libérée quand vous videz la corbeille. Avant de la vider, vous pouvez encore tout récupérer.") : null),
+        ...(r.files ? [h("p.small.muted", { style: "margin:6px 0 0" }, "La place est libérée quand vous supprimez pour de bon. Avant, vous pouvez encore tout remettre."),
+          h("div.row.mn-deux", h("button.big2", { onclick: () => void after("menage_undo") }, "↶ Remettre"), h("button.danger.big2", { onclick: () => void after("menage_empty") }, `Supprimer pour de bon (${fmtSize(r.bytes || 1)})`))] : [])),
       r.skippedCount ? h("div.dd-sec",
         h("h3", { style: "margin:0 0 4px" }, `${plural(r.skippedCount, "fichier")} laissé${r.skippedCount > 1 ? "s" : ""} en place`),
         h("div.dd-list", ...r.skipped.map((s) => h("div.dd-row", h("div.dd-main", h("div.dk-ellip", { title: s.path }, relOf(root, s.path)), h("div.small.muted", s.reason)))),
           r.skippedCount > r.skipped.length ? h("p.small.muted", `… et ${fmtN(r.skippedCount - r.skipped.length)} autres.`) : null)) : null);
     put(m.foot, r.cancelled ? h("button", { onclick: () => void search() }, "Relancer la recherche") : null, closeBtn());
+  }
+
+  /** Après coup : tout remettre, ou effacer pour de bon ce qui est de côté sur ce disque. */
+  async function after(cmd: "menage_undo" | "menage_empty") {
+    const empty = cmd === "menage_empty";
+    if (empty && !(await confirmBox("Supprimer pour de bon ?", "Tout ce qui est de côté sur ce disque sera effacé. Après, plus personne ne peut le récupérer.", "Supprimer pour de bon", true))) return;
+    const prog = progressBar();
+    put(body, h("div.card.dk-big", h("b", empty ? "Je supprime pour de bon…" : "Je remets tout en place…"), prog.el));
+    put(m.foot);
+    setBusy(true);
+    let box: HTMLElement;
+    try {
+      const r = await run<{ bytes: number; left?: string | null; skipped?: { path: string; reason: string }[] }>(root, cmd, {}, (p) => prog.set(p.done, p.total), () => ({ bytes: 3e9 }));
+      const bad = r.left ?? r.skipped?.[0]?.reason;
+      box = h("div.card.soft.dk-big", h("b", `✓ ${fmtSize(r.bytes)} ${empty ? "libérés sur ce disque" : "remis à leur place"}`), bad ? h("p", `Une partie est restée de côté : ${bad}`) : null);
+    } catch (e) { box = h("div.card.err", String(e)); }
+    setBusy(false);
+    fsChanged();
+    put(body, box);
+    put(m.foot, closeBtn());
   }
 
   void search();

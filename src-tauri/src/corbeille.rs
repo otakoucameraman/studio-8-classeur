@@ -35,6 +35,56 @@ pub struct Kept {
     pub left: Option<String>,
 }
 
+/// Windows refuse de déplacer un dossier tant qu'un fichier est ouvert dedans, même une seconde (aperçu, antivirus) :
+/// on insiste un peu, puis on le dit clairement.
+fn rename(from: &Path, to: &Path) -> Result<(), String> {
+    let mut r = fs::rename(from, to);
+    if cfg!(windows) {
+        let busy = |r: &std::io::Result<()>| r.as_ref().is_err_and(|e| matches!(e.raw_os_error(), Some(5 | 32 | 33)));
+        for _ in 0..12 {
+            if !busy(&r) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            r = fs::rename(from, to);
+        }
+        if busy(&r) {
+            return Err("un de ses fichiers est ouvert dans un autre logiciel : fermez-le, puis recommencez".into());
+        }
+    }
+    r.map_err(|e| e.to_string())
+}
+
+/// Efface un fichier. Windows refuse s'il est en lecture seule : on lève la protection.
+pub(crate) fn remove(p: &Path) -> std::io::Result<()> {
+    fs::remove_file(p).or_else(|e| {
+        #[cfg(windows)]
+        if let Ok(m) = fs::symlink_metadata(p) {
+            let mut r = m.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            r.set_readonly(false);
+            let _ = fs::set_permissions(p, r);
+            return fs::remove_file(p);
+        }
+        Err(e)
+    })
+}
+
+/// Efface un fichier ou un dossier entier ; ce qui résiste n'empêche pas le reste. `done` : un fichier de moins.
+pub(crate) fn wipe(p: &Path, done: &mut dyn FnMut()) -> std::io::Result<()> {
+    if !fs::symlink_metadata(p)?.is_dir() {
+        done();
+        return remove(p);
+    }
+    let mut bad = None;
+    for e in fs::read_dir(p)?.flatten() {
+        if let Err(e) = wipe(&e.path(), done) {
+            bad = Some(e);
+        }
+    }
+    bad.map_or_else(|| fs::remove_dir(p), Err)
+}
+
 fn home(root: &Path) -> PathBuf {
     root.join(MARKER_DIR).join("corbeille")
 }
@@ -81,10 +131,10 @@ impl Bin {
             let Ok(from) = p.strip_prefix(&self.root) else { why = Some("hors du disque".into()); continue };
             self.n += 1;
             let name = self.n.to_string();
-            // Le poids du lot est porté par les premiers fichiers : un RAW compte, son XMP non.
-            let l = Line { from: from.to_path_buf(), name: name.clone(), files: if paths.len() == 1 { files } else { (i < files) as usize }, bytes: if i == 0 { bytes } else { 0 } };
+            // Un RAW compte pour un fichier, son XMP non.
+            let l = Line { from: from.to_path_buf(), name: name.clone(), files: if paths.len() == 1 { files } else { (i < files) as usize }, bytes: if paths.len() == 1 { bytes } else { fs::symlink_metadata(p).map_or(0, |m| m.len()) } };
             let said = serde_json::to_string(&l).map_err(|e| e.to_string()).and_then(|s| writeln!(self.list, "{s}").map_err(|e| e.to_string()));
-            match said.and_then(|_| fs::rename(p, self.dir.join(&name)).map_err(|e| e.to_string())) {
+            match said.and_then(|_| rename(p, &self.dir.join(&name))) {
                 Ok(()) => gone.push(p.clone()),
                 Err(e) => why = Some(e),
             }
@@ -129,7 +179,7 @@ pub fn undo(root: &Path) -> Result<Trashed, String> {
         } else if fs::symlink_metadata(&to).is_ok() {
             Err("un autre élément a pris sa place entre-temps".to_string())
         } else {
-            to.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::rename(dir.join(&l.name), &to)).map_err(|e| e.to_string())
+            to.parent().map_or(Ok(()), fs::create_dir_all).map_err(|e| e.to_string()).and_then(|_| rename(&dir.join(&l.name), &to))
         };
         match r {
             Ok(()) => {
@@ -146,33 +196,6 @@ pub fn undo(root: &Path) -> Result<Trashed, String> {
 
 /// Efface pour de bon tout ce qui est de côté. `said` : fichiers effacés, total.
 pub fn empty(root: &Path, said: &mut dyn FnMut(usize, usize)) -> Result<Kept, String> {
-    fn wipe(p: &Path, done: &mut dyn FnMut()) -> std::io::Result<()> {
-        if !fs::symlink_metadata(p)?.is_dir() {
-            done();
-            return remove(p);
-        }
-        let mut bad = None;
-        for e in fs::read_dir(p)?.flatten() {
-            if let Err(e) = wipe(&e.path(), done) {
-                bad = Some(e);
-            }
-        }
-        bad.map_or_else(|| fs::remove_dir(p), Err)
-    }
-    /// Windows refuse d'effacer un fichier en lecture seule : on lève la protection.
-    fn remove(p: &Path) -> std::io::Result<()> {
-        fs::remove_file(p).or_else(|e| {
-            #[cfg(windows)]
-            if let Ok(m) = fs::symlink_metadata(p) {
-                let mut r = m.permissions();
-                #[allow(clippy::permissions_set_readonly_false)]
-                r.set_readonly(false);
-                let _ = fs::set_permissions(p, r);
-                return fs::remove_file(p);
-            }
-            Err(e)
-        })
-    }
     let before = kept(root);
     let (mut n, mut left) = (0, None);
     for dir in times(root) {
@@ -185,4 +208,64 @@ pub fn empty(root: &Path, said: &mut dyn FnMut(usize, usize)) -> Result<Kept, St
     }
     let after = kept(root);
     Ok(Kept { files: before.files - after.files, bytes: before.bytes - after.bytes, times: before.times - after.times, left })
+}
+
+/// Sur un vrai Windows (essais-windows.yml) : les cas où « rien ne se passait ».
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::files;
+
+    fn dir(n: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("s8-{n}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("Shooting")).unwrap();
+        fs::write(d.join("Shooting/A.NEF"), b"photo").unwrap();
+        d
+    }
+
+    #[test]
+    fn windows_folder_goes_aside_comes_back_and_is_erased() {
+        let d = dir("cote");
+        let mut r = fs::metadata(d.join("Shooting/A.NEF")).unwrap().permissions();
+        r.set_readonly(true);
+        fs::set_permissions(d.join("Shooting/A.NEF"), r).unwrap();
+        let go = || Bin::open(&d).unwrap().put(&[d.join("Shooting")], 1, 5);
+        // Un fichier ouvert ailleurs : rien ne part, et la raison est claire.
+        let open = fs::File::open(d.join("Shooting/A.NEF")).unwrap();
+        let (gone, why) = go();
+        println!("fichier ouvert : {gone:?} {why:?}");
+        if gone.is_empty() {
+            assert!(why.unwrap().contains("ouvert dans un autre logiciel") && d.join("Shooting/A.NEF").exists());
+            drop(open);
+            assert_eq!(go().1, None);
+        }
+        assert!(!d.join("Shooting").exists());
+        assert_eq!(kept(&d).bytes, 5);
+        assert!(undo(&d).unwrap().skipped.is_empty() && d.join("Shooting/A.NEF").exists());
+        assert_eq!(go().1, None);
+        // Lecture seule : effacé quand même.
+        let k = empty(&d, &mut |_, _| {}).unwrap();
+        assert_eq!((k.files, k.left), (1, None));
+        assert!(!d.join(MARKER_DIR).join("corbeille").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn windows_bin_says_why_it_refuses() {
+        let d = dir("refus");
+        let (left, why) = files::bin(&[d.join("Shooting/A.NEF")], &|_| {});
+        println!("corbeille normale : {left:?} {why:?}");
+        fs::write(d.join("Shooting/B.NEF"), b"photo").unwrap();
+        // Un partage réseau n'a pas de corbeille, comme beaucoup de disques branchés.
+        let p = d.join("Shooting/B.NEF").to_string_lossy().replacen(':', "$", 1);
+        let net = PathBuf::from(format!(r"\\localhost\{p}"));
+        assert!(net.exists(), "partage introuvable : {}", net.display());
+        let (left, why) = files::bin(&[net.clone()], &|_| {});
+        println!("disque sans corbeille : {left:?} {why:?}");
+        assert_eq!(left.len(), 1);
+        assert_eq!(files::wipe(&[net.to_string_lossy().into_owned()], &mut |_, _| {}), Ok(1));
+        assert!(!d.join("Shooting/B.NEF").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

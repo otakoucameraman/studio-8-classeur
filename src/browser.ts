@@ -4,7 +4,7 @@ import { hasLook } from "./looks";
 import { canLook } from "./looks-page";
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, boutonPlus, contextMenu, MenuItem } from "./menu";
-import { binFiles, runJob } from "./jobs";
+import { binFiles, orWipe, runJob, wipeFiles } from "./jobs";
 import { cleanUnused, setDriveRole } from "./settings-view";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
@@ -870,8 +870,8 @@ export class Browser {
     if (this.cur >= 0) this.setCursor(Math.min(this.cur, this.view.length - 1), false);
     if (this.viewer) this.viewer.reset();
     try {
-      await binFiles(list.map((e) => e.path));
-      toast(plural(list.length, "fichier") + " à la corbeille", "ok", 2500);
+      const paths = list.map((e) => e.path);
+      toast(plural(list.length, "fichier") + ((await orWipe(paths, () => binFiles(paths))) ? " supprimé(s) pour de bon" : " à la corbeille"), "ok", 2500);
     } catch (e) {
       // Une partie a pu partir : on relit le disque au lieu de tout remettre à l'écran.
       if (this.folder === where && where) await this.open(where); else if (!where) { this.all = before; this.refilter(); this.viewer?.reset(); }
@@ -910,12 +910,13 @@ export class Browser {
     this.refilter();
     if (this.cur >= 0) this.setCursor(Math.min(this.cur, this.view.length - 1), false);
     if (this.viewer) this.viewer.reset();
-    const failed = (await api.deleteFiles([...gone]).catch((e) => list.map((x) => [x.path, String(e)] as [string, string]))) ?? [];
-    const failedMain = failed.filter(([p]) => gone.has(p));
-    if (failedMain.length) {
-      toast(`${plural(failedMain.length, "fichier")} non supprimé(s) : ${failedMain[0][1]}`, "err", 8000);
+    try {
+      await wipeFiles([...gone]);
+      toast(plural(list.length, "fichier") + " supprimé(s) définitivement", "ok", 2000);
+    } catch (e) {
+      toast("Suppression : " + e, "err", 8000);
       if (this.folder) this.open(this.folder);
-    } else toast(plural(list.length, "fichier") + " supprimé(s) définitivement", "ok", 2000);
+    }
   }
 
   // ---------- fichiers et dossiers : clic droit, presse-papiers, glisser-déposer ----------
@@ -1146,9 +1147,9 @@ export class Browser {
     const rescued = await guardExports([path]);
     if (!rescued) return;
     try {
-      await api.deleteDir(path, how === "forever");
+      const forever = how === "forever" ? (await wipeFiles([path], true), true) : await orWipe([path], () => api.deleteDir(path, false), true);
       setFolderColor(path, null); saveSettings();
-      toast(how === "forever" ? "Dossier effacé" : "Dossier mis à la corbeille", "ok", 2000);
+      toast(forever ? "Dossier effacé" : "Dossier mis à la corbeille", "ok", 2000);
       if (this.folder && isInside(this.folder, path)) return this.open(dirname(path));
       await this.reload([dirname(path)]);
     } catch (e) {

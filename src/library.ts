@@ -6,7 +6,7 @@ import { makeVideoThumb } from "./browser";
 import { hasLook } from "./looks";
 import { canLook } from "./looks-page";
 import { folderIcon } from "./icons";
-import { binFiles, runJob } from "./jobs";
+import { binFiles, orWipe, runJob } from "./jobs";
 import { openOrganizer } from "./organize";
 import { diskNews, diskOrganizerMenuItems, isDriveRoot, undoLastDiskRun } from "./diskorg";
 import { clientPicks, clientRemarks, pickKey, recoverSelection, remarkBadges, remarkCard } from "./online";
@@ -1179,8 +1179,8 @@ export class Library {
     const rescued = dirs ? await guardExports(list.filter((x) => x.isDir).map((x) => x.path)) : [];
     if (!rescued) return this.refresh();
     try {
-      await binFiles(list.map((x) => x.path));
-      toast(`${plural(list.length, "élément")} mis à la corbeille`, "ok", 2000);
+      const paths = list.map((x) => x.path);
+      toast(`${plural(list.length, "élément")} ${(await orWipe(paths, () => binFiles(paths), dirs > 0)) ? "supprimé(s) pour de bon" : "mis à la corbeille"}`, "ok", 2000);
     } catch (e) {
       if (rescued.length) screens.moved(rescued); // dossiers restés là : la mise à l'abri s'annule
       toast("Impossible de supprimer : " + e, "err", 8000);

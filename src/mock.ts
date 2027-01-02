@@ -342,7 +342,6 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return files.length;
     }
     case "warm_cache": return null;
-    case "delete_files": return [];
     case "c1_summary": return { total: 341, edited: 120, exported: 80, selected: 8, selEdited: 5, selExported: 2 };
     case "c1_status": return {};
     case "move_paths": case "copy_paths": {

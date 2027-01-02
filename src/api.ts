@@ -198,7 +198,8 @@ export const api = {
   writeIptc: (paths: string[], patch: IptcPatch) => call<[string, string][]>("write_iptc", { paths, patch }),
   copyFiles: (files: string[], dest: string, pattern: string | null, project: string | null, job?: string) =>
     call<Report>("copy_files", { files, dest, pattern, start: 1, project, job }),
-  trashFiles: (files: string[], job?: string) => call<number>("trash_files", { files, job }),
+  /** Corbeille du système, ou suppression définitive (`forever`) ; fichiers et dossiers. */
+  trashFiles: (files: string[], job?: string, forever = false) => call<number>("trash_files", { files, job, forever }),
   /** Suppression définitive : renvoie [chemin, erreur] pour ce qui a échoué. */
   teamPublish: (dir: string, member: string, data: unknown) => call<void>("team_publish", { dir, member, data }),
   teamRead: (dir: string) => call<unknown[]>("team_read", { dir }),
@@ -237,7 +238,6 @@ export const api = {
   deliveredIn: (dir: string) => call<string[]>("delivered_in", { dir }),
   c1Status: (dir: string) => call<Record<string, "edited" | "exported">>("c1_status", { dir }),
   c1Summary: (path: string) => call<C1Summary>("c1_summary", { path }),
-  deleteFiles: (files: string[]) => call<[string, string][]>("delete_files", { files }),
   saveVideoThumb: (path: string, data: number[]) => call<void>("save_video_thumb", { path, data }),
   cacheInfo: () => call<number>("cache_info"),
   clearCache: () => call<void>("clear_cache"),

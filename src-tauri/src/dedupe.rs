@@ -14,7 +14,7 @@
 //! - une photo dont les réglages (XMP…) diffèrent de ceux de l'exemplaire gardé reste en place ;
 //! - Claude n'est pas appelé : la comparaison est exacte, locale et gratuite.
 
-use crate::{diskorg, drives, projects, render};
+use crate::{corbeille, diskorg, drives, projects, render};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -748,6 +748,7 @@ struct Cx<'a> {
     rep: ApplyReport,
     journal: Option<fs::File>,
     trashed_any: bool,
+    bin: corbeille::Bin,
 }
 
 impl Cx<'_> {
@@ -807,13 +808,6 @@ impl Cx<'_> {
         }
         Ok(())
     }
-}
-
-/// Met à la corbeille ; rend les chemins qui y sont vraiment partis.
-pub(crate) fn trash_checked(paths: &[PathBuf]) -> (Vec<PathBuf>, Option<String>) {
-    let (left, why) = crate::files::bin(paths, &|_| {});
-    let left: HashSet<PathBuf> = left.into_iter().collect();
-    (paths.iter().filter(|p| !left.contains(*p)).cloned().collect(), why)
 }
 
 /// Tout ce que contient un dossier (noms relatifs comparables -> chemin, taille), selon les
@@ -950,7 +944,7 @@ fn apply_batch(cx: &mut Cx, b: &PBatch) -> Result<(), String> {
     let mut stopped = false;
     let flush = |cx: &mut Cx, pending: &mut Vec<(PathBuf, PathBuf, u64)>, removed: &mut HashSet<String>| -> Result<(), String> {
         let paths: Vec<PathBuf> = pending.iter().map(|p| p.0.clone()).collect();
-        let (gone, err) = trash_checked(&paths);
+        let (gone, err) = cx.bin.put(&paths, paths.len(), pending.iter().map(|p| p.2).sum());
         let gone: HashSet<&PathBuf> = gone.iter().collect();
         for (r, k, size) in pending.iter() {
             if gone.contains(r) {
@@ -960,13 +954,13 @@ fn apply_batch(cx: &mut Cx, b: &PBatch) -> Result<(), String> {
                 cx.log(r, k);
                 removed.insert(diskorg::fold(&r.file_name().unwrap_or_default().to_string_lossy()));
             } else {
-                cx.skip(r, format!("impossible de mettre à la corbeille : {}", err.clone().unwrap_or_default()));
+                cx.skip(r, format!("impossible à enlever : {}", err.clone().unwrap_or_default()));
             }
         }
         let failed_all = !pending.is_empty() && gone.is_empty();
         pending.clear();
         if failed_all && !cx.trashed_any {
-            return Err(format!("Impossible de mettre à la corbeille sur ce disque : {}. Rien n'a été supprimé.", err.unwrap_or_default()));
+            return Err(format!("Impossible d'enlever sur ce disque : {}. Rien n'a été supprimé.", err.unwrap_or_default()));
         }
         Ok(())
     };
@@ -1034,7 +1028,7 @@ fn apply_batch(cx: &mut Cx, b: &PBatch) -> Result<(), String> {
             })
             .map(|(real, k)| (rd.join(real), k))
             .collect();
-        let (gone, _) = trash_checked(&orphans.iter().map(|o| o.0.clone()).collect::<Vec<_>>());
+        let (gone, _) = cx.bin.put(&orphans.iter().map(|o| o.0.clone()).collect::<Vec<_>>(), 0, 0);
         for (r, k) in orphans.iter().filter(|o| gone.contains(&o.0)) {
             cx.log(r, k);
         }
@@ -1050,7 +1044,7 @@ fn safe_abs_or_root(root: &Path, rel: &str) -> Option<PathBuf> {
 }
 
 /// Dossiers vidés par la suppression (hors PHOTOS / VIDEOS) : à la corbeille eux aussi.
-fn remove_emptied(root: &Path, dirs: &[String]) -> usize {
+fn remove_emptied(root: &Path, dirs: &[String], bin: &mut corbeille::Bin) -> usize {
     let l = diskorg::layout_of(root);
     let mut tops: Vec<String> = Vec::new();
     for d in dirs {
@@ -1075,7 +1069,7 @@ fn remove_emptied(root: &Path, dirs: &[String]) -> usize {
             }
         }
     }
-    tops.iter().filter(|t| trash::delete(diskorg::abs(root, t)).is_ok()).count()
+    bin.put(&tops.iter().map(|t| diskorg::abs(root, t)).collect::<Vec<_>>(), 0, 0).0.len()
 }
 
 /// Met à la corbeille les doublons de la dernière recherche, sauf les lignes décochées.
@@ -1107,6 +1101,7 @@ pub fn apply(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
         rep: ApplyReport::default(),
         journal,
         trashed_any: false,
+        bin: corbeille::Bin::open(root)?,
     };
     let res = (|| -> Result<(), String> {
         for f in &folders {
@@ -1124,7 +1119,7 @@ pub fn apply(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
                         if a.is_file() && !b.exists() {
                             let _ = fs::copy(&a, &b);
                         }
-                        trash_checked(std::slice::from_ref(&rem))
+                        cx.bin.put(std::slice::from_ref(&rem), n, bytes)
                     } {
                         (gone, _) if !gone.is_empty() => {
                             cx.rep.folders += 1;
@@ -1136,9 +1131,9 @@ pub fn apply(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
                         (_, err) => {
                             let e = err.unwrap_or_default();
                             if !cx.trashed_any {
-                                return Err(format!("Impossible de mettre à la corbeille sur ce disque : {e}. Rien n'a été supprimé."));
+                                return Err(format!("Impossible d'enlever sur ce disque : {e}. Rien n'a été supprimé."));
                             }
-                            cx.skip(&rem, format!("impossible de mettre à la corbeille : {e}"));
+                            cx.skip(&rem, format!("impossible à enlever : {e}"));
                         }
                     },
                     Err(e) if e == STOPPED => return Err(e),
@@ -1164,7 +1159,7 @@ pub fn apply(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
         Err(e) => return Err(e),
     }
     let dirs: Vec<String> = batches.iter().map(|b| b.dir.clone()).filter(|d| !d.is_empty()).collect();
-    cx.rep.emptied = remove_emptied(root, &dirs);
+    cx.rep.emptied = remove_emptied(root, &dirs, &mut cx.bin);
     cx.prog.emit("suppression", 1, 1, "", true);
     Ok(cx.rep)
 }

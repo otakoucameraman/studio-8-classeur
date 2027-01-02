@@ -249,10 +249,19 @@ async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: O
 }
 
 #[tauri::command]
-async fn trash_files(app: AppHandle, files: Vec<String>, job: Option<String>) -> R<usize> {
+async fn trash_files(app: AppHandle, files: Vec<String>, job: Option<String>, forever: Option<bool>) -> R<usize> {
     blocking(move || {
         let _use = diskorg::use_guard(&files)?;
         files::set_job(&job.unwrap_or_default());
+        if forever == Some(true) {
+            let mut last = std::time::Instant::now();
+            return files::wipe(&files, &mut |done, total| {
+                if done == total || last.elapsed().as_millis() > 100 {
+                    last = std::time::Instant::now();
+                    let _ = app.emit("copy-progress", files::Progress::new(done, total, ""));
+                }
+            });
+        }
         files::trash(&files, &|done, total| { let _ = app.emit("copy-progress", files::Progress::new(done, total, "")); })
     })
     .await
@@ -308,15 +317,6 @@ async fn c1_status(dir: String) -> R<std::collections::HashMap<String, &'static 
 #[tauri::command]
 async fn c1_summary(path: String) -> R<captureone::Summary> {
     blocking(move || Ok(captureone::summary(&path))).await
-}
-
-#[tauri::command]
-async fn delete_files(files: Vec<String>) -> R<Vec<(String, String)>> {
-    blocking(move || {
-        let _use = diskorg::use_guard(&files)?;
-        Ok(files::delete_permanently(&files))
-    })
-    .await
 }
 
 #[tauri::command]
@@ -1310,7 +1310,6 @@ pub fn run() {
             write_iptc,
             copy_files,
             trash_files,
-            delete_files,
             c1_open,
             c1_status,
             team_publish,
