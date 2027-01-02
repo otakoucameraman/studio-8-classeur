@@ -1,6 +1,5 @@
-import { runJob } from "./jobs";
 // Écran « Projets » : délais de livraison, comptes à rebours, rappels, archivage.
-import { api, basename, C1Summary, Category, notify, pickFolder, Project, ProjectEntry, reveal, Status } from "./api";
+import { api, basename, C1Summary, Category, isTauri, notify, pickFolder, Project, ProjectEntry, reveal, Status } from "./api";
 import { publishTeam } from "./team";
 import { deliveryDialog } from "./delivery";
 import { openNewClient } from "./client-dialog";
@@ -8,6 +7,7 @@ import { exportsHint, exportsLabel, openExports } from "./retouches";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
 import { delivered, openAlbum, openAlbums, readDelivered, watchAlbums } from "./album";
+import { proposerArchive, veillerClients } from "./archive";
 import { boutonPlus, contextMenu, lieuItems } from "./menu";
 import { applyValidated, fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, defaultDeadline, defaultProjectName, fmtDate, h, modal, personLabel, personPlaceholder, plural, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
@@ -51,6 +51,7 @@ export class Projects {
     this.render();
     checkReminders(this.list);
     this.publish();
+    if (isTauri || location.search.includes("clients")) veillerClients(this.list, () => void this.refresh()); // ?clients : démo des questions sur les clients
   }
 
   /** Tableau d'équipe : publie une fois les avancements Capture One lus. */
@@ -163,7 +164,7 @@ export class Projects {
       : null;
     const statusSel = h("select.small.av", { "data-g": "Où en est ce projet", "data-nom": "Statut", onchange: (e: Event) => this.setStatus(g, (e.target as HTMLSelectElement).value as Status) },
       ...Object.entries(STATUS_LABEL).map(([v, t]) => h("option", { value: v, selected: p.status === v }, t)));
-    const archives = app.archives(), e = this.etape(g);
+    const e = this.etape(g);
     const dit = h("div.si.etape-dit", e.dit), suite = h("button.etape", { onclick: () => this.etape(g).go() }, e.fait + " →");
     return h("div.prow.zone." + p.category, { oncontextmenu: (ev: MouseEvent) => contextMenu(ev, lieuItems(p.path)) },
       h("div.pcat", { title: CATEGORY_LABEL[p.category] }, CATEGORY_ICON[p.category]),
@@ -196,7 +197,7 @@ export class Projects {
           h("button.small.av", { "data-nom": "Changer le type (client, mariage, perso…)", title: "Corriger le type : client, mariage, événement ou perso", onclick: () => changeTypeDialog(p, async (patch) => { const ok = await this.save(g, patch); if (ok) { delete settings.notified[g.id]; saveSettings(); } return ok; }) }, "Type…"),
           h("button.small.av", { "data-nom": "Ne plus suivre ce projet", title: "Ne plus suivre ce dossier comme projet (les fichiers ne bougent pas)", onclick: async () => { if (await untrackProject(g.parts.map((x) => x.path), p)) this.refresh(); } }, "Ne plus suivre"),
           h("button.small.av", { "data-nom": "Voir le dossier sur le disque", title: "Afficher dans le Finder / l'Explorateur", onclick: () => reveal(p.path) }, "⧉"),
-          p.status === "livre" && archives.length ? h("button.small.av", { "data-nom": p.archivedAt ? "Archivé" : "Archiver sur un autre disque", title: "Copier ce projet sur le disque d'archive", onclick: () => this.archive(g) }, p.archivedAt ? "Archivé ✓" : "Archiver") : null)),
+          h("button.small.av", { "data-nom": p.archivedAt ? "Recopier sur l'archive (déjà fait)" : "Copier sur l'archive", title: "Copier ce projet sur le disque d'archive", onclick: () => void proposerArchive(g.parts.map((x) => x.path), p.name, true).then(() => this.refresh()) }, p.archivedAt ? "Archivé ✓" : "Archiver"))),
     );
   }
 
@@ -354,22 +355,6 @@ export class Projects {
     };
     m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"), h("div.grow"), ok);
     sync();
-  }
-
-  async archive(g: Group) {
-    const archives = app.archives();
-    const target = archives[0];
-    if (!(await confirmBox("Archiver", `Copier « ${g.main.name} » (${g.parts.length > 1 ? "photos et vidéos" : g.main.media === "video" ? "vidéos" : "photos"}) sur ${target.config!.name} ? La copie est vérifiée ; rien n'est supprimé du disque Baladeur.`, "Archiver"))) return;
-    try {
-      let copied = 0, failed = 0;
-      for (const part of g.parts) {
-        const r = await runJob(`Archivage « ${part.name} » → ${target.config!.name}`, (job) => api.archiveProject(part.path, target.path, job),
-          (x) => `${plural(x.copied, "fichier")} archivé(s)${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
-        copied += r.copied; failed += r.failed.length;
-      }
-      toast(failed ? `${failed} fichiers en échec pendant l'archivage` : `Archivé et vérifié : ${plural(copied, "fichier")}`, failed ? "err" : "ok", 7000);
-      this.refresh();
-    } catch (e) { toast("Archivage impossible : " + e, "err"); }
   }
 }
 

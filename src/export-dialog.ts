@@ -12,7 +12,7 @@ function picker(pool: Photo[], chosen: Set<string>, changed: () => void) {
   let onlyChosen = false, shown: Photo[] = [], anchor = -1;
   const bar = h("div.exp-bar"), chips = h("div.factive"), grid = h("div.exp-grid"), count = h("div.exp-count");
   const tiles = new Map<string, HTMLElement>();
-  const order = () => [...pool].sort(sorter<Photo>(sort.key, sort.dir, (x) => shots.get(x)));
+  const order = () => [...pool].sort(sorter<Photo>(sort, (x) => shots.get(x)));
   const host: Host<Photo> = { f, pool: () => pool, shot: (x) => shots.get(x), progress: () => shots.progress, change: () => draw(), found: () => shown.length };
   const paint = () => {
     for (const [p, el] of tiles) el.classList.toggle("on", chosen.has(p));
@@ -50,7 +50,7 @@ function picker(pool: Photo[], chosen: Set<string>, changed: () => void) {
     chips.replaceChildren(...activeChips(f, redraw));
     grid.replaceChildren(...(shown.length ? shown.map(tile) : [h("p.muted", "Aucune photo ne correspond.")]));
     paint();
-    if (f.needs("shot", sort.key, false)) void shots.load(pool, redraw);
+    if (f.needs("shot", sort, false)) void shots.load(pool, redraw);
   };
   draw();
   lasso(grid, ".exp-ph", () => { const base = new Set(chosen); return (hit) => { chosen.clear(); base.forEach((p) => chosen.add(p)); for (const x of shown) if (hit(tiles.get(x.path)!)) chosen.add(x.path); paint(); }; });

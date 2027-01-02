@@ -14,6 +14,7 @@ import { openAlbum } from "./album";
 import { isFilm } from "./films";
 import { openReview } from "./review";
 import { openExport } from "./export-dialog";
+import { openTri, triVif } from "./tri-complet";
 import { activeChips, Filters, Host, rateBar, renderPanel, sideTabs, sortControl, sorter, turned } from "./filters";
 import { sendToClient } from "./online";
 import { buildStacks, flattenStacks, Stack, stackCounts, stackIndex } from "./stacks";
@@ -230,7 +231,11 @@ export class Library {
     const modes = h("div.seg.lib-modes", ...([["icons", "▦", "Icônes (Cmd/Ctrl + 1)"], ["list", "☰", "Liste (Cmd/Ctrl + 2)"], ["columns", "▥", "Colonnes (Cmd/Ctrl + 3)"], ["film", "▭", "Pellicule (Cmd/Ctrl + 4)"]] as [Mode, string, string][])
       .map(([m, ic, t]) => h("button" + (this.mode === m ? ".on" : "") + (m === "columns" || m === "film" ? ".av" : ""), { "data-g": "Présentation", title: t, "data-mode": m, onclick: () => this.setMode(m) }, ic, h("span", t.split(" (")[0]))));
     this.search = h("input.search", { type: "search", placeholder: "Rechercher : « vidéos semaine », « 5 étoiles », « rouge »…", oninput: (e: Event) => { this.query = (e.target as HTMLInputElement).value; this.apply(); } }) as HTMLInputElement;
-    const deep = h("label.check", { title: "Chercher aussi dans les sous-dossiers (photos et vidéos)" }, h("input", { type: "checkbox", onchange: (e: Event) => { this.deep = (e.target as HTMLInputElement).checked; this.refresh(); } }), "Sous-dossiers");
+    const deepBox = h("input", { type: "checkbox", onchange: (e: Event) => { this.deep = (e.target as HTMLInputElement).checked; this.refresh(); } }) as HTMLInputElement;
+    const deep = h("label.check", { title: "Chercher aussi dans les sous-dossiers (photos et vidéos)" }, deepBox, "Sous-dossiers");
+    const files = () => this.shown.filter((x) => !x.isDir);
+    const tri = h("button.tri-go", { title: "Tous les tris : ordre, date, personne, appareil, réglages, netteté, rangement en dossiers", onclick: () => openTri<Item>({ ...this.host, sort: settings.libSort, view: files, chosen: () => this.withAll(files().filter((x) => this.sel.has(x.path))), folder: () => this.cwd,
+      text: { get: () => this.query, set: (v) => this.runSearch(v) }, deep: { get: () => this.deep, set: (v) => { this.deep = deepBox.checked = v; this.refresh(); } }, reset: () => this.runSearch("") }) }, "⇅ Tri complet");
     const size = h("input.lib-size.av", { "data-g": "Présentation", type: "range", min: 90, max: 320, value: settings.libSize || 150, title: "Taille des icônes", oninput: (e: Event) => { settings.libSize = +(e.target as HTMLInputElement).value; saveSettings(); this.root.style.setProperty("--lib-cell", settings.libSize + "px"); } });
     this.root.style.setProperty("--lib-cell", (settings.libSize || 150) + "px");
     const save = h("button.icon.av", { "data-g": "Chercher", "data-nom": "Garder cette recherche", title: "Enregistrer cette recherche à gauche (collection intelligente)", onclick: () => this.saveSearch() }, "☆");
@@ -241,7 +246,7 @@ export class Library {
     const stacks = h("label.check", { title: "Regrouper les rafales (photos prises à quelques secondes d'écart) en une seule vignette. G pour ouvrir ou fermer une pile." },
       h("input", { type: "checkbox", checked: settings.libStacks, onchange: (e: Event) => { settings.libStacks = (e.target as HTMLInputElement).checked; saveSettings(); gap.style.display = settings.libStacks ? "" : "none"; this.reapply(); } }), "Piles");
     this.bar.replaceChildren(
-      h("div.grp", back, fwd, up), modes, this.search, save, h("div.grow"), size, h("i.saut"), this.sortBox,
+      h("div.grp", back, fwd, up), modes, this.search, save, h("div.grow"), size, h("i.saut"), this.sortBox, tri,
       h("details.more", h("summary", { title: "Tri, sous-dossiers, RAW et JPEG ensemble, piles" }, "Affichage ▾"), h("div.pop", h("div.field", h("span", "Ranger par"), this.triBox), deep, pairs, h("div.row", stacks, gap))), h("div.grow"),
       h("button.or", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
       h("button.av", { "data-g": "Les photos choisies", title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "★ Mettre dans Sélection"),
@@ -421,7 +426,7 @@ export class Library {
   /** État Capture One (retouchée, exportée), lu seulement si un filtre ou le tri s'en sert. */
   async loadC1() {
     const key = this.cwd + "|" + this.loadToken;
-    if (!this.cwd || this.c1For === key || !this.f.needs("c1", settings.libSort.key, this.tabs.open)) return;
+    if (!this.cwd || this.c1For === key || !this.f.needs("c1", settings.libSort, this.tabs.open)) return;
     this.c1For = key;
     for (const d of [...new Set(this.items.filter(isPhoto).map((x) => dirname(x.path)))].slice(0, 40)) {
       const st = await api.c1Status(d).catch(() => null);
@@ -432,7 +437,7 @@ export class Library {
   }
 
   afterShots() {
-    if (this.f.needs("shot", settings.libSort.key, false) || this.query.trim() || settings.libStacks) this.reapply();
+    if (this.f.needs("shot", settings.libSort, false) || this.query.trim() || settings.libStacks) this.reapply();
     else this.renderFacets();
   }
 
@@ -487,7 +492,7 @@ export class Library {
     }
     this.facetPool = pool;
     const on = this.f.count > 0;
-    const by = sorter<Item>(settings.libSort.key, settings.libSort.dir, (x) => this.shotOf(x));
+    const by = sorter<Item>(settings.libSort, (x) => this.shotOf(x));
     this.shown = pool.filter((it) => matches(it, f, it.isDir ? undefined : this.shotOf(it)) && (!on || (!it.isDir && this.f.test(it, this.shotOf(it)))))
       .sort((a, b) => (Number(b.isDir) - Number(a.isDir)) || (a.isDir ? a.name.localeCompare(b.name, "fr", { numeric: true }) * (settings.libSort.key === "name" ? settings.libSort.dir : 1) : by(a, b)));
     // Piles : sur ce qui reste visible (après RAW+JPEG, filtres et recherche), par heure de prise de vue.
@@ -528,6 +533,7 @@ export class Library {
   facetPool: Item[] = [];
   renderFacets() {
     const change = () => { void this.loadC1(); this.apply(); };
+    triVif.paint?.();
     this.tabs.count(this.f.count);
     if (this.tabs.open) renderPanel(this.panel, this.host);
     this.sortBox.replaceChildren(rateBar(this.f, change)); this.triBox.replaceChildren(sortControl(settings.libSort, change));

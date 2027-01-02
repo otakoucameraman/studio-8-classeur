@@ -410,6 +410,11 @@ export interface Settings {
   /** Nom sous lequel le démarrage automatique est inscrit : à refaire quand l'application change de nom. */
   autostartName: string;
   notified: Record<string, string>;
+  /** Dossiers à copier sur l'archive dès qu'elle est branchée, et ceux pour lesquels on a dit non. */
+  aArchiver: { dir: string; name: string }[];
+  archiveNon: string[];
+  /** « Avez-vous terminé ? » : par projet, quand le redemander. */
+  rappelFini: Record<string, number>;
   ignoredDrives: string[];
   defaultDrive: string;
   claudeKey: string;
@@ -451,8 +456,8 @@ export interface Settings {
   /** Redémarrage après une mise à jour : on rouvre là où on était. */
   resume: { tab: string; version: string } | null;
   /** Tri de Trier et de la Bibliothèque : critère et sens (1 = croissant). */
-  trierSort: { key: string; dir: number };
-  libSort: { key: string; dir: number };
+  trierSort: import("./filters").Sort;
+  libSort: import("./filters").Sort;
   /** Panneau Filtres : rubriques choisies (vide = celles de départ), rubriques repliées, recherches enregistrées. */
   filterShown: string[];
   filterClosed: string[];
@@ -500,7 +505,7 @@ export const DEFAULTS: Settings = {
   notify: true,
   autostart: false,
   autostartName: "",
-  notified: {},
+  notified: {}, aArchiver: [], archiveNon: [], rappelFini: {},
   ignoredDrives: [],
   defaultDrive: "",
   claudeKey: "",

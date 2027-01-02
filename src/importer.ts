@@ -4,6 +4,7 @@ import { people } from "./suivi";
 import { api, basename, Category, fileUrl, ImportPlaces, isTauri, join, notify, pickFolder, reveal, People, PersonCard, ProjectEntry, SourceDouble, SourceFile, Volume } from "./api";
 import { Crew } from "./crew";
 import { faceImg, sameName, whoKnown } from "./people";
+import { proposerArchive } from "./archive";
 import { runJob } from "./jobs";
 import { failedList } from "./retouches";
 import { learnAct } from "./learn";
@@ -716,6 +717,7 @@ export class Importer {
       const bad = rep.failed.length;
       const warning = `${plural(bad, "fichier n'a pas été copié", "fichiers n'ont pas été copiés")} : ne formatez pas la carte`;
       notify("Sixtine Studio 8", `Import « ${c.name} » terminé : ${plural(rep.copied, "fichier copié", "fichiers copiés")}${bad ? `. ${warning}` : ""}`);
+      if (!bad && c.category !== "perso") void proposerArchive([photoDir, r.videoDir].filter((x): x is string => !!x), c.name);
       if (!box.isConnected) { // l'utilisateur prépare déjà un autre import
         if (bad) {
           const m = modal(`Import « ${c.name} »`);
@@ -777,14 +779,14 @@ export class Importer {
     const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"), h("p.muted", "Un projet par personne, l'un après l'autre. Ne débranchez pas la carte ni le disque."), rows,
       h("button", { onclick: () => { this.source = null; this.render(); } }, "Préparer un autre import pendant la copie"));
     this.root.querySelector(".imp-cols")?.replaceWith(box);
-    const failed: [string, string][] = [];
+    const failed: [string, string][] = [], faits: string[] = [];
     let copied = 0, bytes = 0, refused = 0;
     for (const [i, p] of todo.entries()) {
       const row = lines[i];
       try {
         const r = await runJob(`Import « ${p.name} » · ${plural(p.files.length, "fichier")}`, (job) => api.importShoot(p.req, job), (x) => plural(x.report.copied, "fichier copié", "fichiers copiés"));
         copied += r.report.copied; bytes += r.report.bytes; failed.push(...r.report.failed);
-        noteImport(r.photoDir, r.videoDir);
+        noteImport(r.photoDir, r.videoDir); if (!r.report.failed.length) faits.push(...[r.photoDir, r.videoDir].filter((x): x is string => !!x));
         learnAct("import", source ?? "", r.photoDir ?? r.videoDir ?? "", r.report.copied, category);
         const dir = r.rawDir ?? r.photoDir ?? r.videoDir;
         if (r.rawDir) api.listFolder(r.rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
@@ -814,6 +816,7 @@ export class Importer {
       h("div.row.center", h("button.primary", { onclick: () => { this.source = null; this.render(); } }, "Terminer")));
     else if (bad) { const m = modal("Import de la carte"); m.body.append(...report); m.foot.append(h("button.primary", { onclick: () => m.close() }, "Compris")); }
     this.copies--;
+    if (!bad && category !== "perso") void proposerArchive(faits, todo.length > 1 ? plural(todo.length, "shooting") : todo[0].name);
     void this.loadProjects();
   }
 }

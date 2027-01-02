@@ -15,6 +15,8 @@ import { openExport } from "./export-dialog";
 import { basculer, plier } from "./ecrans";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
+import { disque, proposerArchive } from "./archive";
+import { openTri, TriHost, triVif } from "./tri-complet";
 import { activeChips, Filters, Host, rateBar, renderPanel, Shots, sideTabs, sortControl, sorter } from "./filters";
 import { clientPicks, clientRemarks, pickKey, remarkBadges, remarkCard, recoverSelection, sendToClient } from "./online";
 import { delivered, openAlbum } from "./album";
@@ -222,10 +224,11 @@ export class Browser {
 
   /** Panneau Filtres : refait seulement s'il est ouvert ; les infos de prise de vue ne sont lues que si elles servent. */
   renderPanel() {
+    triVif.paint?.();
     this.tabs.count(this.f.count);
     if (this.tabs.open) renderPanel(this.panel, this.host);
-    if (this.folder && !this.loading && this.f.needs("shot", settings.trierSort.key, this.tabs.open))
-      void this.shots.load(this.all, () => { if (this.f.needs("shot", settings.trierSort.key, false)) this.refilter(); else this.renderPanel(); });
+    if (this.folder && !this.loading && this.f.needs("shot", settings.trierSort, this.tabs.open))
+      void this.shots.load(this.all, () => { if (this.f.needs("shot", settings.trierSort, false)) this.refilter(); else this.renderPanel(); });
   }
 
   renderBaskets() {
@@ -262,10 +265,11 @@ export class Browser {
     const wasOpen = this.filterBar.querySelector("details.more")?.hasAttribute("open");
     const more = h("details.more", wasOpen ? { open: true } : {}, h("summary", { title: "Photos ou vidéos, tri, rejetées, sous-dossiers" }, "Affichage", active ? h("span.count", String(active)) : null, " ▾"),
       h("div.pop", h("div.field", h("span", "Montrer"), kind), colors ? h("div.field", h("span", "Seulement une couleur"), colors) : null, h("div.field", h("span", "Ranger par"), sort), h("label.field", h("span", "Photos rejetées"), rej),
-        c1 ? h("label.field", h("span", "Capture One"), c1) : null, rec, simple ? h("button.small", { onclick: () => this.tabs.show(1) }, "Tous les filtres…") : null));
+        c1 ? h("label.field", h("span", "Capture One"), c1) : null, rec));
+    const tri = h("button.tri-go", { title: "Tous les tris : ordre, date, personne, appareil, réglages, netteté, rangement en dossiers", onclick: () => this.triComplet() }, "⇅ Tri complet", this.f.count ? h("span.count", String(this.f.count)) : null);
     this.filterBar.style.display = this.folder || this.together ? "" : "none";
     this.filterBar.replaceChildren(...[
-      h("span.si.muted", "Montrer"), rateBar(this.f, rebuild), simple ? null : h("div.grp", ...dots), picked, search, more, h("div.grow"),
+      h("span.si.muted", "Montrer"), rateBar(this.f, rebuild), simple ? null : h("div.grp", ...dots), picked, search, tri, more, h("div.grow"),
       h("div.actions",
         h("button.or", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "Mettre dans Sélection"),
         h("button.rouge", { title: "Mettre les photos choisies à la corbeille (touche supprimer)", onclick: () => void this.trash(this.cibles()) }, "🗑 Supprimer"),
@@ -277,6 +281,15 @@ export class Browser {
           { label: "✦ Trier avec l'aide de Claude…", action: () => this.claudeReview() }])),
       ...(this.f.count ? [h("div.factive", ...activeChips(this.f, rebuild))] : []),
     ].filter((x): x is HTMLElement => !!x));
+  }
+
+  /** La fenêtre de tous les tris. */
+  triComplet() {
+    const host: TriHost<Entry> = { ...this.host, sort: settings.trierSort, view: () => this.view, chosen: () => this.view.filter((e) => this.sel.has(e.path) && (this.sel.size > 1 || e.path !== this.autoSel)), folder: () => this.folder,
+      text: { get: () => this.filter.text, set: (v) => { this.filter.text = v; this.refilter(); } },
+      deep: { get: () => this.recursive, set: (v) => { this.recursive = v; if (this.folder) void this.open(this.folder); } },
+      reset: () => { this.filter = { rejected: "all", c1: "all", kind: "all", picked: false, text: "" }; } };
+    openTri(host);
   }
 
   /** Panier : n'affiche que les photos de cette couleur. Si le dossier ouvert n'en a pas,
@@ -459,7 +472,7 @@ export class Browser {
       for (const e of list) if (e.dir === d) { const v = st[e.name]; if (v) { e.c1 = v; any = true; } else delete e.c1; }
     }
     this.hasC1 = any;
-    if (any) { if (this.f.needs("c1", settings.trierSort.key, false)) this.refilter(); else { this.repaint(); this.buildFilters(); this.renderPanel(); this.scheduleInfo(); } }
+    if (any) { if (this.f.needs("c1", settings.trierSort, false)) this.refilter(); else { this.repaint(); this.buildFilters(); this.renderPanel(); this.scheduleInfo(); } }
   }
 
   renderCrumbs() {
@@ -494,7 +507,7 @@ export class Browser {
       (f.kind === "all" || (f.kind === "video" ? e.kind === "video" : e.kind !== "video")) &&
       (!t || e.name.toLowerCase().includes(t) || !!e.keywords?.some((k) => k.toLowerCase().includes(t))) &&
       this.f.test(e, this.shots.get(e)));
-    this.view.sort(sorter<Entry>(settings.trierSort.key, settings.trierSort.dir, (x) => this.shots.get(x)));
+    this.view.sort(sorter<Entry>(settings.trierSort, (x) => this.shots.get(x)));
     const visiblePaths = new Set(this.view.map((e) => e.path));
     for (const p of this.sel) if (!visiblePaths.has(p)) this.sel.delete(p);
     this.cur = keepCursor && curPath ? this.view.findIndex((e) => e.path === curPath) : -1;
@@ -1037,6 +1050,7 @@ export class Browser {
       } },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
       { label: "C'est pour un client…", action: () => openAssignClient([path]) },
+      { label: "Copier sur l'archive…", action: () => void proposerArchive([path], basename(path), true) },
       { label: "Faire choisir le client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
       { label: "Livrer au client…", action: () => void openAlbum(path, [], () => this.afterSend()) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
@@ -1111,7 +1125,18 @@ export class Browser {
     const msg = `${plural(r.done, "élément")} ${how === "move" ? "déplacé(s)" : "copié(s)"} vers « ${basename(dest)} »` + (r.renamed.length ? ` · ${r.renamed.length} renommé(s) pour ne rien écraser` : "") + (how === "move" ? " · Ctrl+Z pour annuler" : "");
     if (r.failed.length) toast(`${msg} — ${r.failed.length} échec(s) : ${r.failed[0][1]}`, "err", 9000); else toast(msg, "ok", 3500);
     await this.reload([dest, ...paths.map(dirname)]);
+    void this.doubler(paths, dest, r);
     return true;
+  }
+
+  /** Un client ou un dossier vient d'arriver d'un autre disque : on propose la deuxième copie, sur l'archive. */
+  private async doubler(paths: string[], dest: string, r: OpReport) {
+    if (!r.done || r.failed.length || paths.every((p) => disque(p) === disque(dest))) return;
+    const proj = await api.projectOf(dest).catch(() => null);
+    if (proj) { if (proj[1].category !== "perso") await proposerArchive([proj[0]], proj[1].name); return; }
+    // Renommé pour ne rien écraser, ou de simples fichiers : on ne devine pas quel dossier copier.
+    const dirs = r.renamed.length ? [] : (await api.listDirs(dest).catch(() => [])).filter((d) => paths.some((p) => basename(p) === d.name)).map((d) => d.path);
+    if (dirs.length) await proposerArchive(dirs, dirs.length > 1 ? plural(dirs.length, "dossier") : basename(dirs[0]));
   }
 
   /** Les couleurs et icônes choisies suivent un dossier déplacé ou renommé. */
