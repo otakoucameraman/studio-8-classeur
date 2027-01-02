@@ -207,7 +207,7 @@ export class Team {
       h("td.small", STATUS_LABEL[r.status]),
       h("td", !n ? h("span.small.muted", sel ? String(sel) : "—") : h("span.fchip" + (sel >= n ? ".ok" : sel ? ".warn" : ""), sel ? `${sel}/${n}` : `0/${n} · attendue`)),
       h("td", pct === null ? h("span.small.muted", "—") : h("div.c1-prog", h("span" + (sel && doneSel >= sel ? ".ok-text" : ""), sel && doneSel >= sel ? `✓ ${done}/${base}` : `${done}/${base}`), h("span.mini-bar", h("span", { style: `width:${pct}%` })))),
-      h("td", h("span.member", this.whoOf(r)), r.assignee && r.assignee !== r.member ? h("div.small.muted", "poste " + r.member) : null),
+      h("td", h("span.member", this.whoOf(r)), r.assignee && r.assignee !== r.member ? h("div.small.muted", /^ce poste$/i.test(r.member) ? "sur ce poste" : "poste " + r.member) : null),
       h("td.small.muted", r.driveName));
   }
 }

@@ -4,7 +4,7 @@ import { fileUrl, isTauri, pickFolder, reveal } from "./api";
 import { raccourci } from "./ecrans";
 import type { Ask } from "./masques";
 import type { Follow, Zones } from "./masques/suivi";
-import { followPath, h, isSelectAll, settings } from "./ui";
+import { followPath, h, isSelectAll, settings, touchesPage } from "./ui";
 
 type Raw = (cmd: string, args?: unknown, opts?: { headers: Record<string, string> }) => Promise<unknown>;
 type Page = Window & typeof globalThis & { claude?: unknown; s8Media?: (p: string) => string; s8Open?: (l: { path: string; from: string }[]) => void; s8Ask?: (on: boolean) => void; s8Ready?: (p: string) => Promise<void>; s8Masque?: (a: Ask) => Promise<Uint8Array>; s8Suivi?: (a: Follow) => Promise<Zones>; s8Teintes?: (a: Parameters<typeof import("./masques").teintes>[0]) => Promise<number[][]>; s8Visage?: typeof import("./masques/app").visage };
@@ -188,7 +188,7 @@ export class Looks {
     // Studio 8 écrit quelques commandes ; on reconnaît celles-là et rien d'autre.
     const exec = async (cmd: string) => {
       try {
-        if (cmd.startsWith("command -v ffmpeg")) return ok("ffmpeg\n");
+        if (cmd.startsWith("command -v ffmpeg")) return ok(await call("looks_run", { args: ["ffmpeg", "-version"] }).then(() => "ffmpeg\n", () => ""));
         const [exe, ...a] = words(cmd), name = exe.split("/").pop()!;
         if (name === "mv" && a[0] === "-f" && a.length === 3) { await op("rename", a[1], a[2]); return ok(); }
         if (name === "rm" && a[0] === "-f" && a.length === 2) { await op("drop", a[1]).catch(() => {}); return ok(); }
@@ -238,6 +238,7 @@ export class Looks {
       for (const id of ["bar", "curtain", "flag"]) { const n = w.document.getElementById(id); if (n) new MutationObserver(soon).observe(n, { subtree: true, attributes: true, childList: true }); }
       (w as unknown as { s8seen: (r: never) => void }).s8seen = (r) => { soon(); this.onImage(w.document.getElementById("gl") as HTMLCanvasElement, r); };
     });
+    w.addEventListener("keydown", touchesPage, true);
     w.addEventListener("keydown", (e) => {
       if (raccourci(e)) return;
       const t = e.target as HTMLElement; if (t.tagName === "TEXTAREA" || (t.tagName === "SELECT" && !isSelectAll(e)) || (t.tagName === "INPUT" && !/^(range|checkbox)$/.test((t as HTMLInputElement).type)) || w.document.querySelector("dialog[open]")) return;

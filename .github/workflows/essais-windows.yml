@@ -1,0 +1,35 @@
+name: Essais du moteur sur Windows
+
+# Le moteur tourne ici sur un vrai Windows : suppression, corbeille, déplacements, chemins.
+on:
+  push:
+    branches: [claude/corriger-classement]
+    paths: ["src-tauri/**", ".github/workflows/essais-windows.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: essais-windows
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  moteur:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: mkdir dist && echo ok > dist/index.html
+      - name: Suppression
+        run: cargo test --lib windows_ -- --nocapture --test-threads 1
+        working-directory: src-tauri
+      - name: Tout le moteur
+        if: always()
+        run: cargo test --lib
+        working-directory: src-tauri

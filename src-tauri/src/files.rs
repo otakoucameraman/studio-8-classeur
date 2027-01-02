@@ -493,7 +493,7 @@ pub(crate) fn bin(paths: &[PathBuf], said: &dyn Fn(usize)) -> (Vec<PathBuf>, Opt
             // Un élément bloque le paquet : les autres partent quand même.
             for p in l.into_iter().filter(here) {
                 if let Err(e) = ctx.delete(p) {
-                    why = Some(e.to_string());
+                    why = Some(because(&e));
                 }
             }
         }
@@ -502,6 +502,39 @@ pub(crate) fn bin(paths: &[PathBuf], said: &dyn Fn(usize)) -> (Vec<PathBuf>, Opt
     let left: Vec<PathBuf> = paths.iter().filter(here).cloned().collect();
     let why = if left.is_empty() { None } else { why.or(Some("refusé par le système".into())) };
     (left, why)
+}
+
+/// Windows laisse en place ce qui est trop gros pour sa corbeille, ou sur un disque qui n'en a pas.
+pub(crate) fn because(e: &trash::Error) -> String {
+    let s = e.to_string();
+    if s.contains("Recycle Bin") {
+        "trop gros pour la corbeille de Windows, ou disque sans corbeille".into()
+    } else if s.contains("in use") {
+        "ouvert dans un autre logiciel".into()
+    } else {
+        s
+    }
+}
+
+/// Efface pour de bon des fichiers (avec leur XMP) et des dossiers entiers. `said` : fichiers effacés, total.
+pub fn wipe(paths: &[String], said: &mut dyn FnMut(usize, usize)) -> Result<usize, String> {
+    fn count(p: &Path) -> usize {
+        if fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()) { fs::read_dir(p).into_iter().flatten().flatten().map(|e| count(&e.path())).sum() } else { 1 }
+    }
+    for p in paths.iter().map(Path::new).filter(|p| p.is_dir()) {
+        crate::fsops::can_delete(p)?;
+    }
+    let (set, targets) = with_sidecars(paths);
+    let targets: Vec<PathBuf> = targets.into_iter().filter(|p| fs::symlink_metadata(p).is_ok()).collect();
+    let total = targets.iter().map(|p| count(p)).sum::<usize>();
+    let (mut n, mut why) = (0, None);
+    for t in &targets {
+        if let Err(e) = crate::corbeille::wipe(t, &mut || { n += 1; said(n, total.max(n)); true }) {
+            why = Some(e.to_string());
+        }
+    }
+    let stay = set.iter().filter(|p| fs::symlink_metadata(p).is_ok()).count();
+    if stay > 0 { Err(format!("{stay} sur {} sont restés ({})", set.len(), why.unwrap_or_default())) } else { Ok(set.len()) }
 }
 
 /// Met des fichiers à la corbeille, avec leur XMP s'il ne sert à aucun autre fichier.
@@ -514,20 +547,6 @@ pub fn trash(files: &[String], said: &dyn Fn(usize, usize)) -> Result<usize, Str
         Some(w) if stay > 0 => Err(w),
         _ => Ok(set.len()),
     }
-}
-
-/// Supprime définitivement (sans corbeille). Renvoie les fichiers qui n'ont pas pu l'être.
-pub fn delete_permanently(files: &[String]) -> Vec<(String, String)> {
-    let (_, targets) = with_sidecars(files);
-    let mut failed = Vec::new();
-    for t in targets {
-        if let Err(e) = fs::remove_file(&t) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                failed.push((t.to_string_lossy().into_owned(), e.to_string()));
-            }
-        }
-    }
-    failed
 }
 
 #[cfg(test)]
@@ -543,7 +562,7 @@ mod tests {
             fs::write(d.join(n), b"x").unwrap();
         }
         let f = |n: &str| d.join(n).to_string_lossy().into_owned();
-        assert!(delete_permanently(&[f("A.NEF"), f("B.NEF")]).is_empty());
+        assert_eq!(wipe(&[f("A.NEF"), f("B.NEF")], &mut |_, _| {}), Ok(2));
         assert!(!d.join("A.NEF").exists() && !d.join("A.xmp").exists());
         assert!(!d.join("B.NEF").exists());
         assert!(d.join("B.JPG").exists() && d.join("B.xmp").exists(), "le XMP partagé avec le JPEG reste");

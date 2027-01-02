@@ -6,7 +6,7 @@ import { makeVideoThumb } from "./browser";
 import { hasLook } from "./looks";
 import { canLook } from "./looks-page";
 import { folderIcon } from "./icons";
-import { binFiles, runJob } from "./jobs";
+import { binFiles, orWipe, runJob } from "./jobs";
 import { openOrganizer } from "./organize";
 import { diskNews, diskOrganizerMenuItems, isDriveRoot, undoLastDiskRun } from "./diskorg";
 import { clientPicks, clientRemarks, pickKey, recoverSelection, remarkBadges, remarkCard } from "./online";
@@ -22,7 +22,7 @@ import { askName, boutonPlus, contextMenu, MenuItem } from "./menu";
 import { plier } from "./ecrans";
 import { openAssignClient, openNewClient } from "./client-dialog";
 import { openInC1, guardExports, putInSelection, rekeyFolders, screens } from "./retouches";
-import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, lasso, macRightClick } from "./ui";
+import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, lasso, macRightClick, chiffre } from "./ui";
 
 export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; remark?: import("./api").Remark; picked?: boolean; pair?: Item }
 type Mode = "icons" | "list" | "columns" | "film";
@@ -467,11 +467,7 @@ export class Library {
   async refresh() {
     if (!this.cwd) return;
     this.cache.clear();
-    const keep = new Set(this.sel), curPath = this.shown[this.cur]?.path;
     await this.load();
-    this.sel = new Set([...keep].filter((p) => this.shown.some((x) => x.path === p)));
-    this.cur = curPath ? this.shown.findIndex((x) => x.path === curPath) : -1;
-    this.paint();
   }
 
   apply() {
@@ -569,7 +565,7 @@ export class Library {
       const all = list.flatMap((it, i) => [[it, make(it, i)] as [Item, string], ...(it.pair ? [[it.pair, make(it, i).replace(/\.[^.]+$/, "." + it.pair.name.split(".").pop())] as [Item, string]] : [])]);
       let ok = 0; const fails: string[] = [], moves: [string, string][] = [];
       for (const [it, name] of all) { if (name === it.name) { ok++; continue; } try { moves.push([it.path, await api.renamePath(it.path, name)]); ok++; } catch (e) { fails.push(`${it.name} : ${e}`); } }
-      rekeyFolders(moves);
+      rekeyFolders(moves); if (moves.length) this.browser.undo.push({ t: "renames", moves });
       toast(`${plural(ok, "fichier")} renommé(s)` + (fails.length ? ` · ${fails.length} échec(s) : ${fails[0]}` : ""), fails.length ? "err" : "ok", fails.length ? 9000 : 3000);
       this.refresh();
     } }, "Renommer"));
@@ -657,6 +653,8 @@ export class Library {
       else { el.classList.add("stk-open"); if (stk.members[0] === it) el.classList.add("stk-start"); if (stk.members[stk.members.length - 1] === it) el.classList.add("stk-end"); }
     }
     el.addEventListener("mousedown", (ev) => { if (ev.button === 0) this.click(i, ev); });
+    // Simple clic sur une photo d'un groupe choisi : il ne reste qu'elle (au relâchement, le groupe a pu être déplacé).
+    el.addEventListener("click", (ev) => { if (!ev.shiftKey && !ev.metaKey && !ev.ctrlKey && this.sel.size > 1 && this.sel.has(it.path)) this.select(i, false); });
     el.addEventListener("dblclick", () => this.openItem(it));
     el.addEventListener("contextmenu", (ev) => { if (!this.sel.has(it.path)) this.select(i, false); this.itemMenu(ev); });
     this.browser.dragSource(el, () => { if (!this.sel.has(it.path)) this.select(i, false); return this.withAll(this.targets()).map((x) => x.path); });
@@ -1121,11 +1119,14 @@ export class Library {
 
   // ---------- étoiles et couleurs ----------
 
+  /** Étoiles et couleurs d'avant, pour « Annuler ». */
+  private retenir(list: Item[]) { this.browser.undo.push({ t: "meta", items: list.map((x) => ({ path: x.path, rating: x.rating, label: x.label })) }); }
+
   async rate(n: number, only?: Item[]) {
     const list = this.withPairs((only ?? this.targets()).filter((x) => x.kind));
     if (!list.length) return;
     try {
-      await api.setMeta(list.map((x) => x.path), n, null);
+      await api.setMeta(list.map((x) => x.path), n, null); this.retenir(list);
       list.forEach((x) => (x.rating = n));
       this.render();
       toast(n > 0 ? `${"★".repeat(n)} pour ${plural(list.length, "fichier")}` : n < 0 ? `${plural(list.length, "fichier")} rejeté(s)` : "Note retirée", "ok", 1400);
@@ -1139,7 +1140,7 @@ export class Library {
   async setLabel(only: Item[], c: Color | null) {
     const list = this.withPairs(only);
     try {
-      await api.setMeta(list.map((x) => x.path), null, c ?? "");
+      await api.setMeta(list.map((x) => x.path), null, c ?? ""); this.retenir(list);
       list.forEach((x) => (x.label = c));
       this.render();
       toast(c ? `${settings.labels[c].name} · ${plural(list.length, "fichier")}` : "Couleur retirée", "ok", 1400);
@@ -1163,7 +1164,7 @@ export class Library {
     const name = await askName("Renommer", it.name, "Renommer");
     if (!name || name === it.name) return;
     try {
-      const to = await api.renamePath(it.path, name); rekeyFolders([[it.path, to]]);
+      const to = await api.renamePath(it.path, name); rekeyFolders([[it.path, to]]); this.browser.undo.push({ t: "rename", from: it.path, to });
       await this.refresh();
       this.select(this.shown.findIndex((x) => x.path === to), false);
     } catch (e) { toast("Impossible de renommer : " + e, "err", 6000); }
@@ -1174,13 +1175,13 @@ export class Library {
     if (!list.length) return void toast("Cliquez d'abord sur ce que vous voulez supprimer (Cmd ou Ctrl + clic pour en choisir plusieurs).");
     if (list.length === 1 && list[0].isDir) { await this.browser.deleteFolder(list[0].path); return this.refresh(); }
     const dirs = list.filter((x) => x.isDir).length;
-    if (!(await confirmBox("Mettre à la corbeille ?", `${plural(list.length, "élément")}${dirs ? ` dont ${plural(dirs, "dossier")} avec tout leur contenu` : ""}. Vous pourrez les récupérer dans la corbeille.${list.some((x) => isExportsPlace(x.path)) ? " Attention : il y a vos photos retouchées ou vos vidéos finales dedans." : ""}`, "Mettre à la corbeille", true))) return;
+    if (!(await confirmBox("Mettre à la corbeille ?", `${list.length === 1 ? `« ${list[0].name} »` : plural(list.length, "élément")}${dirs ? ` dont ${plural(dirs, "dossier")} avec tout leur contenu` : ""}. Vous pourrez les récupérer dans la corbeille.${list.some((x) => isExportsPlace(x.path)) ? " Attention : il y a vos photos retouchées ou vos vidéos finales dedans." : ""}`, "Mettre à la corbeille", true))) return;
     // Des retouches restées dans un de ces dossiers : on propose de les mettre à l'abri d'abord.
     const rescued = dirs ? await guardExports(list.filter((x) => x.isDir).map((x) => x.path)) : [];
     if (!rescued) return this.refresh();
     try {
-      await binFiles(list.map((x) => x.path));
-      toast(`${plural(list.length, "élément")} mis à la corbeille`, "ok", 2000);
+      const paths = list.map((x) => x.path);
+      toast(`${plural(list.length, "élément")} ${(await orWipe(paths, () => binFiles(paths), dirs > 0)) ? "supprimé(s) pour de bon" : "mis à la corbeille"}`, "ok", 2000);
     } catch (e) {
       if (rescued.length) screens.moved(rescued); // dossiers restés là : la mise à l'abri s'annule
       toast("Impossible de supprimer : " + e, "err", 8000);
@@ -1480,7 +1481,8 @@ export class Library {
     if (this.quick) return this.quick.onKey(e);
     const n = this.shown.length;
     const step = (d: number) => { e.preventDefault(); this.select(this.cur < 0 ? 0 : Math.max(0, Math.min(n - 1, this.cur + d)), e.shiftKey); };
-    if (mod && ["1", "2", "3", "4"].includes(k)) { e.preventDefault(); return this.setMode((["icons", "list", "columns", "film"] as Mode[])[+k - 1]); }
+    const d = chiffre(e);
+    if (mod && d && "1234".includes(d)) { e.preventDefault(); return this.setMode((["icons", "list", "columns", "film"] as Mode[])[+d - 1]); }
     if (mod && k === "ArrowUp") { e.preventDefault(); return this.up(); }
     if (mod && k === "ArrowDown") { e.preventDefault(); const it = this.shown[this.cur]; if (it) this.openItem(it); return; }
     if (mod && k === "[") { e.preventDefault(); return this.back(); }
@@ -1492,7 +1494,7 @@ export class Library {
     if (mod && lk === "z") { e.preventDefault(); this.browser.undoLast().then(() => this.refresh()); return; }
     if (mod && lk === "f") { e.preventDefault(); return this.search.focus(); }
     if (mod && lk === "i") { e.preventDefault(); return this.togglePanel(); }
-    if (mod && lk === "r") { e.preventDefault(); return void this.refresh(); }
+    if (k === "F5" || (mod && lk === "r")) { e.preventDefault(); return void this.refresh(); }
     if (mod && lk === "o") { e.preventDefault(); const it = this.shown[this.cur]; if (it) it.isDir ? this.go(it.path) : this.openDefault(it); return; }
     if (mod && e.shiftKey && lk === "n") { e.preventDefault(); return void this.newFolder(); }
     if (mod) return;
@@ -1523,8 +1525,9 @@ export class Library {
       case "g": case "G": { e.preventDefault(); const it = this.shown[this.cur]; const st = it && this.stackOf.get(it.path); if (st) this.toggleStack(st); else if (this.stacks.length) toast("Cette photo n'est pas dans une pile."); return; }
       case "Escape": this.sel.clear(); this.paint(); return;
     }
-    if (/^[0-5]$/.test(k)) { e.preventDefault(); return void this.rate(+k); }
-    if (KEY_COLOR[lk]) { e.preventDefault(); return void this.labelSel(KEY_COLOR[lk]); }
+    if (d && +d <= 5) { e.preventDefault(); return void this.rate(+d); }
+    const c = KEY_COLOR[d ?? lk];
+    if (c) { e.preventDefault(); return void this.labelSel(c); }
     if (lk === "x") { e.preventDefault(); const it = this.shown[this.cur]; return void this.rate(it && it.rating < 0 ? 0 : -1); }
     if (k === "Backspace" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return void this.trash(); }
   }
@@ -1737,11 +1740,11 @@ class QuickLook {
     if ((k === "s" || k === "S") && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); return this.lib.toSelection([this.it]); }
     if ((k === "d" || k === "D") && !(e.metaKey || e.ctrlKey)) { e.preventDefault(); return this.lib.toLooks(); }
     if ((k === "p" || k === "P") && !this.compare) { e.preventDefault(); this.playing ? this.stop() : this.play(); this.render(); return; }
-    // En comparaison, on note seulement la photo choisie (pas toutes les photos comparées).
-    const only = this.compare ? [this.it] : undefined;
+    // On note la photo à l'écran, jamais tout le groupe choisi dans la grille.
+    const only = [this.it], d = chiffre(e);
     if (k === "x" || k === "X") { e.preventDefault(); this.lib.rate(this.it.rating < 0 ? 0 : -1, only).then(() => this.render()); return; }
-    if (/^[0-5]$/.test(k)) { e.preventDefault(); this.lib.rate(+k, only).then(() => this.render()); return; }
-    const c = KEY_COLOR[k.toLowerCase()];
+    if (d && +d <= 5) { e.preventDefault(); this.lib.rate(+d, only).then(() => this.render()); return; }
+    const c = KEY_COLOR[d ?? k.toLowerCase()];
     if (c) { e.preventDefault(); this.lib.labelSel(c, only).then(() => this.render()); return; }
     if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === "o") { e.preventDefault(); this.lib.openDefault(this.it); }
   }

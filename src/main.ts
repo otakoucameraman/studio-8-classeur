@@ -20,7 +20,7 @@ import { claudeWorking } from "./background";
 import { runningJobs } from "./jobs";
 import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, diskWindowOpen, isSystemDisk, queueDiskExam } from "./diskorg";
 import { boutonPlus, contextMenu } from "./menu";
-import { app, h, loadSettings, saveSettings, settings, toast } from "./ui";
+import { app, h, loadSettings, saveSettings, settings, toast, touchesPage } from "./ui";
 
 type Tab = "accueil" | "projets" | "bibliotheque" | "trier" | "looks" | "importer" | "studio" | "equipe" | "assistant";
 
@@ -79,6 +79,7 @@ async function main() {
   const annuler = () => views.looks.classList.contains("active") ? looks.annuler() : void browser.undoLast().then(() => { if (library.visible) library.refresh(); });
   document.body.append(top, h("div.aide-bar.si", h("span.ampoule", "💡"), aide, h("button", { title: "Annule la dernière chose faite (Cmd/Ctrl + Z)", onclick: annuler }, "↶ Annuler")), views.accueil, views.projets, views.bibliotheque, views.trier, views.looks, views.importer, views.studio, views.equipe, views.assistant);
 
+  addEventListener("keydown", touchesPage, true);
   const projects = new Projects(views.projets);
   const browser = new Browser(views.trier);
   const library = new Library(views.bibliotheque, browser);
@@ -139,7 +140,7 @@ async function main() {
     return { text: lines.join("\n"), label: `« ${name} »` + (sel.length ? ` et ${sel.length} sélectionné(s)` : "") };
   });
   // Ce que Claude a changé se voit tout de suite dans Trier.
-  const reloadBrowser = () => { if (browser.folder) browser.open(browser.folder).catch(() => {}); };
+  const reloadBrowser = () => { if (browser.folder) void browser.reload([browser.folder]); };
   listen("agent-changed", reloadBrowser);
   listen("agent-changed", () => window.dispatchEvent(new Event("planche:fs-changed")));
   window.addEventListener("planche:agent-done", reloadBrowser);

@@ -205,8 +205,7 @@ fn edit(path: &Path, f: impl FnOnce(String) -> String) -> io::Result<String> {
     let s = f(base);
     if s != old {
         let tmp = sc.with_extension("xmp.tmp");
-        fs::write(&tmp, &s)?;
-        fs::rename(&tmp, &sc)?;
+        fs::write(&tmp, &s).and_then(|_| crate::corbeille::patient(&tmp, &sc)).inspect_err(|_| { let _ = fs::remove_file(&tmp); })?;
     }
     Ok(s)
 }

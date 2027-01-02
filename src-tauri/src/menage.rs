@@ -251,6 +251,8 @@ pub enum What {
     Dir,
     File,
     Raws,
+    /// Les photos et vidéos posées directement dans un dossier : on l'ouvre pour choisir dedans.
+    Ici,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -269,8 +271,19 @@ pub struct Row {
     pub open: Option<&'static str>,
     pub safe: Option<&'static str>,
     pub note: Option<&'static str>,
+    /// Sous-dossiers pas vides : sans eux, un dossier de photos montre tout de suite ses photos.
+    pub dirs: usize,
     /// Quelques photos ou vidéos de dedans (chemins complets).
     pub samples: Vec<String>,
+}
+
+/// Une photo ou une vidéo de l'aperçu, qui se choisit seule.
+#[derive(Serialize, Clone, Debug)]
+pub struct Shot {
+    pub path: String,
+    pub rel: String,
+    pub bytes: u64,
+    pub lock: Option<&'static str>,
 }
 
 impl Scan {
@@ -307,9 +320,26 @@ impl Scan {
         (0..m).map(|k| all[(2 * k + 1) * all.len() / (2 * m)]).map(|(d, f)| self.path(d, f)).collect()
     }
 
+    /// Tout ce qui se regarde dedans : l'aperçu les fait toutes défiler.
+    fn photos(&self, i: usize, deep: bool, raws: bool) -> Vec<Shot> {
+        let (mut all, mut stack) = (Vec::new(), vec![i]);
+        while let Some(d) = stack.pop() {
+            let n = &self.nodes[d];
+            if n.safe.is_some() {
+                continue;
+            }
+            all.extend(n.files.iter().enumerate().filter(|(_, r)| { let k = diskorg::kind_code(&r.name); diskorg::is_media(k) && (!raws || k == 0) }).map(|(f, r)| (&n.rel, &r.name, d, f)));
+            if deep {
+                stack.extend(&n.kids);
+            }
+        }
+        all.sort();
+        all.into_iter().map(|(rel, name, d, f)| Shot { path: self.path(d, f), rel: diskorg::join_rel(rel, name), bytes: self.nodes[d].files[f].size, lock: self.nodes[d].lock }).collect()
+    }
+
     fn dir_row(&self, i: usize) -> Row {
         let n = &self.nodes[i];
-        Row { what: What::Dir, rel: n.rel.clone(), bytes: n.bytes, files: n.count, photos: n.photos, newest: n.newest, kinds: n.kinds, lock: n.lock, open: if n.lock.is_some() { None } else { n.open }, safe: n.safe, note: n.note, samples: self.samples(i, true, false, 4) }
+        Row { what: What::Dir, rel: n.rel.clone(), bytes: n.bytes, files: n.count, photos: n.photos, newest: n.newest, kinds: n.kinds, lock: n.lock, open: if n.lock.is_some() { None } else { n.open }, safe: n.safe, note: n.note, dirs: n.kids.iter().filter(|&&k| self.nodes[k].count > 0).count(), samples: self.samples(i, true, false, 4) }
     }
 
     fn file_row(&self, i: usize, f: usize) -> Row {
@@ -321,7 +351,7 @@ impl Scan {
             what: What::File, rel: diskorg::join_rel(&n.rel, &r.name), bytes: r.size, files: 1, photos: (k < 2) as usize, newest: r.at, kinds,
             lock: n.lock.or(locked_file(&r.name).then_some("Catalogue ou séance d'un logiciel")), open: None,
             safe: n.safe.or((unfinished(&r.name) && r.at > 0 && projects::now().saturating_sub(r.at) > 2 * DAY).then_some("Téléchargement jamais fini")),
-            note: None, samples: if diskorg::is_media(k) { vec![self.path(i, f)] } else { vec![] },
+            note: None, dirs: 0, samples: if diskorg::is_media(k) { vec![self.path(i, f)] } else { vec![] },
         }
     }
 
@@ -329,7 +359,20 @@ impl Scan {
         let n = &self.nodes[i];
         let raw: Vec<&FRec> = n.files.iter().filter(|f| is_raw(&f.name)).collect();
         let bytes = raw.iter().map(|f| f.size).sum();
-        Row { what: What::Raws, rel: n.rel.clone(), bytes, files: raw.len(), photos: raw.len(), newest: raw.iter().map(|f| f.at).max().unwrap_or(0), kinds: [bytes, 0, 0, 0], lock: n.lock, open: None, safe: None, note: None, samples: self.samples(i, false, true, 4) }
+        Row { what: What::Raws, rel: n.rel.clone(), bytes, files: raw.len(), photos: raw.len(), newest: raw.iter().map(|f| f.at).max().unwrap_or(0), kinds: [bytes, 0, 0, 0], lock: n.lock, open: None, safe: None, note: None, dirs: 0, samples: self.samples(i, false, true, 4) }
+    }
+
+    fn here_row(&self, i: usize) -> Row {
+        let n = &self.nodes[i];
+        let mut r = Row { what: What::Ici, rel: n.rel.clone(), bytes: 0, files: 0, photos: 0, newest: 0, kinds: [0; 4], lock: n.lock, open: Some("Ouvrez pour choisir dedans"), safe: None, note: None, dirs: 0, samples: self.samples(i, false, false, 4) };
+        for (f, k) in n.files.iter().map(|f| (f, diskorg::kind_code(&f.name))).filter(|x| diskorg::is_media(x.1)) {
+            r.bytes += f.size;
+            r.files += 1;
+            r.photos += (k < 2) as usize;
+            r.newest = r.newest.max(f.at);
+            r.kinds[k.min(3) as usize] += f.size;
+        }
+        r
     }
 
     /// Ce qu'il y a dans un dossier : ses sous-dossiers, ses RAW ensemble, ses autres fichiers.
@@ -337,18 +380,28 @@ impl Scan {
         let i = self.node(rel)?;
         let n = &self.nodes[i];
         let grouped = n.files.iter().filter(|f| is_raw(&f.name)).count() > 1;
+        // Des centaines de photos posées là : une seule ligne, qui les ouvre toutes.
+        let medias = n.files.iter().filter(|f| diskorg::is_media(diskorg::kind_code(&f.name))).count();
+        let (here, plain) = (self.here_row(i), n.files.iter().any(|f| diskorg::is_media(diskorg::kind_code(&f.name)) && !is_raw(&f.name)));
+        let heap = medias > 1 && plain;
+        // Les réglages (XMP) vont avec leurs photos : pas une ligne chacun.
+        let side = |n: &str| medias > 0 && diskorg::SIDECAR_EXT.iter().any(|e| diskorg::fold(n).ends_with(e));
         // Triés avant de chercher les vignettes : seules les lignes montrées en ont besoin.
         let mut l: Vec<(u64, usize, Option<usize>)> = n.kids.iter().filter(|k| self.nodes[**k].count > 0).map(|&k| (self.nodes[k].bytes, k, None)).collect();
-        l.extend(n.files.iter().enumerate().filter(|(_, f)| !(grouped && is_raw(&f.name))).map(|(f, r)| (r.size, i, Some(f))));
+        l.extend(n.files.iter().enumerate().filter(|(_, f)| !(grouped && is_raw(&f.name) || heap && diskorg::is_media(diskorg::kind_code(&f.name)) || side(&f.name))).map(|(f, r)| (r.size, i, Some(f))));
         l.sort_by_key(|x| std::cmp::Reverse(x.0));
         let more = l.len().saturating_sub(MAX_ROWS);
         let more_bytes = l.iter().skip(MAX_ROWS).map(|x| x.0).sum();
         let mut rows: Vec<Row> = l.iter().take(MAX_ROWS).map(|&(_, d, f)| f.map_or_else(|| self.dir_row(d), |f| self.file_row(d, f))).collect();
+        let loose = n.files.iter().map(|f| f.size).sum();
+        if heap {
+            rows.push(here);
+        }
         if grouped {
             rows.push(self.raws_row(i));
-            rows.sort_by_key(|r| std::cmp::Reverse(r.bytes));
         }
-        Ok(View { rel: rel.into(), bytes: n.bytes, files: n.count, rows, more, more_bytes })
+        rows.sort_by_key(|r| std::cmp::Reverse(r.bytes));
+        Ok(View { rel: rel.into(), bytes: n.bytes, files: n.count, rows, loose, more, more_bytes })
     }
 
     fn lists(&self, months: u32, now: u64) -> Lists {
@@ -401,7 +454,7 @@ impl Scan {
             List {
                 total: v.len(),
                 bytes: v.iter().map(|x| x.0).sum(),
-                rows: v.iter().take(max).map(|&(_, w, i, f)| match w { What::Dir => self.dir_row(i), What::File => self.file_row(i, f), What::Raws => self.raws_row(i) }).collect(),
+                rows: v.iter().take(max).map(|&(_, w, i, f)| match w { What::Dir => self.dir_row(i), What::File => self.file_row(i, f), What::Raws => self.raws_row(i), What::Ici => self.here_row(i) }).collect(),
             }
         };
         Lists { old: pack(old, MAX_ROWS), big: pack(big, MAX_ROWS), safe: pack(safe, 5000) }
@@ -423,8 +476,8 @@ impl Scan {
             }
             What::File => {
                 if let Some(&p) = self.at.get(diskorg::parent_rel(&it.rel)) {
-                    let name = diskorg::last_comp(&it.rel);
-                    self.nodes[p].files.retain(|f| f.name != name);
+                    let gone = alone(&self.nodes[p], diskorg::last_comp(&it.rel));
+                    self.nodes[p].files.retain(|f| !gone.contains(&f.name));
                 }
             }
             What::Raws => {
@@ -432,6 +485,7 @@ impl Scan {
                     self.nodes[i].files.retain(|f| !is_raw(&f.name));
                 }
             }
+            What::Ici => {}
         }
     }
 }
@@ -443,6 +497,8 @@ pub struct View {
     pub bytes: u64,
     pub files: usize,
     pub rows: Vec<Row>,
+    /// Octets des fichiers posés directement dans ce dossier.
+    pub loose: u64,
     /// Lignes plus petites, non montrées.
     pub more: usize,
     pub more_bytes: u64,
@@ -527,6 +583,17 @@ fn raw_paths(dir: &Path, names: &[String]) -> Vec<PathBuf> {
     names.iter().filter(|n| is_raw(n) || side(n).is_some_and(|s| raw.contains(&s) && !others.contains(&s))).map(|n| dir.join(n)).collect()
 }
 
+/// Un fichier choisi seul : un RAW emmène ses réglages s'ils ne servent pas aussi à son JPEG.
+fn alone(n: &Node, name: &str) -> Vec<String> {
+    if !is_raw(name) {
+        return vec![name.to_string()];
+    }
+    let others: Vec<String> = n.files.iter().filter(|f| f.name == name || !is_raw(&f.name)).map(|f| f.name.clone()).collect();
+    let mut l: Vec<String> = raw_paths(Path::new(""), &others).iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    l.sort_by_key(|x| x != name);
+    l
+}
+
 /// L'élément est-il toujours celui de l'analyse, et a-t-on le droit de le retirer ? Rend ce qui part.
 fn check(s: &Scan, it: &Item, job: &str) -> Result<(Vec<PathBuf>, usize, u64), String> {
     let now = projects::now();
@@ -559,8 +626,10 @@ fn check(s: &Scan, it: &Item, job: &str) -> Result<(Vec<PathBuf>, usize, u64), S
             if !md.is_file() || md.len() != f.size || mtime(&md, now) != f.at {
                 return Err(changed());
             }
-            Ok((vec![p], 1, f.size))
+            let with = alone(&s.nodes[i], name).into_iter().map(|x| p.with_file_name(x)).filter(|x| x.exists()).collect();
+            Ok((with, 1, f.size))
         }
+        What::Ici => Err("ouvrez-le pour choisir dedans".into()),
         What::Raws => {
             let i = s.node(&it.rel)?;
             let n = &s.nodes[i];
@@ -619,7 +688,11 @@ pub fn trash(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
                     out.bytes += bytes;
                     with(root, |s| { s.drop_item(it); Ok(()) })?;
                 } else {
-                    out.skipped.push(Skip { path: p, reason: format!("impossible à enlever : {}", err.unwrap_or_default()) });
+                    // Une partie est partie (800 RAW sauf un, ouvert ailleurs) : elle compte.
+                    out.files += bin.moved.0;
+                    out.bytes += bin.moved.1;
+                    let some = if gone.is_empty() { String::new() } else { format!("{} sur {} enlevés, le reste est ", gone.len(), paths.len()) };
+                    out.skipped.push(Skip { path: p, reason: format!("{some}impossible à enlever : {}", err.unwrap_or_default()) });
                 }
                 if let Some(j) = journal.as_mut() {
                     for g in &gone {
@@ -668,6 +741,12 @@ pub async fn menage_samples(root: String, item: Item) -> Result<Vec<String>, Str
     blocking(move || with(Path::new(&root), |s| Ok(s.samples(s.node(&item.rel)?, item.what == What::Dir, item.what == What::Raws, 40)))).await
 }
 
+/// Toutes les photos et vidéos d'un élément, dans l'ordre des dossiers et des noms.
+#[tauri::command]
+pub async fn menage_photos(root: String, item: Item) -> Result<Vec<Shot>, String> {
+    blocking(move || with(Path::new(&root), |s| Ok(s.photos(s.node(&item.rel)?, item.what == What::Dir, item.what == What::Raws)))).await
+}
+
 /// Met les éléments choisis de côté, après les avoir relus.
 #[tauri::command]
 pub async fn menage_trash(app: AppHandle, root: String, job: String, items: Vec<Item>) -> Result<Trashed, String> {
@@ -702,7 +781,10 @@ pub async fn menage_empty(app: AppHandle, root: String, job: String) -> Result<K
         let _work = diskorg::work_guard(root)?;
         let _busy = diskorg::exclusive_guard(root, Duration::from_secs(5))?;
         let mut prog = Prog::new(Some(&app), &job);
-        corbeille::empty(root, &mut |d, n| prog.emit("suppression", d, n, "", false))
+        diskorg::clear_cancel(&job);
+        let r = corbeille::empty(root, &mut |d, n| { prog.emit("suppression", d, n, "", false); !diskorg::cancelled(&job) });
+        diskorg::clear_cancel(&job);
+        r
     }).await
 }
 
@@ -780,6 +862,41 @@ mod tests {
         assert_eq!(v.rows.iter().map(|r| r.bytes).sum::<u64>(), r.bytes);
     }
 
+    /// L'aperçu montre tout, et une photo choisie part seule, avec ses réglages.
+    #[test]
+    fn every_photo_shows_and_one_can_leave_alone() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let d = disk("apercu");
+        for i in 0..60 {
+            put(&d, &format!("Awa/IMG_{i:03}.NEF"), 1, 0);
+        }
+        put(&d, "Awa/IMG_000.xmp", 0, 0);
+        put(&d, "Awa/IMG_001.xmp", 0, 0);
+        put(&d, "Awa/IMG_001.jpg", 1, 0);
+        put(&d, "Awa/devis.pdf", 1, 0);
+        put(&d, "Awa/DOT/IMG_900.jpg", 1, 0);
+        put(&d, "Awa/RETOUCHES/IMG_000.jpg", 1, 0);
+        scan(None, &d, "").unwrap();
+        let see = |what: What| with(&d, |s| Ok(s.photos(s.node("Awa")?, what == What::Dir, what == What::Raws))).unwrap();
+        assert_eq!([see(What::Dir).len(), see(What::Ici).len(), see(What::Raws).len()], [63, 61, 60]);
+        assert!(see(What::Dir).iter().all(|x| x.lock.is_some() == x.rel.contains("RETOUCHES")));
+        // Une ligne pour les photos posées là, une pour les RAW, le devis à part, et les deux dossiers.
+        let v = with(&d, |s| s.view("Awa")).unwrap();
+        let mut w: Vec<_> = v.rows.iter().map(|r| (r.what, r.files)).collect();
+        w.sort_by_key(|x| x.0 as u8);
+        assert_eq!(w, [(What::Dir, 1), (What::Dir, 1), (What::File, 1), (What::Raws, 60), (What::Ici, 61)]);
+        assert_eq!(v.loose, v.bytes - v.rows.iter().filter(|r| r.what == What::Dir).map(|r| r.bytes).sum::<u64>());
+        assert!(v.rows.iter().filter(|r| r.what == What::Dir).all(|r| r.dirs == 0));
+        let t = trash(None, None, &d, "", &[it(What::File, "Awa/IMG_000.NEF"), it(What::File, "Awa/IMG_001.NEF"), it(What::File, "Awa/RETOUCHES/IMG_000.jpg"), it(What::Ici, "Awa")]).unwrap();
+        assert_eq!((t.done, t.files), (vec![0, 1], 2));
+        let on = |p: &str| d.join("Awa").join(p).exists();
+        assert!(!on("IMG_000.NEF") && !on("IMG_000.xmp"), "les réglages suivent leur RAW");
+        assert!(!on("IMG_001.NEF") && on("IMG_001.xmp") && on("IMG_001.jpg"), "le JPEG garde les siens");
+        assert!(on("RETOUCHES/IMG_000.jpg"));
+        assert_eq!(see(What::Dir).len(), 61);
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn nothing_kept_or_changed_can_leave() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -838,7 +955,7 @@ mod tests {
         assert_eq!(fs::metadata(diskorg::abs(&d, "Vrac/installeur.dmg")).unwrap().len(), MIB + 1);
         // Ce qui n'a pas pu revenir est toujours de côté, et rien d'autre n'est effacé.
         assert_eq!(corbeille::kept(&d).files, 1);
-        assert_eq!(corbeille::empty(&d, &mut |_, _| {}).unwrap().files, 1);
+        assert_eq!(corbeille::empty(&d, &mut |_, _| true).unwrap().files, 1);
         assert_eq!(corbeille::kept(&d).files, 0);
         assert!(there("PHOTOS/CLIENTS/Awa/DSC_1.NEF") && there("Vrac/installeur.dmg"));
     }

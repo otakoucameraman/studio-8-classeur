@@ -2,7 +2,7 @@
 // temps ; chacune a sa carte et sa barre dans le panneau en bas à droite.
 import { api, listen } from "./api";
 import { son } from "./sons";
-import { h, plural, progressBar } from "./ui";
+import { confirmBox, h, plural, progressBar } from "./ui";
 
 type Prog = { done: number; total: number; name?: string; job?: string };
 const cards = new Map<string, (p: Prog) => void>();
@@ -57,3 +57,25 @@ export async function runJob<T>(title: string, fn: (job: string) => Promise<T>, 
 
 /** Met à la corbeille, avec une carte de progression dès qu'il y en a beaucoup. */
 export const binFiles = (paths: string[]) => runJob(`Mise à la corbeille de ${plural(paths.length, "élément")}`, (job) => api.trashFiles(paths, job), (n) => `${plural(n, "fichier")} à la corbeille`, paths.length < 20);
+
+/** Efface pour de bon fichiers et dossiers (déjà confirmé à l'écran). `big` : un dossier, on montre l'avancement. */
+export const wipeFiles = (paths: string[], big = false) => runJob(`Suppression de ${plural(paths.length, "élément")}`, (job) => api.trashFiles(paths, job, true), () => "Supprimé pour de bon", !big && paths.length < 20);
+
+/** Dossiers où l'on a mis des choses de côté (« Faire de la place », doublons) : ailleurs, on rappelle qu'elles y sont encore. */
+export const cotes = (): string[] => JSON.parse(localStorage.getItem("s8.cotes") ?? "[]") as string[];
+export function noteCote(root: string, files: number) {
+  const l = cotes().filter((r) => r !== root); if (files) l.push(root);
+  localStorage.setItem("s8.cotes", JSON.stringify(l));
+}
+
+/** La corbeille peut refuser (Windows : trop gros, ou disque sans corbeille) : on propose d'effacer pour de bon ce qui reste.
+ *  Rend vrai si c'est parti sans corbeille ; l'erreur d'origine si l'utilisateur ne veut pas. */
+export async function orWipe(paths: string[], bin: () => Promise<unknown>, big = false): Promise<boolean> {
+  try { await bin(); return false; } catch (e) {
+    // Occupé pour l'instant : réessayer plus tard suffit, rien à effacer pour de bon.
+    if (/en cours de rangement|ouvert dans|introuvable|débranch/i.test(String(e))) throw e;
+    if (!(await confirmBox("La corbeille a refusé", `Raison : ${String(e)}. Voulez-vous supprimer pour de bon ce qui reste ? Vous ne pourrez plus le récupérer.`, "Supprimer pour de bon", true))) throw e;
+    await wipeFiles(paths, big);
+    return true;
+  }
+}

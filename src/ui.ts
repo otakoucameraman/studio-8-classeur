@@ -94,6 +94,15 @@ export function confirmBox(title: string, text: string, ok = "Confirmer", danger
   });
 }
 
+/** Le chiffre frappé, même sans Maj sur un clavier AZERTY (& é " ' ( …) ; pas avec Alt, qui y écrit [ et ]. */
+export const chiffre = (e: KeyboardEvent): string | undefined =>
+  e.altKey || e.getModifierState("AltGraph") ? undefined : /^(Digit|Numpad)([0-9])$/.exec(e.code)?.[2] ?? (/^[0-9]$/.test(e.key) ? e.key : undefined);
+
+/** Sous Windows, ces touches rechargeraient ou imprimeraient la page entière : un import préparé serait perdu. */
+export function touchesPage(e: KeyboardEvent) {
+  if (/^F[357]$/.test(e.key) || ((e.metaKey || e.ctrlKey) && /^[rp]$/i.test(e.key))) e.preventDefault();
+}
+
 export const fmtSize = (b: number) =>
   b >= 1e12 ? (b / 1e12).toFixed(2).replace(".", ",") + " To" : b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " Go" : b >= 1e6 ? Math.round(b / 1e6) + " Mo" : Math.max(1, Math.round(b / 1e3)) + " Ko";
 export const fmtDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -331,7 +340,7 @@ export function shootFolderPath(dateStr: string, name: string, layout?: { tree?:
   const n = name.trim() || "…";
   if (byClient(layout, category)) return [...shootPath(dateStr, layout, category), isPlainName(n) ? n : projectFolderName(n, dateStr)];
   // Modèle : sous son nom, toutes ses séances ensemble (Layout::by_name).
-  const own = trailingDate(n)?.base ?? n;
+  const own = (trailingDate(n.replace(/\s*\(\d+\)$/, ""))?.base ?? n.replace(/\s*\(\d+\)$/, "")).replace(/[\\/:*?"<>|]/g, "-");
   if (category === "perso" && layoutTree(layout) === "jour" && name.trim() && isPlainName(own)) return [own, dateStr.slice(0, 4), projectFolderName(n, dateStr)];
   return [...shootPath(dateStr, layout), layoutTree(layout) === "jour" && name.trim() ? projectFolderName(n, dateStr) : n];
 }

@@ -56,7 +56,7 @@ pub(crate) fn write_safe(tmp: &Path, dest: &Path, bytes: &[u8]) -> R<()> {
         f.write_all(bytes)?;
         fsops::flush(&f)?;
         drop(f);
-        std::fs::rename(tmp, dest)
+        corbeille::patient(tmp, dest)
     };
     write().map_err(|e| e.to_string())
 }
@@ -124,13 +124,23 @@ async fn set_meta(paths: Vec<String>, rating: Option<i8>, label: Option<String>)
     blocking(move || {
         let _use = diskorg::use_guard(&paths)?;
         let lab = label.as_deref().map(|l| if l.is_empty() { None } else { Some(l) });
-        for p in &paths {
-            xmp::update(Path::new(p), rating, lab).map_err(|e| format!("{p} : {e}"))?;
+        // Une fiche occupée n'empêche pas de noter les autres photos.
+        let (mut bad, mut why) = (0, String::new());
+        for p in paths.iter().map(Path::new) {
+            let r = if p.exists() { xmp::update(p, rating, lab).map(|_| ()) } else { Err(std::io::Error::other("photo introuvable")) };
+            if let Err(e) = r {
+                bad += 1;
+                why = format!("{} : {e}", p.file_name().unwrap_or_default().to_string_lossy());
+            }
         }
         if let Some(first) = paths.first() {
             projects::touch(Path::new(first));
         }
-        Ok(())
+        match bad {
+            0 => Ok(()),
+            1 => Err(why),
+            n => Err(format!("{n} photos sur {}, dont {why}", paths.len())),
+        }
     })
     .await
 }
@@ -249,10 +259,19 @@ async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: O
 }
 
 #[tauri::command]
-async fn trash_files(app: AppHandle, files: Vec<String>, job: Option<String>) -> R<usize> {
+async fn trash_files(app: AppHandle, files: Vec<String>, job: Option<String>, forever: Option<bool>) -> R<usize> {
     blocking(move || {
         let _use = diskorg::use_guard(&files)?;
         files::set_job(&job.unwrap_or_default());
+        if forever == Some(true) {
+            let mut last = std::time::Instant::now();
+            return files::wipe(&files, &mut |done, total| {
+                if done == total || last.elapsed().as_millis() > 100 {
+                    last = std::time::Instant::now();
+                    let _ = app.emit("copy-progress", files::Progress::new(done, total, ""));
+                }
+            });
+        }
         files::trash(&files, &|done, total| { let _ = app.emit("copy-progress", files::Progress::new(done, total, "")); })
     })
     .await
@@ -308,15 +327,6 @@ async fn c1_status(dir: String) -> R<std::collections::HashMap<String, &'static 
 #[tauri::command]
 async fn c1_summary(path: String) -> R<captureone::Summary> {
     blocking(move || Ok(captureone::summary(&path))).await
-}
-
-#[tauri::command]
-async fn delete_files(files: Vec<String>) -> R<Vec<(String, String)>> {
-    blocking(move || {
-        let _use = diskorg::use_guard(&files)?;
-        Ok(files::delete_permanently(&files))
-    })
-    .await
 }
 
 #[tauri::command]
@@ -1246,6 +1256,13 @@ pub fn run() {
             std::fs::create_dir_all(cache.join("thumbs"))?;
             std::fs::create_dir_all(cache.join("previews"))?;
             let _ = render::CACHE_DIR.set(cache);
+            // Copies des fichiers déposés sur un album (src/films.ts) : gardées un mois.
+            std::thread::spawn(|| {
+                let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 30 * 86400);
+                for e in std::fs::read_dir(std::env::temp_dir().join("studio8-depot")).into_iter().flatten().flatten().filter(old) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            });
             if let Ok(d) = app.path().app_config_dir() {
                 let _ = std::fs::create_dir_all(&d);
                 let _ = projects::REGISTRY.set(d.join("projets-suivis.json"));
@@ -1310,7 +1327,6 @@ pub fn run() {
             write_iptc,
             copy_files,
             trash_files,
-            delete_files,
             c1_open,
             c1_status,
             team_publish,
@@ -1447,6 +1463,7 @@ pub fn run() {
             menage::menage_dir,
             menage::menage_lists,
             menage::menage_samples,
+            menage::menage_photos,
             menage::menage_trash,
             menage::menage_kept,
             menage::menage_undo,
