@@ -1,9 +1,10 @@
 name: Application iPad
 
-# Fabrique l'application et l'essaie dans le simulateur. Ne publie rien.
+# Fabrique l'application et l'essaie dans le simulateur. Une étiquette « ipad-N » la publie, seulement si l'essai réussit.
 on:
   push:
     branches: [claude/corriger-classement]
+    tags: ["ipad-*"]
     paths: ["ipad/**", "cloud/ipad/**", ".github/workflows/ipad.yml"]
   workflow_dispatch:
 
@@ -39,3 +40,18 @@ jobs:
             sortie/Studio-8-iPad.ipa
             sortie/essai.png
             sortie/essai.txt
+
+  publier:
+    if: github.ref_type == 'tag'
+    needs: ipad
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipad
+      - name: Publier, sans prendre la place de la version Mac et Windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Studio-8-iPad.ipa --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Sixtine Studio 8 pour iPad" --notes "Application iPad, à installer avec AltStore."
