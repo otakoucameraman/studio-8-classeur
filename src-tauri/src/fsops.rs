@@ -26,11 +26,8 @@ pub struct OpReport {
     pub dest: String,
 }
 
-/// « photo.jpg » -> « photo (2).jpg » si besoin.
-pub fn unique(target: PathBuf) -> PathBuf {
-    if !target.exists() && fs::symlink_metadata(&target).is_err() {
-        return target;
-    }
+/// Ce nom, puis « nom (2) », « nom (3) »…
+pub fn names(target: &Path) -> impl Iterator<Item = PathBuf> {
     let dir = target.parent().map(Path::to_path_buf).unwrap_or_default();
     let name = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let is_dir = target.is_dir();
@@ -38,10 +35,13 @@ pub fn unique(target: PathBuf) -> PathBuf {
         (false, Some(i)) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
         _ => (name.clone(), String::new()),
     };
-    (2..100_000)
-        .map(|i| dir.join(format!("{stem} ({i}){ext}")))
-        .find(|c| !c.exists())
-        .unwrap_or(target)
+    std::iter::once(target.to_path_buf()).chain((2..100_000).map(move |i| dir.join(format!("{stem} ({i}){ext}"))))
+}
+
+/// « photo.jpg » -> « photo (2).jpg » si besoin.
+pub fn unique(target: PathBuf) -> PathBuf {
+    let free = names(&target).find(|c| fs::symlink_metadata(c).is_err());
+    free.unwrap_or(target)
 }
 
 /// Place de `src` à l'endroit voulu sans rien écraser : ce nom, sinon « nom (2) », « nom (3) »…

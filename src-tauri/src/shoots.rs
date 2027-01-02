@@ -443,7 +443,7 @@ pub fn subdirs(d: &Path) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !scan::is_hidden(&e.file_name().to_string_lossy()))
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !scan::is_hidden(&e.file_name().to_string_lossy()) && !crate::sauvegarde::is_home(&e.file_name().to_string_lossy()))
         .map(|e| e.path())
         .collect();
     v.sort();

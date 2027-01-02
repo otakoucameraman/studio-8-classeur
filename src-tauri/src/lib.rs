@@ -31,6 +31,7 @@ mod projects;
 mod quality;
 mod render;
 mod rotate;
+mod sauvegarde;
 mod models;
 mod scan;
 mod shoots;
@@ -1468,6 +1469,13 @@ pub fn run() {
             menage::menage_kept,
             menage::menage_undo,
             menage::menage_empty,
+            sauvegarde::sauvegarde_list,
+            sauvegarde::sauvegarde_plan,
+            sauvegarde::sauvegarde_run,
+            sauvegarde::sauvegarde_stop,
+            sauvegarde::sauvegarde_browse,
+            sauvegarde::sauvegarde_failed,
+            sauvegarde::sauvegarde_restore,
             load_settings,
             save_settings,
             ecran::ecran_ouvrir,
