@@ -1774,7 +1774,7 @@ impl Shell {
 #[cfg(unix)]
 const T_NORMAL: Duration = Duration::from_secs(10);
 /// En dessous, l'image de visée est jugée noire.
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 const DARK: u8 = 48;
 #[cfg(unix)]
 const T_LONG: Duration = Duration::from_secs(60);

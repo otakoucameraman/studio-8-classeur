@@ -7,6 +7,10 @@ on:
     paths: ["src-tauri/**", ".github/workflows/essais-windows.yml"]
   workflow_dispatch:
 
+concurrency:
+  group: essais-windows
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -20,6 +24,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - run: mkdir dist && echo ok > dist/index.html
       - name: Suppression
         run: cargo test --lib windows_ -- --nocapture --test-threads 1
