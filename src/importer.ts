@@ -6,6 +6,7 @@ import { Crew } from "./crew";
 import { faceImg, sameName, whoKnown } from "./people";
 import { proposerArchive } from "./archive";
 import { runJob } from "./jobs";
+import { arrive } from "./mois";
 import { failedList } from "./retouches";
 import { learnAct } from "./learn";
 import { openExport } from "./export-dialog";
@@ -713,6 +714,7 @@ export class Importer {
       const rep = r.report;
       const photoDir = r.photoDir;
       noteImport(photoDir, r.videoDir);
+      void arrive([photoDir, r.videoDir, ...(r.dirs ?? [])]);
       learnAct("import", c.source ?? "", photoDir ?? r.videoDir ?? "", rep.copied, c.category ?? undefined);
       const photos = sel.filter((i) => i.kind !== "video");
       // Photos directement dans le dossier du client (rawInRoot), sinon dans le 1er sous-dossier (ancien réglage).
@@ -794,7 +796,7 @@ export class Importer {
       try {
         const r = await runJob(`Import « ${p.name} » · ${plural(p.files.length, "fichier")}`, (job) => api.importShoot(p.req, job), (x) => plural(x.report.copied, "fichier copié", "fichiers copiés"));
         copied += r.report.copied; bytes += r.report.bytes; failed.push(...r.report.failed);
-        noteImport(r.photoDir, r.videoDir); if (!r.report.failed.length) faits.push(...[r.photoDir, r.videoDir].filter((x): x is string => !!x));
+        noteImport(r.photoDir, r.videoDir); void arrive([r.photoDir, r.videoDir]); if (!r.report.failed.length) faits.push(...[r.photoDir, r.videoDir].filter((x): x is string => !!x));
         learnAct("import", source ?? "", r.photoDir ?? r.videoDir ?? "", r.report.copied, category);
         const dir = r.rawDir ?? r.photoDir ?? r.videoDir;
         if (r.rawDir) api.listFolder(r.rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});

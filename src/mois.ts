@@ -1,8 +1,8 @@
 // Bibliothèque « Par mois » et « Par nom » : des dossiers qui n'existent que dans l'application (mois.rs).
 // Ici : comprendre « décembre », « Awa décembre », « mois dernier », et dessiner les cartes.
-import { api, fileUrl, listen, type MonthsView, type MonthSum, type Off, type PersonSum } from "./api";
+import { api, dirname, fileUrl, listen, type MonthsView, type MonthSum, type Off, type PersonSum } from "./api";
 import { folderIcon } from "./icons";
-import { h, MONTHS, plural, toast } from "./ui";
+import { accessHelp, h, MONTHS, plural, toast } from "./ui";
 
 export const PAR_MOIS = "mois:", PAR_NOM = "nom:", SANS_DATE = "sans-date";
 /** Un dossier de l'application, pas du disque. */
@@ -81,16 +81,33 @@ let vue: MonthsView | null = null, attente: Promise<MonthsView> | null = null, r
 /** La liste déjà connue ; `frais` : relue maintenant. */
 export function lireVue(frais = false): Promise<MonthsView> {
   if (vue && !frais) return Promise.resolve(vue);
-  return (attente ??= api.monthsView().then((v) => (vue = v)).finally(() => { attente = null; }));
+  if (attente && !frais) return attente;
+  // Une lecture déjà partie ne connaît pas ce qui vient de changer : on relit après elle.
+  const p: Promise<MonthsView> = (attente ?? Promise.resolve()).then(() => 0, () => 0).then(() => api.monthsView()).then((v) => (vue = v)).finally(() => { if (attente === p) attente = null; });
+  return (attente = p);
 }
 const dire = () => window.dispatchEvent(new Event("planche:mois"));
 export const lecture = () => ({ enCours, texte: ecrit });
 /** Quelque chose a changé sur un disque : la prochaine ouverture relit. */
 export const aRelire = () => { bouge = true; };
+let suivi: Promise<unknown> = Promise.resolve();
+/** Ce qui vient d'arriver ou de partir est déjà dans la liste. */
+export const aJour = () => suivi;
+/** Import, copie, export, déplacement : la liste suit sans relire tout le disque (fichiers ou dossiers, anciens et nouveaux). */
+export function arrive(chemins: (string | null | undefined)[]): Promise<unknown> {
+  const l = [...new Set(chemins.filter((p): p is string => !!p))];
+  if (!l.length) return suivi;
+  if (new Set(l.map(dirname)).size > 60) { aRelire(); return suivi; }
+  return (suivi = suivi.then(() => api.monthsUpdate(l, true)).then(() => lireVue(true)).then(() => { window.dispatchEvent(new CustomEvent("planche:mois", { detail: "change" })); }).catch(aRelire));
+}
 
+let plusTard = 0, aideAcces = false;
 /** Relit les disques en arrière-plan : au plus toutes les 10 minutes, ou 2 si des fichiers ont bougé. */
 export async function relire(force = false) {
-  if (enCours || (!force && Date.now() - relue < (bouge ? 120_000 : 600_000))) return;
+  if (enCours) return;
+  clearTimeout(plusTard);
+  const reste = relue + (bouge ? 120_000 : 600_000) - Date.now();
+  if (!force && reste > 0) { if (bouge) plusTard = window.setTimeout(() => void relire(), reste + 100); return; }
   enCours = true; bouge = false; ecrit = "Je regarde vos disques…"; dire();
   let peint = Date.now(), neuf = false;
   const nb = (n: number) => n.toLocaleString("fr-FR");
@@ -103,8 +120,9 @@ export async function relire(force = false) {
     const r = await api.monthsScan();
     neuf = !!(r.read || r.gone);
     if (r.stopped) toast("Lecture arrêtée. Ce qui est déjà lu est gardé.", "info", 4000);
-  } catch (e) { neuf = true; toast("Je n'ai pas pu tout lire : " + e + ". Ce qui est déjà lu est gardé.", "err", 8000); }
+  } catch (e) { neuf = true; if (aideAcces || !(aideAcces = accessHelp(e))) toast("Je n'ai pas pu tout lire : " + e + ". Ce qui est déjà lu est gardé.", "err", 8000); }
   off(); enCours = false; ecrit = ""; relue = Date.now();
+  if (bouge) void relire();
   await lireVue(true).catch(() => null);
   window.dispatchEvent(new CustomEvent("planche:mois", { detail: neuf ? "change" : "" }));
 }
@@ -118,13 +136,16 @@ const image = (p: string) => { const i = h("img", { src: fileUrl("thumb", p), lo
 /** Un mois : ses photos, ses comptes, et qui est dedans. */
 export function carteMois(m: MonthSum, d: Demande | null, ouvrir: () => void): HTMLElement {
   const who = d ? personne(d.reste) : [], eux = m.names.filter(([n]) => who.some((w) => plat(n).includes(w))), dit = eux.map(([n]) => n);
+  // « Awa décembre » : ses photos et ses disques débranchés, pas ceux des autres.
+  const images = dit.length ? eux.flatMap(([, , , p]) => (p ? [p] : [])).slice(0, 4) : m.covers, absents = eux.reduce((k, [, , x]) => k + x, 0);
   const noms = m.names.slice(0, 5).map(([n]) => n).join(", ") + (m.names.length > 5 ? ` et ${m.names.length - 5} autre${m.names.length > 6 ? "s" : ""}` : "");
   const titre = moisTitre(m.id) + (dit.length ? " · " + dit.slice(0, 3).join(", ") : "");
   return h("button.mo-carte", { title: `Ouvrir « ${titre} ». Ce dossier est seulement dans l'application : rien ne bouge sur vos disques.`, onclick: ouvrir },
-    h("div.mo-pic.n" + Math.min(4, m.covers.length), ...(m.covers.length ? m.covers.map(image) : [folderIcon(moisTitre(m.id), "l")])),
+    h("div.mo-pic.n" + Math.min(4, images.length), ...(images.length ? images.map(image) : [folderIcon(moisTitre(m.id), "l")])),
     h("b", titre), h("span.small", dit.length ? plural(eux.reduce((k, [, x]) => k + x, 0), "fichier") + " à ce nom" : compte(m)), noms && !dit.length ? h("span.small.muted.mo-noms", { title: m.names.map(([n, k]) => `${n} (${k})`).join("\n") }, noms) : null,
     m.byFile && !dit.length ? h("span.small.muted", `${m.byFile} d'après la date du fichier`) : null,
-    m.off.length ? h("span.small.mo-off", "⚠ " + horsLigne(m.off)) : null);
+    dit.length ? absents ? h("span.small.mo-off", `⚠ dont ${plural(absents, "fichier")} sur un disque débranché (${m.off.map((o) => `« ${o.disk} »`).join(" ou ")})`) : null
+      : m.off.length ? h("span.small.mo-off", "⚠ " + horsLigne(m.off)) : null);
 }
 
 const TYPES: [string, string][] = [["client", "Clients"], ["perso", "Modèles"], ["mariage", "Mariages"], ["evenement", "Événements"], ["", "Autres dossiers"]];

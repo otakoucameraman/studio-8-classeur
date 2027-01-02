@@ -84,7 +84,7 @@ const DOSSIERS: [string, string, Nommer][] = [
   ["focal", "Focale", (_, s) => (s?.focal ? Math.round(s.focal) + " mm" : null)],
   ["flaw", "Nettes et ratées", (x) => { const f = quality.get(qualityKey(x))?.flaws; return f ? (f.includes("flou") ? "Floues" : f.includes("surexposee") ? "Trop claires" : f.includes("sousexposee") ? "Trop sombres" : f.includes("doublon") ? "Presque pareilles" : "Bonnes") : null; }],
   ["picked", "Choix du client", (x) => (x.picked ? "Choisies par le client" : "Pas choisies")],
-  ["adjusted", "Retouche", (x) => (x.c1 ? "Retouchées" : "Pas retouchées")],
+  ["adjusted", "Retouche", (x) => (x.c1 ? "Retouchées" : x.c1Lu || x.kind === "video" ? "Pas retouchées" : null)],
 ];
 const DATES = ["day", "month", "year"];
 const nommer = new Map(DOSSIERS.map(([k, , f]) => [k, f]));

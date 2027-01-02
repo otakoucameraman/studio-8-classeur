@@ -45,15 +45,15 @@ const parMois = (id: string) => {
   const k = id === "sans-date" ? 3 : moisIds.indexOf(id), n = location.search.includes("beaucoup") ? 2000 : 24 + (k % 4) * 8;
   return gens.filter((_, i) => id === "sans-date" ? i === 2 : (i + k) % 3 !== 0).flatMap(([, who, dir], g) => {
     const d = `/Volumes/${g % 2 ? "Kobayashi" : "Baladeur 1"}/${dir}/${who}/PHOTOS/Shooting 1/RAW`, un = entries(d);
-    return Array.from({ length: n }, (_, i) => { const e = un[i % un.length], name = i < un.length ? e.name : `LOT${Math.floor(i / un.length)}_${e.name}`; return { ...e, name, path: `${d}/${name}`, who, byFile: id === "sans-date" ? false : i % 15 === 4, mtime: +new Date(+id.slice(0, 4) || 1980, (+id.slice(5) || 1) - 1, 12, 10, i % 60) }; });
+    return Array.from({ length: n }, (_, i) => { const e = un[i % un.length], name = i < un.length ? e.name : `LOT${Math.floor(i / un.length)}_${e.name}`; return { ...e, name, path: `${d}/${name}`, who, byFile: id === "sans-date" ? false : i % 15 === 4, copies: i % 3 ? [] : ["Archive 2"], onArchive: i === 1, mtime: +new Date(+id.slice(0, 4) || 1980, (+id.slice(5) || 1) - 1, 12, 10, i % 60) }; });
   });
 };
 function vueMois() {
   if (!moisVus) return { months: [], people: [], unread: ["Baladeur 1", "Kobayashi"] };
   const months = [...moisIds, "sans-date"].map((id, k) => {
-    const l = parMois(id), names = gens.map(([, n]): [string, number] => [n, l.filter((x) => x.who === n).length]).filter((x) => x[1]);
+    const l = parMois(id), absent = k === 1 || k > 10, names = gens.map(([, n], g): [string, number, number, string | null] => { const s = l.filter((x) => x.who === n); return [n, s.length, absent && g === 1 ? 12 : 0, s[0]?.path ?? null]; }).filter((x) => x[1]);
     return { id, photos: l.filter((x) => x.kind !== "video").length, videos: l.filter((x) => x.kind === "video").length, byFile: l.filter((x) => x.byFile).length, names,
-      covers: names.slice(0, 4).map(([n]) => l.find((x) => x.who === n)!.path), off: k === 1 || k > 10 ? [{ disk: "Archive 2", count: 120 + k }] : [] };
+      covers: names.slice(0, 4).map(([, , , p]) => p!), off: absent ? [{ id: "a2", disk: "Archive 2", count: 120 + k }] : [] };
   });
   return { months, unread: [], people: [...gens, ["client", "Mireille", "CLIENTS"], ["client", "Zoé", "CLIENTS"]].map(([cat, name, dir], i) => ({
     cat, name, photos: i < 6 ? 180 + i * 41 : i === 6 ? 320 : 0, videos: i < 6 ? 4 : 0, cover: i < 6 ? `/Volumes/Baladeur 1/${dir}/${name}/PHOTOS/Shooting 1/RAW/DSC_1200.JPG` : null,
@@ -273,6 +273,8 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "months_view": return vueMois();
     case "months_photos": return { items: parMois(String(args.month)), off: vueMois().months.find((m) => m.id === args.month)?.off ?? [] };
     case "months_update": return { found: 0, read: 0, gone: 0, stopped: false };
+    case "months_owners": return (args.dirs as string[]).map((d) => { const m = /(CLIENTS|MODELES|MARIAGES|EVENEMENTS)\/([^/]+)/.exec(d); return m ? [m[0], m[2]] : [d, ""]; });
+    case "months_forget": return;
     case "months_stop": moisStop = true; return;
     case "months_scan": {
       moisStop = false;

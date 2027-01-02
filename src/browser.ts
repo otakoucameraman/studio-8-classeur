@@ -5,6 +5,7 @@ import { canLook } from "./looks-page";
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, boutonPlus, contextMenu, MenuItem } from "./menu";
 import { binFiles, orWipe, runJob, wipeFiles } from "./jobs";
+import { arrive } from "./mois";
 import { cleanUnused, setDriveRole } from "./settings-view";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
@@ -426,7 +427,7 @@ export class Browser {
     if (dirs && dirs.map((d) => d.path).join("\n") !== this.subdirs.map((d) => d.path).join("\n")) { this.subdirs = dirs; this.renderFolders(); }
     if (sig(list) === sig(this.all)) return true;
     const old = new Map(this.all.map((e) => [e.path, e])), fresh = list.filter((e) => !old.has(e.path));
-    for (const e of list) { const o = old.get(e.path); if (o) { e.c1 = o.c1; e.delivered = o.delivered; e.people = o.people; e.place = o.place; } }
+    for (const e of list) { const o = old.get(e.path); if (o) { e.c1 = o.c1; e.c1Lu = o.c1Lu; e.delivered = o.delivered; e.people = o.people; e.place = o.place; } }
     const top = this.grid.scrollTop, first = this.view[this.anchor]?.path;
     this.all = list;
     this.markPicked(); this.refilter();
@@ -469,7 +470,7 @@ export class Browser {
       const st = await api.c1Status(d).catch(() => null);
       if (this.folder !== path) return;
       if (!st) continue;
-      for (const e of list) if (e.dir === d) { const v = st[e.name]; if (v) { e.c1 = v; any = true; } else delete e.c1; }
+      for (const e of list) if (e.dir === d) { e.c1Lu = true; const v = st[e.name]; if (v) { e.c1 = v; any = true; } else delete e.c1; }
     }
     this.hasC1 = any;
     if (any) { if (this.f.needs("c1", settings.trierSort, false)) this.refilter(); else { this.repaint(); this.buildFilters(); this.renderPanel(); this.scheduleInfo(); } }
@@ -1121,6 +1122,8 @@ export class Browser {
       this.undo.push({ t: "moves", moves: r.moves, what: plural(r.moves.length, "élément") });
       this.rekeyColors(r.moves);
     }
+    // Un déplacement est déjà annoncé par rekeyColors.
+    if (how === "copy" && r.done) void arrive([...paths.map(basename), ...r.renamed.map((x) => x[1])].map((n) => join(dest, n)));
     learnAct(how === "move" ? "deplace" : "copie", this.actBase(paths), dest, r.done);
     const msg = `${plural(r.done, "élément")} ${how === "move" ? "déplacé(s)" : "copié(s)"} vers « ${basename(dest)} »` + (r.renamed.length ? ` · ${r.renamed.length} renommé(s) pour ne rien écraser` : "") + (how === "move" ? " · Ctrl+Z pour annuler" : "");
     if (r.failed.length) toast(`${msg} — ${r.failed.length} échec(s) : ${r.failed[0][1]}`, "err", 9000); else toast(msg, "ok", 3500);
@@ -1562,6 +1565,7 @@ export class Browser {
           (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
         if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
         else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");
+        if (r.copied) void arrive([dest]);
         if (!asked) learnAct("copie", base, dest, r.copied);
         if (color === "green" && project && project[1].status !== "livre") {
           project[1].status = "a_livrer"; await api.updateProject(project[0], { status: "a_livrer" }).catch(() => {}); this.renderInfo();

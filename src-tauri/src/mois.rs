@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -24,11 +24,41 @@ const SANS_DATE: &str = "sans-date";
 
 // ---------- la liste gardée sur l'ordinateur ----------
 
+/// Abîmée (coupure de courant, disque qui lâche), la liste est mise de côté : la prochaine lecture la refait.
+fn mend(p: &Path) -> R<()> {
+    let sound = || -> rusqlite::Result<bool> {
+        let c = Connection::open(p)?;
+        c.busy_timeout(Duration::from_secs(10))?;
+        Ok(c.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0))? == "ok")
+    };
+    let broken = match sound() {
+        Ok(x) => !x,
+        Err(e) => matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)),
+    };
+    if broken {
+        std::fs::rename(p, p.with_extension("abimee")).map_err(s)?;
+        for e in ["db-wal", "db-shm"] {
+            let _ = std::fs::remove_file(p.with_extension(e));
+        }
+    }
+    Ok(())
+}
+
 fn db(dir: &Path) -> R<Connection> {
     std::fs::create_dir_all(dir).map_err(s)?;
-    let c = Connection::open(dir.join("photos-par-mois.db")).map_err(s)?;
+    let p = dir.join("photos-par-mois.db");
+    // Contrôlée une fois par démarrage.
+    static SEEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !seen.contains(&p) {
+            mend(&p)?;
+            seen.insert(p.clone());
+        }
+    }
+    let c = Connection::open(&p).map_err(s)?;
     c.busy_timeout(Duration::from_secs(10)).map_err(s)?;
-    // `t` : AAAAMMJJhhmmss, 0 = inconnue ; `src` : 0 = prise de vue, 1 = date du fichier, 2 = aucune.
+    // `t` : AAAAMMJJhhmmss, 0 = inconnue ; `src` : 0 = prise de vue, 1 = date du fichier, 2 = aucune, 3 = encore en ligne (date du fichier).
     c.execute_batch(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
          CREATE TABLE IF NOT EXISTS f(vol TEXT NOT NULL, dir TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
@@ -51,27 +81,168 @@ struct Row {
     video: bool,
     t: i64,
     src: u8,
+    /// La même photo a la même clé sur tous les disques.
+    key: u64,
+}
+const ONLINE: u8 = 3;
+fn by_file(t: i64, src: u8) -> bool {
+    t != 0 && (src == 1 || src == ONLINE)
 }
 
-/// Toutes les lignes, disques branchés d'abord. Une même photo sur deux disques (travail et archive) ne compte
-/// qu'une fois, sur le disque branché ; deux copies sur un même disque restent visibles toutes les deux.
-fn rows(c: &Connection, here: &dyn Fn(&str) -> bool) -> R<(Vec<(String, String)>, Vec<Row>)> {
+fn is_archive(v: &find::Vol) -> bool {
+    drives::read_config(&v.root).is_some_and(|c| c.role == "archive")
+}
+
+struct All {
+    /// (identifiant, nom) ; `Row::vol` est une place dans cette liste.
+    vols: Vec<(String, String)>,
+    rows: Vec<Row>,
+    /// Les autres disques où se trouve aussi la photo.
+    copies: HashMap<u64, BTreeSet<usize>>,
+}
+
+/// Toutes les lignes : disques branchés d'abord, l'archive après les disques de travail. Une même photo sur deux
+/// disques ne compte qu'une fois, sur le premier ; deux copies sur un même disque restent visibles toutes les deux.
+fn rows(c: &Connection, vs: &[find::Vol]) -> R<All> {
+    let archives: HashSet<&str> = vs.iter().filter(|v| is_archive(v)).map(|v| v.id.as_str()).collect();
     let mut vols: Vec<(String, String)> = c.prepare("SELECT id, disk FROM vol").map_err(s)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(s)?.flatten().collect();
-    vols.sort_by_key(|v| (!here(&v.0), v.0.clone()));
+    vols.sort_by_key(|v| (find::at(vs, &v.0, "").is_none(), archives.contains(v.0.as_str()), v.0.clone()));
     let mut out = Vec::new();
+    let mut copies: HashMap<u64, BTreeSet<usize>> = HashMap::new();
     let mut seen: HashMap<u64, usize> = HashMap::new();
     let mut q = c.prepare("SELECT dir, name, size, video, t, src FROM f WHERE vol = ?1").map_err(s)?;
     for (vol, (id, _)) in vols.iter().enumerate() {
-        let all = q.query_map([id], |r| Ok(Row { vol, dir: r.get(0)?, name: r.get(1)?, size: r.get::<_, i64>(2)? as u64, video: r.get(3)?, t: r.get(4)?, src: r.get(5)? })).map_err(s)?;
-        for r in all.flatten() {
+        let all = q.query_map([id], |r| Ok(Row { vol, dir: r.get(0)?, name: r.get(1)?, size: r.get::<_, i64>(2)? as u64, video: r.get(3)?, t: r.get(4)?, src: r.get(5)?, key: 0 })).map_err(s)?;
+        for mut r in all.flatten() {
             let mut h = xxhash_rust::xxh3::Xxh3::new();
             (r.name.to_lowercase(), r.size, r.t).hash(&mut h);
-            if *seen.entry(h.finish()).or_insert(vol) == vol {
+            r.key = h.finish();
+            if *seen.entry(r.key).or_insert(vol) == vol {
                 out.push(r);
+            } else {
+                copies.entry(r.key).or_default().insert(vol);
             }
         }
     }
-    Ok((vols, out))
+    Ok(All { vols, rows: out, copies })
+}
+
+// ---------- reconnaître un disque ----------
+
+/// Le numéro que le système donne à un disque : deux disques « Sans nom » ne se confondent pas.
+#[cfg(windows)]
+fn serial(root: &Path) -> Option<String> {
+    use windows::{core::HSTRING, Win32::Storage::FileSystem::GetVolumeInformationW};
+    let mut n = 0u32;
+    unsafe { GetVolumeInformationW(&HSTRING::from(root), None, Some(&mut n), None, None, None) }.ok()?;
+    (n != 0).then(|| format!("{n:08x}"))
+}
+#[cfg(target_os = "macos")]
+fn serial(root: &Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    #[repr(C, packed(4))]
+    struct Got {
+        len: u32,
+        uuid: [u8; 16],
+    }
+    let p = std::ffi::CString::new(root.as_os_str().as_bytes()).ok()?;
+    let mut want: libc::attrlist = unsafe { std::mem::zeroed() };
+    want.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    want.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID;
+    let mut got = Got { len: 0, uuid: [0; 16] };
+    let ok = unsafe { libc::getattrlist(p.as_ptr(), (&raw mut want).cast(), (&raw mut got).cast(), size_of::<Got>(), 0) } == 0;
+    let (len, uuid) = (got.len as usize, got.uuid);
+    (ok && len == size_of::<Got>() && uuid != [0; 16]).then(|| uuid.iter().map(|b| format!("{b:02x}")).collect())
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn serial(_: &Path) -> Option<String> {
+    None
+}
+
+/// Disque du réseau ou d'internet : le lire en entier ferait tout télécharger.
+fn remote(root: &Path, name: &str) -> bool {
+    let n = fold(name);
+    ["google drive", "googledrive", "onedrive", "dropbox", "pcloud", "icloud"].iter().any(|x| n.starts_with(x)) || on_network(root)
+}
+#[cfg(windows)]
+fn on_network(root: &Path) -> bool {
+    const REMOTE: u32 = 4;
+    unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&windows::core::HSTRING::from(root)) == REMOTE }
+}
+#[cfg(target_os = "macos")]
+fn on_network(root: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(p) = std::ffi::CString::new(root.as_os_str().as_bytes()) else { return false };
+    let mut f: libc::statfs = unsafe { std::mem::zeroed() };
+    unsafe { libc::statfs(p.as_ptr(), &mut f) == 0 && f.f_flags & libc::MNT_LOCAL as u32 == 0 }
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn on_network(_: &Path) -> bool {
+    false
+}
+
+/// Fichier resté en ligne (OneDrive, iCloud, Google Drive) : l'ouvrir le télécharge.
+#[cfg(windows)]
+fn online(md: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS.
+    md.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+#[cfg(target_os = "macos")]
+fn online(md: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const SF_DATALESS: u32 = 0x4000_0000;
+    md.st_flags() & SF_DATALESS != 0
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn online(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Les disques branchés. Sans fiche, un disque est reconnu à son numéro ; une fois enregistré, il reprend ce qui
+/// était déjà lu. Un disque du réseau sans fiche est traité comme une carte : jamais lu.
+fn disks(c: &Connection) -> R<Vec<find::Vol>> {
+    let mut vs = find::vols();
+    for v in &mut vs {
+        let known = drives::read_config(&v.root).is_some();
+        if !known && remote(&v.root, &v.disk) {
+            v.card = true;
+            continue;
+        }
+        let plain = serial(&v.root).map(|n| format!("#{n}"));
+        if known {
+            if let Some(old) = plain.or_else(|| v.root.file_name().map(|n| n.to_string_lossy().into_owned())) {
+                adopt(c, &old, &v.id)?;
+            }
+        } else if let Some(id) = plain {
+            v.id = id;
+        }
+    }
+    Ok(vs)
+}
+
+fn adopt(c: &Connection, old: &str, new: &str) -> R<()> {
+    let any: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM vol WHERE id = ?1) OR EXISTS(SELECT 1 FROM f WHERE vol = ?1)", [old], |r| r.get(0)).map_err(s)?;
+    if old == new || !any {
+        return Ok(());
+    }
+    let tx = c.unchecked_transaction().map_err(s)?;
+    tx.execute("INSERT OR IGNORE INTO f SELECT ?2, dir, name, size, mtime, video, t, src FROM f WHERE vol = ?1", [old, new]).map_err(s)?;
+    tx.execute("INSERT OR IGNORE INTO vol SELECT ?2, disk, seen FROM vol WHERE id = ?1", [old, new]).map_err(s)?;
+    forget(&tx, old)?;
+    tx.commit().map_err(s)
+}
+fn forget(c: &Connection, id: &str) -> R<()> {
+    c.execute("DELETE FROM f WHERE vol = ?1", [id]).map_err(s)?;
+    c.execute("DELETE FROM vol WHERE id = ?1", [id]).map_err(s)?;
+    Ok(())
+}
+
+/// Un disque reconnu seulement à son nom, et dont aucun dossier connu n'existe : c'est un autre disque du même nom.
+fn stranger(c: &Connection, v: &find::Vol) -> R<bool> {
+    let mut q = c.prepare("SELECT DISTINCT dir FROM f WHERE vol = ?1").map_err(s)?;
+    let tops: BTreeSet<String> = q.query_map([&v.id], |r| r.get::<_, String>(0)).map_err(s)?.flatten().map(|d| d.split('/').next().unwrap_or("").to_string()).collect();
+    Ok(!tops.is_empty() && !tops.iter().any(|t| t.is_empty() || v.root.join(t).is_dir()))
 }
 
 // ---------- à qui est ce dossier ----------
@@ -117,6 +288,7 @@ impl Owners {
 
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Off {
+    id: String,
     disk: String,
     count: usize,
 }
@@ -129,7 +301,8 @@ pub struct Month {
     videos: usize,
     /// Rangées d'après la date du fichier : la prise de vue n'est pas écrite dedans.
     by_file: usize,
-    names: Vec<(String, usize)>,
+    /// Nom, fichiers, dont sur des disques débranchés, et une photo.
+    names: Vec<(String, usize, usize, Option<String>)>,
     covers: Vec<String>,
     /// Ce qui est sur des disques débranchés.
     off: Vec<Off>,
@@ -166,12 +339,12 @@ struct Sum {
     shots: HashSet<(usize, u64)>,
     videos: usize,
     by_file: usize,
-    names: HashMap<String, (usize, String, Option<String>)>,
+    names: HashMap<String, (String, usize, usize, Option<String>)>,
     off: HashMap<usize, usize>,
 }
 
 fn view(c: &Connection, vs: &[find::Vol]) -> R<View> {
-    let (vols, all) = rows(c, &|v| find::at(vs, v, "").is_some())?;
+    let All { vols, rows: all, .. } = rows(c, vs)?;
     let here: Vec<bool> = vols.iter().map(|v| find::at(vs, &v.0, "").is_some()).collect();
     let mut own = Owners(HashMap::new());
     let hash = |a: &str, b: &str| { let mut h = xxhash_rust::xxh3::Xxh3::new(); (a, b).hash(&mut h); h.finish() };
@@ -185,21 +358,24 @@ fn view(c: &Connection, vs: &[find::Vol]) -> R<View> {
         let path = || find::at(vs, &vols[r.vol].0, &format!("{}/{}", r.dir, r.name)).map(|p| p.to_string_lossy().into_owned());
         let m = months.entry(r.t / 100_000_000).or_default();
         if r.video { m.videos += 1; } else { m.shots.insert(shot); }
-        m.by_file += usize::from(r.src == 1);
+        m.by_file += usize::from(by_file(r.t, r.src));
         if !here[r.vol] {
             *m.off.entry(r.vol).or_default() += 1;
         }
-        let e = m.names.entry(fold(&name)).or_insert_with(|| (0, name.clone(), None));
-        e.0 += 1;
-        if e.2.is_none() && here[r.vol] && !r.video {
-            e.2 = path();
+        let e = m.names.entry(fold(&name)).or_insert_with(|| (name.clone(), 0, 0, None));
+        e.1 += 1;
+        e.2 += usize::from(!here[r.vol]);
+        // Une photo restée en ligne ne sert pas d'image : la montrer la téléchargerait.
+        let shows = here[r.vol] && !r.video && r.src != ONLINE;
+        if e.3.is_none() && shows {
+            e.3 = path();
         }
         if name.is_empty() {
             continue;
         }
         let w = people.entry((cat, fold(&name))).or_insert_with(|| Who { cat, name: name.clone(), shots: HashSet::new(), videos: 0, cover: None, places: BTreeSet::new() });
         if r.video { w.videos += 1; } else { w.shots.insert(shot); }
-        if here[r.vol] && !r.video && w.cover.as_ref().is_none_or(|x| x.0 < r.t) {
+        if shows && w.cover.as_ref().is_none_or(|x| x.0 < r.t) {
             w.cover = path().map(|p| (r.t, p));
         }
         w.places.insert((r.vol, top));
@@ -216,15 +392,14 @@ fn view(c: &Connection, vs: &[find::Vol]) -> R<View> {
         }
     }
     let disk = |v: usize| vols[v].1.clone();
+    let off_of = |off: HashMap<usize, usize>| offs(&vols, off);
     let mut months: Vec<Month> = months.into_iter().map(|(t, m)| {
         let mut names: Vec<_> = m.names.into_values().collect();
-        names.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let mut off: Vec<Off> = m.off.into_iter().map(|(v, count)| Off { disk: disk(v), count }).collect();
-        off.sort_by(|a, b| a.disk.cmp(&b.disk));
+        names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         Month {
-            id: month_id(t * 100_000_000), photos: m.shots.len(), videos: m.videos, by_file: m.by_file, off,
-            covers: names.iter().filter_map(|n| n.2.clone()).take(4).collect(),
-            names: names.into_iter().filter(|n| !n.1.is_empty()).map(|n| (n.1, n.0)).collect(),
+            id: month_id(t * 100_000_000), photos: m.shots.len(), videos: m.videos, by_file: m.by_file, off: off_of(m.off),
+            covers: names.iter().filter_map(|n| n.3.clone()).take(4).collect(),
+            names: names.into_iter().filter(|n| !n.0.is_empty()).collect(),
         }
     }).collect();
     // « sans-date » après les chiffres, mais tout à la fin.
@@ -238,6 +413,12 @@ fn view(c: &Connection, vs: &[find::Vol]) -> R<View> {
     let whole: HashSet<String> = c.prepare("SELECT id FROM vol WHERE seen > 0").map_err(s)?.query_map([], |r| r.get(0)).map_err(s)?.flatten().collect();
     let unread = vs.iter().filter(|v| !v.card && !whole.contains(&v.id) && !is_system(&v.root)).map(|v| v.disk.clone()).collect();
     Ok(View { months, people, unread })
+}
+
+fn offs(vols: &[(String, String)], off: HashMap<usize, usize>) -> Vec<Off> {
+    let mut l: Vec<Off> = off.into_iter().map(|(v, count)| Off { id: vols[v].0.clone(), disk: vols[v].1.clone(), count }).collect();
+    l.sort_by(|a, b| a.disk.cmp(&b.disk));
+    l
 }
 
 /// Les dossiers de personnes qui n'ont pas encore de photos (nouveau client, disque pas encore lu).
@@ -267,6 +448,10 @@ pub struct Photo {
     entry: scan::Entry,
     who: String,
     by_file: bool,
+    /// Les autres disques où une copie a été vue.
+    copies: Vec<String>,
+    /// Montrée depuis l'archive : il n'y en a plus sur un disque de travail branché.
+    on_archive: bool,
 }
 #[derive(Serialize, Default)]
 pub struct Photos {
@@ -281,24 +466,37 @@ fn pool() -> &'static rayon::ThreadPool {
 
 /// Les photos d'un mois : relues sur les disques branchés (étoiles, couleurs), ce qui n'y est plus est laissé.
 fn photos(c: &Connection, vs: &[find::Vol], month: &str) -> R<Photos> {
-    let (vols, all) = rows(c, &|v| find::at(vs, v, "").is_some())?;
+    let All { vols, rows: all, copies } = rows(c, vs)?;
+    let archive: HashSet<&str> = vs.iter().filter(|v| is_archive(v)).map(|v| v.id.as_str()).collect();
     let mut off: HashMap<usize, usize> = HashMap::new();
-    let mut dirs: HashMap<(usize, String), HashMap<String, u8>> = HashMap::new();
+    let mut dirs: HashMap<(usize, String), HashMap<String, (bool, u64)>> = HashMap::new();
     for r in all.into_iter().filter(|r| month_id(r.t) == month) {
         if find::at(vs, &vols[r.vol].0, "").is_some() {
-            dirs.entry((r.vol, r.dir)).or_default().insert(r.name, r.src);
+            dirs.entry((r.vol, r.dir)).or_default().insert(r.name, (by_file(r.t, r.src), r.key));
         } else {
             *off.entry(r.vol).or_default() += 1;
         }
     }
+    let (vols, copies) = (&vols, &copies);
     let items = pool().install(|| dirs.into_par_iter().flat_map_iter(|((v, dir), names)| {
         let who = owner(&dir).1;
+        let on_archive = archive.contains(vols[v].0.as_str());
         let list = find::at(vs, &vols[v].0, &dir).and_then(|p| scan::list(&p.to_string_lossy(), false).ok()).unwrap_or_default();
-        list.into_iter().filter_map(move |e| names.get(&e.name).map(|src| Photo { who: who.clone(), by_file: *src == 1, entry: e }))
+        list.into_iter().filter_map(move |e| names.get(&e.name).map(|(by_file, key)| Photo {
+            who: who.clone(), by_file: *by_file, on_archive,
+            copies: copies.get(key).map(|l| l.iter().map(|&x| vols[x].1.clone()).collect()).unwrap_or_default(), entry: e,
+        }))
     }).collect());
-    let mut off: Vec<Off> = off.into_iter().map(|(v, count)| Off { disk: vols[v].1.clone(), count }).collect();
-    off.sort_by(|a, b| a.disk.cmp(&b.disk));
-    Ok(Photos { items, off })
+    Ok(Photos { items, off: offs(vols, off) })
+}
+
+/// À qui sont ces dossiers : (clé, nom). Même clé : même type, même dossier de personne, même disque.
+fn owners(vs: &[find::Vol], dirs: &[String]) -> Vec<(String, String)> {
+    dirs.iter().map(|d| {
+        let (vol, _, rel) = find::place(vs, Path::new(d));
+        let (cat, name, top) = owner(&rel);
+        (format!("{vol}|{cat}|{}", fold(&top)), name)
+    }).collect()
 }
 
 // ---------- lecture des disques ----------
@@ -346,8 +544,11 @@ fn read_date(p: &Path, video: bool, mtime: u64, tz: i64, now: i64) -> Option<(i6
     });
     Some(match taken.ok().flatten().and_then(|t| stamp(&t, now)) {
         Some(t) => (t, 0),
-        None => stamp(&local(mtime, tz).to_string(), now).map_or((0, 2), |t| (t, 1)),
+        None => file_date(mtime, tz, now).map_or((0, 2), |t| (t, 1)),
     })
+}
+fn file_date(mtime: u64, tz: i64, now: i64) -> Option<i64> {
+    stamp(&local(mtime, tz).to_string(), now)
 }
 
 /// Dates déjà lues, par nom, taille et date du fichier : un fichier rangé ailleurs, ou copié sur l'archive, n'est pas rouvert.
@@ -370,6 +571,8 @@ struct Scan<'a> {
     tz: i64,
     now: u64,
     stop: &'a (dyn Fn() -> bool + Sync),
+    /// Fichier resté en ligne : à ne pas ouvrir.
+    online: fn(&std::fs::Metadata) -> bool,
 }
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Done {
@@ -381,6 +584,11 @@ pub struct Done {
     stopped: bool,
 }
 
+/// La racine ne se lit plus : débranché, ou refusé par le système (l'écran sait alors aider).
+fn lost(disk: &str, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::PermissionDenied { format!("accès refusé à « {disk} » : {e}") } else { format!("le disque « {disk} » a été débranché") }
+}
+
 impl Scan<'_> {
     fn rel(&self, p: &Path) -> String {
         if self.vol.is_empty() { p.to_string_lossy().replace('\\', "/") } else { p.strip_prefix(self.root).unwrap_or(p).to_string_lossy().replace('\\', "/") }
@@ -389,15 +597,15 @@ impl Scan<'_> {
     /// Met la liste à jour pour `start` (et dessous si `deep`) : seuls les fichiers nouveaux ou changés sont ouverts.
     fn run(&self, c: &mut Connection, start: &Path, deep: bool, dates: &Dates, said: &mut dyn FnMut(&Done)) -> R<Done> {
         c.execute("INSERT INTO vol VALUES(?1, ?2, 0) ON CONFLICT(id) DO UPDATE SET disk = ?2", [self.vol, self.disk]).map_err(s)?;
-        let alive = || self.root.read_dir().is_ok();
+        let alive = || self.root.read_dir().map(drop).map_err(|e| lost(self.disk, &e));
         let top = self.rel(start);
-        let mut known: HashMap<String, HashMap<String, (u64, u64)>> = HashMap::new();
+        let mut known: HashMap<String, HashMap<String, (u64, u64, u8)>> = HashMap::new();
         {
             // « CLIENTS/Awa » et tout ce qui commence par « CLIENTS/Awa/ » (« 0 » vient juste après « / »).
-            let mut q = c.prepare("SELECT dir, name, size, mtime FROM f WHERE vol = ?1 AND (?2 = '' OR dir = ?2 OR (?3 AND dir >= ?2 || '/' AND dir < ?2 || '0'))").map_err(s)?;
+            let mut q = c.prepare("SELECT dir, name, size, mtime, src FROM f WHERE vol = ?1 AND (?2 = '' OR dir = ?2 OR (?3 AND dir >= ?2 || '/' AND dir < ?2 || '0'))").map_err(s)?;
             let mut it = q.query(params![self.vol, top, deep]).map_err(s)?;
             while let Some(r) = it.next().map_err(s)? {
-                known.entry(r.get(0).map_err(s)?).or_default().insert(r.get(1).map_err(s)?, (r.get::<_, i64>(2).map_err(s)? as u64, r.get::<_, i64>(3).map_err(s)? as u64));
+                known.entry(r.get(0).map_err(s)?).or_default().insert(r.get(1).map_err(s)?, (r.get::<_, i64>(2).map_err(s)? as u64, r.get::<_, i64>(3).map_err(s)? as u64, r.get(4).map_err(s)?));
             }
         }
         let limit = local(self.now + 2 * 86_400_000, self.tz);
@@ -427,7 +635,7 @@ impl Scan<'_> {
                 }
                 let Some(kind) = Path::new(&name).extension().and_then(|x| scan::kind_of(&x.to_string_lossy().to_lowercase())) else { continue };
                 let Ok(md) = e.metadata() else { whole = false; continue };
-                list.push((name, md.len(), scan::ms(md.modified()), kind == "video"));
+                list.push((name, md.len(), scan::ms(md.modified()), kind == "video", (self.online)(&md)));
             }
             let rel = self.rel(&dir);
             let old = known.remove(&rel).unwrap_or_default();
@@ -436,21 +644,23 @@ impl Scan<'_> {
                 let names: HashSet<&str> = list.iter().map(|x| x.0.as_str()).collect();
                 gone.extend(old.keys().filter(|n| !names.contains(n.as_str())).map(|n| (rel.clone(), n.clone())));
             }
-            let fresh: Vec<_> = list.into_iter().filter(|(n, size, mtime, _)| old.get(n) != Some(&(*size, *mtime))).collect();
+            let fresh: Vec<_> = list.into_iter().filter(|(n, size, mtime, _, away)| old.get(n).is_none_or(|o| (o.0, o.1) != (*size, *mtime) || (o.2 == ONLINE && !away))).collect();
             // Par petits lots : ce qui est lu est gardé même si le courant ou le disque lâche.
             for part in fresh.chunks(200) {
                 if (self.stop)() {
                     done.stopped = true;
                     break;
                 }
-                let got: Vec<_> = pool().install(|| part.par_iter().filter_map(|(n, size, mtime, video)| {
-                    let d = dates.get(&same_file(n, *size, *mtime)).map(|t| (*t, 0)).or_else(|| read_date(&dir.join(n), *video, *mtime, self.tz, limit))?;
+                let got: Vec<_> = pool().install(|| part.par_iter().filter_map(|(n, size, mtime, video, away)| {
+                    let d = match dates.get(&same_file(n, *size, *mtime)) {
+                        Some(t) => (*t, 0),
+                        None if *away => (file_date(*mtime, self.tz, limit).unwrap_or(0), ONLINE),
+                        None => read_date(&dir.join(n), *video, *mtime, self.tz, limit)?,
+                    };
                     Some((n, size, mtime, video, d))
                 }).collect());
                 // Disque débranché pendant la lecture : ce lot n'est pas sûr.
-                if !alive() {
-                    return Err(format!("le disque « {} » a été débranché", self.disk));
-                }
+                alive()?;
                 let tx = c.transaction().map_err(s)?;
                 {
                     let mut q = tx.prepare_cached("INSERT OR REPLACE INTO f VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)").map_err(s)?;
@@ -479,9 +689,7 @@ impl Scan<'_> {
                 }
             }
         }
-        if !alive() {
-            return Err(format!("le disque « {} » a été débranché", self.disk));
-        }
+        alive()?;
         let tx = c.transaction().map_err(s)?;
         for (dir, n) in &gone {
             tx.prepare_cached("DELETE FROM f WHERE vol = ?1 AND dir = ?2 AND name = ?3").map_err(s)?.execute([self.vol, dir, n]).map_err(s)?;
@@ -511,12 +719,39 @@ async fn work<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R
 
 #[tauri::command]
 pub async fn months_view(app: AppHandle) -> R<View> {
-    work(move || view(&db(&store(&app)?)?, &find::vols())).await
+    work(move || {
+        let c = db(&store(&app)?)?;
+        view(&c, &disks(&c)?)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn months_photos(app: AppHandle, month: String) -> R<Photos> {
-    work(move || photos(&db(&store(&app)?)?, &find::vols(), &month)).await
+    work(move || {
+        let c = db(&store(&app)?)?;
+        photos(&c, &disks(&c)?, &month)
+    })
+    .await
+}
+
+/// Avant d'envoyer des photos à quelqu'un : à qui est chaque dossier.
+#[tauri::command]
+pub async fn months_owners(dirs: Vec<String>) -> R<Vec<(String, String)>> {
+    work(move || Ok(owners(&find::vols(), &dirs))).await
+}
+
+/// Oublie un disque débranché (perdu, vendu, remis à neuf). Rien n'est effacé dessus : rebranché, il est relu.
+#[tauri::command]
+pub async fn months_forget(app: AppHandle, id: String) -> R<()> {
+    work(move || {
+        let c = db(&store(&app)?)?;
+        if id.is_empty() || disks(&c)?.iter().any(|v| v.id == id) {
+            return Err("ce disque est branché".into());
+        }
+        forget(&c, &id)
+    })
+    .await
 }
 
 /// Relit tous les disques branchés (cartes mémoire à part) et les dossiers Images et Vidéos de l'ordinateur.
@@ -533,14 +768,15 @@ pub async fn months_scan(app: AppHandle, tz: i64) -> R<Done> {
     let free = Free;
     work(move || {
         let _free = free;
-        let (vs, now) = (find::vols(), crate::projects::now());
         let mut c = db(&store(&app)?)?;
+        let (vs, now) = (disks(&c)?, crate::projects::now());
         let read = dates(&c)?;
         let stop = || STOP.load(Ordering::Relaxed);
         let (mut all, mut err) = (Done::default(), None);
+        let strangers: Vec<String> = vs.iter().filter(|v| !v.card && !v.id.starts_with('#') && drives::read_config(&v.root).is_none() && stranger(&c, v).unwrap_or(false)).map(|v| v.id.clone()).collect();
         let mut go = |c: &mut Connection, vol: &str, disk: &str, root: &Path, start: &Path| {
             let base = all.clone();
-            let scan = Scan { vol, disk, root, tz, now, stop: &stop };
+            let scan = Scan { vol, disk, root, tz, now, stop: &stop, online };
             match scan.run(c, start, true, &read, &mut |d| { let _ = app.emit("months-progress", (disk, base.found + d.found, base.read + d.read)); }) {
                 Ok(d) => {
                     all = Done { found: base.found + d.found, read: base.read + d.read, gone: base.gone + d.gone, stopped: d.stopped };
@@ -555,7 +791,7 @@ pub async fn months_scan(app: AppHandle, tz: i64) -> R<Done> {
         };
         // Deux disques avec la même fiche (l'un est la copie de l'autre) : le premier seulement.
         let mut ids = HashSet::new();
-        'disks: for v in vs.iter().filter(|v| !v.card && ids.insert(v.id.clone())) {
+        'disks: for v in vs.iter().filter(|v| !v.card && ids.insert(v.id.clone()) && !strangers.contains(&v.id)) {
             // Disque de l'ordinateur : les dossiers de Studio 8 s'il y en a, jamais les logiciels.
             let starts = if is_system(&v.root) { studio_dirs(&v.root) } else { vec![v.root.clone()] };
             for d in starts {
@@ -572,7 +808,7 @@ pub async fn months_scan(app: AppHandle, tz: i64) -> R<Done> {
             let root = vs.iter().find(|v| v.id == vol && !vol.is_empty()).map(|v| v.root.clone()).unwrap_or_else(|| d.clone());
             go(&mut c, &vol, &disk, &root, &d);
         }
-        match err {
+        match err.or_else(|| strangers.first().map(|n| format!("deux disques différents s'appellent « {n} ». Enregistrez celui-ci dans Réglages, Disques, pour voir ses photos"))) {
             Some(e) => Err(e),
             None => Ok(all),
         }
@@ -585,12 +821,13 @@ pub fn months_stop() {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// Après une suppression, un déplacement ou un changement de nom : ces dossiers seulement.
+/// Après une suppression, un déplacement, une copie ou un changement de nom : ces dossiers seulement, et le
+/// dossier des fichiers de la liste.
 #[tauri::command]
 pub async fn months_update(app: AppHandle, dirs: Vec<String>, deep: bool, tz: i64) -> R<Done> {
     work(move || {
-        let (vs, now) = (find::vols(), crate::projects::now());
         let mut c = db(&store(&app)?)?;
+        let (vs, now) = (disks(&c)?, crate::projects::now());
         update(&mut c, &vs, &dirs, deep, tz, now)
     })
     .await
@@ -598,7 +835,17 @@ pub async fn months_update(app: AppHandle, dirs: Vec<String>, deep: bool, tz: i6
 
 fn update(c: &mut Connection, vs: &[find::Vol], dirs: &[String], deep: bool, tz: i64, now: u64) -> R<Done> {
     let mut all = Done::default();
+    // Dates déjà lues, avant que les anciennes places ne soient retirées : un fichier déplacé n'est pas rouvert.
+    let read = if deep { dates(c)? } else { Dates::new() };
+    let mut todo = BTreeSet::new();
     for d in dirs.iter().map(PathBuf::from) {
+        let file = !d.is_dir() && d.extension().is_some_and(|x| scan::kind_of(&x.to_string_lossy().to_lowercase()).is_some());
+        match d.parent() {
+            Some(up) if file => todo.insert((up.to_path_buf(), false)),
+            _ => todo.insert((d, deep)),
+        };
+    }
+    for (d, deep) in todo {
         let (vol, disk, _) = find::place(vs, &d);
         // Un disque jamais lu le sera en entier plus tard.
         if c.query_row("SELECT 1 FROM vol WHERE id = ?1", [&vol], |_| Ok(())).is_err() {
@@ -607,7 +854,7 @@ fn update(c: &mut Connection, vs: &[find::Vol], dirs: &[String], deep: bool, tz:
         // Sur l'ordinateur, le dossier lui-même peut avoir été supprimé : on regarde s'il reste celui du dessus.
         let root = vs.iter().find(|v| !vol.is_empty() && v.id == vol).map(|v| v.root.clone()).or_else(|| d.ancestors().skip(1).find(|p| p.is_dir()).map(Path::to_path_buf));
         let Some(root) = root else { continue };
-        let r = Scan { vol: &vol, disk: &disk, root: &root, tz, now, stop: &|| false }.run(c, &d, deep, &Dates::new(), &mut |_| {})?;
+        let r = Scan { vol: &vol, disk: &disk, root: &root, tz, now, stop: &|| false, online }.run(c, &d, deep, &read, &mut |_| {})?;
         all = Done { found: all.found + r.found, read: all.read + r.read, gone: all.gone + r.gone, stopped: false };
     }
     Ok(all)
@@ -661,7 +908,7 @@ mod tests {
     }
     fn full(c: &mut Connection, v: &find::Vol) -> R<Done> {
         let d = dates(c)?;
-        let r = Scan { vol: &v.id, disk: &v.disk, root: &v.root, tz: 0, now: NOW, stop: &|| false }.run(c, &v.root, true, &d, &mut |_| {});
+        let r = Scan { vol: &v.id, disk: &v.disk, root: &v.root, tz: 0, now: NOW, stop: &|| false, online }.run(c, &v.root, true, &d, &mut |_| {});
         if r.is_ok() {
             c.execute("UPDATE vol SET seen = 1 WHERE id = ?1", [&v.id]).unwrap();
         }
@@ -669,6 +916,10 @@ mod tests {
     }
     fn month<'a>(v: &'a View, id: &str) -> &'a Month {
         v.months.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id} : {:?}", v.months))
+    }
+
+    fn names(m: &Month) -> Vec<(&str, usize, usize)> {
+        m.names.iter().map(|n| (n.0.as_str(), n.1, n.2)).collect()
     }
 
     #[test]
@@ -716,7 +967,7 @@ mod tests {
         assert_eq!(w.months.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["2026-12", "2026-11", SANS_DATE]);
         let dec = month(&w, "2026-12");
         assert_eq!((dec.photos, dec.videos, dec.by_file), (1, 1, 1), "RAW et JPEG côte à côte : une photo ; le JPEG suit la date du fichier");
-        assert_eq!(dec.names, [("Awa".to_string(), 3)]);
+        assert_eq!(names(dec), [("Awa", 3, 0)]);
         assert_eq!(month(&w, SANS_DATE).photos, 2);
         assert_eq!(month(&w, SANS_DATE).by_file, 0);
         assert!(Path::new(&dec.covers[0]).is_file());
@@ -754,7 +1005,7 @@ mod tests {
         let dirs = ["CLIENTS/Awa", "CLIENTS/Awa Traoré"].map(|d| root.join(d).to_string_lossy().into_owned());
         let d = update(&mut c, &vs, &dirs, true, 0, NOW).unwrap();
         assert_eq!((d.read, d.gone), (2, 2));
-        assert_eq!(month(&view(&c, &vs).unwrap(), "2026-12").names, [("Awa Traoré".to_string(), 2), ("Awa Koné".to_string(), 1)]);
+        assert_eq!(month(&view(&c, &vs).unwrap(), "2026-12").names.iter().map(|n| (n.0.as_str(), n.1)).collect::<Vec<_>>(), [("Awa Traoré", 2), ("Awa Koné", 1)]);
         // Rangé ailleurs pendant que l'application est fermée : la date déjà lue sert.
         fs::rename(root.join("CLIENTS"), root.join("MODELES")).unwrap();
         let d = full(&mut c, &vs[0]).unwrap();
@@ -778,7 +1029,8 @@ mod tests {
         assert!(month(&view(&c, &vs).unwrap(), "2026-12").off.is_empty());
         // « b » débranché : sa photo de plus est annoncée, pas celle qu'on a aussi sur « a ».
         let w = view(&c, &vs[..1]).unwrap();
-        let off = [Off { disk: "Disque b".into(), count: 1 }];
+        assert_eq!(names(month(&w, "2026-12")), [("Awa", 2, 1)]);
+        let off = [Off { id: "b".into(), disk: "Disque b".into(), count: 1 }];
         assert_eq!((month(&w, "2026-12").photos, &month(&w, "2026-12").off[..]), (2, &off[..]));
         assert_eq!(w.people[0].places.iter().filter(|p| p.path.is_empty()).count(), 1);
         let p = photos(&c, &vs[..1], "2026-12").unwrap();
@@ -787,6 +1039,127 @@ mod tests {
         fs::rename(&b, t.0.join("parti")).unwrap();
         assert!(full(&mut c, &vs[1]).unwrap_err().contains("débranché"));
         assert_eq!(month(&view(&c, &vs[..1]).unwrap(), "2026-12").photos, 2);
+    }
+
+    #[test]
+    fn a_moved_file_changes_folder_in_the_list() {
+        let t = tmp("fichier");
+        let root = t.0.join("d");
+        let vs = [vol("a", &root)];
+        for i in 1..=3 {
+            put(&root, &format!("CLIENTS/Awa/DSC_{i}.NEF"), &nef("2026:12:12 15:42:10"), 20_000);
+        }
+        let mut c = db(&t.0.join("liste")).unwrap();
+        full(&mut c, &vs[0]).unwrap();
+        fs::create_dir_all(root.join("CLIENTS/Fatou/TRI")).unwrap();
+        let (from, to) = (root.join("CLIENTS/Awa/DSC_1.NEF"), root.join("CLIENTS/Fatou/TRI/DSC_1.NEF"));
+        fs::rename(&from, &to).unwrap();
+        let dirs = [&from, &to].map(|p| p.to_string_lossy().into_owned());
+        let d = update(&mut c, &vs, &dirs, true, 0, NOW).unwrap();
+        assert_eq!((d.read, d.gone), (1, 1));
+        assert_eq!(names(month(&view(&c, &vs).unwrap(), "2026-12")), [("Awa", 2, 0), ("Fatou", 1, 0)]);
+    }
+
+    #[test]
+    fn the_work_disk_comes_before_the_archive() {
+        let t = tmp("archive");
+        let (a, z) = (t.0.join("a"), t.0.join("z"));
+        for r in [&a, &z] {
+            put(r, "CLIENTS/Awa/DSC_1.NEF", &nef("2026:12:12 15:42:10"), 20_000);
+        }
+        drives::tests::register_named(&a, "archive");
+        drives::tests::register_named(&z, "baladeur");
+        let vs = [vol("a", &a), vol("z", &z)];
+        let mut c = db(&t.0.join("liste")).unwrap();
+        for v in &vs {
+            full(&mut c, v).unwrap();
+        }
+        let p = photos(&c, &vs, "2026-12").unwrap().items;
+        assert!(p.len() == 1 && Path::new(&p[0].entry.path).starts_with(&z) && !p[0].on_archive);
+        assert_eq!(p[0].copies, ["Disque a"]);
+        // Supprimée du disque de travail : la copie se présente comme telle.
+        fs::remove_file(z.join("CLIENTS/Awa/DSC_1.NEF")).unwrap();
+        update(&mut c, &vs, &[z.join("CLIENTS/Awa").to_string_lossy().into_owned()], false, 0, NOW).unwrap();
+        let p = photos(&c, &vs, "2026-12").unwrap().items;
+        assert!(p.len() == 1 && p[0].on_archive && p[0].copies.is_empty());
+    }
+
+    #[test]
+    fn owners_keep_people_of_the_same_name_apart() {
+        let t = tmp("qui");
+        let vs = [vol("a", &t.0.join("a")), vol("b", &t.0.join("b"))];
+        let of = |v: &str, d: &str| owners(&vs, &[t.0.join(v).join(d).to_string_lossy().into_owned()]).remove(0);
+        let awa = of("a", "CLIENTS/Awa/PHOTOS/Shooting 1/RAW");
+        assert!(awa.1 == "Awa" && awa.0 == of("a", "CLIENTS/AWA/PHOTOS/Shooting 2").0);
+        for other in [of("a", "MODELES/Awa/PHOTOS"), of("b", "CLIENTS/Awa/PHOTOS")] {
+            assert!(other.1 == "Awa" && other.0 != awa.0);
+        }
+        assert!(of("a", "DCIM/100NIKON").1.is_empty() && of("a", "DCIM/100NIKON").0 != of("a", "DCIM/101NIKON").0);
+    }
+
+    #[test]
+    fn a_registered_disk_takes_back_what_was_read() {
+        let t = tmp("adopte");
+        let root = t.0.join("d");
+        for i in 1..=2 {
+            put(&root, &format!("CLIENTS/Awa/DSC_{i}.NEF"), &nef("2026:12:12 15:42:10"), 20_000);
+        }
+        let mut c = db(&t.0.join("liste")).unwrap();
+        full(&mut c, &vol("#12ab", &root)).unwrap();
+        adopt(&c, "#12ab", "fiche").unwrap();
+        let vs = [vol("fiche", &root)];
+        fs::remove_file(root.join("CLIENTS/Awa/DSC_1.NEF")).unwrap();
+        assert_eq!(full(&mut c, &vs[0]).unwrap(), Done { found: 1, read: 0, gone: 1, stopped: false });
+        let w = view(&c, &vs).unwrap();
+        assert!(month(&w, "2026-12").photos == 1 && month(&w, "2026-12").off.is_empty() && w.unread.is_empty());
+        forget(&c, "fiche").unwrap();
+        assert!(view(&c, &[]).unwrap().months.is_empty());
+    }
+
+    #[test]
+    fn another_disk_of_the_same_name_is_noticed() {
+        let t = tmp("homonyme");
+        let (a, b) = (t.0.join("a"), t.0.join("b"));
+        put(&a, "CLIENTS/Awa/DSC_1.NEF", &nef("2026:12:12 15:42:10"), 20_000);
+        put(&b, "Vacances/DSC_1.NEF", &nef("2026:12:12 15:42:10"), 20_000);
+        let mut c = db(&t.0.join("liste")).unwrap();
+        full(&mut c, &vol("NO NAME", &a)).unwrap();
+        assert!(!stranger(&c, &vol("NO NAME", &a)).unwrap());
+        assert!(stranger(&c, &vol("NO NAME", &b)).unwrap());
+        assert!(!stranger(&c, &vol("neuf", &b)).unwrap());
+    }
+
+    #[test]
+    fn a_file_kept_online_is_not_opened() {
+        let t = tmp("en-ligne");
+        let root = t.0.join("d");
+        put(&root, "Plage/DSC_1.NEF", &nef("2026:11:02 09:00:00"), 20_800); // fichier de décembre
+        let mut c = db(&t.0.join("liste")).unwrap();
+        let v = vol("a", &root);
+        let mut go = |online: fn(&fs::Metadata) -> bool| {
+            Scan { vol: &v.id, disk: &v.disk, root: &v.root, tz: 0, now: NOW, stop: &|| false, online }.run(&mut c, &v.root, true, &Dates::new(), &mut |_| {}).unwrap();
+            let w = view(&c, std::slice::from_ref(&v)).unwrap();
+            (w.months[0].id.clone(), w.months[0].by_file, w.months[0].covers.len())
+        };
+        assert_eq!(go(|_| true), ("2026-12".into(), 1, 0));
+        // Téléchargé depuis : la vraie date est lue, et elle reste s'il repart en ligne.
+        assert_eq!(go(|_| false), ("2026-11".into(), 0, 1));
+        assert_eq!(go(|_| true), ("2026-11".into(), 0, 1));
+    }
+
+    #[test]
+    fn a_damaged_list_starts_again() {
+        let t = tmp("abimee");
+        fs::write(t.0.join("photos-par-mois.db"), vec![7u8; 9000]).unwrap();
+        let c = db(&t.0).unwrap();
+        assert!(view(&c, &[]).unwrap().months.is_empty());
+        assert!(t.0.join("photos-par-mois.abimee").is_file());
+    }
+
+    #[test]
+    fn a_refusal_is_not_an_unplugged_disk() {
+        assert!(lost("X", &std::io::Error::from_raw_os_error(13)).contains("os error 13") || cfg!(windows));
+        assert!(lost("X", &std::io::Error::from(std::io::ErrorKind::NotFound)).contains("débranché"));
     }
 
     #[test]

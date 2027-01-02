@@ -1,5 +1,6 @@
 // Fenêtre « Exporter des JPEG pour le client » : choix des photos, réglages tout prêts, filigrane, aperçu.
 import { runJob } from "./jobs";
+import { arrive } from "./mois";
 import { livePreview } from "./live-preview";
 import { api, COLORS, fileUrl, pickFolder, reveal } from "./api";
 import { activeChips, Filters, Host, openAdvanced, Photo, rateBar, Shots, sortControl, sorter } from "./filters";
@@ -144,7 +145,7 @@ export function openExport(pool: Photo[], initial: string[], baseFolder: string,
       }, job), (x) => plural(x.exported, "photo exportée", "photos exportées") + (x.failed.length ? ` · ${x.failed.length} en échec` : ""));
       if (r.failed.length) toast(`${r.exported} exportées, ${r.failed.length} en échec : ${r.failed[0][1]}`, "err", 9000);
       else toast(plural(r.exported, "photo exportée", "photos exportées"), "ok");
-      if (r.exported) noteExport(r.dest, projectName, r.exported);
+      if (r.exported) { noteExport(r.dest, projectName, r.exported); void arrive([r.dest]); }
       reveal(r.dest);
     } catch (e) { toast("Échec de l'export : " + e, "err"); }
   });

@@ -16,6 +16,8 @@ export interface Entry {
   c1?: "edited" | "exported";
   /** Déjà copiée dans le dossier Livraison du projet. */
   delivered?: boolean;
+  /** L'état Capture One de son dossier a été lu. */
+  c1Lu?: boolean;
   /** Choisie par le client dans sa galerie en ligne. */
   picked?: boolean;
   /** Coup de cœur ou note du client. */
@@ -345,6 +347,9 @@ export const api = {
   monthsScan: () => call<MonthsDone>("months_scan", { tz: -new Date().getTimezoneOffset() }),
   monthsStop: () => call<void>("months_stop"),
   monthsUpdate: (dirs: string[], deep: boolean) => call<MonthsDone>("months_update", { dirs, deep, tz: -new Date().getTimezoneOffset() }),
+  /** À qui est chaque dossier : [clé, nom] (nom vide : personne). Même clé = même personne. */
+  monthsOwners: (dirs: string[]) => call<[string, string][]>("months_owners", { dirs }),
+  monthsForget: (id: string) => call<void>("months_forget", { id }),
   /** Dossier du mois parmi les photos retouchées du disque où est ce fichier (rien n'est créé). */
   exportsMonth: (dir: string, year: number, month: number) => call<string>("exports_month", { dir, year, month }),
   onlinePing: (cfg: OnlineCfg) => call<void>("online_ping", { cfg }),
@@ -377,12 +382,12 @@ if (isTauri) import("@tauri-apps/api/core").then((m) => (convert = m.convertFile
 const rotVersion = new Map<string, number>();
 export function bumpVersion(path: string) { rotVersion.set(path, (rotVersion.get(path) ?? 0) + 1); }
 
-export interface Off { disk: string; count: number }
-/** `id` : « 2026-12 » ou « sans-date » ; `off` : ce qui est sur des disques débranchés. */
-export interface MonthSum { id: string; photos: number; videos: number; byFile: number; names: [string, number][]; covers: string[]; off: Off[] }
+export interface Off { id: string; disk: string; count: number }
+/** `id` : « 2026-12 » ou « sans-date » ; `off` : ce qui est sur des disques débranchés ; `names` : nom, fichiers, dont débranchés, et une photo. */
+export interface MonthSum { id: string; photos: number; videos: number; byFile: number; names: [string, number, number, string | null][]; covers: string[]; off: Off[] }
 export interface PersonSum { cat: string; name: string; photos: number; videos: number; cover: string | null; places: { path: string; disk: string }[] }
 export interface MonthsView { months: MonthSum[]; people: PersonSum[]; unread: string[] }
-export interface MonthPhotos { items: (Entry & { who: string; byFile: boolean })[]; off: Off[] }
+export interface MonthPhotos { items: (Entry & { who: string; byFile: boolean; copies: string[]; onArchive: boolean })[]; off: Off[] }
 export interface MonthsDone { found: number; read: number; gone: number; stopped: boolean }
 
 /** URL d'un fichier servie par un protocole interne (thumb, preview, full, media). */

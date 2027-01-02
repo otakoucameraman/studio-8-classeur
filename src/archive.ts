@@ -3,6 +3,7 @@
 import { api, basename, ProjectEntry, Volume } from "./api";
 import { diskExamIdle } from "./diskorg";
 import { orWipe, runJob } from "./jobs";
+import { arrive, aRelire } from "./mois";
 import { guardExports, screens } from "./retouches";
 import { app, CATEGORY_LABEL, confirmBox, fmtDate, fmtSize, h, modal, plural, saveSettings, settings, toast, ymd } from "./ui";
 
@@ -22,7 +23,9 @@ async function copier(dirs: string[], name: string, vol: Volume): Promise<boolea
   try {
     for (const d of dirs) {
       const r = await runJob(`Copie de « ${name} » sur ${nomDe(vol)}`, (job) => api.archiveProject(d, vol.path, job), (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
-      copied += r.copied; there += r.skipped; failed.push(...r.failed);
+      copied += r.copied; there += r.skipped; failed.push(...r.failed); void arrive([r.dest]);
+      // Des retouches rangées à part ont pu suivre.
+      aRelire();
     }
   } catch (e) { toast(`« ${name} » n'est pas copié sur ${nomDe(vol)} : ${e}`, "err", 10000); return false; }
   if (failed.length) { toast(`« ${name} » : ${plural(failed.length, "fichier")} pas copié${failed.length > 1 ? "s" : ""} sur ${nomDe(vol)} (${failed[0][1]})`, "err", 10000); return false; }

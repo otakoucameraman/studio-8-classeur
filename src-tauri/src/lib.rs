@@ -1310,6 +1310,8 @@ pub fn run() {
             mois::months_scan,
             mois::months_stop,
             mois::months_update,
+            mois::months_owners,
+            mois::months_forget,
             find::find_names,
             find::find_stop,
             find::scene_estimate,

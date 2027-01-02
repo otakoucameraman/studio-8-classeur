@@ -110,7 +110,7 @@ Sources : Br = Adobe Bridge · LR = Lightroom Classic (module Bibliothèque) · 
 **✨ Ranger ce dossier avec Claude…** (menu « Plus » de la Bibliothèque, ou clic droit sur un dossier dans la Bibliothèque ou dans Trier) :
 
 1. Claude reçoit un inventaire du dossier : sous-dossiers, nombre de photos, RAW et vidéos, dates de prise de vue, notes et couleurs déjà posées, dossiers vides, fichiers en vrac, noms douteux, doublons probables, et quelques vignettes.
-2. Il propose un plan selon la convention du studio (PHOTOS / VIDEOS, puis CLIENTS, MARIAGES, PERSO, EVENEMENTS, puis année / mois / « Client - date » ; les photos retouchées et les vidéos exportées dans un dossier à part) : arborescence, déplacements, renommages, couleurs des dossiers avec leur légende, couleurs des photos.
+2. Il propose un plan selon la convention du studio (CLIENTS, MODELES, MARIAGES ou EVENEMENTS, puis le nom, puis PHOTOS ou VIDEOS, puis « Shooting 1 », sans année ni mois) : arborescence, déplacements, renommages, couleurs des dossiers avec leur légende, couleurs des photos.
 3. Vous relisez et décochez ce qui ne vous plaît pas. Les étapes refusées par la vérification sont grisées, et les déplacements de plus de 200 fichiers sont décochés par prudence.
 4. « Appliquer la sélection » demande confirmation. Rien n'est supprimé ni écrasé : un nom déjà pris devient « nom (2) ».
 5. Juste après, « Annuler les déplacements » remet tout en place (les dossiers créés restent, vides).
@@ -136,7 +136,7 @@ Il faut la clé API Anthropic (Réglages → Claude) et que le disque soit enreg
    - **Mariages et événements : je n'y touche pas.** Studio 8 ne devine pas à quel client ils sont : ces dossiers restent en place, dans un onglet à part. Sur chaque ligne, « C'est quel client ? » : écrivez le nom, vérifiez le type et la date, puis « C'est ce client », et le dossier rejoint le plan.
 5. **Ranger** : après confirmation, les dossiers changent de place sur le même disque (c'est instantané, rien n'est copié). Bouton « Mettre en pause ». Chaque séance devient un projet suivi, sans délai pour ce qui a plus de 45 jours (pas de rappels en masse).
 
-**Où vont les fichiers** : `PHOTOS` ou `VIDEOS` › `CLIENTS` / `MARIAGES` / `PERSO` / `EVENEMENTS` › année › mois › « Nom - date » (ex. `PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre`), comme à l'import. Un mariage ou un événement va directement dans l'année, au nom du client (ex. `PHOTOS/MARIAGES/2026/Stella`), une fois que vous avez dit qui c'est. Les photos retouchées vont dans `PHOTOS RETOUCHEES` et les vidéos finales dans `VIDEOS EXPORTEES`, à la racine du disque. Ce qui est dans votre dossier « PROJET PERSO » reste perso. Un groupe photo + vidéo est coupé en deux : les photos dans PHOTOS, les vidéos dans VIDEOS, même nom. Ce que Claude ne sait pas classer va dans `À TRIER`, avec son ancien chemin, pour que vous le retrouviez facilement.
+**Où vont les fichiers** : `CLIENTS` / `MODELES` / `MARIAGES` / `EVENEMENTS` › nom › `PHOTOS` ou `VIDEOS` › « Shooting 1 » (ex. `CLIENTS/Awa/PHOTOS/Shooting 1`), comme à l'import. Un mariage ou un événement attend que vous ayez dit qui c'est. Le dossier `PHOTOS RETOUCHEES` qui existe déjà reste en place. Ce qui est dans votre dossier « PROJET PERSO » reste perso. Un groupe photo + vidéo est coupé en deux : les photos dans PHOTOS, les vidéos dans VIDEOS, même nom. Ce que Claude ne sait pas classer va dans `À TRIER`, avec son ancien chemin, pour que vous le retrouviez facilement.
 
 **Sécurité**
 - Rien n'est supprimé ni écrasé : un nom déjà pris devient « nom (2) ».
@@ -154,33 +154,38 @@ Il faut la clé API Anthropic (Réglages → Claude) et que le disque soit enreg
 
 ## Nouvelle organisation des dossiers
 
-Règle du studio (décembre 2026) : un dossier par mois, et dans le mois un dossier par shooting, au nom du client suivi de la date. Les retouches et les exports sont dans un **autre dossier**, à la racine du disque : vous pouvez supprimer les photos brutes d'un projet terminé sans perdre le travail fini.
+Règle du studio (janvier 2027) : sur le disque, une simple liste de noms, de A à Z. Plus d'année ni de mois dans les dossiers : les mois se voient dans l'application (« Par mois », plus bas).
 
 ```
-PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/
-    DSC_0001.NEF, DSC_0001.JPG…   ← les photos directement ici
-    02_SELECTION/                 ← créé vide : la sélection du client y est copiée
-PHOTOS/MARIAGES/2026/Stella/      ← mariages et événements : l'année, puis le client
-VIDEOS/CLIENTS/2026/Décembre/Awa - 12 décembre/
-    rushes directement ici, plus 02_MONTAGE/ et 03_ASSETS/ (créés vides)
-PHOTOS RETOUCHEES/2026/Décembre/Awa - 12 décembre/   ← vos photos retouchées
-VIDEOS EXPORTEES/2026/Décembre/Awa - 12 décembre/    ← vos vidéos finales
+CLIENTS/Awa/PHOTOS/Shooting 1/     ← RAW/, SELECTION/, TIF/, JPEG/
+CLIENTS/Awa/PHOTOS/Shooting 2/     ← elle revient : le numéro suivant
+CLIENTS/Awa/VIDEOS/Tournage 1/     ← RUSHES/, MONTAGE/, EXPORTS/
+MODELES/…   MARIAGES/…   EVENEMENTS/…
 ```
 
-- **Le mois** s'écrit en toutes lettres, avec une majuscule : « Décembre ». Pas de dossier de semaine ni de jour.
-- **Le nom du shooting** : « nom saisi - jour mois », jour sur 2 chiffres et mois en minuscules : « Awa - 05 décembre », « Mariage Kouamé & Ama - 16 mai ». Si le nom finit déjà par la date, elle n'est pas ajoutée une seconde fois. Si le dossier existe déjà, il est réutilisé.
-- **Noms des dossiers à part** : Réglages → Disques, « Dossier des photos retouchées » et « Dossier des vidéos exportées ».
-- **Plus de 01_RAW ni de 03_A_RETOUCHER** : les photos vont directement dans le dossier, et « à retoucher » faisait double emploi avec la sélection. Plus de dossiers préparés « Client 1, Client 2… ».
-- **Sélection en ligne** : quand la cliente a choisi, ses photos sont copiées dans `SELECTION CLIENT AWA` (toujours au nom du client ; les originaux restent à leur place). Un `02_SELECTION` encore vide prend ce nom ; s'il a déjà des photos, il garde le sien.
-- **Réglages → Disques** : « Par client et date (Année › Mois › Client - date) » est le rangement par défaut. La case « Photos directement dans le dossier du client » est cochée ; décochée, les photos vont dans le premier sous-dossier (ancienne façon). Les rangements par semaine ou par mois restent disponibles.
-- **Anciens disques** : la fiche du disque est mise à jour toute seule à la lecture (version 4). Aucun fichier ni dossier n'est déplacé ou supprimé : les anciens projets (semaines, « 12 - Décembre », 01_RAW…) restent où ils sont et sont toujours reconnus.
-- **Dossiers vides** : au démarrage, Studio 8 peut proposer de jeter les dossiers vides inutiles (03_A_RETOUCHER, 01_RAW, 01_RUSHES, « Client N » préparés, semaines, jours ou mois vides). Il ne propose jamais 02_SELECTION, 02_MONTAGE, 03_ASSETS, les anciens 04_LIVRAISON et 03_EXPORT, ni un dossier de shooting vide créé il y a moins de 7 jours. Rien n'est jeté sans votre clic.
+- **Les photos retouchées et les vidéos finales** sont dans le dossier du shooting (TIF, JPEG, EXPORTS).
+- **Anciens disques** : la fiche du disque est mise à jour toute seule. Aucun dossier n'est déplacé ni supprimé : les anciens projets (années, mois, semaines, PHOTOS RETOUCHEES) restent où ils sont et sont toujours reconnus.
+- **« pas concerné »** dans le nom d'un dossier : il n'est jamais déplacé, renommé ni supprimé.
+- **Dossiers vides** : au démarrage, Studio 8 peut proposer de jeter les dossiers vides inutiles. Rien n'est jeté sans votre clic.
+
+### « Par nom » et « Par mois »
+
+En haut de la Bibliothèque. Ces dossiers existent seulement dans l'application : rien n'est créé ni déplacé sur vos disques.
+
+- **Par nom** : clients, modèles, mariages et événements, de A à Z, tous disques réunis.
+- **Par mois** : un dossier par mois (« Décembre 2026 »), le plus récent d'abord, avec les photos rangées par personne. Étoiles, clic droit, corbeille, annuler et Tri complet marchent comme ailleurs.
+- **Recherche** : « décembre », « décembre 2026 », « Awa décembre », « mois dernier », avec ou sans accents, ici et dans « Chercher… ».
+- **La date** est celle de la prise de vue. Si elle n'est pas écrite dans la photo, c'est celle du fichier (marque ≈). Sans date du tout : « Sans date ».
+- **Première lecture** : Studio 8 lit les disques branchés, une seule fois ; ensuite, seulement ce qui a changé. Les imports et les copies s'ajoutent tout seuls. Les photos restées en ligne (OneDrive, iCloud) ne sont pas téléchargées.
+- **Disque débranché** : ses photos restent comptées et l'écran dit quel disque brancher. « Oublier » retire de la liste un disque perdu ou vendu.
+- **Deux copies** : le disque de travail passe avant l'archive. À la suppression, Studio 8 dit s'il reste une copie ailleurs ; une photo montrée depuis l'archive porte la marque « Archive ».
+- **Envoi à un client** : un mois mélange plusieurs personnes, donc seules les photos d'une seule personne peuvent partir. En cas de doute, Studio 8 demande ou refuse.
 
 ### Ranger refait aussi l'ancien
 
 « Ranger tout le disque » reprend aussi les projets rangés avec une ancienne organisation (semaines, « 12 - Décembre », dossier du jour, 01_RAW) :
 
-- ils passent au format Année › Mois › Client - date ;
+- ils passent au rangement par nom : Clients › Awa › PHOTOS › Shooting 1 ;
 - les photos de RAW, 01_RAW, Photos, 100MSDCF… remontent directement dans le dossier du client ;
 - les dossiers Retouches, Export, Final, 04_LIVRAISON… vont dans le **dossier à part** (PHOTOS RETOUCHEES ou VIDEOS EXPORTEES), les sélections dans **02_SELECTION** ;
 - les vidéos mélangées aux photos vont côté VIDEOS ;

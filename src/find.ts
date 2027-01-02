@@ -3,7 +3,7 @@
 import { api, dirname, fileUrl, type FindHit, isTauri, listen, pickFolder, type SceneFound } from "./api";
 import { background } from "./background";
 import { folderIcon, icon } from "./icons";
-import { carteMois, lireVue, moisDemande, trouver } from "./mois";
+import { carteMois, lecture, lireVue, moisDemande, relire, trouver } from "./mois";
 import { fmtUsd } from "./review";
 import { app, h, modal, plural, settings, toast } from "./ui";
 
@@ -34,18 +34,37 @@ export function openFind() {
   let hits: FindHit[] = [], searching = false, more = false, allDirs = false, allFiles = false;
   let words: SceneFound[] = [], scenes: SceneFound[] | null = null, moved = 0, asking = false, described: number | null = null;
   let timer = 0, raf = 0;
-  let mois: HTMLElement[] = [];
+  let mois: HTMLElement[] = [], pasLus: string[] | null = null;
   const mine = () => m.el.isConnected;
 
   const input = h("input.find-input", { type: "search", placeholder: "Nom d'un dossier, d'un fichier… ou décrivez une photo", value: last, spellcheck: false }) as HTMLInputElement;
   const state = h("div.small.muted.find-state"), out = h("div.find-out");
   const ask = h("button.claude", { onclick: () => void askClaude() }, "✦ Retrouver la photo décrite") as HTMLButtonElement;
-  const m = modal("Chercher", { wide: true, onClose: () => { clearTimeout(timer); job++; void api.findStop(); void off.then((f) => f()); } });
+  const m = modal("Chercher", { wide: true, onClose: () => { clearTimeout(timer); job++; void api.findStop(); void off.then((f) => f()); window.removeEventListener("planche:mois", chercheMois); } });
   m.el.classList.add("find");
   m.body.append(h("div.find-top", input, ask), state, out);
 
   const off = listen<{ job: number; hits: FindHit[] }>("find-hits", (p) => { if (p.job === job && p.hits.length) { hits.push(...p.hits); paint(); } });
   void api.sceneState().then((d) => { described = d.reduce((n, x) => n + x.count, 0); paint(); }).catch(() => { described = 0; });
+
+  // « décembre » : les mois de la liste, et s'il manque des disques dedans, de quoi les lire tout de suite.
+  let frais = true;
+  function chercheMois() {
+    const id = job, d = moisDemande(last);
+    if (d) void lireVue(frais).then((v) => {
+      frais = false;
+      if (id !== job) return;
+      mois = trouver(v, d).slice(0, 12).map((x) => carteMois(x, d, () => go("planche:mois-ouvrir", { id: x.id, q: d.reste.join(" ") })));
+      pasLus = !v.months.length || v.unread.length ? v.unread : null; paint();
+    }, () => {});
+  }
+  window.addEventListener("planche:mois", chercheMois);
+  const lire = () => {
+    const { enCours, texte } = lecture();
+    return h("div.card.soft.mo-lit", enCours ? h("div.spinner") : null,
+      h("span.grow", enCours ? texte + " Les mois vont apparaître ici." : pasLus?.length ? `Pas encore lu mois par mois : ${pasLus.map((x) => `« ${x} »`).join(", ")}.` : "Vos disques n'ont pas encore été lus mois par mois."),
+      enCours ? null : h("button.small.primary", { onclick: () => { void relire(true); } }, "Lire maintenant"));
+  };
 
   const go = (ev: string, detail: unknown) => { m.close(); window.dispatchEvent(new CustomEvent(ev, { detail })); };
   const openHit = (x: { path: string; isDir?: boolean; kind?: string | null }) =>
@@ -76,7 +95,7 @@ export function openFind() {
     const dirs = sorted.filter((x) => x.isDir), files = sorted.filter((x) => !x.isDir);
     ask.disabled = !q || asking;
     state.textContent = asking ? "Claude cherche dans les descriptions de vos photos…" : !q ? (app.volumes.length ? "Je cherche sur : " + [...app.volumes.map((v) => v.config?.name ?? v.name), "cet ordinateur"].join(", ") + "." : "Aucun disque branché : je cherche sur cet ordinateur.")
-      : searching ? "Lecture des disques…" : hits.length || words.length || mois.length || scenes?.length ? "" : `Aucun nom ne contient « ${q} » sur les disques branchés.`;
+      : searching ? "Lecture des disques…" : hits.length || words.length || mois.length || pasLus || scenes?.length ? "" : `Aucun nom ne contient « ${q} » sur les disques branchés.`;
     const sure = scenes?.filter((x) => x.sure) ?? [], close = scenes?.filter((x) => !x.sure) ?? [];
     const seen = new Set(scenes?.map((x) => x.rel));
     const invite = !described && described !== null
@@ -86,6 +105,7 @@ export function openFind() {
       : described ? h("div.row.find-foot", h("span.small.muted.grow", `${plural(described, "photo décrite", "photos décrites")} par Claude.` + (moved ? ` ${plural(moved, "photo a changé", "photos ont changé")} de place : mettez à jour pour les retrouver.` : "")),
         h("button.small", { onclick: () => prepare() }, "Mettre à jour…")) : null;
     out.replaceChildren(...[
+      pasLus ? lire() : null,
       ...(mois.length ? [h("h3", "Par mois", h("span.count", String(mois.length))), h("div.mo-cartes", ...mois)] : []),
       ...photos("Photos qui correspondent", sure), ...photos("Photos proches de la demande", close),
       scenes && !scenes.length && !asking ? h("p.muted", "Claude n'a trouvé aucune photo de ce genre parmi celles qu'il a regardées.") : null,
@@ -97,11 +117,10 @@ export function openFind() {
 
   async function search() {
     const q = (last = input.value.trim()), id = ++job;
-    hits = []; words = []; mois = []; scenes = null; moved = 0; more = false; allDirs = allFiles = false; asking = false;
+    hits = []; words = []; mois = []; pasLus = null; scenes = null; moved = 0; more = false; allDirs = allFiles = false; asking = false;
     if (q.length < 2) { searching = false; void api.findStop(); draw(); return; }
     searching = true; draw();
-    const d = moisDemande(q);
-    if (d) void lireVue().then((v) => { if (id === job) { mois = trouver(v, d).slice(0, 12).map((x) => carteMois(x, d, () => go("planche:mois-ouvrir", { id: x.id, q: d.reste.join(" ") }))); paint(); } }, () => {});
+    chercheMois();
     void api.sceneWords(q).then((r) => { if (id === job) { words = r.photos; moved = r.moved; paint(); } }).catch(() => {});
     try {
       const home = (await api.homeDirs().catch(() => [])).filter((d) => d.name !== "Accueil").map((d) => d.path);
