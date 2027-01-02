@@ -6,7 +6,7 @@ import { makeVideoThumb } from "./browser";
 import { hasLook } from "./looks";
 import { canLook } from "./looks-page";
 import { folderIcon } from "./icons";
-import { runJob } from "./jobs";
+import { binFiles, runJob } from "./jobs";
 import { openOrganizer } from "./organize";
 import { diskNews, diskOrganizerMenuItems, isDriveRoot, undoLastDiskRun } from "./diskorg";
 import { clientPicks, clientRemarks, pickKey, recoverSelection, remarkBadges, remarkCard } from "./online";
@@ -246,6 +246,7 @@ export class Library {
       h("button.or", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
       h("button.av", { "data-g": "Les photos choisies", title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "★ Mettre dans Sélection"),
       h("button", { title: "Livrer les photos finies : le client reçoit un lien et télécharge en haute définition (photos choisies, ou tout le dossier)", onclick: () => { const l = this.withAll(this.targets().filter((x) => this.sel.has(x.path))), ph = l.filter((x) => isPhoto(x) || (!x.isDir && isFilm(x))), d = l.length === 1 && l[0].isDir ? l[0].path : this.cwd; if (ph.length) void openAlbum(dirname(ph[0].path), ph.map((x) => x.path)); else if (d) void openAlbum(d); } }, "Livrer au client"),
+      h("button.rouge", { title: "Mettre ce qui est choisi à la corbeille (touche supprimer)", onclick: () => void this.trash() }, "🗑 Supprimer"),
       boutonPlus((ev) => [
         { label: "Nouveau dossier…", key: "Ctrl/Cmd+Maj+N", action: () => this.newFolder() },
         { label: "Nouveau client…", action: () => openNewClient({ drive: app.volumes.find((v) => this.cwd && isInside(this.cwd, v.path))?.path }) }, "-",
@@ -1170,7 +1171,7 @@ export class Library {
 
   async trash() {
     const list = this.withAll(this.targets());
-    if (!list.length) return;
+    if (!list.length) return void toast("Cliquez d'abord sur ce que vous voulez supprimer (Cmd ou Ctrl + clic pour en choisir plusieurs).");
     if (list.length === 1 && list[0].isDir) { await this.browser.deleteFolder(list[0].path); return this.refresh(); }
     const dirs = list.filter((x) => x.isDir).length;
     if (!(await confirmBox("Mettre à la corbeille ?", `${plural(list.length, "élément")}${dirs ? ` dont ${plural(dirs, "dossier")} avec tout leur contenu` : ""}. Vous pourrez les récupérer dans la corbeille.${list.some((x) => isExportsPlace(x.path)) ? " Attention : il y a vos photos retouchées ou vos vidéos finales dedans." : ""}`, "Mettre à la corbeille", true))) return;
@@ -1178,7 +1179,7 @@ export class Library {
     const rescued = dirs ? await guardExports(list.filter((x) => x.isDir).map((x) => x.path)) : [];
     if (!rescued) return this.refresh();
     try {
-      await api.trashFiles(list.map((x) => x.path));
+      await binFiles(list.map((x) => x.path));
       toast(`${plural(list.length, "élément")} mis à la corbeille`, "ok", 2000);
     } catch (e) {
       if (rescued.length) screens.moved(rescued); // dossiers restés là : la mise à l'abri s'annule
@@ -1510,8 +1511,8 @@ export class Library {
       case "End": return step(n);
       case "Enter": { e.preventDefault(); const it = this.shown[this.cur]; if (it) this.openItem(it); return; }
       case " ": e.preventDefault(); return this.quickLook();
-      case "Backspace": if (!this.targets().length || this.mode === "columns") { e.preventDefault(); this.up(); return; } break;
-      case "Delete": e.preventDefault(); return void this.trash();
+      // Sur un Mac, la touche « supprimer » envoie Backspace.
+      case "Backspace": case "Delete": e.preventDefault(); return void this.trash();
       case "F2": { e.preventDefault(); if (e.shiftKey || this.targets().length > 1) return void this.batchRename(); const it = this.shown[this.cur]; if (it) this.rename(it); return; }
       case "c": case "C": e.preventDefault(); return this.quickLook(undefined, true);
       case "p": case "P": e.preventDefault(); return this.slideshow();

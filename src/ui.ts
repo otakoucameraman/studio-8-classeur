@@ -330,6 +330,9 @@ export function projectFolderName(name: string, dateStr: string): string {
 export function shootFolderPath(dateStr: string, name: string, layout?: { tree?: string; weekly?: boolean }, category?: string): string[] {
   const n = name.trim() || "…";
   if (byClient(layout, category)) return [...shootPath(dateStr, layout, category), isPlainName(n) ? n : projectFolderName(n, dateStr)];
+  // Modèle : sous son nom, toutes ses séances ensemble (Layout::by_name).
+  const own = trailingDate(n)?.base ?? n;
+  if (category === "perso" && layoutTree(layout) === "jour" && name.trim() && isPlainName(own)) return [own, dateStr.slice(0, 4), projectFolderName(n, dateStr)];
   return [...shootPath(dateStr, layout), layoutTree(layout) === "jour" && name.trim() ? projectFolderName(n, dateStr) : n];
 }
 /** Dossier à part des photos retouchées (ou vidéos exportées) d'une séance, depuis la racine du disque :
@@ -454,6 +457,8 @@ export interface Settings {
   /** Modèle de métadonnées du studio (auteur, copyright, lieu). */
   libIptcPreset: { creator: string; rights: string; city: string; country: string };
   /** Piles : regrouper les rafales (vues à quelques secondes d'écart). */
+  /** Petits sons (travail terminé, bulles). */
+  sons: boolean;
   libStacks: boolean;
   /** Écart maximal entre deux vues d'une même pile, en secondes. */
   libStackGap: number;
@@ -522,6 +527,7 @@ export const DEFAULTS: Settings = {
   libQuickInfo: false,
   libKeywordSets: ["Mariage", "Portrait", "Anniversaire", "Corporate", "Studio", "Extérieur", "Famille", "Détails"],
   libIptcPreset: { creator: "Sixtine Studio 8", rights: "© Sixtine Studio 8", city: "Abidjan", country: "Côte d'Ivoire" },
+  sons: true,
   libStacks: false,
   libStackGap: 2,
   libClip: false,

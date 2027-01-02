@@ -6,7 +6,7 @@
 //! 3. Les empreintes proches sont réunies ; les noms donnés par le photographe sont gardés et
 //!    reconnus dans les dossiers suivants. Dans le doute on demande, on ne mélange pas.
 
-use crate::{exifinfo, files, find as search, render, scan};
+use crate::{diskorg, exifinfo, files, find as search, render, scan};
 use base64::Engine as _;
 use half::f16;
 use image::{DynamicImage, RgbImage};
@@ -664,6 +664,8 @@ pub struct Card {
     /// « n12 » : groupe gardé en mémoire ; « c… » : groupe trouvé, pas encore nommé.
     pub id: String,
     pub name: Option<String>,
+    /// Sans nom : celui du dossier où c'est le visage le plus vu. Une proposition, jamais gardée sans un oui.
+    pub hint: Option<String>,
     /// Nombre de photos du dossier.
     pub count: usize,
     /// Portrait (data:image/jpeg) pour une personne.
@@ -915,7 +917,7 @@ fn sort(dir: &Path, seen: &[(String, String, Seen)], unread: usize) -> R<People>
                 cover = p.1;
             }
             last.items.insert(id.clone(), g.items.iter().filter(|i| items[**i].photo.is_some()).map(|i| items[*i].id.clone()).collect());
-            cards.push(Card { name: g.grp.and_then(|n| names.get(&n)).and_then(|x| x.1.clone()), id, count: twin.iter().filter(|t| g.photos.contains(t)).count(), face, cover: seen[cover].0.clone() });
+            cards.push(Card { hint: None, name: g.grp.and_then(|n| names.get(&n)).and_then(|x| x.1.clone()), id, count: twin.iter().filter(|t| g.photos.contains(t)).count(), face, cover: seen[cover].0.clone() });
         }
         if person { out.persons = cards } else { out.places = cards }
     }
@@ -1207,6 +1209,7 @@ struct Whole {
     items: Vec<String>,
     /// Le meilleur portrait : clé de la photo, numéro du visage.
     best: Option<(String, usize)>,
+    hint: Option<String>,
 }
 struct All {
     shots: Vec<Shot>,
@@ -1362,7 +1365,7 @@ fn gather_all(dir: &Path) -> R<All> {
         }
         let best = best_of(&l).or_else(|| known.iter().find(|x| x.grp == Some(*g)).and_then(|x| { let (k, n) = x.id[2..].rsplit_once('#')?; Some((k.into(), n.parse().ok()?)) }));
         let (shots, items) = join(&l);
-        who.push(Whole { id: format!("n{g}"), name: name.clone(), shots, items, best });
+        who.push(Whole { id: format!("n{g}"), name: name.clone(), shots, items, best, hint: None });
     }
     // shortcut: 1500 groupes d'inconnus au plus, les plus vus ; en garder davantage si des visages manquent.
     let mut lost: Vec<(usize, &Bit)> = bits.iter().enumerate().flat_map(|(p, l)| l.iter().filter(|b| b.grp.is_none() && b.shots.len() >= OFTEN).map(move |b| (p, b))).collect();
@@ -1377,9 +1380,38 @@ fn gather_all(dir: &Path) -> R<All> {
     for g in gather(&items, SAME_FACE, &Rules { alone: false, apart: &split, not: &HashSet::new() }) {
         let l: Vec<&Bit> = g.items.iter().map(|i| lost[*i].1).collect();
         let (shots, items) = join(&l);
-        who.push(Whole { id: unnamed(items.iter()), name: None, shots, items, best: best_of(&l) });
+        who.push(Whole { id: unnamed(items.iter()), name: None, shots, items, best: best_of(&l), hint: None });
     }
+    guess(&shots, &mut who);
     Ok(All { shots, who })
+}
+/// Le visage le plus vu d'une séance porte le plus souvent le nom du dossier. Deux visages presque autant vus, ou ce nom
+/// déjà porté par quelqu'un dans la séance : rien n'est proposé.
+fn guess(shots: &[Shot], who: &mut [Whole]) {
+    // Séance -> nom du dossier, et pour chaque personne les photos où elle est (RAW et JPEG du même nom : une seule).
+    let mut of: HashMap<(&str, &str), (String, HashMap<usize, HashSet<String>>)> = HashMap::new();
+    let mut read: HashMap<&str, Option<(&str, String)>> = HashMap::new();
+    for (w, x) in who.iter().enumerate() {
+        for i in &x.shots {
+            let t = &shots[*i];
+            if let Some((d, n)) = read.entry(&t.dir).or_insert_with(|| diskorg::person_in(&t.dir).and_then(|(d, n)| Some((d, n?)))) {
+                of.entry((&t.vol, d)).or_insert_with(|| (n.clone(), HashMap::new())).1.entry(w).or_default().insert(search::stem(&t.name));
+            }
+        }
+    }
+    let mut votes: HashMap<usize, HashMap<String, (usize, String)>> = HashMap::new();
+    for (n, seen) in of.into_values() {
+        let mut l: Vec<(usize, usize)> = seen.iter().map(|(w, p)| (p.len(), *w)).collect();
+        l.sort_unstable_by(|a, b| b.cmp(a));
+        let (top, w) = l[0];
+        let taken = l.iter().any(|x| who[x.1].name.as_ref().is_some_and(|m| m.to_lowercase() == n.to_lowercase()));
+        if who[w].name.is_none() && top >= OFTEN && !taken && l.get(1).is_none_or(|x| x.0 * 5 <= top * 4) {
+            votes.entry(w).or_default().entry(n.to_lowercase()).or_insert((0, n)).0 += top;
+        }
+    }
+    for (w, l) in votes {
+        who[w].hint = l.into_values().max().map(|x| x.1);
+    }
 }
 /// « Ce n'est pas la même personne », traduit en numéros.
 fn pairs<'a>(apart: &[(String, String)], at: impl Iterator<Item = (&'a str, usize)>) -> HashSet<(usize, usize)> {
@@ -1411,7 +1443,7 @@ fn everyone(dir: &Path, vs: &[search::Vol]) -> R<Everyone> {
             None => None,
         };
         let cover = w.shots.iter().find_map(|i| spot(vs, &a.shots[*i])).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        persons.push(Card { id: w.id.clone(), name: w.name.clone(), count: n, face, cover });
+        persons.push(Card { id: w.id.clone(), name: w.name.clone(), hint: w.hint.clone(), count: n, face, cover });
     }
     Ok(Everyone { persons, photos: a.shots.len() })
 }
@@ -1719,7 +1751,14 @@ pub fn analyze(app: &AppHandle, paths: Vec<String>) -> R<People> {
     };
     let seen = read_all(&dir, &paths, &|| STOP.load(Ordering::SeqCst), &progress)?;
     index(&dir, &search::vols(), &seen)?;
-    sort(&dir, &seen, paths.len() - seen.len())
+    let mut out = sort(&dir, &seen, paths.len() - seen.len())?;
+    // Le même visage, vu sur tous les disques, a pu recevoir une proposition de nom.
+    let a = all(&dir)?;
+    let hints: HashMap<&str, &String> = a.who.iter().filter_map(|w| Some((w.hint.as_ref()?, w))).flat_map(|(h, w)| w.items.iter().map(move |i| (i.as_str(), h))).collect();
+    for c in out.persons.iter_mut().filter(|c| c.name.is_none()) {
+        c.hint = items_of(&c.id).iter().find_map(|i| hints.get(i.as_str())).map(|h| h.to_string());
+    }
+    Ok(out)
 }
 
 async fn work<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
@@ -2009,6 +2048,38 @@ mod tests {
         assert_eq!((r.persons[0].id.clone(), r.persons[0].name.as_deref()), (id, Some("Awa")));
         assert_eq!(split(&d, &files, &|| true, &|_, _| {}).unwrap_err(), "Analyse arrêtée.");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Le visage le plus vu d'un dossier reçoit son nom en proposition ; rien n'est gardé sans un oui.
+    #[test]
+    fn the_folder_names_its_main_face() {
+        let d = tmp("devine");
+        let vs = [search::Vol { id: "un".into(), disk: "UN".into(), root: "/x".into(), card: false }];
+        let mut l = Vec::new();
+        let mut put = |rel: &str, n: usize, who: &[usize]| {
+            for _ in 0..n {
+                let i = l.len();
+                let x = Seen { faces: who.iter().map(|k| Face { b: [0.1, 0.1, 0.2, 0.2], score: 0.9, v: near(*k, i, 128), pic: vec![1] }).collect(), place: near(5, i, 128) };
+                l.push((format!("/x/{rel}/I{i}.NEF"), format!("k{i}"), x));
+            }
+        };
+        put("CLIENTS/Awa - 12 décembre", 6, &[1]);
+        put("CLIENTS/Awa - 12 décembre/02_SELECTION", 3, &[1, 2]);
+        put("CLIENTS/Fatou", 4, &[3]);
+        put("CLIENTS/Fatou", 4, &[4]);
+        put("MARIAGES/Mariage Yao & Ama", 9, &[6]);
+        put("PERSO/Mireille", 5, &[7]);
+        index(&d, &vs, &l).unwrap();
+        let hints = || { let a = all(&d).unwrap(); let mut h: Vec<(usize, Option<String>)> = a.who.iter().map(|w| (w.shots.len(), w.hint.clone())).collect(); h.sort(); h };
+        let some = |n: &str| Some(n.to_string());
+        // Fatou : deux visages autant vus. Le mariage : deux noms. Personne n'est nommé d'office.
+        assert_eq!(hints(), [(3, None), (4, None), (4, None), (5, some("Mireille")), (9, None), (9, some("Awa"))]);
+        assert!(known(&d).unwrap().is_empty());
+        // Nommée : plus rien à proposer, ni à un autre visage de sa séance.
+        let awa = all(&d).unwrap().who.iter().find(|w| w.hint.as_deref() == Some("Awa")).unwrap().id.clone();
+        name(&d, "p", &[awa], Some("Awa")).unwrap();
+        assert_eq!(hints().iter().filter(|h| h.1.is_some()).count(), 1);
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// Vrais fichiers (vides) sur deux « disques », visages inventés : personne n'a besoin des modèles.

@@ -4,7 +4,7 @@ import { hasLook } from "./looks";
 import { canLook } from "./looks-page";
 import { folderIcon, kindKeyOf, MAIN_KINDS, setFolderColor, setFolderKind, symbolSvg, TONES } from "./icons";
 import { askName, boutonPlus, contextMenu, MenuItem } from "./menu";
-import { runJob } from "./jobs";
+import { binFiles, runJob } from "./jobs";
 import { cleanUnused, setDriveRole } from "./settings-view";
 import { deliveryDialog } from "./delivery";
 import { editFollowDialog, followLine } from "./suivi";
@@ -267,6 +267,7 @@ export class Browser {
       h("span.si.muted", "Montrer"), rateBar(this.f, rebuild), simple ? null : h("div.grp", ...dots), picked, search, more, h("div.grow"),
       h("div.actions",
         h("button.or", { title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "Mettre dans Sélection"),
+        h("button.rouge", { title: "Mettre les photos choisies à la corbeille (touche supprimer)", onclick: () => void this.trash(this.cibles()) }, "🗑 Supprimer"),
         h("button.av", { "data-g": "Envoyer", "data-nom": "Exporter en JPEG", title: "Exporter des JPEG pour le client (Ctrl+E)", onclick: () => this.exportSel() }, "Exporter JPEG"),
         boutonPlus(() => [
           { label: "Copier la sélection vers…", key: "Ctrl/Cmd+Maj+C", action: () => this.copyDialog(this.targets()) },
@@ -472,7 +473,7 @@ export class Browser {
       els.push(h("button.crumb", { onclick: () => this.open(target) }, p));
       if (i < parts.length - 1) els.push(h("span.crumb-sep", "›"));
     });
-    this.crumbs.replaceChildren(h("button.icon", { title: "Dossier parent (Retour arrière)", onclick: () => this.folder && this.open(dirname(this.folder)) }, "↑"), ...els.slice(-9),
+    this.crumbs.replaceChildren(h("button.icon", { title: "Dossier parent", onclick: () => this.folder && this.open(dirname(this.folder)) }, "↑"), ...els.slice(-9),
       h("button.icon.av", { "data-g": "Ce dossier", title: "Actualiser (F5)", onclick: () => this.folder && this.open(this.folder) }, "↻"),
       h("button.icon.av", { "data-nom": "Voir le dossier sur le disque", title: "Afficher dans le Finder / l'Explorateur", onclick: () => this.folder && reveal(this.folder) }, "⧉"));
   }
@@ -857,11 +858,11 @@ export class Browser {
   }
 
   async trash(list: Entry[]) {
-    if (!list.length) return;
+    if (!list.length) return toast("Cliquez d'abord sur la photo à supprimer (Cmd ou Ctrl + clic pour en choisir plusieurs).");
     // Toujours une confirmation (cahier des charges) ; les fichiers restent dans la corbeille.
     if (!(await confirmBox("Mettre à la corbeille", `${list.length === 1 ? "« " + list[0].name + " »" : plural(list.length, "fichier")} (et ${list.length === 1 ? "son XMP" : "leurs XMP"}) ${list.length === 1 ? "ira" : "iront"} à la corbeille. Vous pourrez ${list.length === 1 ? "la" : "les"} récupérer depuis la corbeille du système.`, "Mettre à la corbeille", true))) return;
     // L'écran est mis à jour d'abord ; en cas d'échec, les fichiers reviennent.
-    const before = this.all;
+    const before = this.all, where = this.folder;
     const gone = new Set(list.map((e) => e.path));
     this.all = this.all.filter((e) => !gone.has(e.path));
     this.sel.clear();
@@ -869,11 +870,12 @@ export class Browser {
     if (this.cur >= 0) this.setCursor(Math.min(this.cur, this.view.length - 1), false);
     if (this.viewer) this.viewer.reset();
     try {
-      await api.trashFiles(list.map((e) => e.path));
-      toast(plural(list.length, "fichier") + " à la corbeille", "ok", 1500);
+      await binFiles(list.map((e) => e.path));
+      toast(plural(list.length, "fichier") + " à la corbeille", "ok", 2500);
     } catch (e) {
-      this.all = before; this.refilter(); this.viewer?.reset();
-      toast("Échec de la mise à la corbeille : " + e, "err");
+      // Une partie a pu partir : on relit le disque au lieu de tout remettre à l'écran.
+      if (this.folder === where && where) await this.open(where); else if (!where) { this.all = before; this.refilter(); this.viewer?.reset(); }
+      toast("Mise à la corbeille : " + e, "err", 9000);
     }
   }
 
@@ -1277,7 +1279,8 @@ export class Browser {
       case "g": case "G": e.preventDefault(); this.poserVue("grille"); break;
       case "e": case "E": e.preventDefault(); this.poserVue("image"); break;
       case "c": case "C": e.preventDefault(); this.poserVue("comparer"); break;
-      case "Backspace": e.preventDefault(); if (this.folder) this.open(dirname(this.folder)); break;
+      // Sur un Mac, la touche « supprimer » envoie Backspace : elle supprime (après confirmation), elle ne change pas de dossier.
+      case "Backspace": e.preventDefault(); void this.trash(list); break;
       case "Tab": e.preventDefault(); basculer("trier"); setTimeout(() => { this.layout(); this.render(true); }, 0); break;
     }
   }

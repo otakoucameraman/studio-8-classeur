@@ -121,8 +121,17 @@ fn place(l: &drives::Layout, c: &[String]) -> Place {
     if c.len() == 2 {
         return Place::TreeLoose(video);
     }
-    if !(c[2].len() == 4 && c[2].chars().all(|x| x.is_ascii_digit())) {
-        return Place::Outside;
+    let year = |s: &str| s.len() == 4 && s.chars().all(|x| x.is_ascii_digit());
+    if !year(&c[2]) {
+        // PERSO/Awa/2026/Awa - 12 décembre : un dossier par modèle.
+        if !l.by_name(&cat.key, &c[2]) || !c.get(3).is_some_and(|s| year(s)) {
+            return Place::Outside;
+        }
+        return match c.get(4) {
+            None => Place::TreeLoose(video),
+            Some(n) if shoots::project_date(n).is_some() => Place::Project(video, 5, l.raw_in_root && c.get(5).is_some_and(|s| old_work_dir(s))),
+            Some(_) => Place::Outside,
+        };
     }
     if c.len() == 3 {
         return Place::TreeLoose(video);
@@ -151,7 +160,9 @@ fn place(l: &drives::Layout, c: &[String]) -> Place {
     if day_like {
         return Place::Old(video, if c.len() >= 6 { 6 } else { 0 });
     }
-    if old_month && by_day {
+    // Un modèle encore rangé par mois.
+    let model = shoots::project_date(&c[4]).is_some_and(|(n, ..)| l.by_name(&cat.key, &n));
+    if (old_month || model) && by_day {
         return Place::Old(video, 5);
     }
     // PHOTOS/<cat>/<année>/<Mois>/<projet>/… : à sa place. 01_RAW dedans : ancien format (sauf si le

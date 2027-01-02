@@ -119,7 +119,7 @@ fn place(req: &ClientReq) -> Result<Place, String> {
     let (y, m, d) = ymd;
     let folder = files::sanitize(&layout.folder_for(&cat.key, &name, y, m, d));
     let mut dirs = [false, true].map(|video| {
-        let parent = drives::shoot_parent(&root, &layout, video, &cat, y, m, d);
+        let parent = drives::shoot_parent(&root, &layout, video, &cat, &name, y, m, d);
         // « stella » tapé en minuscules : c'est le dossier « Stella » déjà là.
         let there = shoots::subdirs(&parent).into_iter().find(|s| shoots::fold(&label(s)) == shoots::fold(&folder));
         there.unwrap_or_else(|| parent.join(&folder))

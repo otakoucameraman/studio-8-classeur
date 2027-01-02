@@ -21,6 +21,7 @@ interface Host {
   /** Ces visages portent maintenant ce nom. */
   renamed: (from: string[], id: string, name: string) => void;
 }
+const HINT = "Nom du dossier où c'est le visage le plus vu. Cliquer pour le garder ou le corriger.";
 const stem = (n: string) => n.replace(/\.[^.]+$/, "").toLowerCase();
 const fr = (n: number) => n.toLocaleString("fr-FR");
 
@@ -80,12 +81,13 @@ export class Who {
     this.side.replaceChildren(
       h("h3", "Personnes", h("button.mini", { title: "Voir toutes les personnes", onclick: () => this.host.tab() }, "Tout voir")),
       named.length ? h("div.who-grid.p", ...named.slice(0, 12).map((c) => this.face(c))) : none,
+      ...(lost.some((c) => c.hint) ? [this.keepBtn(lost)] : []),
       ...(lost.length ? [h("button.small.who-go", { onclick: () => this.host.tab() }, `${plural(lost.length, "visage")} à nommer`)] : []),
       ...(named.length || lost.length ? [] : [look()]));
     this.everyone.replaceChildren(
       h("h3", `Mes personnes (${named.length})`),
       named.length ? h("div.who-grid.p", ...named.map((c) => this.face(c))) : none.cloneNode(true),
-      ...(lost.length ? [h("h3", `À nommer (${lost.length})`), h("div.who-grid.p", ...lost.map((c) => this.face(c)))] : []),
+      ...(lost.length ? [h("h3", `À nommer (${lost.length})`), lost.some((c) => c.hint) ? this.keepBtn(lost) : null, h("div.who-grid.p", ...lost.map((c) => this.face(c)))] : []),
       h("div.who-look", look(named.length ? "" : ".primary"), this.looked ? h("span.small.muted", `${plural(this.looked, "photo déjà regardée", "photos déjà regardées")}`) : null));
   }
 
@@ -104,7 +106,31 @@ export class Who {
         { label: "Oublier cette personne…", danger: true, disabled: !c.id.startsWith("n"), action: () => void this.forget("p", c) },
       ]),
     }, faceImg(c), h("span.who-n", fr(c.count)),
-    c.name ? h("span.who-name", c.name) : h("button.who-name.no", { title: "Cliquer pour écrire le nom", onclick: (e: Event) => { e.stopPropagation(); void this.name("p", [c.id]); } }, "Qui est-ce ?"));
+    c.name ? h("span.who-name", c.name) : h("button.who-name" + (c.hint ? ".maybe" : ".no"), { title: c.hint ? HINT : "Cliquer pour écrire le nom", onclick: (e: Event) => { e.stopPropagation(); void this.name("p", [c.id]); } }, c.hint ? `${c.hint} ?` : "Qui est-ce ?"));
+  }
+
+  private keepBtn(lost: PersonCard[]) {
+    const n = lost.filter((c) => c.hint).length;
+    return h("button.small.primary.who-go", { title: "Je propose le nom du dossier au visage le plus vu dedans", onclick: () => this.keep(lost.filter((c) => c.hint)) }, n > 1 ? `Vérifier les ${n} noms trouvés` : "Vérifier le nom trouvé");
+  }
+
+  /** Les noms lus dans les dossiers : le photographe corrige ce qui est faux, puis garde tout d'un coup. */
+  private keep(list: PersonCard[]) {
+    const m = modal("Noms trouvés dans vos dossiers");
+    const used = new Set(this.all.flatMap((c) => c.name ? [c.name.trim().toLowerCase()] : []));
+    const rows = list.map((c) => {
+      // Un nom déjà pris réunirait deux visages : cela se choisit, jamais d'office.
+      const key = c.hint!.trim().toLowerCase(), twice = used.has(key);
+      used.add(key);
+      const input = h("input", { type: "text", value: twice ? "" : c.hint!, placeholder: "Laisser sans nom", spellcheck: false, list: "who-known" }) as HTMLInputElement;
+      const same = twice ? h("button.small", { title: `Réunir ce visage avec ${c.hint}`, onclick: () => { input.value = c.hint!; same!.remove(); } }, `C'est aussi ${c.hint}`) : null;
+      return { c, input, row: h("div.who-row.p", faceImg(c), input, same, h("span.small.muted", plural(c.count, "photo"))) };
+    });
+    m.body.append(whoKnown(), h("p.small.muted", "J'ai donné au visage le plus vu le nom de son dossier. Corrigez ce qui est faux, videz ce que vous ne savez pas."), h("div.who-rows", ...rows.map((r) => r.row)));
+    m.foot.append(h("div.grow"), h("button", { onclick: () => m.close() }, "Annuler"), h("button.primary", { onclick: () => {
+      m.close();
+      void this.act(async () => { for (const { c, input } of rows) { const n = input.value.trim(); if (!n) continue; const id = await api.peopleName("p", [c.id], n); this.follow("p", [c.id], id); this.host.renamed([c.id], id, n); } });
+    } }, "Garder ces noms"));
   }
 
   private async forget(k: Kind, c: PersonCard) {
@@ -259,7 +285,7 @@ export class Who {
     const list = k === "p" ? [...this.all, ...this.cards(k)] : this.cards(k);
     const c = list.find((x) => x.id === ids[0]);
     const client = k === "p" && !c?.name && !list.some((x) => sameName(x.name, this.host.client())) ? this.host.client() : "";
-    const n = await askName(k === "p" ? "Qui est-ce ?" : "Quel est ce décor ?", c?.name ?? client, "Enregistrer", [...new Set(list.map((x) => x.name).filter((x): x is string => !!x))]);
+    const n = await askName(k === "p" ? "Qui est-ce ?" : "Quel est ce décor ?", c?.name ?? c?.hint ?? client, "Enregistrer", [...new Set(list.map((x) => x.name).filter((x): x is string => !!x))]);
     if (!n) return;
     await this.act(async () => {
       const id = await api.peopleName(k, ids, n);
@@ -324,7 +350,7 @@ export class Who {
         { label: k === "p" ? "Oublier cette personne…" : "Oublier ce décor…", danger: true, disabled: !c.id.startsWith("n"), action: () => void this.forget(k, c) },
       ]),
     }, faceImg(c, k), h("span.who-n", String(c.count)),
-    h("button.who-name" + (c.name ? "" : ".no"), { title: "Cliquer pour écrire le nom", onclick: (e: Event) => { e.stopPropagation(); void this.name(k, [c.id]); } }, c.name ?? (k === "p" ? "Qui est-ce ?" : this.title(k, c))));
+    h("button.who-name" + (c.name ? "" : c.hint ? ".maybe" : ".no"), { title: !c.name && c.hint ? HINT : "Cliquer pour écrire le nom", onclick: (e: Event) => { e.stopPropagation(); void this.name(k, [c.id]); } }, c.name ?? (c.hint ? `${c.hint} ?` : k === "p" ? "Qui est-ce ?" : this.title(k, c))));
     return t;
   }
 

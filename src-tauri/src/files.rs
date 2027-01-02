@@ -446,31 +446,74 @@ pub(crate) fn shared_xmp(f: &Path, leaving: &HashSet<PathBuf>, seen: &mut Stems)
 /// Fichiers à retirer : les fichiers demandés et leur XMP s'il ne sert à aucun autre fichier.
 fn with_sidecars(files: &[String]) -> (HashSet<PathBuf>, Vec<PathBuf>) {
     let set: HashSet<PathBuf> = files.iter().map(PathBuf::from).collect();
-    let mut targets: Vec<PathBuf> = set.iter().cloned().collect();
+    let mut targets = set.clone();
     let mut seen = Stems::new();
     for f in &set {
         // Le développement est propre à ce fichier : il part toujours avec lui.
         for dev in [crate::raw::sidecar(f), crate::raw::store_path(f)] {
-            if dev.exists() && !targets.contains(&dev) {
-                targets.push(dev);
+            if dev.exists() {
+                targets.insert(dev);
             }
         }
         let sc = xmp::sidecar(f);
-        if !sc.exists() || targets.contains(&sc) {
-            continue;
-        }
-        if !shared_xmp(f, &set, &mut seen) {
-            targets.push(sc);
+        if sc.exists() && !shared_xmp(f, &set, &mut seen) {
+            targets.insert(sc);
         }
     }
-    (set, targets)
+    (set, targets.into_iter().collect())
+}
+
+/// Au-delà, la corbeille du Mac se remplit sans passer par le Finder : il traite les fichiers un par un, abandonne au
+/// bout de deux minutes, puis tout recommence. En dessous, il garde son « Remettre » du clic droit.
+#[cfg(target_os = "macos")]
+const FINDER: usize = 20;
+/// Un paquet : assez petit pour montrer l'avancement.
+const PACK: usize = 50;
+
+/// Met ces éléments à la corbeille ; rend ceux qui sont restés, et pourquoi. `said` : combien sont traités.
+pub(crate) fn bin(paths: &[PathBuf], said: &dyn Fn(usize)) -> (Vec<PathBuf>, Option<String>) {
+    #[cfg(target_os = "macos")]
+    let ctx = {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        if paths.len() <= FINDER && trash::delete_all(paths).is_ok() {
+            said(paths.len());
+            return (vec![], None);
+        }
+        let mut c = trash::TrashContext::default();
+        c.set_delete_method(DeleteMethod::NsFileManager);
+        c
+    };
+    #[cfg(not(target_os = "macos"))]
+    let ctx = trash::TrashContext::default();
+    let here = |p: &&PathBuf| fs::symlink_metadata(p).is_ok();
+    let mut why = None;
+    for (i, part) in paths.chunks(PACK).enumerate() {
+        let l: Vec<&PathBuf> = part.iter().filter(here).collect();
+        if !l.is_empty() && ctx.delete_all(&l).is_err() {
+            // Un élément bloque le paquet : les autres partent quand même.
+            for p in l.into_iter().filter(here) {
+                if let Err(e) = ctx.delete(p) {
+                    why = Some(e.to_string());
+                }
+            }
+        }
+        said((i * PACK + part.len()).min(paths.len()));
+    }
+    let left: Vec<PathBuf> = paths.iter().filter(here).cloned().collect();
+    let why = if left.is_empty() { None } else { why.or(Some("refusé par le système".into())) };
+    (left, why)
 }
 
 /// Met des fichiers à la corbeille, avec leur XMP s'il ne sert à aucun autre fichier.
-pub fn trash(files: &[String]) -> Result<usize, String> {
+pub fn trash(files: &[String], said: &dyn Fn(usize, usize)) -> Result<usize, String> {
     let (set, targets) = with_sidecars(files);
-    trash::delete_all(&targets).map_err(|e| e.to_string())?;
-    Ok(set.len())
+    let (left, why) = bin(&targets, &|n| said(n, targets.len()));
+    let stay = left.iter().filter(|p| set.contains(*p)).count();
+    match why {
+        Some(w) if stay > 0 && stay < set.len() => Err(format!("{} sur {} sont partis, {stay} sont restés ({w})", set.len() - stay, set.len())),
+        Some(w) if stay > 0 => Err(w),
+        _ => Ok(set.len()),
+    }
 }
 
 /// Supprime définitivement (sans corbeille). Renvoie les fichiers qui n'ont pas pu l'être.

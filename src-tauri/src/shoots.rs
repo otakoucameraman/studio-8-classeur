@@ -540,6 +540,8 @@ pub fn role_in(dir: &Path, month_seen: bool, dated: bool) -> Role {
         Kind::Date | Kind::Mixed => {
             if direct_media(dir) == 0 && named_subs(dir) >= 2 { Role::Container } else { Role::Shoot }
         }
+        // PERSO/Awa/2026/Awa - 12 décembre : « Awa » range les séances d'un modèle.
+        Kind::Name if direct_media(dir) == 0 && subdirs(dir).iter().any(|s| classify(&name_of(s)) == Kind::Year) => Role::Container,
         Kind::Name => Role::Shoot,
     }
 }

@@ -68,7 +68,7 @@ export interface Volume { name: string; path: string; config: DriveConfig | null
 /** Une personne ou un décor reconnu. « n12 » : gardé en mémoire ; « c… » : trouvé, pas encore nommé. */
 /** Une carte répartie par personne ; un fichier absent de `of` est à vérifier. */
 export interface PeopleSplit { persons: PersonCard[]; of: Record<string, string>; asks: People["asks"] }
-export interface PersonCard { id: string; name: string | null; count: number; face: string | null; cover: string }
+export interface PersonCard { id: string; name: string | null; /** Nom proposé d'après le dossier. */ hint?: string | null; count: number; face: string | null; cover: string }
 export interface PersonSpot { path: string; disk: string; rel: string; count: number; cover: string; names: string[] }
 export interface PersonWhere { id: string; name: string | null; folders: PersonSpot[]; photos: number; moved: number }
 export interface People {
@@ -198,7 +198,7 @@ export const api = {
   writeIptc: (paths: string[], patch: IptcPatch) => call<[string, string][]>("write_iptc", { paths, patch }),
   copyFiles: (files: string[], dest: string, pattern: string | null, project: string | null, job?: string) =>
     call<Report>("copy_files", { files, dest, pattern, start: 1, project, job }),
-  trashFiles: (files: string[]) => call<number>("trash_files", { files }),
+  trashFiles: (files: string[], job?: string) => call<number>("trash_files", { files, job }),
   /** Suppression définitive : renvoie [chemin, erreur] pour ce qui a échoué. */
   teamPublish: (dir: string, member: string, data: unknown) => call<void>("team_publish", { dir, member, data }),
   teamRead: (dir: string) => call<unknown[]>("team_read", { dir }),

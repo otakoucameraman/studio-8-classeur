@@ -47,6 +47,7 @@ const who = {
   places: [card(0, "c11", null, ""), card(1, "c12", null, ""), card(2, "c13", null, "")],
   asks: [{ kind: "p", a: "c2", b: "c3" }],
 };
+const hint = (x: { n: number; name: string | null; face: string | null }) => (x.name || !x.face ? null : ([null, "Fatou", "Mireille", "Awa"][x.n] ?? null));
 function people(paths: string[], only = -1) {
   const photos: Record<string, [string[], string | null]> = {};
   const find = (l: typeof who.persons, n: number) => l.find((x) => x.n === n || x.also.includes(n))!.id;
@@ -54,7 +55,7 @@ function people(paths: string[], only = -1) {
   paths.forEach((p, i) => { photos[p] = [i % 19 === 5 ? [] : [find(who.persons, nth(i))], find(who.places, Math.floor(i / 30) % 3)]; });
   const list = (l: typeof who.persons, of: (v: [string[], string | null]) => (string | null)[]) => l.map((x) => {
     const on = Object.entries(photos).filter(([, v]) => of(v).includes(x.id));
-    return { id: x.id, name: x.name, face: x.face, count: on.length, cover: on[0]?.[0] ?? "" };
+    return { id: x.id, name: x.name, hint: hint(x), face: x.face, count: on.length, cover: on[0]?.[0] ?? "" };
   }).filter((x) => x.count).sort((a, b) => b.count - a.count);
   return { persons: list(who.persons, (v) => v[0]), places: list(who.places, (v) => [v[1]]), photos, asks: who.asks, unread: 1 };
 }
@@ -354,6 +355,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "new_folder": return `${args.parent}/${args.name || "Nouveau dossier"}`;
     case "dir_stats": return { files: 214, dirs: 4, bytes: 5.2e9, photos: 198, videos: 6 };
     case "delete_dir": return null;
+    case "trash_files": return (args.files as string[]).length;
     case "agent_send": {
       const steps: [string, unknown][] = [
         ["agent-event", { kind: "text", text: "Je regarde d'abord ce qu'il y a dans le dossier." }],
@@ -431,7 +433,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       missing: ["DSC_1108", "DSC_1112", "DSC_1140"], extra: ["DSC_1205", "DSC_1206"], duplicates: [["DSC_1031", ["DSC_1031", "DSC_1031-2"]]],
     };
     case "people_known": return who.persons.filter((x) => x.name).map((x) => x.name);
-    case "people_all": return { photos: looked ? 354 : 0, persons: who.persons.filter(() => looked).map((c) => ({ id: c.id, name: c.name, face: c.face, cover: "", count: whereIs(c.id).photos })).sort((a, b) => +!a.name - +!b.name || b.count - a.count) };
+    case "people_all": return { photos: looked ? 354 : 0, persons: who.persons.filter(() => looked).map((c) => ({ id: c.id, name: c.name, hint: hint(c), face: c.face, cover: "", count: whereIs(c.id).photos })).sort((a, b) => +!a.name - +!b.name || b.count - a.count) };
     case "people_where": await new Promise((r) => setTimeout(r, 200)); return whereIs(String(args.id));
     case "people_photos": { const w = whereIs(String(args.id)); return w.folders.filter((f) => f.path).flatMap((f) => entries(f.path).filter((e) => f.names.includes(e.name))); }
     case "people_scan": await fakeProgress(String(args.job), 354, 3000); { const n = looked ? 0 : 354; looked = true; return { photos: 354, new: n, unread: n && 1, stopped: false, error: null }; }

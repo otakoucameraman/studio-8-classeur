@@ -130,7 +130,7 @@ export async function cleanUnused(v: Volume, offer?: { dirs: string[]; decided?:
   m.body.replaceChildren(
     !dirs.length ? h("p", "✓ Aucun dossier vide : tout est propre.")
       : offer ? h("div",
-        h("p", h("strong", "Nouvelle organisation : Année › Mois › Client - date"), " (ex. 2026 › Décembre › Awa - 12 décembre) : les photos vont directement dans le dossier du client, avec un dossier 02_SELECTION. Les photos retouchées et les vidéos finales vont à part, dans ", h("strong", v.config.layout.photoExports || "PHOTOS RETOUCHEES"), " et ", h("strong", v.config.layout.videoExports || "VIDEOS EXPORTEES"), " : vous pouvez supprimer les photos brutes sans les perdre."),
+        h("p", h("strong", "Nouvelle organisation : Année › Mois › Client - date"), " (ex. 2026 › Décembre › Awa - 12 décembre ; un modèle a son propre dossier : PERSO › Awa › 2026) : les photos vont directement dans le dossier du client, avec un dossier 02_SELECTION. Les photos retouchées et les vidéos finales vont à part, dans ", h("strong", v.config.layout.photoExports || "PHOTOS RETOUCHEES"), " et ", h("strong", v.config.layout.videoExports || "VIDEOS EXPORTEES"), " : vous pouvez supprimer les photos brutes sans les perdre."),
         h("p", "Sixtine Studio 8 peut supprimer les ", h("strong", count), " créés par l'ancienne version (Client 1…, 01_RAW, 03_A_RETOUCHER, semaines vides…). Vos photos ne sont pas touchées, ni les dossiers de sélection et de retouches."),
         h("details", h("summary.small", "Voir la liste"), list, more))
       : h("div",
@@ -186,6 +186,7 @@ function general(): HTMLElement {
       const b = e.currentTarget as HTMLElement; b.parentElement!.querySelectorAll(".choice").forEach((x) => x.classList.toggle("on", x === b)); affichage(v);
     } }, h("strong", t), h("span.small.muted", d))))),
     check("Avancer automatiquement après une note ou une couleur", () => settings.autoAdvance, (v) => (settings.autoAdvance = v)),
+    check("Petits sons", () => settings.sons, (v) => (settings.sons = v), "Un son doux quand une copie, un export ou un nettoyage est terminé."),
     check("Rappels de livraison (notifications)", () => settings.notify, (v) => (settings.notify = v), "Une notification par projet et par jour au maximum : retard, échéance proche, projet pas encore touché."),
     check("Lancer Sixtine Studio 8 au démarrage de l'ordinateur", () => settings.autostart, (v) => { settings.autostart = v; setAutostart(v).catch((e) => toast(String(e), "err")); }, "Conseillé pour recevoir les rappels et détecter les cartes."),
     (() => { const v = h("span.muted", "…"); appVersion().then((x) => (v.textContent = "Version " + x)); return h("div.field", h("span", "Mises à jour"), h("div.row", v, h("button.small", { onclick: () => checkForUpdate(true) }, "Rechercher une mise à jour"))); })(),

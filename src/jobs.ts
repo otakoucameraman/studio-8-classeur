@@ -1,7 +1,8 @@
 // Tâches en cours (copies, imports, exports, archivage…) : plusieurs peuvent tourner en même
 // temps ; chacune a sa carte et sa barre dans le panneau en bas à droite.
-import { listen } from "./api";
-import { h, progressBar } from "./ui";
+import { api, listen } from "./api";
+import { son } from "./sons";
+import { h, plural, progressBar } from "./ui";
 
 type Prog = { done: number; total: number; name?: string; job?: string };
 const cards = new Map<string, (p: Prog) => void>();
@@ -37,7 +38,7 @@ export async function runJob<T>(title: string, fn: (job: string) => Promise<T>, 
   try {
     const r = await fn(id);
     card.classList.add("ok");
-    state.textContent = "✓ terminé";
+    state.textContent = "✓ terminé"; if (!quiet) son("fini");
     if (summary) prog.el.replaceWith(h("div.small", summary(r)));
     card.querySelector(".row")!.append(close);
     setTimeout(() => card.remove(), 12000);
@@ -53,3 +54,6 @@ export async function runJob<T>(title: string, fn: (job: string) => Promise<T>, 
     runningJobs--;
   }
 }
+
+/** Met à la corbeille, avec une carte de progression dès qu'il y en a beaucoup. */
+export const binFiles = (paths: string[]) => runJob(`Mise à la corbeille de ${plural(paths.length, "élément")}`, (job) => api.trashFiles(paths, job), (n) => `${plural(n, "fichier")} à la corbeille`, paths.length < 20);

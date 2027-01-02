@@ -44,6 +44,8 @@
    Do instead: le lancer par `env -i PATH=… HOME=… DISPLAY=… /usr/lib/wine/wine64` ; Xvfb + llvmpipe donnent OpenGL 4.5, assez pour essayer le plugin.
 8. **[2026-12-25] `ps | grep | xargs kill` tue mon propre shell**
    Do instead: garder le numéro du programme au lancement et n'arrêter que lui.
+9. **[2027-01-02] La corbeille du Mac par le Finder est lente, parfois refusée, et ne se vide pas depuis l'application**
+   Do instead: « Faire de la place » passe par `corbeille.rs` (mis de côté sur le disque, remettable) ; ailleurs `files::bin`. Touche « supprimer » du Mac = `Backspace`.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-23] Aucune clé, aucun jeton, aucune donnée personnelle dans le dépôt (il est public)**
@@ -65,14 +67,14 @@
    Do instead: garder la relance automatique (`REC.cf`, `HQT`) et lire la taille du fichier rendu avant de dire que l'export marche.
 
 ## User Directives
-1. **[2026-12-31] Tout en français, niveau débutant, une question à la fois, expliqué EN AUDIO : lire fatigue l'utilisateur**
-   Do instead: à chaque réponse, envoyer un MP3 (voix rapide et vivante, ton parlé : Piper fr_FR-tom, `--length-scale 0.78 --sentence-silence 0.12`), puis une ou deux phrases écrites au plus, avec les liens utiles.
+1. **[2027-01-01] Tout en français, niveau débutant, une question à la fois, SANS note vocale : lire fatigue l'utilisateur, qui préfère l'appel vocal en direct**
+   Do instead: ne plus envoyer de MP3 (consigne du 1er janvier, remplace celle du 31 décembre) ; répondre en quelques phrases courtes et parlées, avec les liens utiles. Appel : bouton « Parler à Claude » de la session, c'est l'utilisateur qui le lance.
 2. **[2026-12-23] Économiser le crédit : modèle le plus coûteux seulement quand c'est nécessaire**
    Do instead: confier les tâches routinières (relectures, inventaires, corrections cadrées) à des assistants moins coûteux ; garder le modèle principal pour la science des couleurs et les décisions.
 3. **[2027-01-01] Améliorer l'application de soi-même, sans attendre la demande ; proposer les nouveautés qui sortent**
    Do instead: à chaque séance, relire un morceau du code et corriger ce qui cloche (branche de travail), regarder ce qui sort ailleurs (montage, photo, IA) et proposer une nouveauté en une phrase. Revoir ainsi TOUS les outils de Looks, sans exception. Publier sur `main` reste soumis au feu vert, version par version.
 4. **[2026-12-25] Plugin DaVinci Resolve commencé à la demande de l'utilisateur, Windows d'abord (`plugin-resolve/`)**
-   Do instead: le moteur vient de Looks sans copie ; après un changement de Looks, refabriquer avec `construire.sh`, puis comparer (`essais/`). Menus : `ordre.json`, ajouts à la fin seulement. L'inspecteur de Resolve doit réagir comme Looks : toucher un réglage allume l'outil, jamais de réglage grisé, titres de Looks = dossiers, chaque famille aussi en effet séparé. Mac et Premiere Pro ensuite. Mac : `construire-mac.sh` depuis Linux (zig). Copier les deux installeurs dans `plugin-resolve/telecharger/` et mettre à jour la page « Nos logiciels Studio 8 » à chaque version.
+   Do instead: le moteur vient de Looks sans copie ; après un changement de Looks, refabriquer avec `construire.sh`, puis comparer (`essais/`). Essayer aussi la fenêtre et `hote.exe … @ cuda @` : une fonction ajoutée à Looks peut manquer au plugin (bouchons dans `src/pont.js`). Menus : `ordre.json`, ajouts à la fin seulement. L'inspecteur de Resolve doit réagir comme Looks : toucher un réglage allume l'outil, jamais de réglage grisé, titres de Looks = dossiers, chaque famille aussi en effet séparé. Mac et Premiere Pro ensuite. Mac : `construire-mac.sh` depuis Linux (zig). Copier les deux installeurs dans `plugin-resolve/telecharger/` et mettre à jour la page « Nos logiciels Studio 8 » à chaque version.
 5. **[2026-12-23] Prévenir dès qu'une version est en ligne**
    Do instead: surveiller le build en arrière-plan et l'annoncer en une phrase.
 6. **[2026-12-24] Pas d'application dans l'application : Looks parle à tous les onglets**

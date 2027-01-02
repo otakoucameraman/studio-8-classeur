@@ -105,10 +105,9 @@ Sixtine Studio 8 ne traite pas les images pendant le shooting : il se contente d
 | Ctrl/Cmd + F | Rechercher |
 | Ctrl/Cmd + E | Exporter en JPEG |
 | Ctrl/Cmd + Maj + C | Copier vers… |
-| Suppr (Cmd + Retour arrière sur Mac) | Mettre à la corbeille (sans confirmation pour une seule photo) |
+| Suppr (touche « supprimer » du Mac) | Mettre à la corbeille (après confirmation) |
 | Tab | Masquer les panneaux |
 | Ctrl/Cmd + Maj + 2 | Ouvrir ou fermer le deuxième écran |
-| Retour arrière | Dossier parent |
 
 ## Limites connues
 
