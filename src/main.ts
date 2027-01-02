@@ -1,5 +1,6 @@
 import "./dom-patch";
 import "./style.css";
+import { demarrerRapports, noterEcran, signaler } from "./rapports";
 import { api, dirname, type Entry, focusWindow, type Kind, isTauri, listen, notify } from "./api";
 import { Browser } from "./browser";
 import { type Item, Library } from "./library";
@@ -19,6 +20,7 @@ import { icon } from "./icons";
 import { claudeWorking } from "./background";
 import { runningJobs } from "./jobs";
 import { checkPendingDiskPlans, diskExamIdle, diskNews, diskOrganizerMenuItems, diskWindowOpen, isSystemDisk, queueDiskExam } from "./diskorg";
+import { suivreRapports } from "./rapports-vue";
 import { boutonPlus, contextMenu } from "./menu";
 import { app, h, loadSettings, saveSettings, settings, toast, touchesPage } from "./ui";
 
@@ -39,6 +41,7 @@ const AIDE: Record<Tab, string> = {
 const AIDE_MONTAGE = "Ajoutez vos vidéos avec « + Importer », coupez avec « Couper ici », puis « Exporter ».";
 
 async function main() {
+  demarrerRapports("principal");
   await loadSettings();
   const views = { accueil: h("main.view"), projets: h("main.view"), bibliotheque: h("main.view"), trier: h("main.view.browser"), looks: h("main.view"), importer: h("main.view"), studio: h("main.view"), equipe: h("main.view"), assistant: h("main.view") };
   const tabBtns = new Map<Tab, HTMLElement>();
@@ -48,6 +51,7 @@ async function main() {
     (Object.keys(views) as Tab[]).forEach((k) => views[k].classList.toggle("active", k === t));
     tabBtns.forEach((b, k) => b.classList.toggle("on", k === t));
     if (t !== "assistant") lastTab = t;
+    noterEcran(t);
     if (t === "accueil") accueil.render();
     aider(t);
     if (t === "projets") projects.refresh();
@@ -270,6 +274,7 @@ async function main() {
   setTabCheck(() => (Object.keys(views) as (keyof typeof views)[]).find((k) => views[k].classList.contains("active")) ?? "projets");
   affichage();
   startUpdateChecks();
+  suivreRapports();
 
   // Le dossier affiché et les projets s'actualisent tout seuls.
   keepFresh(() => (library.visible && library.cwd ? { path: library.cwd, deep: library.deep, refresh: () => library.autoRefresh() }
@@ -293,4 +298,4 @@ async function main() {
   if (!isTauri) document.body.classList.add("demo");
 }
 
-main().catch((e) => { document.body.append(h("pre.fatal", String(e?.stack ?? e))); });
+main().catch((e) => { signaler("js", e); document.body.append(h("pre.fatal", String(e?.stack ?? e))); });

@@ -227,6 +227,7 @@ async function fakeProgress(job: string, total: number, ms: number) {
   }
 }
 
+const rapports: { kind: unknown; last: number; n: number; envoye: boolean; texte: string }[] = location.search.includes("rapports") ? [{ kind: "tache", last: now - 3600_000, n: 3, envoye: false, texte: JSON.stringify({ sig: "3f0a91c27be45d18", kind: "tache", app: "0.1.80", os: "windows", osv: "10.0.19045-x86_64", ecran: "trier", cmd: "export_jpeg", message: "impossible d'écrire [chemin] : espace insuffisant (os error 112)", stack: "", actions: ["list_folder|4", "set_meta|12", "export_jpeg"], n: 3, first: now - 7200_000, last: now - 3600_000 }, null, 2) }] : [];
 export async function mock(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   await new Promise((r) => setTimeout(r, 60));
   switch (cmd) {
@@ -564,6 +565,11 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "organize_apply": return (args.steps as { id: number; to: string | null }[]).map((s) => ({ id: s.id, ok: true, message: "Fait (démo)", newPath: s.to ?? undefined, moves: [] }));
     // Démo : un serveur de sélection en ligne fictif est déjà réglé.
     case "load_settings": return settings ?? { ...(location.search.includes("complet") ? { affichage: "complet" } : {}), online: { url: "https://planche-selection.studio8.workers.dev", token: "demo", studio: "Studio 8", maxEdge: 1600, days: 60, watermark: true } };
+    // Rapports d'erreur : gardés en mémoire ; « ?rapports » en montre un. Ici rien n'est nettoyé, c'est le moteur qui le fait.
+    case "rapport_ajouter": rapports.unshift({ kind: args.kind, last: Date.now(), n: 1, envoye: false, texte: JSON.stringify(args, null, 2) }); return null;
+    case "rapports_lire": return rapports;
+    case "rapports_envoyer": rapports.forEach((r) => (r.envoye = true)); return rapports.length;
+    case "rapports_effacer": rapports.length = 0; return null;
     case "save_settings": settings = args.value; return null;
     case "cache_info": return 412e6;
     case "ensure_tree": return 0;

@@ -119,6 +119,17 @@ Sixtine Studio 8 ne traite pas les images pendant le shooting : il se contente d
 - Le shooting par câble n'a pas encore été testé avec un vrai appareil. Sur Windows, il demande gphoto2, rarement installé : utilisez le dossier surveillé.
 - La clé Claude est enregistrée en clair dans le fichier de réglages de l'ordinateur.
 
+## Rapports d'erreur
+
+Quand quelque chose casse, l'application garde un petit rapport : message, version, écran, dernières actions. Jamais de photo ; les noms, les chemins, les adresses et les numéros sont enlevés avant l'écriture. Elle demande une seule fois si elle peut les envoyer au serveur du studio (**Réglages › Général › Rapports d'erreur**, bouton **Voir les rapports**).
+
+Sur le serveur (`cloud/`) :
+
+1. `npx wrangler deploy` : la route `/rapports` existe, avec la clé du studio. Les rapports sont gardés 90 jours.
+2. Facultatif, pour les lire sur GitHub : créer un jeton limité à ce dépôt, avec le seul droit « Issues : lecture et écriture », puis `npx wrangler secret put GITHUB_ISSUES_TOKEN`. Chaque erreur ouvre une demande publique « rapport-auto », nettoyée une deuxième fois. Sans ce jeton, rien ne va sur GitHub.
+
+Essais du serveur, sans internet : `node cloud/essais-rapports.mjs`.
+
 ## Développement
 
 L'onglet Looks vient du dépôt `studio-8-vision-app`. Pour prendre sa dernière version : `node scripts/sync-studio8.mjs <dossier de studio-8-vision-app>` (le script s'arrête si la page a trop changé).

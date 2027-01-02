@@ -1546,3 +1546,8 @@ body.simple .accueil .tuile > span:last-child { color: rgba(255, 255, 255, .8); 
 @media (max-width: 760px) { .tri-modal .modal-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .tri-nav { flex-direction: row; overflow-x: auto; } .tri-nav h3 { display: none; } .tri-nav button { white-space: nowrap; } .tri-line { grid-template-columns: 1fr; gap: 6px; } }
 .arc-list { max-height: 300px; overflow-y: auto; margin: 6px 0 10px; } .arc-list .check { display: flex; gap: 9px; align-items: center; padding: 7px 4px; border-top: 1px solid var(--line); }
 .arc-fini { grid-template-columns: 1fr; } .arc-fini .choice:disabled { opacity: .6; }
+
+/* Rapports d'erreur */
+.rapports { display: grid; gap: 8px; max-height: 42vh; overflow: auto; }
+.rapports summary { cursor: pointer; }
+.rapport { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-size: 12px; max-height: 240px; overflow: auto; }

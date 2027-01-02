@@ -1,6 +1,7 @@
 // Tâches en cours (copies, imports, exports, archivage…) : plusieurs peuvent tourner en même
 // temps ; chacune a sa carte et sa barre dans le panneau en bas à droite.
 import { api, listen } from "./api";
+import { signaler } from "./rapports";
 import { son } from "./sons";
 import { confirmBox, h, plural, progressBar } from "./ui";
 
@@ -45,7 +46,7 @@ export async function runJob<T>(title: string, fn: (job: string) => Promise<T>, 
     return r;
   } catch (e) {
     card.classList.add("err");
-    state.textContent = "✗ échec";
+    state.textContent = "✗ échec"; signaler("tache", e);
     prog.el.replaceWith(h("div.small", String(e)));
     card.querySelector(".row")!.append(close);
     throw e;

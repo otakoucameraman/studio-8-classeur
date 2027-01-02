@@ -1,6 +1,7 @@
 // Petits outils d'interface, réglages et état partagé.
 import type { ScopeKind } from "./scopes";
 import { learnAct } from "./learn";
+import { signaler } from "./rapports";
 import { api, basename, Category, Color, dirname, join, Volume, Watermark } from "./api";
 
 type Attrs = Record<string, unknown> & { class?: string; style?: string };
@@ -37,6 +38,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(sel: K | string, attrs:
 export const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector(s) as T;
 
 export function toast(msg: string, kind: "ok" | "err" | "info" = "info", ms = 3800, action?: { label: string; run: () => void }) {
+  if (kind === "err") signaler("alerte", msg);
   let box = $("#toasts");
   if (!box) document.body.append((box = h("div#toasts", { id: "toasts" })));
   // Le même message déjà affiché n'est pas répété.
@@ -443,6 +445,8 @@ export interface Settings {
   renamePattern: string;
   deadlines: Record<Category, number | null>;
   notify: boolean;
+  /** Envoyer les rapports d'erreur ; vide : pas encore demandé. */
+  rapports: "" | "oui" | "non";
   autostart: boolean;
   /** Nom sous lequel le démarrage automatique est inscrit : à refaire quand l'application change de nom. */
   autostartName: string;
@@ -540,6 +544,7 @@ export const DEFAULTS: Settings = {
   renamePattern: "",
   deadlines: { perso: 14, client: 7, mariage: 30, evenement: 14 },
   notify: true,
+  rapports: "",
   autostart: false,
   autostartName: "",
   notified: {}, aArchiver: [], archiveNon: [], rappelFini: {},
