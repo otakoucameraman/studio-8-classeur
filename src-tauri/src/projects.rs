@@ -183,7 +183,7 @@ pub(crate) fn own_exports(dir: &Path, p: &mut Project) {
     let video = p.media == "video";
     let mine = root.join(l.export_rel(video, &shoots::label(dir), y, m, d));
     let taken: Vec<PathBuf> = l.categories.iter()
-        .flat_map(|c| shoots::subdirs(&drives::shoot_parent(&root, &l, video, c, y, m, d)))
+        .flat_map(|c| shoots::subdirs(&drives::shoot_parent(&root, &l, video, c, &p.name, y, m, d)))
         .filter(|o| o != dir && load(o).is_some_and(|x| x.id != p.id))
         .map(|o| export_dir(&o))
         .collect();
@@ -1082,7 +1082,7 @@ fn target(root: &Path, cfg: &DriveConfig, cat: &Category, req: &ImportReq, video
         }
     }
     let folder = l.folder_for(&cat.key, &base, y, m, d);
-    Ok(Target { dir: drives::shoot_parent(root, l, video, cat, y, m, d).join(files::sanitize(&folder)), how: "studio" })
+    Ok(Target { dir: drives::shoot_parent(root, l, video, cat, &base, y, m, d).join(files::sanitize(&folder)), how: "studio" })
 }
 
 /// Crée le dossier : (projet, dossier des fichiers). Chez le photographe, aucun sous-dossier vide.
@@ -1514,7 +1514,7 @@ mod auto_tests {
         let req_clone = req.clone();
         let res = import(None, req).unwrap();
         let pd = PathBuf::from(res.photo_dir.unwrap());
-        assert!(pd.ends_with("PHOTOS/PERSO/2026/Décembre/Awa - 21 décembre"), "{}", pd.display());
+        assert!(pd.ends_with("PHOTOS/PERSO/Awa/2026/Awa - 21 décembre"), "{}", pd.display());
         // Par client et date : les photos directement dans le dossier du projet, Sélection prête à
         // côté. Jamais de livraison dedans : les retouches ont leur dossier à part.
         assert!(pd.join("DSC_0001.NEF").exists());

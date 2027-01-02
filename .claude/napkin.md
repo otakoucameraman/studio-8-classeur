@@ -44,6 +44,8 @@
    Do instead: le lancer par `env -i PATH=… HOME=… DISPLAY=… /usr/lib/wine/wine64` ; Xvfb + llvmpipe donnent OpenGL 4.5, assez pour essayer le plugin.
 8. **[2026-12-25] `ps | grep | xargs kill` tue mon propre shell**
    Do instead: garder le numéro du programme au lancement et n'arrêter que lui.
+9. **[2027-01-02] La corbeille du Mac par le Finder est lente, parfois refusée, et ne se vide pas depuis l'application**
+   Do instead: « Faire de la place » passe par `corbeille.rs` (mis de côté sur le disque, remettable) ; ailleurs `files::bin`. Touche « supprimer » du Mac = `Backspace`.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-23] Aucune clé, aucun jeton, aucune donnée personnelle dans le dépôt (il est public)**

@@ -8,7 +8,7 @@ import { exportsHint, exportsLabel, openExports } from "./retouches";
 import { editFollowDialog, followLine, step } from "./suivi";
 import { editDeadlineDialog, elapsed, leftDays } from "./deadline";
 import { delivered, openAlbum, openAlbums, readDelivered, watchAlbums } from "./album";
-import { boutonPlus } from "./menu";
+import { boutonPlus, contextMenu, lieuItems } from "./menu";
 import { applyValidated, fetchSelection, galleryChip, onlineReady, openGallery, selCache } from "./online";
 import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, confirmBox, defaultDeadline, defaultProjectName, fmtDate, h, modal, personLabel, personPlaceholder, plural, saveSettings, settings, STATUS_LABEL, toast, ymd } from "./ui";
 
@@ -165,7 +165,7 @@ export class Projects {
       ...Object.entries(STATUS_LABEL).map(([v, t]) => h("option", { value: v, selected: p.status === v }, t)));
     const archives = app.archives(), e = this.etape(g);
     const dit = h("div.si.etape-dit", e.dit), suite = h("button.etape", { onclick: () => this.etape(g).go() }, e.fait + " →");
-    return h("div.prow.zone." + p.category,
+    return h("div.prow.zone." + p.category, { oncontextmenu: (ev: MouseEvent) => contextMenu(ev, lieuItems(p.path)) },
       h("div.pcat", { title: CATEGORY_LABEL[p.category] }, CATEGORY_ICON[p.category]),
       h("div.pmain",
         h("div.pname", p.name, p.client && p.category !== "perso" && !p.name.includes(p.client) ? h("span.muted", " · " + p.client) : null),

@@ -186,6 +186,7 @@ function general(): HTMLElement {
       const b = e.currentTarget as HTMLElement; b.parentElement!.querySelectorAll(".choice").forEach((x) => x.classList.toggle("on", x === b)); affichage(v);
     } }, h("strong", t), h("span.small.muted", d))))),
     check("Avancer automatiquement après une note ou une couleur", () => settings.autoAdvance, (v) => (settings.autoAdvance = v)),
+    check("Petits sons", () => settings.sons, (v) => (settings.sons = v), "Un son doux quand une copie, un export ou un nettoyage est terminé."),
     check("Rappels de livraison (notifications)", () => settings.notify, (v) => (settings.notify = v), "Une notification par projet et par jour au maximum : retard, échéance proche, projet pas encore touché."),
     check("Lancer Sixtine Studio 8 au démarrage de l'ordinateur", () => settings.autostart, (v) => { settings.autostart = v; setAutostart(v).catch((e) => toast(String(e), "err")); }, "Conseillé pour recevoir les rappels et détecter les cartes."),
     (() => { const v = h("span.muted", "…"); appVersion().then((x) => (v.textContent = "Version " + x)); return h("div.field", h("span", "Mises à jour"), h("div.row", v, h("button.small", { onclick: () => checkForUpdate(true) }, "Rechercher une mise à jour"))); })(),

@@ -1,15 +1,17 @@
 //! « Faire de la place » : la carte d'un disque (ce qui prend de la place, où), les dossiers oubliés,
-//! les gros fichiers et ce que les logiciels refont tout seuls. Le photographe choisit, puis tout part
-//! à la corbeille.
+//! les gros fichiers et ce que les logiciels refont tout seuls. Le photographe choisit, tout est mis de
+//! côté sur le même disque (immédiat, même pour 300 Go), puis il remet ou supprime pour de bon.
 //!
 //! Règles de sécurité :
 //! - l'analyse ne modifie rien, et rien n'est proposé d'office en dehors des caches ;
-//! - tout part à la corbeille (récupérable), jamais de suppression définitive ;
+//! - ce qui part est mis de côté dans `.planche/corbeille` (voir `corbeille.rs`) ; seul un clic confirmé
+//!   du photographe l'efface pour de bon ;
 //! - les retouches, les livraisons, les catalogues et les bibliothèques de logiciels sont gardés : un
 //!   dossier qui en contient ne part pas en entier, on choisit dedans ;
-//! - juste avant la corbeille, chaque élément est relu : s'il a changé depuis l'analyse, il reste.
+//! - juste avant de partir, chaque élément est relu : s'il a changé depuis l'analyse, il reste.
 
-use crate::dedupe::{safe_abs, trash_checked, Prog};
+use crate::corbeille::{self, Kept};
+use crate::dedupe::{safe_abs, Prog};
 use crate::{diskorg, fsops, projects, render};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -593,6 +595,7 @@ pub fn trash(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
         fs::OpenOptions::new().create(true).append(true).open(dir.join("menage.tsv")).ok()
     });
     let mut out = Trashed::default();
+    let mut bin = corbeille::Bin::open(root)?;
     let mut prog = Prog::new(app, job);
     diskorg::clear_cancel(job);
     for (k, it) in items.iter().enumerate() {
@@ -609,14 +612,14 @@ pub fn trash(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
             }
             Err(reason) => out.skipped.push(Skip { path: p, reason }),
             Ok((paths, files, bytes)) => {
-                let (gone, err) = trash_checked(&paths);
+                let (gone, err) = bin.put(&paths, files, bytes);
                 if gone.len() == paths.len() {
                     out.done.push(k);
                     out.files += files;
                     out.bytes += bytes;
                     with(root, |s| { s.drop_item(it); Ok(()) })?;
                 } else {
-                    out.skipped.push(Skip { path: p, reason: format!("impossible de mettre à la corbeille : {}", err.unwrap_or_default()) });
+                    out.skipped.push(Skip { path: p, reason: format!("impossible à enlever : {}", err.unwrap_or_default()) });
                 }
                 if let Some(j) = journal.as_mut() {
                     for g in &gone {
@@ -665,12 +668,42 @@ pub async fn menage_samples(root: String, item: Item) -> Result<Vec<String>, Str
     blocking(move || with(Path::new(&root), |s| Ok(s.samples(s.node(&item.rel)?, item.what == What::Dir, item.what == What::Raws, 40)))).await
 }
 
-/// Met les éléments choisis à la corbeille, après les avoir relus.
+/// Met les éléments choisis de côté, après les avoir relus.
 #[tauri::command]
 pub async fn menage_trash(app: AppHandle, root: String, job: String, items: Vec<Item>) -> Result<Trashed, String> {
     diskorg::refuse_system(Path::new(&root))?;
     let store = diskorg::store(&app).ok();
     blocking(move || trash(Some(&app), store.as_deref(), Path::new(&root), &job, &items)).await
+}
+
+/// Ce qui est de côté sur ce disque, pas encore supprimé.
+#[tauri::command]
+pub async fn menage_kept(root: String) -> Result<Kept, String> {
+    blocking(move || Ok(corbeille::kept(Path::new(&root)))).await
+}
+
+/// « Annuler » : remet à sa place ce qui est parti la dernière fois.
+#[tauri::command]
+pub async fn menage_undo(root: String) -> Result<Trashed, String> {
+    blocking(move || {
+        let root = Path::new(&root);
+        let _work = diskorg::work_guard(root)?;
+        let _busy = diskorg::exclusive_guard(root, Duration::from_secs(5))?;
+        corbeille::undo(root)
+    }).await
+}
+
+/// Efface pour de bon ce qui est de côté (confirmé à l'écran). Rend la place libérée.
+#[tauri::command]
+pub async fn menage_empty(app: AppHandle, root: String, job: String) -> Result<Kept, String> {
+    diskorg::refuse_system(Path::new(&root))?;
+    blocking(move || {
+        let root = Path::new(&root);
+        let _work = diskorg::work_guard(root)?;
+        let _busy = diskorg::exclusive_guard(root, Duration::from_secs(5))?;
+        let mut prog = Prog::new(Some(&app), &job);
+        corbeille::empty(root, &mut |d, n| prog.emit("suppression", d, n, "", false))
+    }).await
 }
 
 #[cfg(test)]
@@ -793,6 +826,21 @@ mod tests {
         assert_eq!(log.lines().count(), 4);
         // La carte est à jour sans relancer l'analyse.
         assert_eq!(with(&d, |s| s.view("")).unwrap().files, 9);
+        // De côté : ni perdu, ni compté par l'analyse suivante.
+        let k = corbeille::kept(&d);
+        assert_eq!((k.files, k.bytes, k.times), (5, r.bytes, 1));
+        assert_eq!(scan(None, &d, "").unwrap().files, 9);
+        // Annuler : tout revient, sans rien écraser.
+        put(&d, "Vrac/installeur.dmg", 1, 0);
+        let u = corbeille::undo(&d).unwrap();
+        assert_eq!((u.files, u.skipped.len()), (4, 1), "{:?}", u.skipped);
+        assert!(there("PHOTOS/CLIENTS/Awa/DSC_1.xmp") && there("WEDDING/Sarah/DSC_3.NEF"));
+        assert_eq!(fs::metadata(diskorg::abs(&d, "Vrac/installeur.dmg")).unwrap().len(), MIB + 1);
+        // Ce qui n'a pas pu revenir est toujours de côté, et rien d'autre n'est effacé.
+        assert_eq!(corbeille::kept(&d).files, 1);
+        assert_eq!(corbeille::empty(&d, &mut |_, _| {}).unwrap().files, 1);
+        assert_eq!(corbeille::kept(&d).files, 0);
+        assert!(there("PHOTOS/CLIENTS/Awa/DSC_1.NEF") && there("Vrac/installeur.dmg"));
     }
 
     #[test]

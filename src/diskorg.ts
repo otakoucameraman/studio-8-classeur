@@ -1,7 +1,7 @@
 // « Ranger tout le disque avec Claude » : on lit tout un disque (baladeur ou archive), on
 // regroupe les fichiers par séance, Claude donne un type et un nom à chaque groupe, puis on
 // range le tout selon la même arborescence que l'importateur :
-//   PHOTOS | VIDEOS › CLIENTS | PERSO › année › mois › projet (photos directement dedans)
+//   PHOTOS | VIDEOS › CLIENTS › année › mois › projet ; PERSO › nom › année › projet (photos directement dedans)
 //   PHOTOS | VIDEOS › MARIAGES | EVENEMENTS › année › client (« Stella »)
 //   PHOTOS RETOUCHEES | VIDEOS EXPORTEES › année › mois › projet (à part, jamais avec les photos brutes)
 // Mariages et événements : l'appli ne devine pas, ils restent en place tant qu'on n'a pas dit quel client c'est.
@@ -11,7 +11,7 @@
 import { api, isTauri, listen, Volume } from "./api";
 import { folderIcon } from "./icons";
 import { background } from "./background";
-import { runJob, runningJobs } from "./jobs";
+import { binFiles, runJob, runningJobs } from "./jobs";
 import type { MenuItem } from "./menu";
 import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast, exportFolderPath, shootFolderPath } from "./ui";
 import { rekeyFolders as followMoves } from "./retouches";
@@ -419,7 +419,7 @@ async function trashEmpty(dirs: string[]): Promise<number> {
   for (const d of dirs) {
     try { if ((await api.dirStats(d)).files === 0) empty.push(d); } catch { /* disparu ou illisible : on n'y touche pas */ }
   }
-  return empty.length ? api.trashFiles(empty) : 0;
+  return empty.length ? binFiles(empty) : 0;
 }
 /** Comme replaceChildren, sans les vides (null, false…). */
 function put(el: Element, ...kids: (Node | string | null | undefined | false)[]) {
@@ -668,7 +668,7 @@ function showExam(v: Volume, q: DkQuick, onRegistered?: () => void): Promise<voi
     m.body.append(
       h("p", "Le disque ", h("b", name), " n'est pas rangé selon votre organisation : ", quickText(q), "."),
       extra ? h("p.small.muted", extra + (q.partial ? " (examen rapide : le disque est grand, il y en a sans doute plus)." : "")) : null,
-      h("p", "Claude peut tout examiner et vous proposer un rangement complet : photos d'un côté, vidéos de l'autre, Année › Mois › Client - date, et vos retouches dans un dossier à part. Les mariages et événements restent en place : c'est vous qui dites à quel client ils sont. ",
+      h("p", "Claude peut tout examiner et vous proposer un rangement complet : photos d'un côté, vidéos de l'autre, clients par mois, modèles par nom, et vos retouches dans un dossier à part. Les mariages et événements restent en place : c'est vous qui dites à quel client ils sont. ",
         h("b", "Rien ne bouge sans votre accord, et tout s'annule.")),
       regBox);
     renderReg();
@@ -820,7 +820,8 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
                 ex(l?.photos ?? "PHOTOS"),
                 way([cat("client", "CLIENTS"), ...shootFolderPath(day, "Awa", l, "client")]),
                 way([cat("mariage", "MARIAGES"), ...shootFolderPath(day, "Stella", l, "mariage")]),
-                way([`${cat("perso", "PERSO")} et ${cat("evenement", "EVENEMENTS")}`]),
+                way([cat("perso", "PERSO"), ...shootFolderPath(day, "Awa", l, "perso")]),
+                way([cat("evenement", "EVENEMENTS"), ...shootFolderPath(day, "Stella", l, "evenement")]),
                 ex(l?.videos ?? "VIDEOS"), h("div.dk-ind.muted.small", "pareil pour les vidéos, avec le même nom"),
                 ex(exportFolderPath(day, "Awa", l)[0]), way(exportFolderPath(day, "Awa", l).slice(1)),
                 ex(exportFolderPath(day, "Awa", l, true)[0]), h("div.dk-ind.muted.small", "vos vidéos finales"),

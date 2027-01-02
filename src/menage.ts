@@ -1,8 +1,11 @@
 // « Faire de la place » : la carte d'un disque ou d'un dossier (ce qui prend de la place), les dossiers
 // oubliés, les gros fichiers et les caches. Des vignettes et les visages les plus vus disent ce qu'il y a
-// dedans. Le photographe coche ce qui part ou garde ; tout va à la corbeille, rien n'est effacé pour de bon.
+// dedans. Le photographe enlève ou garde ; ce qui part est mis de côté (il peut le remettre), puis supprimé
+// pour de bon quand il le décide.
 import { api, isTauri, listen, pickFolder, fileUrl, PersonCard, reveal } from "./api";
 import { openDedupe } from "./dedupe";
+import { closeMenu, contextMenu } from "./menu";
+import { son } from "./sons";
 import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
 type What = "dir" | "file" | "raws";
@@ -11,6 +14,7 @@ interface View { rel: string; bytes: number; files: number; rows: Row[]; more: n
 interface List { rows: Row[]; total: number; bytes: number }
 interface Lists { old: List; big: List; safe: List }
 interface Report { bytes: number; files: number; free: number | null }
+interface Kept { files: number; bytes: number; times: number; left: string | null }
 interface Trashed { done: number[]; files: number; bytes: number; skipped: { path: string; reason: string }[]; cancelled: boolean }
 type Tab = "carte" | "old" | "big" | "safe";
 
@@ -108,12 +112,12 @@ function show(root: string): void {
   const sep = root.includes("\\") ? "\\" : "/";
   const abs = (rel: string) => root.replace(/[\\/]$/, "") + sep + rel.split("/").join(sep);
   let busy = false, job = "", closed = false, tab: Tab = "carte", months = 12, showKept = false;
-  let rep: Report, view: View, lists: Lists;
+  let rep: Report, view: View, lists: Lists, cote: Kept = { files: 0, bytes: 0, times: 0, left: null }, bravo: HTMLElement | null = null;
   const picked = new Map<string, Row>();
   const kept = new Set(keeps()[root] ?? []);
   opened = true;
 
-  const m = modal(`Faire de la place · ${name}`, { wide: true, onClose: () => { opened = false; closed = true; seen.disconnect(); } });
+  const m = modal(`Faire de la place · ${name}`, { wide: true, onClose: () => { opened = false; closed = true; seen.disconnect(); closeMenu(); document.removeEventListener("keydown", keys, true); } });
   m.el.classList.add("dk-modal", "mn-modal");
   m.beforeClose = () => { if (busy) toast("Travail en cours : arrêtez-le ou attendez la fin."); return !busy; };
   const tabs = h("div.mn-tabs"), main = h("div.mn-main"), sum = h("div.mn-sum"), go = h("button.danger.dk-cta") as HTMLButtonElement;
@@ -123,7 +127,7 @@ function show(root: string): void {
 
   async function work<T>(title: string, note: string, cmd: string, args: Record<string, unknown>, tell: (done: number, total: number) => string): Promise<T> {
     const prog = progressBar(), p = h("p.small.muted", note);
-    put(m.body, h("div.card.dk-big", h("b", title), prog.el, p));
+    put(m.body, h("div.mn-scan", h("div.mn-orbe", h("i"), h("i"), h("i"), h("span", "✦")), h("b", title), prog.el, p)); son("part");
     const stop = h("button", { onclick: () => { stop.setAttribute("disabled", ""); void (isTauri ? call("diskorg_cancel", { job }) : 0); } }, "Arrêter");
     put(m.foot, stop);
     busy = true; job = "mn-" + Date.now().toString(36);
@@ -134,12 +138,23 @@ function show(root: string): void {
     try { return await call<T>(cmd, { root, job, ...args }); } finally { un(); busy = false; }
   }
 
+  // Cmd ou Ctrl + Z annule, la flèche arrière remonte d'un dossier, « supprimer » enlève ce qui est choisi.
+  function keys(e: KeyboardEvent) {
+    const t = e.target as HTMLElement;
+    if (busy || !rep || document.querySelector(".ctx") || [...document.querySelectorAll(".backdrop")].pop()?.contains(m.el) === false || t.tagName === "SELECT") return;
+    const k = e.key, stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === "z") { stop(); void undo(); }
+    else if (k === "Delete" || k === "Backspace") { stop(); if (chosen().length) void remove(chosen()); else toast("Cochez d'abord ce qui doit partir."); }
+    else if (k === "ArrowLeft" && tab === "carte" && view.rel) { stop(); void enter(up(view.rel)); }
+  }
+  document.addEventListener("keydown", keys, true);
+
   // ----- 1. Lire le disque -----
   async function look() {
-    picked.clear();
+    picked.clear(); bravo = null;
     try {
       rep = await work<Report>("Je regarde ce qui prend de la place…", "Rien n'est modifié.", "menage_scan", {}, (n) => `${n.toLocaleString("fr-FR")} dossiers lus… Rien n'est modifié.`);
-      [view, lists] = await Promise.all([call<View>("menage_dir", { root, rel: "" }), call<Lists>("menage_lists", { root, months })]);
+      [view, lists, cote] = await Promise.all([call<View>("menage_dir", { root, rel: "" }), call<Lists>("menage_lists", { root, months }), call<Kept>("menage_kept", { root })]);
     } catch (e) {
       const stop = /arrêt/i.test(String(e));
       put(m.body, h("div.card" + (stop ? ".soft" : ".err"), stop ? "Arrêté. Rien n'a été modifié." : String(e)));
@@ -152,7 +167,7 @@ function show(root: string): void {
   }
 
   async function enter(rel: string) {
-    try { view = await call<View>("menage_dir", { root, rel }); tab = "carte"; draw(); main.scrollTop = 0; } catch (e) { toast(String(e), "err", 7000); }
+    try { view = await call<View>("menage_dir", { root, rel }); tab = "carte"; bravo = null; draw(); main.scrollTop = 0; } catch (e) { toast(String(e), "err", 7000); }
   }
 
   // ----- 2. Choisir -----
@@ -164,7 +179,7 @@ function show(root: string): void {
     const l = chosen(), b = l.reduce((s, r) => s + r.bytes, 0);
     put(sum, l.length ? h("b", `${plural(l.length, "élément choisi", "éléments choisis")} · ${fmtSize(b)}`) : h("span.muted", "Cochez ce qui doit partir."),
       l.length ? h("button.linkish", { onclick: () => { picked.clear(); draw(); } }, "Tout décocher") : null);
-    go.textContent = l.length ? `Mettre à la corbeille (${fmtSize(b)})` : "Mettre à la corbeille";
+    go.textContent = l.length ? `Enlever (${fmtSize(b)})` : "Enlever";
     go.disabled = !l.length;
   }
   const pick = (r: Row, on: boolean) => { if (on) picked.set(keyOf(r), r); else picked.delete(keyOf(r)); draw(); };
@@ -192,7 +207,7 @@ function show(root: string): void {
     p.body.append(h("p.muted", about(r)), heads, grid);
     p.foot.append(h("button", { onclick: () => void reveal(abs(r.rel)) }, "Montrer le dossier"), h("div.grow"),
       free(r) ? h("button", { onclick: () => { p.close(); keep(r, true); } }, "✓ Je garde") : null,
-      free(r) ? h("button.danger", { onclick: () => { p.close(); pick(r, true); } }, "Choisir pour la corbeille") : h("button", { onclick: () => p.close() }, "Fermer"));
+      free(r) ? h("button.danger", { onclick: () => { p.close(); pick(r, true); } }, "Choisir pour enlever") : h("button", { onclick: () => p.close() }, "Fermer"));
     const l = r.what === "file" ? r.samples : await call<string[]>("menage_samples", { root, item: { what: r.what, rel: r.rel } }).catch(() => [] as string[]);
     put(grid, ...(l.length ? l.map((x) => h("img", { src: fileUrl("thumb", x), draggable: false, loading: "lazy", title: last(x) })) : [h("p.muted", "Ni photo ni vidéo dedans.")]));
     if (r.photos < 3 || r.what === "file") return;
@@ -212,7 +227,7 @@ function show(root: string): void {
     const k = keyOf(r), isKept = kept.has(k), covered = inside(r), ok = free(r);
     const title = r.what === "raws" ? `Les ${r.files} RAW de « ${last(r.rel) || name} »` : last(r.rel);
     const into = r.what === "dir" && !r.safe ? () => void enter(r.rel) : null;
-    return h("div.mn-row" + (picked.has(k) || covered ? ".on" : "") + (isKept ? ".kept" : ""),
+    return h("div.mn-row" + (picked.has(k) || covered ? ".on" : "") + (isKept ? ".kept" : ""), { oncontextmenu: (e: MouseEvent) => menu(e, r) },
       ok ? h("input", { type: "checkbox", checked: picked.has(k) || covered, disabled: covered, "aria-label": `Choisir ${title}`, onchange: (e: Event) => pick(r, (e.target as HTMLInputElement).checked) }) : h("span.mn-lock", { title: r.lock ?? r.open ?? "Vous le gardez" }, r.open && !r.lock ? "›" : "✓"),
       h("button.mn-pics" + (r.samples.length ? "" : ".none"), { title: "Voir ce qu'il y a dedans", onclick: () => void peek(r) }, ...(r.samples.length ? r.samples.slice(0, 4).map((x) => h("img", { src: fileUrl("thumb", x), draggable: false, loading: "lazy" })) : [r.what === "file" ? "🗎" : "🗀"])),
       h("div.mn-txt",
@@ -222,7 +237,21 @@ function show(root: string): void {
         r.lock ? h("div.small.dd-keep", "Gardé : " + r.lock.toLowerCase()) : r.open ? h("div.small.accent", r.open) : null),
       who(r),
       h("b.mn-size", fmtSize(r.bytes)),
-      ok ? h("button.small", { title: "Ne plus le proposer", onclick: () => keep(r, true) }, "Garder") : isKept ? h("button.small", { onclick: () => keep(r, false) }, "Ne plus garder") : h("span.mn-vide"));
+      ok ? h("span.mn-acts", h("button.small", { title: "Ne plus le proposer", onclick: () => keep(r, true) }, "Garder"), h("button.small.rouge", { title: "L'enlever maintenant (vous pourrez annuler)", onclick: () => void remove([r]) }, "Enlever")) : isKept ? h("button.small", { onclick: () => keep(r, false) }, "Ne plus garder") : h("span.mn-vide"));
+  }
+
+  /** Clic droit, sur une ligne ou une bulle. */
+  function menu(e: MouseEvent, r: Row) {
+    const win = navigator.userAgent.includes("Windows"), ok = free(r), on = picked.has(keyOf(r));
+    contextMenu(e, [
+      ...(r.what === "dir" && !r.safe ? [{ label: "Ouvrir", action: () => void enter(r.rel) }] : []),
+      { label: "Voir ce qu'il y a dedans", action: () => void peek(r) },
+      { label: win ? "Montrer dans l'Explorateur" : "Montrer dans le Finder", action: () => void reveal(abs(r.rel)) },
+      ...(r.what === "file" ? [] : [{ label: "Ouvrir dans Trier", action: () => { m.close(); window.dispatchEvent(new CustomEvent("planche:open", { detail: abs(r.rel) })); } }]),
+      { label: "Copier l'adresse du dossier", action: () => void navigator.clipboard.writeText(abs(r.rel)).then(() => toast("Adresse copiée", "ok")) }, "-",
+      ...(ok ? [{ label: on ? "Décocher" : "Cocher", action: () => pick(r, !on) }, { label: "Je garde", action: () => keep(r, true) }, { label: "Enlever", key: "Suppr", danger: true, action: () => void remove([r]) }]
+        : [{ label: r.lock ? `Gardé : ${r.lock.toLowerCase()}` : r.open ? "Ouvrez-le pour choisir dedans" : "Ne plus garder", disabled: !!(r.lock || r.open), action: () => keep(r, false) }]),
+    ]);
   }
 
   function bubbles(): HTMLElement {
@@ -239,10 +268,11 @@ function show(root: string): void {
       const r = all[i][0], d = ((b.r - 2) * 2 / s) * 100;
       const tone = !r ? ".autres" : picked.has(keyOf(r)) || inside(r) ? ".part" : r.lock || kept.has(keyOf(r)) ? ".garde" : r.safe ? ".cache" : r.newest && now - r.newest > YEAR ? ".vieux" : "";
       const label = !r ? "Le reste" : r.what === "raws" ? "RAW" : last(r.rel);
-      const el = h("button.mn-bub" + tone, { title: `${label} · ${fmtSize(all[i][1])}`, onclick: () => { if (r) { if (r.what === "dir" && !r.safe) void enter(r.rel); else void peek(r); } } },
+      const el = h("button.mn-bub" + tone, { oncontextmenu: (e: MouseEvent) => { if (r) menu(e, r); else e.preventDefault(); }, title: `${label} · ${fmtSize(all[i][1])}`, onclick: () => { if (r) { son("bulle"); if (r.what === "dir" && !r.safe) void enter(r.rel); else void peek(r); } } },
         d > 11 ? h("b", label) : null, d > 15 ? h("span", fmtSize(all[i][1])) : null);
       // Une petite disposition (un ou deux cercles) reste centrée dans le carré.
       Object.assign(el.style, { left: `${50 + ((b.x - (x0 + x1) / 2) / s) * 100}%`, top: `${50 + ((b.y - (y0 + y1) / 2) / s) * 100}%`, width: `${d}%`, height: `${d}%`, fontSize: `${Math.max(10, Math.min(17, d / 2.4))}px` });
+      el.style.setProperty("--i", String(i));
       box.append(el);
     });
     return box;
@@ -268,61 +298,100 @@ function show(root: string): void {
     const ask = settings.recognize ? null : h("div.card.soft.mn-ask", h("span.grow", "Je peux montrer les visages les plus vus dans chaque dossier : pour un mariage, ce sont les mariés. Tout reste sur cet ordinateur ; 53 Mo à télécharger la première fois."), h("button.primary", { onclick: turnOn }, "Montrer les visages"));
     if (tab === "carte") {
       const parts = view.rel ? view.rel.split("/") : [];
-      put(main, ask, h("div.mn-crumbs", h("button.linkish", { onclick: () => void enter("") }, name), ...parts.flatMap((p, i) => [h("span.muted", "›"), h("button.linkish", { onclick: () => void enter(parts.slice(0, i + 1).join("/")) }, p)]), h("span.grow"), h("span.muted", fmtSize(view.bytes))),
+      put(main, coteEl(), ask, h("div.mn-crumbs", view.rel ? h("button.small", { title: "Dossier d'avant (flèche gauche)", onclick: () => void enter(up(view.rel)) }, "← Retour") : null, h("button.linkish", { onclick: () => void enter("") }, name), ...parts.flatMap((p, i) => [h("span.muted", "›"), h("button.linkish", { onclick: () => void enter(parts.slice(0, i + 1).join("/")) }, p)]), h("span.grow"), h("span.muted", fmtSize(view.bytes))),
         view.rows.length ? h("div.mn-cols", h("div", bubbles(), h("div.mn-leg.small", ...([["part", "à supprimer"], ["garde", "gardé"], ["vieux", "plus d'un an"], ["", "récent"], ["cache", "sans risque"]] as const).map(([c, n]) => h("span", h("i" + (c ? "." + c : "")), n)))),
           h("div.mn-list", ...view.rows.map((r) => rowEl(r, false)), view.more ? h("p.small.muted", `… et ${plural(view.more, "autre, plus petit", "autres, plus petits")} (${fmtSize(view.moreBytes)}).`) : null)) : h("div.card.soft", "Ce dossier est vide."));
     } else if (tab === "old") {
-      put(main, ask, h("div.row", h("span", "Plus touchés depuis"), h("select", { onchange: async (e: Event) => { months = +(e.target as HTMLSelectElement).value; lists = await call<Lists>("menage_lists", { root, months }); draw(); } },
+      put(main, coteEl(), ask, h("div.row", h("span", "Plus touchés depuis"), h("select", { onchange: async (e: Event) => { months = +(e.target as HTMLSelectElement).value; lists = await call<Lists>("menage_lists", { root, months }); draw(); } },
         ...([[6, "6 mois"], [12, "1 an"], [24, "2 ans"], [36, "3 ans"]] as const).map(([v, n]) => h("option", { value: String(v), selected: v === months }, n)))), listEl(lists.old, "Rien d'oublié ici."));
-    } else if (tab === "big") put(main, ask, h("p.muted", "Les fichiers de plus de 300 Mo, du plus gros au plus petit."), listEl(lists.big, "Aucun gros fichier."));
-    else put(main, h("p.muted", "Des aperçus et des caches que vos logiciels refont tout seuls, et des téléchargements jamais finis. Fermez d'abord Capture One, Lightroom, DaVinci et Premiere."), listEl(lists.safe, "Rien à nettoyer ici."));
+    } else if (tab === "big") put(main, coteEl(), ask, h("p.muted", "Les fichiers de plus de 300 Mo, du plus gros au plus petit."), listEl(lists.big, "Aucun gros fichier."));
+    else put(main, coteEl(), h("p.muted", "Des aperçus et des caches que vos logiciels refont tout seuls, et des téléchargements jamais finis. Fermez d'abord Capture One, Lightroom, DaVinci et Premiere."), listEl(lists.safe, "Rien à nettoyer ici."));
     main.scrollTop = at;
     foot();
   }
 
-  // ----- 3. Corbeille -----
-  go.onclick = async () => {
-    const l = chosen(), bytes = l.reduce((s, r) => s + r.bytes, 0);
-    go.disabled = true;
-    // Des photos finies mêlées aux photos brutes, hors d'un dossier de retouches : on le dit avant.
-    let finished = 0, unsure = 0;
-    for (const r of l.filter((x) => x.what === "dir" && !x.safe)) await api.exportsInside(abs(r.rel)).then((x) => { finished += x.files; }, () => { unsure++; });
-    go.disabled = false;
-    const open = l.filter((r) => r.note === "Projet pas marqué livré").length;
-    const text = `${plural(l.length, "élément part", "éléments partent")} à la corbeille : ${fmtSize(bytes)}. Vous pouvez tout récupérer tant qu'elle n'est pas vidée.`
-      + (finished ? ` Attention : ${plural(finished, "photo retouchée ou vidéo finie est", "photos retouchées ou vidéos finies sont")} dedans, sans copie dans votre dossier de retouches.` : "")
-      + (unsure ? ` Attention : je n'ai pas pu vérifier s'il reste des retouches dans ${plural(unsure, "dossier")}.` : "")
-      + (open ? ` Attention : ${plural(open, "projet n'est pas marqué livré", "projets ne sont pas marqués livrés")}.` : "");
-    if (!(await confirmBox("Mettre à la corbeille ?", text, "Mettre à la corbeille", true))) return;
-    let r: Trashed;
-    try { r = await work<Trashed>("Je mets à la corbeille…", "Chaque élément est relu avant de partir.", "menage_trash", { items: l.map((x) => ({ what: x.what, rel: x.rel })) }, (d, n) => `${d} sur ${n}. Chaque élément est relu avant de partir.`); } catch (e) {
-      window.dispatchEvent(new Event("planche:fs-changed"));
-      put(m.body, h("div.card.err", String(e)));
-      put(m.foot, h("button", { onclick: () => m.close() }, "Fermer"), h("button.primary", { onclick: () => void look() }, "Relancer l'analyse"));
-      return;
-    }
+  // ----- 3. Enlever, remettre, supprimer pour de bon -----
+  /** Ce qui est de côté, pas encore supprimé : toujours sous les yeux, avec ses deux boutons. */
+  function coteEl(): HTMLElement | null {
+    if (!cote.files) return bravo;
+    return h("div.card.soft.mn-fin.mn-cote", bravo ?? h("div", h("b", `${fmtSize(cote.bytes)} enlevés, pas encore supprimés`)),
+      h("div.small.muted", "Tant que ce n'est pas supprimé pour de bon, la place n'est pas libérée et vous pouvez tout remettre."),
+      h("div.row.mn-deux", h("button.big2", { title: "Cmd ou Ctrl + Z", onclick: () => void undo() }, cote.times > 1 ? "↶ Remettre le dernier" : "↶ Remettre"), h("button.danger.big2", { onclick: () => void empty() }, `Supprimer pour de bon (${fmtSize(cote.bytes)})`)));
+  }
+  const skips = (l: Trashed["skipped"]) => l.length ? h("div.mn-rate", h("b", `${plural(l.length, "élément est resté", "éléments sont restés")} en place`), ...l.slice(0, 20).map((s) => h("div.small", h("b", last(s.path.replace(/\\/g, "/"))), " : ", s.reason))) : null;
+  const compte = (bytes: number) => {
+    const el = h("strong.mn-gros", fmtSize(0)), t0 = performance.now();
+    const pas = (t: number) => { const k = Math.max(0, Math.min(1, (t - t0) / 1100)); el.textContent = fmtSize(bytes * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(pas); };
+    requestAnimationFrame(pas); return el;
+  };
+  /** Relit la carte après un changement, sans perdre le dossier ouvert. */
+  async function again(scan: boolean) {
     window.dispatchEvent(new Event("planche:fs-changed"));
-    for (const i of r.done) picked.delete(keyOf(l[i]));
-    for (const x of [...picked.values()]) if (l.some((y, i) => r.done.includes(i) && y.what === "dir" && x.rel.startsWith(y.rel + "/"))) picked.delete(keyOf(x));
-    rep = { ...rep, bytes: rep.bytes - r.bytes };
+    if (scan) rep = await work<Report>("Je remets la carte à jour…", "Rien n'est modifié.", "menage_scan", {}, (n) => `${n.toLocaleString("fr-FR")} dossiers lus…`);
     // Le dossier ouvert a pu partir : on remonte jusqu'à un dossier qui existe.
     let rel = view.rel;
-    for (;;) { try { view = await call<View>("menage_dir", { root, rel }); break; } catch (e) { if (!rel) { toast(String(e), "err"); break; } rel = up(rel); } }
-    lists = await call<Lists>("menage_lists", { root, months });
+    for (;;) { try { view = await call<View>("menage_dir", { root, rel }); break; } catch (e) { if (!rel) throw e; rel = up(rel); } }
+    [lists, cote] = await Promise.all([call<Lists>("menage_lists", { root, months }), call<Kept>("menage_kept", { root })]);
     put(m.body, tabs, main);
     put(m.foot, sum, h("div.grow"), h("button", { onclick: () => m.close() }, "Fermer"), go);
-    draw();
-    main.prepend(h("div.card.soft.mn-fin", h("b", r.cancelled ? "Arrêté. " : r.done.length ? "✓ C'est fait. " : "Rien n'est parti. "), r.done.length ? `${fmtSize(r.bytes)} dans la corbeille. Videz-la pour libérer la place ; avant, tout se récupère.` : "",
-      r.skipped.length ? h("details", h("summary", `${plural(r.skipped.length, "élément laissé", "éléments laissés")} en place`), ...r.skipped.slice(0, 50).map((s) => h("div.small", h("b", last(s.path.replace(/\\/g, "/"))), " : ", s.reason))) : null));
-    main.scrollTop = 0;
-  };
+    draw(); main.scrollTop = 0;
+  }
+  function failed(e: unknown) {
+    window.dispatchEvent(new Event("planche:fs-changed"));
+    put(m.body, h("div.card.err", String(e)));
+    put(m.foot, h("button", { onclick: () => m.close() }, "Fermer"), h("button.primary", { onclick: () => void look() }, "Relancer l'analyse"));
+  }
+
+  async function remove(l: Row[]) {
+    if (busy || go.disabled && l.length === 0) return;
+    const bytes = l.reduce((s, r) => s + r.bytes, 0);
+    // Des photos finies mêlées aux photos brutes, hors d'un dossier de retouches : on le dit avant. Sinon pas de question : ça s'annule.
+    let finished = 0, unsure = 0;
+    for (const r of l.filter((x) => x.what === "dir" && !x.safe)) await api.exportsInside(abs(r.rel)).then((x) => { finished += x.files; }, () => { unsure++; });
+    const open = l.filter((r) => r.note === "Projet pas marqué livré").length;
+    const warn = [finished ? `${plural(finished, "photo retouchée ou vidéo finie est", "photos retouchées ou vidéos finies sont")} dedans, sans copie dans votre dossier de retouches.` : "",
+      unsure ? `Je n'ai pas pu vérifier s'il reste des retouches dans ${plural(unsure, "dossier")}.` : "", open ? `${plural(open, "projet n'est pas marqué livré", "projets ne sont pas marqués livrés")}.` : ""].filter(Boolean);
+    if (warn.length && !(await confirmBox("Attention", `${warn.join(" ")} Vous pourrez encore remettre ces ${fmtSize(bytes)} tant que vous ne les supprimez pas pour de bon.`, "Enlever quand même", true))) return;
+    try {
+      const r = await work<Trashed>("J'enlève…", "Chaque élément est relu avant de partir.", "menage_trash", { items: l.map((x) => ({ what: x.what, rel: x.rel })) }, (d, n) => `${d} sur ${n}. Chaque élément est relu avant de partir.`);
+      for (const i of r.done) picked.delete(keyOf(l[i]));
+      for (const x of [...picked.values()]) if (l.some((y, i) => r.done.includes(i) && y.what === "dir" && x.rel.startsWith(y.rel + "/"))) picked.delete(keyOf(x));
+      rep = { ...rep, bytes: rep.bytes - r.bytes };
+      if (r.done.length) son("fini");
+      bravo = h("div", r.done.length ? compte(r.bytes) : null, h("b", r.cancelled ? "Arrêté." : r.done.length ? "✓ Enlevé" : "Rien n'est parti."), skips(r.skipped));
+      await again(false);
+    } catch (e) { failed(e); }
+  }
+
+  async function undo() {
+    if (busy) return;
+    if (!cote.times) return toast("Rien à annuler.");
+    try {
+      const r = await call<Trashed>("menage_undo", { root });
+      son("bulle"); bravo = r.skipped.length ? h("div", skips(r.skipped)) : null;
+      await again(true);
+      toast(`${fmtSize(r.bytes)} remis à leur place`, "ok", 4000);
+    } catch (e) { failed(e); }
+  }
+
+  async function empty() {
+    if (busy || !(await confirmBox("Supprimer pour de bon ?", `${plural(cote.files, "fichier")}, ${fmtSize(cote.bytes)}. Après, plus personne ne peut les récupérer.`, "Supprimer pour de bon", true))) return;
+    try {
+      const r = await work<Kept>("Je supprime pour de bon…", "La place se libère.", "menage_empty", {}, (d, n) => `${d.toLocaleString("fr-FR")} fichiers sur ${n.toLocaleString("fr-FR")}`);
+      if (rep.free !== null) rep = { ...rep, free: rep.free + r.bytes };
+      son("fini");
+      bravo = h("div.card.soft.mn-fin.bravo", compte(r.bytes), h("b", r.left ? `Libérés. Une partie a été refusée : ${r.left}` : "✓ Libérés sur ce disque"));
+      await again(false);
+    } catch (e) { failed(e); }
+  }
+  go.onclick = () => void remove(chosen());
 
   void look();
 }
 
 // ---------- démonstration (navigateur seul) ----------
 
-const GO = 1e9, demoGone = new Set<string>();
+const GO = 1e9, demoGone = new Set<string>(), demoTimes: string[][] = [];
 // chemin, Go, photos, années, genre (0 RAW, 1 image, 2 vidéo, 3 autre), gardé, ouvrir, sans risque, note
 const DEMO: [string, number, number, number, number, string?, string?, string?, string?][] = [
   ["PHOTOS", 612, 21400, .1, 0, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"], ["WEDDING", 388, 9800, 1.4, 0], ["VIDEOS", 274, 0, .2, 2, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"],
@@ -353,7 +422,10 @@ async function demo(cmd: string, a: Record<string, unknown>): Promise<unknown> {
     case "menage_dir": { const rows = list((r) => up(r.rel) === a.rel).rows, bytes = rows.reduce((s, r) => s + r.bytes, 0); return { rel: a.rel, bytes, files: 1, rows, more: 0, moreBytes: 0 }; }
     case "menage_lists": { const old = Date.now() - ((a.months as number) / 12) * YEAR; return { old: list((r) => !r.lock && !r.open && !r.safe && r.newest < old && (r.rel.includes("/") || r.rel === "Logiciels")), big: list((r) => r.what === "file" && !r.lock), safe: list((r) => !!r.safe) }; }
     case "menage_samples": return Array.from({ length: 40 }, (_, i) => `/demo/${(a.item as Row).rel}/IMG_${i}.NEF`);
-    case "menage_trash": { const it = a.items as Row[]; it.forEach((x) => demoGone.add(x.rel)); return { done: it.map((_, i) => i), files: it.length, bytes: DEMO.filter((d) => it.some((x) => x.rel === d[0])).reduce((s, d) => s + d[1], 0) * GO, skipped: [], cancelled: false }; }
+    case "menage_kept": { const l = demoTimes.flat(); return { files: l.length * 120, bytes: DEMO.filter((d) => l.includes(d[0])).reduce((x, d) => x + d[1], 0) * GO, times: demoTimes.length, left: null }; }
+    case "menage_undo": { const l = demoTimes.pop() ?? []; l.forEach((x) => demoGone.delete(x)); return { done: l.map((_, i) => i), files: l.length, bytes: DEMO.filter((d) => l.includes(d[0])).reduce((x, d) => x + d[1], 0) * GO, skipped: [], cancelled: false }; }
+    case "menage_empty": { const k = await demo("menage_kept", a); demoTimes.length = 0; return k; }
+    case "menage_trash": { demoTimes.push((a.items as Row[]).map((x) => x.rel)); const it = a.items as Row[]; it.forEach((x) => demoGone.add(x.rel)); return { done: it.map((_, i) => i), files: it.length, bytes: DEMO.filter((d) => it.some((x) => x.rel === d[0])).reduce((s, d) => s + d[1], 0) * GO, skipped: [], cancelled: false }; }
   }
   return null;
 }

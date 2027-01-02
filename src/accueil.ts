@@ -3,6 +3,7 @@ import { pickFolder } from "./api";
 import { openAlbums } from "./album";
 import { autreAffichage } from "./ecrans";
 import { icon } from "./icons";
+import { contextMenu, lieuItems } from "./menu";
 import { sendToClient } from "./online";
 import { daysLeft, type Projects } from "./projects";
 import { app, h, modal, plural } from "./ui";
@@ -16,6 +17,7 @@ function envoyer() {
 }
 
 export class Accueil {
+  private arrive = true;
   constructor(private root: HTMLElement, private projets: Projects, private aller: { importer(carte?: string): void; trier(): void; looks(): void; montage(): void; studio(): void; projets(): void }) {
     root.classList.add("accueil"); app.onChange(() => this.render()); projets.change = () => this.render();
   }
@@ -40,12 +42,14 @@ export class Accueil {
         gs.length ? h("button", { onclick: a.projets }, "Voir tous mes projets") : null),
       gs.length ? h("div.acc-liste", ...gs.sort((x, y) => quand(y) - quand(x)).slice(0, 5).map((g) => {
         const left = daysLeft(g.main), e = this.projets.etape(g);
-        return h("div.acc-ligne",
+        return h("div.acc-ligne", { oncontextmenu: (ev: MouseEvent) => contextMenu(ev, lieuItems(g.main.path)) },
           h("div.grow", h("div.strong", g.main.name), h("div.muted", e.dit)),
           left === null ? null : h("span.pill" + (left < 0 ? ".late" : left <= 2 ? ".warn" : ""), left < 0 ? `En retard de ${plural(-left, "jour")}` : left === 0 ? "À livrer aujourd'hui" : `À livrer dans ${plural(left, "jour")}`),
           h("button", { onclick: e.go }, e.fait + " →"));
       })) : h("p.muted", this.projets.loading ? "Recherche de vos shootings sur les disques…" : "Vos shootings apparaîtront ici dès que vous aurez copié une carte."),
       h("p.acc-pied.muted", "Un bouton vous manque ? Il est dans « Menu », en haut, ou dans « Plus d'options ». ", h("button.linkish", { onclick: () => (autreAffichage() as { action(): void }).action() }, "Afficher tous les boutons"))));
     this.root.scrollTop = haut;
+    // L'entrée en douceur ne joue qu'à l'ouverture, pas à chaque mise à jour de la page.
+    if (this.arrive) { this.arrive = false; this.root.classList.add("arrive"); setTimeout(() => this.root.classList.remove("arrive"), 1200); }
   }
 }

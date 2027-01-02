@@ -1,5 +1,6 @@
 // Menu du clic droit : une liste d'actions, avec leurs raccourcis.
-import { h, modal } from "./ui";
+import { reveal } from "./api";
+import { h, modal, toast } from "./ui";
 
 export type MenuItem =
   | "-"
@@ -32,6 +33,13 @@ export function contextMenu(ev: MouseEvent, items: MenuItem[]) {
   el.style.top = Math.max(4, Math.min(place[1], innerHeight - r.height - 4)) + "px";
   (el.querySelector("button:not([disabled])") as HTMLElement | null)?.focus();
 }
+
+/** Clic droit sur tout ce qui a un dossier sur le disque : l'ouvrir, le trouver, copier son adresse. */
+export const lieuItems = (path: string): MenuItem[] => [
+  { label: "Ouvrir dans Trier", action: () => void window.dispatchEvent(new CustomEvent("planche:open", { detail: path })) },
+  { label: navigator.userAgent.includes("Windows") ? "Montrer dans l'Explorateur" : "Montrer dans le Finder", action: () => void reveal(path).catch((e) => toast("Dossier introuvable : " + e, "err", 6000)) },
+  { label: "Copier l'adresse du dossier", action: () => void navigator.clipboard.writeText(path).then(() => toast("Adresse copiée", "ok")) },
+];
 
 /** Affichage simple : ce qui porte la classe « av » (avancé) est caché par style.css. Le voici en lignes de menu, avec
  *  son nom, dans l'ordre de l'écran ; `data-g` : titre du groupe, `data-nom` : nom à montrer. Rien ne peut donc se perdre. */

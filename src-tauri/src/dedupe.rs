@@ -809,43 +809,11 @@ impl Cx<'_> {
     }
 }
 
-fn trash_paths(paths: &[PathBuf]) -> Result<(), String> {
-    match trash::delete_all(paths) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            #[cfg(target_os = "macos")]
-            {
-                // Le Finder a refusé (autorisation…) : on passe par le système, sans lui.
-                use trash::macos::{DeleteMethod, TrashContextExtMacos};
-                let mut c = trash::TrashContext::default();
-                c.set_delete_method(DeleteMethod::NsFileManager);
-                let left: Vec<&PathBuf> = paths.iter().filter(|p| p.exists()).collect();
-                if c.delete_all(left).is_ok() {
-                    return Ok(());
-                }
-            }
-            Err(e.to_string())
-        }
-    }
-}
-
 /// Met à la corbeille ; rend les chemins qui y sont vraiment partis.
 pub(crate) fn trash_checked(paths: &[PathBuf]) -> (Vec<PathBuf>, Option<String>) {
-    if paths.is_empty() {
-        return (vec![], None);
-    }
-    let mut err = trash_paths(paths).err();
-    if err.is_some() && paths.len() > 1 {
-        // Un élément bloque le paquet : on reprend un par un.
-        for p in paths.iter().filter(|p| p.exists()) {
-            if let Err(e) = trash_paths(std::slice::from_ref(p)) {
-                err = Some(e);
-            }
-        }
-    }
-    let gone: Vec<PathBuf> = paths.iter().filter(|p| fs::symlink_metadata(p).is_err()).cloned().collect();
-    let err = if gone.len() == paths.len() { None } else { err.or(Some("refusé par le système".into())) };
-    (gone, err)
+    let (left, why) = crate::files::bin(paths, &|_| {});
+    let left: HashSet<PathBuf> = left.into_iter().collect();
+    (paths.iter().filter(|p| !left.contains(*p)).cloned().collect(), why)
 }
 
 /// Tout ce que contient un dossier (noms relatifs comparables -> chemin, taille), selon les
@@ -1250,8 +1218,12 @@ mod tests {
         Path::new(p).strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/")
     }
 
+    /// `LAST` est partagé : un essai à la fois.
+    static ONE: Mutex<()> = Mutex::new(());
+
     #[test]
     fn copyish_names() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         for n in ["Kone copie", "Backup 2024", "IMG_1 (2).JPG", "Sauvegarde iPhone", "à trier", "Dossier - Copy"] {
             assert!(copyish(n), "{n}");
         }
@@ -1262,6 +1234,7 @@ mod tests {
 
     #[test]
     fn identical_folders_are_grouped_and_the_copy_goes() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp("dossiers");
         for d in ["WEDDING/Kone", "WEDDING/Kone copie"] {
             put(&root, &format!("{d}/DSC_1.NEF"), &bytes(1, 300_000));
@@ -1293,6 +1266,7 @@ mod tests {
 
     #[test]
     fn loose_files_go_and_the_tidy_copy_stays() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp("fichiers");
         let (a, b, c) = (bytes(3, 90_000), bytes(4, 70_000), bytes(5, 10_000));
         put(&root, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/IMG_1.JPG", &a);
@@ -1322,6 +1296,7 @@ mod tests {
 
     #[test]
     fn two_folders_never_empty_each_other() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp("croise");
         for i in 0..6u8 {
             let d = bytes(10 + i, 5_000 + i as usize);
@@ -1338,6 +1313,7 @@ mod tests {
 
     #[test]
     fn capture_one_and_changed_files_are_left_alone() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp("proteges");
         let (a, b) = (bytes(50, 80_000), bytes(51, 81_000));
         // Séance Capture One : jamais vidée, même si son nom ressemble à une copie.
@@ -1390,6 +1366,7 @@ mod tests {
 
     #[test]
     fn selection_and_delivery_copies_are_never_duplicates() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp("travail");
         let p = "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre";
         for i in 0..3u8 {
@@ -1417,6 +1394,7 @@ mod tests {
     /// Retouches et vidéos finales à part : jamais proposées, même si le même fichier traîne ailleurs.
     #[test]
     fn retouches_apart_are_never_duplicates() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         for (i, (photo, video)) in [("PHOTOS RETOUCHEES", "VIDEOS EXPORTEES"), ("PRESTATIONS", "FILMS")].into_iter().enumerate() {
             let root = tmp(&format!("retouches{i}"));
             let mut c = crate::drives::register(&root, "B", "baladeur").unwrap();
@@ -1447,6 +1425,7 @@ mod tests {
 
     #[test]
     fn nested_identical_folders_keep_one_full_copy() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp("imbriques");
         for d in ["M", "M copie"] {
             put(&root, &format!("{d}/X/1.JPG"), &bytes(60, 4_000));
@@ -1467,6 +1446,7 @@ mod tests {
     /// La même photo dans « Output » ou « HD » et parmi les RAW : la copie livrée n'est jamais proposée.
     #[test]
     fn finished_copies_are_never_offered_for_removal() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         for (i, dir) in ["Output", "HD", "Envoi client", "Photos traitées", "PSD"].into_iter().enumerate() {
             let root = tmp(&format!("livre{i}"));
             for k in 0..3u8 {

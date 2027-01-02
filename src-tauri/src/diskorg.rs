@@ -1058,6 +1058,44 @@ fn ceremony(name: &str) -> bool {
     w.iter().any(|x| M.contains(&x.as_str())) && w.iter().all(|x| M.contains(&x.as_str()) || WITH.contains(&x.as_str()) || x.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// Séance d'une personne dans ce chemin : son dossier, et son nom s'il dit qui c'est (« Shooting Awa - 12 décembre » -> « Awa »).
+/// Un mariage, un couple ou un événement nomme plusieurs personnes ou aucune : pas de nom.
+pub(crate) fn person_in(rel: &str) -> Option<(&str, Option<String>)> {
+    const SKIP: &[&str] = &[
+        "shooting", "shoot", "shootings", "seance", "portrait", "portraits", "photo", "photos", "video", "videos", "studio", "projet", "perso", "client", "cliente", "modele", "model",
+        "book", "anniversaire", "anniv", "birthday", "grossesse", "de", "du", "avec", "pour", "mme", "mlle", "mr", "m",
+        "plage", "exterieur", "interieur", "jardin", "piscine", "hotel", "restaurant", "rue", "ville", "test", "tests", "essai", "essais", "nouveau", "nouvelle", "jour", "nuit",
+        "jpeg", "jpg", "hd", "nb", "ok", "bis", "suite", "ans", "et", "raw", "raws",
+    ];
+    const MANY: &[&str] = &["et", "and", "x", "famille", "family", "couple", "groupe", "equipe", "team", "amis", "amies", "enfants"];
+    let low = |w: &str| crate::shoots::fold(w).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let mut end = rel.len();
+    loop {
+        let dir = &rel[..end];
+        let c = last_comp(dir);
+        let plain = || {
+            let single = crate::shoots::without_copy_number(c);
+            let own = crate::shoots::trailing_date(single).map_or_else(|| single.to_string(), |t| t.base.to_string());
+            strip_date_prefix(&own)
+        };
+        if is_name(c) && !ceremony(c) && !week_shelf(c) && !month_shelf(c) && !studio_shelf(c) && !matches!(sub_role(c, false), SubRole::Raw | SubRole::Selection | SubRole::Delivery | SubRole::Old) {
+            let own = plain();
+            let ws: Vec<&str> = own.split(|c: char| c.is_whitespace() || c == '_').filter(|w| !low(w).is_empty()).collect();
+            // « 30 », « 2026 », « novembre » ne sont pas un nom ; « Marie-Ange » reste entier.
+            let empty = |w: &str| { let l = low(w); SKIP.contains(&l.as_str()) || l.starts_with(|c: char| c.is_ascii_digit()) || crate::shoots::is_month(&l) };
+            let who: Vec<&str> = ws.iter().copied().filter(|w| !empty(w)).collect();
+            if !who.is_empty() {
+                let birthday = ws.iter().any(|w| low(w).starts_with("anniv") || low(w) == "birthday");
+                let event = !birthday && clue_category(&own).is_some_and(is_event);
+                let many = own.contains(['&', '+', ',']) || ws.iter().any(|w| MANY.contains(&low(w).as_str()));
+                let name = who.join(" ").trim_matches(|c: char| !c.is_alphanumeric() && c != '.').to_string();
+                return Some((dir, (!event && !many && who.len() <= 3 && name.chars().filter(|c| c.is_alphabetic()).count() > 1).then_some(name)));
+            }
+        }
+        end = dir.rfind('/')?;
+    }
+}
+
 /// Rangement par mois avec un mot en plus : « anv juillet », « 2026 aout ». Pas « Awa juillet ».
 fn month_shelf(name: &str) -> bool {
     let ws = role_words(name);
@@ -1481,6 +1519,15 @@ fn tree_pos(l: &drives::Layout, rel: &str) -> Pos {
     }
     let y: i32 = match c[2].parse() {
         Ok(y) if c[2].len() == 4 => y,
+        // PERSO/Awa/2026/Awa - 12 décembre : un dossier par modèle.
+        _ if l.by_name(&key, c[2]) && c.len() > 3 && crate::shoots::classify(c[3]) == crate::shoots::Kind::Year && c[3].len() == 4 => {
+            let y: i32 = c[3].parse().unwrap_or(0);
+            return match (c.len(), c.get(4).and_then(|n| crate::shoots::project_date(n))) {
+                (4, _) => Pos::Tree,
+                (5, Some((_, d, m))) if d <= drives::days_in_month(y, m) => Pos::Project(key, y, m, d),
+                _ => Pos::Outside,
+            };
+        }
         _ => return Pos::Outside,
     };
     if c.len() == 3 {
@@ -2536,7 +2583,7 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
                     };
                 } else {
                     u.checked = true;
-                    u.reason = "Rangé avec l'ancienne organisation : refait au format actuel (Année › Mois › Client - date), photos directement dans le dossier.".into();
+                    u.reason = "Rangé avec l'ancienne organisation : refait au format actuel (modèles : Nom › Année ; clients : Année › Mois), photos directement dans le dossier.".into();
                 }
             }
         }
@@ -2615,6 +2662,12 @@ fn apply_rules(root: &Path, l: &drives::Layout, st: &mut State, explained: bool,
                     u.source = "regle".into();
                     u.held = false;
                     u.checked = u.linked.is_empty() && !stay;
+                }
+                // PERSO/Binta, ses photos dedans : déjà à son nom.
+                if cat == "perso" && same(&base_dests(l, u).0, &u.rel) {
+                    u.fixed = true;
+                    u.checked = false;
+                    u.reason = "Déjà rangé au nom du modèle.".into();
                 }
                 continue;
             }
@@ -3010,7 +3063,11 @@ fn base_dests(l: &drives::Layout, u: &Unit) -> (String, String) {
     // Par client et date : PHOTOS/…/2026/Décembre/Awa - 12 décembre (vidéos : même nom dans VIDEOS) ;
     // mariage ou événement : PHOTOS/MARIAGES/2026/Stella.
     let folder = l.folder_for(&u.category, &name, y, m, d);
-    let side = |video: bool| join_rel(&path_rel(&drives::shoot_parent(Path::new(""), l, video, &cat, y, m, d)), &folder);
+    let side = |video: bool| {
+        let d = join_rel(&path_rel(&drives::shoot_parent(Path::new(""), l, video, &cat, &name, y, m, d)), &folder);
+        // PERSO/Awa avec ses photos posées dedans : un dossier entier n'entre pas dans lui-même, il reste là.
+        if u.kind != "vrac" && l.by_name(&cat.key, &name) && inside(&d, &u.rel) && !same(&d, &u.rel) { u.rel.clone() } else { d }
+    };
     if u.moved {
         let video = in_videos(l, &u.rel) || (inside(&u.rel, TRIAGE) && u.media == "video");
         return (side(video), if u.rel_video.is_empty() { String::new() } else { side(true) });
@@ -5720,10 +5777,10 @@ mod tests {
         let l = drives::tests::weekly_layout();
         let m = unit(&st, "dossier", "Mariage Kouamé");
         let cat = l.category("mariage").unwrap();
-        let week = rel_of(&root, &drives::week_dir(&root, &l, false, &cat, 2023, 5, 6));
+        let week = rel_of(&root, &drives::shoot_parent(&root, &l, false, &cat, "X", 2023, 5, 6));
         assert_eq!(m.dest, format!("{week}/Mariage Kouamé (2)"));
         assert!(m.note.contains("existe déjà"));
-        let vweek = rel_of(&root, &drives::week_dir(&root, &l, true, &cat, 2023, 5, 6));
+        let vweek = rel_of(&root, &drives::shoot_parent(&root, &l, true, &cat, "X", 2023, 5, 6));
         assert_eq!(m.dest_video, format!("{vweek}/Mariage Kouamé"));
         // Session : entière côté PHOTOS.
         let s = unit(&st, "session", "Sessions/Awa C1");
@@ -6242,6 +6299,12 @@ mod tests {
         assert_eq!(tree_pos(&j, "PHOTOS/MARIAGES/2026/Décembre/Kouamé - 12 décembre"), Pos::Project("mariage".into(), 2026, 12, 12));
         assert_eq!(tree_pos(&j, "PHOTOS/MARIAGES/2026/Stella/DOT"), Pos::Outside);
         assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/2026/Stella"), Pos::Outside);
+        // Modèles : par nom, puis par année.
+        assert_eq!(tree_pos(&j, "PHOTOS/PERSO/Awa/2026"), Pos::Tree);
+        assert_eq!(tree_pos(&j, "PHOTOS/PERSO/Awa/2026/Awa - 12 décembre"), Pos::Project("perso".into(), 2026, 12, 12));
+        assert_eq!(tree_pos(&j, "PHOTOS/PERSO/Awa"), Pos::Outside);
+        assert_eq!(tree_pos(&j, "PHOTOS/PERSO/2026/Décembre/Awa - 12 décembre"), Pos::Project("perso".into(), 2026, 12, 12));
+        assert_eq!(tree_pos(&j, "PHOTOS/CLIENTS/Awa/2026/Awa - 12 décembre"), Pos::Outside);
         // Dossiers à part des retouches et des exports.
         assert_eq!(tree_pos(&j, "PHOTOS RETOUCHEES/2026/Décembre"), Pos::Tree);
         assert_eq!(tree_pos(&j, "PHOTOS RETOUCHEES/2026/Décembre/Stella - 20 décembre"), Pos::Project(RETOUCHE.into(), 2026, 12, 20));
@@ -6852,7 +6915,7 @@ mod tests {
         let st = load_state(&store, &root).unwrap();
         let k = "MR KOBAYASHY 2026";
         let lyne = at_place(&st, &format!("{k}/PROJÀET PERSO/2026/DECEMBRE/Lyne"));
-        assert_eq!((lyne.category.as_str(), lyne.checked, lyne.dest.as_str()), ("perso", true, "PHOTOS/PERSO/2026/Décembre/Lyne - 05 décembre"));
+        assert_eq!((lyne.category.as_str(), lyne.checked, lyne.dest.as_str()), ("perso", true, "PHOTOS/PERSO/Lyne/2026/Lyne - 05 décembre"));
         let jam = at_place(&st, &format!("{k}/CLIENT/decembre/JAMANAH"));
         assert_eq!((jam.category.as_str(), jam.checked, jam.dest.as_str()), ("client", true, "PHOTOS/CLIENTS/2026/Décembre/JAMANAH - 08 décembre"));
         let ret: Vec<(&str, bool)> = st.units.iter().filter(|u| u.category == RETOUCHE).map(|u| (u.dest.as_str(), u.checked)).collect();
@@ -6882,8 +6945,8 @@ mod tests {
         let rep = apply(None, &store, &root, "").unwrap();
         assert_eq!((rep.failed, rep.skipped), (0, 0), "{:?}", rep.errors);
         let f = |rel: &str| assert!(root.join(rel).is_file(), "{rel} absent : {:#?}", tree(&root));
-        f("PHOTOS/PERSO/2026/Décembre/Lyne - 05 décembre/DSC_1.ARW");
-        f("PHOTOS/PERSO/2026/Décembre/Lyne - 05 décembre/ARETOUCHER/DSC_2.ARW");
+        f("PHOTOS/PERSO/Lyne/2026/Lyne - 05 décembre/DSC_1.ARW");
+        f("PHOTOS/PERSO/Lyne/2026/Lyne - 05 décembre/ARETOUCHER/DSC_2.ARW");
         f("PHOTOS/CLIENTS/2026/Décembre/JAMANAH - 08 décembre/DSC_10.ARW");
         f("PHOTOS/CLIENTS/2026/Décembre/JAMANAH - 08 décembre/DSC_10.JPG");
         f("PHOTOS RETOUCHEES/2026/Décembre/Stella - 20 décembre/st_1.jpg");
@@ -7200,7 +7263,7 @@ mod tests {
             ("KO/CLIENT/anv juillet/JANNAH", "PHOTOS/CLIENTS/2026/Avril/JANNAH - 26 avril", false),
             ("KO/CLIENT/aout/dalia", "PHOTOS/CLIENTS/2026/Août/dalia - 11 août", false),
             ("KO/CLIENT/decembre/ext", "PHOTOS/CLIENTS/2026/Décembre/ext - 03 décembre", false),
-            ("KO/PROJÀET PERSO/2026/JUILLET/AI\u{308}da", "PHOTOS/PERSO/2026/Juin/AÏda - 27 juin", false),
+            ("KO/PROJÀET PERSO/2026/JUILLET/AI\u{308}da", "PHOTOS/PERSO/AÏda/2026/AÏda - 27 juin", false),
             ("KO/WEDDING/LAPKA ", "PHOTOS/MARIAGES/2026/LAPKA", true),
         ].map(|(a, b, h)| (a.to_string(), b.to_string(), h)).to_vec();
         let got: Vec<_> = dests(&st).into_iter().map(|(a, b, h)| (a, { use unicode_normalization::UnicodeNormalization; b.nfc().collect::<String>() }, h)).collect();
@@ -7390,6 +7453,23 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_says_who_is_on_its_photos() {
+        let who = |r: &str| person_in(r).and_then(|x| x.1).unwrap_or_default();
+        for (rel, want) in [
+            ("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre", "Awa"), ("PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/02_SELECTION", "Awa"), ("PHOTOS/PERSO/Marie-Ange/RAW/100NIKON", "Marie-Ange"),
+            ("CLIENT/decembre/JOSEY K", "JOSEY K"), ("Shooting Fatou", "Fatou"), ("2023-04-02 Awa Koné", "Awa Koné"), ("Anniversaire Mireille 30 ans", "Mireille"), ("PHOTOS RETOUCHEES/2026/Août/Yao - 12 août (2)", "Yao"),
+            ("PERSO/Awa/Plage", "Awa"),
+            // Plusieurs personnes, ou personne : on ne devine pas.
+            ("PHOTOS/MARIAGES/2026/Mariage Kouamé & Ama", ""), ("WEDDING/LAPKA et Koffi/EGLISE", ""), ("Mariage Kouamé", ""), ("Concert Magic", ""), ("Famille Koné", ""),
+            ("PHOTOS/CLIENTS/2026/Décembre", ""), ("DCIM/100NIKON", ""), ("Semaine 3 - 15 au 21 déc", ""), ("Nouveau dossier", ""), ("", ""),
+        ] {
+            assert_eq!(who(rel), want, "{rel}");
+        }
+        // La sélection et les RAW sont la même séance.
+        assert_eq!(person_in("CLIENTS/Awa/02_SELECTION").unwrap().0, person_in("CLIENTS/Awa/RAW").unwrap().0);
+    }
+
+    #[test]
     fn rushes_in_a_vague_folder_are_not_exports() {
         let (root, store, before) = planned("traite", &[
             ("VIDEOS/CLIENTS/2026/Août/Yao - 12 août/Traité/C0001.MP4", "2026-08-12"), ("VIDEOS/CLIENTS/2026/Août/Yao - 12 août/Master class/C0002.MP4", "2026-08-12"),
@@ -7470,7 +7550,7 @@ mod tests {
         let id = load_state(&store, &root).unwrap().units[0].id;
         update(&store, &root, &[Edit { id, category: Some("perso".into()), name: Some("Lyne".into()), checked: Some(true), ..Default::default() }], None).unwrap();
         let dest = load_state(&store, &root).unwrap().units[0].dest.clone();
-        assert_eq!(dest, "PHOTOS/PERSO/2026/Décembre/Lyne - 12 décembre");
+        assert_eq!(dest, "PHOTOS/PERSO/Lyne/2026/Lyne - 12 décembre");
         apply_ok(&store, &root);
         assert!(root.join(&dest).join("DSC_1.NEF").is_file(), "{:#?}", tree(&root));
         assert!(undo_all(None, &store, &root, "").unwrap().failed.is_empty());
@@ -7530,6 +7610,22 @@ mod tests {
         let (root, store, before) = planned("vrac-du-mois", &[("PHOTOS/CLIENTS/2026/Décembre/DSC_1.NEF", "2026-12-12"), ("PHOTOS/CLIENTS/2026/Décembre/Awa - 03 décembre/DSC_2.NEF", "2026-12-03")]);
         apply_ok(&store, &root);
         assert!(!root.join("PHOTOS/CLIENTS/2026/Décembre/DSC_1.NEF").exists(), "{:#?}", tree(&root));
+        stable_then_back(&store, &root, &before);
+    }
+
+    /// Awa photographiée trois fois, éparpillée par mois : toutes ses séances sous son nom. Les clients restent par mois.
+    #[test]
+    fn one_model_shot_many_times_is_gathered_under_her_name() {
+        let (root, store, before) = planned("modeles-par-nom", &[
+            ("PHOTOS/PERSO/2025/Mai/Awa - 03 mai/DSC_1.NEF", "2025-05-03"), ("PHOTOS/PERSO/2026/Juin/Awa - 10 juin/DSC_2.NEF", "2026-06-10"),
+            ("PHOTOS/PERSO/2026/Décembre/awa - 12 décembre/DSC_3.NEF", "2026-12-12"), ("PHOTOS/PERSO/Zoé/2026/Zoé - 05 mars/DSC_4.NEF", "2026-03-05"),
+            ("PHOTOS/PERSO/Binta/DSC_5.NEF", "2026-04-02"), ("PHOTOS/CLIENTS/2026/Décembre/Koné - 04 décembre/DSC_6.NEF", "2026-12-04"),
+        ]);
+        apply_ok(&store, &root);
+        let now: Vec<String> = tree(&root).into_iter().map(|t| t.to_lowercase()).collect();
+        for d in ["perso/awa/2025/awa - 03 mai/dsc_1.nef", "perso/awa/2026/awa - 10 juin/dsc_2.nef", "perso/awa/2026/awa - 12 décembre/dsc_3.nef", "perso/zoé/2026/zoé - 05 mars/dsc_4.nef", "perso/binta/dsc_5.nef", "clients/2026/décembre/koné - 04 décembre/dsc_6.nef"] {
+            assert!(now.iter().any(|t| t.contains(&format!("photos/{d}"))), "{d} : {now:#?}");
+        }
         stable_then_back(&store, &root, &before);
     }
 

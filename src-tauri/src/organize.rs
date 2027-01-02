@@ -494,6 +494,10 @@ Un dossier de retouches ou de livraison (« PHOTO RETOUCHE », « LIVRAISON CLIE
             l.photo_exports, path_text(&l.export_rel(false, "Awa", 2026, 12, 12)), l.video_exports, path_text(&l.export_rel(true, "Awa", 2026, 12, 12))),
         "- Un shooting déjà rangé dans une ancienne organisation (« 12 - Décembre / Semaine 3 - … / shooting », « Décembre / 12 décembre / shooting ») est à sa place : ne le déplace pas.".to_string(),
     ];
+    if let Some(p) = l.category("perso").filter(|p| l.by_name(&p.key, "Awa")) {
+        out.push(format!("- Modèles et projets perso ({}) : PAS de mois. Un dossier par personne, puis l'année, puis le shooting daté (ex. « {} »). Tous les shootings d'une même personne vont sous son nom.",
+            p.folder, path_text(&drives::shoot_parent(Path::new(""), &l, false, &p, "Awa", 2026, 12, 12).join(l.folder_for("perso", "Awa", 2026, 12, 12)))));
+    }
     if l.by_client("mariage") {
         let ex = |cat: &str| format!("{}/{}/2026/{}", l.photos, l.category(cat).map(|c| c.folder).unwrap_or_default(), l.folder_for(cat, "Stella", 2026, 12, 12));
         out.push(format!("- Mariages et événements : un dossier par client, directement sous l'année, sans mois ni date (ex. « {} », « {} ») ; \

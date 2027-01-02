@@ -202,6 +202,13 @@ impl Layout {
         self.tree() == Tree::Jour && matches!(category, "mariage" | "evenement")
     }
 
+    /// Modèles et projets perso : un dossier par personne, dans l'ordre alphabétique (PERSO/Awa/2026/Awa - 12 décembre).
+    /// La même personne revient souvent : toutes ses séances sont ensemble, pas éparpillées par mois.
+    /// Un nom qui se confondrait avec un rangement (« Avril », « Projet ») reste sous son mois.
+    pub fn by_name(&self, category: &str, name: &str) -> bool {
+        self.tree() == Tree::Jour && category == "perso" && crate::shoots::classify(name) == crate::shoots::Kind::Name
+    }
+
     /// Nom du dossier d'un projet selon son type : « Stella » pour un mariage ou un événement,
     /// « Awa - 12 décembre » sinon. Un nom qui se confondrait avec un rangement (« Avril »,
     /// « Mariage », vide) garde sa date.
@@ -500,13 +507,18 @@ pub fn week_of(d: u32) -> u32 {
 
 /// Dossier où se rangent les projets de cette date (rien n'est créé ici) :
 /// jour -> …/2026/Décembre (le projet s'y appelle « Awa - 12 décembre »), ou …/2026 pour un mariage
-/// ou un événement (le projet s'y appelle « Stella », voir `folder_for`) ;
+/// ou un événement (le projet s'y appelle « Stella », voir `folder_for`), ou …/PERSO/Awa/2026 pour un modèle ;
 /// semaine -> …/2026/12 - Décembre/Semaine 3 - … ; mois -> …/2026/12 - Décembre.
-pub fn shoot_parent(root: &Path, l: &Layout, video: bool, cat: &Category, y: i32, m: u32, d: u32) -> PathBuf {
-    let base = root
-        .join(if video { &l.videos } else { &l.photos })
-        .join(&cat.folder)
-        .join(y.to_string());
+pub fn shoot_parent(root: &Path, l: &Layout, video: bool, cat: &Category, name: &str, y: i32, m: u32, d: u32) -> PathBuf {
+    let base = root.join(if video { &l.videos } else { &l.photos }).join(&cat.folder);
+    let name = project_base(name);
+    if l.by_name(&cat.key, &name) {
+        let own = crate::files::sanitize(&name);
+        // « awa » : c'est le dossier « Awa » déjà là.
+        let there = if root.as_os_str().is_empty() { None } else { sub_dirs(&base).into_iter().find(|s| crate::shoots::fold(&crate::shoots::label(s)) == crate::shoots::fold(&own)) };
+        return there.unwrap_or_else(|| base.join(own)).join(y.to_string());
+    }
+    let base = base.join(y.to_string());
     if l.by_client(&cat.key) {
         return base;
     }
@@ -521,10 +533,10 @@ pub fn shoot_parent(root: &Path, l: &Layout, video: bool, cat: &Category, y: i32
     }
 }
 
-/// Ancien nom de `shoot_parent`.
-#[allow(dead_code)]
-pub fn week_dir(root: &Path, l: &Layout, video: bool, cat: &Category, y: i32, m: u32, d: u32) -> PathBuf {
-    shoot_parent(root, l, video, cat, y, m, d)
+/// « Awa - 12 décembre (2) » -> « Awa ».
+fn project_base(name: &str) -> String {
+    let single = crate::shoots::without_copy_number(name.trim());
+    crate::shoots::trailing_date(single).map_or_else(|| single.to_string(), |t| t.base.to_string())
 }
 
 fn placeholder_name(cat: &Category, i: u32) -> String {
@@ -938,8 +950,7 @@ pub(crate) mod tests {
         assert!(p.join("04_LIVRAISON").is_dir());
         assert!(!w.join("Client 1").exists());
         assert!(w.join("Client 2").exists());
-        assert_eq!(week_dir(&root, &l, false, cat, 2026, 12, 18), w);
-        assert_eq!(shoot_parent(&root, &l, false, cat, 2026, 12, 18), w);
+        assert_eq!(shoot_parent(&root, &l, false, cat, "Awa", 2026, 12, 18), w);
     }
 
     #[test]
@@ -957,9 +968,9 @@ pub(crate) mod tests {
         assert_eq!(ensure_tree(&root, 2026, 12, 20).unwrap(), 0);
         assert!(!root.join("PHOTOS").exists());
         let cat = l.category("client").unwrap();
-        let month = shoot_parent(&root, &l, false, &cat, 2026, 12, 12);
+        let month = shoot_parent(&root, &l, false, &cat, "Awa", 2026, 12, 12);
         assert_eq!(month, root.join("PHOTOS/CLIENTS/2026/Décembre"));
-        assert_eq!(shoot_parent(&root, &l, true, &cat, 2026, 8, 1), root.join("VIDEOS/CLIENTS/2026/Août"));
+        assert_eq!(shoot_parent(&root, &l, true, &cat, "Awa", 2026, 8, 1), root.join("VIDEOS/CLIENTS/2026/Août"));
         assert_eq!(layout_month_folder(&l, 12), "Décembre");
         assert_eq!(l.project_folder("Awa", 2026, 12, 12), "Awa - 12 décembre");
         // Un dossier vide « Client 1 » n'est pas repris : le projet a son propre dossier.
@@ -980,7 +991,7 @@ pub(crate) mod tests {
         assert!(p.join("DSC_1.NEF").exists());
         // Arborescence par mois : « 12 - Décembre » directement.
         let m = Layout { tree: "mois".into(), ..l.clone() };
-        assert_eq!(shoot_parent(&root, &m, false, &cat, 2026, 12, 12), root.join("PHOTOS/CLIENTS/2026/12 - Décembre"));
+        assert_eq!(shoot_parent(&root, &m, false, &cat, "Awa", 2026, 12, 12), root.join("PHOTOS/CLIENTS/2026/12 - Décembre"));
         assert_eq!(m.project_folder("Awa", 2026, 12, 12), "Awa");
         // Ancienne disposition : fichiers dans le premier sous-dossier.
         let w = weekly_layout();
@@ -1187,12 +1198,12 @@ pub(crate) mod tests {
         assert_eq!((l.photo_subdirs.join(","), l.video_subdirs.join(",")), ("02_SELECTION".to_string(), "02_MONTAGE,03_ASSETS".to_string()));
         let at = |video: bool, cat: &str, name: &str| {
             let c = l.category(cat).unwrap();
-            shoot_parent(Path::new(""), &l, video, &c, 2026, 12, 12).join(l.folder_for(cat, name, 2026, 12, 12)).to_string_lossy().replace('\\', "/")
+            shoot_parent(Path::new(""), &l, video, &c, name, 2026, 12, 12).join(l.folder_for(cat, name, 2026, 12, 12)).to_string_lossy().replace('\\', "/")
         };
         assert_eq!(at(false, "mariage", "Stella"), "PHOTOS/MARIAGES/2026/Stella");
         assert_eq!(at(true, "evenement", "Stella"), "VIDEOS/EVENEMENTS/2026/Stella");
         assert_eq!(at(false, "client", "Awa"), "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre");
-        assert_eq!(at(false, "perso", "Lyne"), "PHOTOS/PERSO/2026/Décembre/Lyne - 12 décembre");
+        assert_eq!(at(false, "perso", "Lyne"), "PHOTOS/PERSO/Lyne/2026/Lyne - 12 décembre");
         // Un nom qui serait pris pour un mois ou un type garde sa date.
         assert_eq!(at(false, "mariage", "Avril"), "PHOTOS/MARIAGES/2026/Avril - 12 décembre");
         assert_eq!(at(false, "mariage", "Mariage"), "PHOTOS/MARIAGES/2026/Mariage - 12 décembre");

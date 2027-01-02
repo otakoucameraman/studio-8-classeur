@@ -3,6 +3,7 @@ mod album_art;
 mod already;
 mod captureone;
 mod clients;
+mod corbeille;
 mod contact;
 mod drives;
 mod ecran;
@@ -248,10 +249,11 @@ async fn copy_files(app: AppHandle, files: Vec<String>, dest: String, pattern: O
 }
 
 #[tauri::command]
-async fn trash_files(files: Vec<String>) -> R<usize> {
+async fn trash_files(app: AppHandle, files: Vec<String>, job: Option<String>) -> R<usize> {
     blocking(move || {
         let _use = diskorg::use_guard(&files)?;
-        files::trash(&files)
+        files::set_job(&job.unwrap_or_default());
+        files::trash(&files, &|done, total| { let _ = app.emit("copy-progress", files::Progress::new(done, total, "")); })
     })
     .await
 }
@@ -1446,6 +1448,9 @@ pub fn run() {
             menage::menage_lists,
             menage::menage_samples,
             menage::menage_trash,
+            menage::menage_kept,
+            menage::menage_undo,
+            menage::menage_empty,
             load_settings,
             save_settings,
             ecran::ecran_ouvrir,

@@ -597,7 +597,7 @@ fn run_tool(app: &AppHandle, call: &BetaToolUseBlock) -> BetaToolResultBlockPara
             let (dirs, files): (Vec<String>, Vec<String>) = a.paths.iter().cloned().partition(|p| Path::new(p).is_dir());
             let mut msg = Vec::new();
             if !files.is_empty() {
-                match files::trash(&files) { Ok(n) => msg.push(format!("{n} fichier(s) à la corbeille")), Err(e) => msg.push(format!("échec fichiers : {e}")) }
+                match files::trash(&files, &|_, _| {}) { Ok(n) => msg.push(format!("{n} fichier(s) à la corbeille")), Err(e) => msg.push(format!("échec fichiers : {e}")) }
             }
             for d in dirs {
                 match fsops::delete_dir(&d, false) { Ok(()) => msg.push(format!("dossier {d} à la corbeille")), Err(e) => msg.push(format!("échec {d} : {e}")) }
