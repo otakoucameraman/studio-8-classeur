@@ -474,6 +474,7 @@ jour sur 2 chiffres et mois en minuscules (ex. « {} », « {} »). PAS de dossi
                 drives::layout_month_folder(&l, 12), drives::project_folder_name("Awa", 2026, 12, 12), drives::project_folder_name("Orange CI", 2026, 5, 16)),
             drives::Tree::Semaine => format!("- Puis année (ex. 2026) / mois (ex. « {} ») / semaine (ex. « {} »). Les semaines sont FIXES : 1-7, 8-14, 15-21, 22-28, 29-fin du mois, mois abrégé en minuscules.",
                 drives::month_folder(3), drives::week_folder(3, 3, 15, 21)),
+            drives::Tree::Nom => String::new(),
             drives::Tree::Mois => format!("- Puis année (ex. 2026) / mois (ex. « {} »). Pas de dossier de semaine ni de jour sur ce disque.", drives::month_folder(3)),
         },
         if l.raw_in_root {
@@ -503,7 +504,17 @@ Un dossier de retouches ou de livraison (« PHOTO RETOUCHE », « LIVRAISON CLIE
         out.push(format!("- Mariages et événements : un dossier par client, directement sous l'année, sans mois ni date (ex. « {} », « {} ») ; \
 ses sous-dossiers (DOT, CIVIL…) gardent leur nom. Si rien ne dit à quel client ils sont, laisse-les en place et demande.", ex("mariage"), ex("evenement")));
     }
-    if !months.is_empty() {
+    if l.tree() == drives::Tree::Nom {
+        let perso = l.category("perso").map(|c| c.folder).unwrap_or_default();
+        out.truncate(1);
+        out.push(format!("- À la racine du disque : {} ({events} = tout événement qui n'est pas un mariage ; {perso} = les modèles et les projets perso).", cats.join(", ")));
+        out.push(format!("- Dans chacun, un dossier par personne (ou par mariage, par événement), par ordre alphabétique : ni année, ni mois, ni semaine. \
+Dans le dossier de la personne : {} et {}, puis un dossier numéroté par séance (ex. « CLIENTS/Awa/{}/Shooting 1 », « CLIENTS/Awa/{}/Tournage 1 »). Tout ce qui est à la même personne va sous le même nom.",
+            l.photos, l.videos, l.photos, l.videos));
+        out.push(format!("- Dans un shooting : {} (les RAW dans RAW, les TIFF et PSD dans TIF, les JPEG retouchés dans JPEG). Dans un tournage : {} (les vidéos de la caméra dans RUSHES, les films finis dans EXPORTS).",
+            l.photo_subdirs.join(", "), l.video_subdirs.join(", ")));
+        out.push("- Un dossier dont le nom contient « pas concerné » : n'y touche jamais, et ne déplace pas un dossier qui en contient un. Les anciens dossiers de retouches (PHOTOS RETOUCHEES…) restent où ils sont.".into());
+    } else if !months.is_empty() {
         out.push("- Noms exacts pour les dates trouvées :".into());
         for &(y, m) in months {
             let mut line = format!("  {y} / {}", drives::layout_month_folder(&l, m));
@@ -513,7 +524,7 @@ ses sous-dossiers (DOT, CIVIL…) gardent leur nom. Si rien ne dit à quel clien
                     let w: Vec<String> = drives::weeks(y, m).into_iter().map(|(n, a, b)| format!("« {} »", drives::week_folder(m, n, a, b))).collect();
                     line += &format!(" : {}", w.join(", "));
                 }
-                drives::Tree::Mois => {}
+                drives::Tree::Mois | drives::Tree::Nom => {}
             }
             out.push(line);
         }

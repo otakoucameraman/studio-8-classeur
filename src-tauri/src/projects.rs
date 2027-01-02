@@ -118,8 +118,12 @@ pub fn touch(path: &Path) {
 
 /// Dossier à part des photos retouchées (ou vidéos finales) d'un projet : à la racine de son disque,
 /// PHOTOS RETOUCHEES/2026/Décembre/« Awa - 12 décembre ». Sur un disque pas enregistré : à côté du
-/// projet. Jamais dans le projet, que le photographe supprime une fois fini. Rien n'est créé ici.
+/// projet. Disque rangé par nom : dans le shooting, « JPEG » (ou « EXPORTS »), que l'application ne
+/// supprime pas. Rien n'est créé ici.
 pub fn export_dir(pdir: &Path) -> PathBuf {
+    if let Some((_, l, video)) = drives::named_shoot_of(pdir) {
+        return pdir.join(l.finished_dir(video));
+    }
     let sheet = load(pdir);
     // Dossier pas encore suivi : la date est celle des photos.
     let day = if sheet.is_none() { shoot_day(pdir) } else { None };
@@ -142,7 +146,19 @@ pub fn export_dir(pdir: &Path) -> PathBuf {
     }
     let (y, m, d) = parse_date(&p.shoot_date).or_else(|| day.as_deref().and_then(parse_date)).or_else(|| parse_date(&files::ymd(if p.created > 0 { p.created } else { now() }))).unwrap_or((2000, 1, 1));
     let usual = root.join(l.export_rel(video, &name, y, m, d));
-    if !usual.is_dir() && beside.is_dir() { beside } else { usual }
+    match (usual.is_dir(), beside.is_dir()) {
+        (false, true) => beside,
+        // Pas encore rangé par nom, et rien d'exporté : ce sera avec lui.
+        (false, false) if l.tree() == drives::Tree::Nom => pdir.join(l.finished_dir(video)),
+        _ => usual,
+    }
+}
+
+/// Tous les dossiers de retouches d'un projet : le sien, et « TIF » à côté de « JPEG » dans un shooting rangé par nom.
+pub fn finished_dirs(pdir: &Path) -> Vec<PathBuf> {
+    let d = export_dir(pdir);
+    let tif = (d.parent() == Some(pdir) && shoots::label(&d) == drives::JPEG).then(|| pdir.join(drives::TIF));
+    std::iter::once(d).chain(tif).collect()
 }
 
 /// Projets sous `dir` (ou `dir` lui-même) qui ont déjà des retouches à part : (place sous `dir`, retouches).
@@ -178,7 +194,7 @@ pub(crate) fn keep_exports(dir: &Path, list: &[(PathBuf, PathBuf)]) {
 /// retouches. Le second reçoit « Awa - 12 décembre (2) ». `p` : sa fiche, pas encore enregistrée.
 pub(crate) fn own_exports(dir: &Path, p: &mut Project) {
     let Some(root) = drives::drive_root_of(dir) else { return };
-    let Some(l) = drives::read_config(&root).map(|c| c.layout) else { return };
+    let Some(l) = drives::read_config(&root).map(|c| c.layout).filter(|l| l.tree() != drives::Tree::Nom) else { return };
     let Some((y, m, d)) = parse_date(&p.shoot_date) else { return };
     let video = p.media == "video";
     let mine = root.join(l.export_rel(video, &shoots::label(dir), y, m, d));
@@ -293,7 +309,7 @@ pub fn main_category(name: &str) -> Option<&'static str> {
         Some("mariage")
     } else if n.contains("evenement") || n.contains("événement") || n.contains("event") || n.contains("anniv") {
         Some("evenement")
-    } else if n.contains("perso") {
+    } else if n.contains("perso") || n == "modeles" || n == "modèles" {
         Some("perso")
     } else if n == "client" || n == "clients" || n.starts_with("client ") || n.starts_with("clients ") {
         Some("client")
@@ -380,7 +396,7 @@ fn auto_track(dir: &Path, category: &str) -> Option<()> {
         return Some(());
     }
     // Le photographe a choisi « Ne plus suivre » : on ne le recrée pas tout seul.
-    if ignored().contains(&dir.to_path_buf()) {
+    if ignored().contains(&dir.to_path_buf()) || drives::off_limits(dir) {
         return None;
     }
     let mut acc = (0usize, 0u64, 0u64);
@@ -397,7 +413,7 @@ fn auto_track(dir: &Path, category: &str) -> Option<()> {
     let old = n.saturating_sub(shot_at) > 45 * 86_400_000 && n.saturating_sub(last) > 45 * 86_400_000;
     let p = Project {
         id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{n}", dir.display()).as_bytes())),
-        name: dir.file_name()?.to_string_lossy().trim().to_string(),
+        name: shoots::title(dir).trim().to_string(),
         category: category.into(),
         media: if videos_only { "video".into() } else { "photo".into() },
         created: shot_at,
@@ -442,7 +458,7 @@ fn auto_projects(root: &Path, out: &mut Vec<PathBuf>, flagged: &mut Vec<(PathBuf
             .filter_map(|d| load(d).filter(|p| p.status == "livre").map(|p| (d.clone(), p.delivered_at)))
             .collect();
         for d in &f.misplaced {
-            if let Some(mp) = repair(d) {
+            if let Some(mp) = Some(d).filter(|d| !drives::off_limits(d)).and_then(|d| repair(d)) {
                 flagged.push((d.clone(), mp));
             }
         }
@@ -637,7 +653,8 @@ pub fn list_all() -> Vec<ProjectEntry> {
         }
         let mut dirs = Vec::new();
         if let Some(c) = &v.config {
-            for top in [&c.layout.photos, &c.layout.videos] {
+            let names = c.layout.categories.iter().map(|k| &k.folder).filter(|_| c.layout.tree() == drives::Tree::Nom);
+            for top in [&c.layout.photos, &c.layout.videos].into_iter().chain(names) {
                 find_projects(&root.join(top), 6, &mut dirs);
             }
         }
@@ -902,7 +919,7 @@ pub fn track(dir: &Path, category: &str, media: &str, name: Option<String>) -> R
     let n = now();
     let p = Project {
         id: format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{n}", dir.display()).as_bytes())),
-        name: name.unwrap_or_else(|| shoots::label(dir)),
+        name: name.unwrap_or_else(|| shoots::title(dir)),
         category: category.into(),
         media: media.into(),
         created: n,
@@ -1070,14 +1087,35 @@ fn holds_shoots(root: &Path, dir: &Path) -> bool {
             && shoots::subdirs(dir).iter().any(|s| matches!(shoots::classify(&shoots::label(s)), shoots::Kind::Category(_) | shoots::Kind::Month | shoots::Kind::Year)))))
 }
 
+/// Disque rangé par nom : la place choisie à la main est-elle un étage de ce rangement (le disque, CLIENTS,
+/// CLIENTS/Awa, CLIENTS/Awa/PHOTOS) ? Rend le type et la personne qu'elle dit.
+fn named_floor(root: &Path, l: &drives::Layout, c: &Path) -> Option<(Option<Category>, Option<String>)> {
+    let rel: Vec<String> = c.strip_prefix(root).ok()?.iter().map(|x| x.to_string_lossy().into_owned()).collect();
+    let same = |a: &str, b: &str| shoots::fold(a) == shoots::fold(b);
+    let Some(top) = rel.first() else { return Some((None, None)) };
+    let cat = l.categories.iter().find(|k| same(&k.folder, top))?.clone();
+    let side = rel.len() == 3 && (same(&rel[2], &l.photos) || same(&rel[2], &l.videos));
+    (rel.len() < 3 || side).then(|| (Some(cat), rel.get(1).cloned()))
+}
+
 fn target(root: &Path, cfg: &DriveConfig, cat: &Category, req: &ImportReq, video: bool) -> Result<Target, String> {
     let l = &cfg.layout;
     let base_name = project_name(req);
     let separate = req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
     let base = folder_base(req, separate.unwrap_or(&base_name), separate.is_some());
     let custom = if video { &req.video_dest } else { &req.photo_dest }.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    let named = l.tree() == drives::Tree::Nom;
+    // La personne d'abord : son dossier range toutes ses séances. Un mariage porte le nom du mariage.
+    let who = match separate {
+        None if named && !req.client.trim().is_empty() && (matches!(cat.key.as_str(), "client" | "perso") || req.name.trim().is_empty()) => req.client.trim(),
+        _ => &base,
+    };
     if let Some(c) = custom {
         let c = PathBuf::from(c);
+        if let Some((k, person)) = named_floor(root, l, &c).filter(|_| named) {
+            let (y, m, d) = parse_date(&req.date).ok_or("date invalide")?;
+            return Ok(Target { dir: drives::shoot_dir(root, l, video, &k.unwrap_or_else(|| cat.clone()), person.as_deref().unwrap_or(who), y, m, d), how: "studio" });
+        }
         let dir = if holds_shoots(root, &c) { named_in(l, &cat.key, &c, &base, &req.date, false) } else { c };
         return Ok(Target { dir, how: "choisi" });
     }
@@ -1086,6 +1124,9 @@ fn target(root: &Path, cfg: &DriveConfig, cat: &Category, req: &ImportReq, video
         if let Some(p) = habits::place(root, cfg, &cat.key, video, y, m) {
             return Ok(Target { dir: named_in(l, &cat.key, &p.parent, &base, &req.date, p.dated), how: if p.shown { "appris" } else { "vu" } });
         }
+    }
+    if named {
+        return Ok(Target { dir: drives::shoot_dir(root, l, video, cat, who, y, m, d), how: "studio" });
     }
     let folder = files::sanitize(&l.folder_for(&cat.key, &base, y, m, d));
     // Une autre carte d'une séance commencée avant le rangement par modèle : au même endroit.
@@ -1110,6 +1151,9 @@ fn make_target(l: &drives::Layout, cat: &Category, t: &Target, video: bool) -> R
 
 /// Ses retouches vont là où il les met déjà (« PHOTO RETOUCHE /decembre »), sous un nom libre.
 fn usual_exports(root: &Path, l: &drives::Layout, dir: &Path, p: &mut Project) {
+    if l.tree() == drives::Tree::Nom {
+        return;
+    }
     let Some((y, m, d)) = parse_date(&p.shoot_date) else { return };
     let Some(place) = habits::exports_place(root, l, p.media == "video", y, m) else { return };
     let name = shoots::label(dir);
@@ -1175,6 +1219,51 @@ pub(crate) fn parse_date(d: &str) -> Option<(i32, u32, u32)> {
 }
 
 pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, String> {
+    let total = req.files.len();
+    let mut res = ImportResult::default();
+    for r in per_person(req)? {
+        let done = res.report.copied + res.report.skipped + res.report.failed.len();
+        let (photo, raw, video) = (res.photo_dir.take(), res.raw_dir.take(), res.video_dir.take());
+        import_one(app, r, done, total, &mut res)?;
+        // Plusieurs personnes : on montre la première.
+        res.photo_dir = photo.or(res.photo_dir);
+        res.raw_dir = raw.or(res.raw_dir);
+        res.video_dir = video.or(res.video_dir);
+    }
+    res.report.dest = res.photo_dir.clone().or(res.video_dir.clone()).unwrap_or_default();
+    Ok(res)
+}
+
+/// Disque rangé par nom : chaque personne reconnue a son propre dossier (CLIENTS/Awa, CLIENTS/Lyne), pas un
+/// sous-dossier dans celui d'un autre. Un mariage reste un seul dossier, avec ses personnes dedans.
+fn per_person(mut req: ImportReq) -> Result<Vec<ImportReq>, String> {
+    let root = PathBuf::from(&req.drive);
+    let named = drives::read_config(&root).is_some_and(|c| c.layout.tree() == drives::Tree::Nom);
+    let chosen = |d: &Option<String>| d.as_deref().is_some_and(|d| !d.trim().is_empty());
+    if !named || !matches!(req.category.as_str(), "client" | "perso") || chosen(&req.photo_dest) || chosen(&req.video_dest) || req.groups.iter().all(|g| g.folder.trim().is_empty()) {
+        return Ok(vec![req]);
+    }
+    crate::fsops::room(&root, req.files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum())?;
+    let mut out = Vec::new();
+    for g in std::mem::take(&mut req.groups) {
+        if g.folder.trim().is_empty() {
+            req.groups.push(g);
+            continue;
+        }
+        let theirs: std::collections::HashSet<&String> = g.files.iter().collect();
+        let (mine, rest): (Vec<String>, Vec<String>) = std::mem::take(&mut req.files).into_iter().partition(|f| theirs.contains(f));
+        req.files = rest;
+        if !mine.is_empty() {
+            out.push(ImportReq { files: mine, name: g.folder.trim().into(), client: g.folder.trim().into(), rename: g.rename, video_name: None, groups: Vec::new(), ..req.clone() });
+        }
+    }
+    if !req.files.is_empty() || out.is_empty() {
+        out.push(req);
+    }
+    Ok(out)
+}
+
+fn import_one(app: Option<&AppHandle>, req: ImportReq, mut done: usize, total: usize, res: &mut ImportResult) -> Result<(), String> {
     let root = PathBuf::from(&req.drive);
     // Dossiers choisis à la main : le disque n'a pas besoin d'être enregistré.
     let set = |d: &Option<String>| d.as_deref().is_some_and(|d| !d.trim().is_empty());
@@ -1192,11 +1281,8 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         let ext = Path::new(f).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
         scan::kind_of(&ext) != Some("video")
     });
-    let total = req.files.len();
     let base_name = project_name(&req);
     let id = format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}{}{}", base_name, req.date, now()).as_bytes()));
-    let mut res = ImportResult::default();
-    let mut done = 0;
     let l = &cfg.layout;
     let own_name = |video: bool| req.video_name.as_deref().map(str::trim).filter(|n| video && !n.is_empty() && *n != base_name);
     let custom_dest = |video: bool| if video { &req.video_dest } else { &req.photo_dest }.as_deref().map(str::trim).filter(|c| !c.is_empty());
@@ -1287,8 +1373,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
             res.raw_dir = Some(dest.to_string_lossy().into_owned());
         }
     }
-    res.report.dest = res.photo_dir.clone().or(res.video_dir.clone()).unwrap_or_default();
-    Ok(res)
+    Ok(())
 }
 
 /// Crée (ou retrouve) le dossier d'un projet photo sans rien copier : sert au
@@ -1342,6 +1427,11 @@ fn archive_place(p: Option<&Project>, usual: PathBuf) -> PathBuf {
         return usual;
     }
     let name = shoots::label(&usual);
+    // « Shooting 1 » d'une autre séance : le premier numéro libre.
+    if let Some(n) = drives::shoot_number(&name).filter(|_| shoots::numbered(&usual)) {
+        let word = name.split(' ').next().unwrap_or("Shooting");
+        return (n + 1..10_000).map(|i| usual.with_file_name(format!("{word} {i}"))).find(|d| !other(d)).unwrap_or(usual);
+    }
     let dated = parse_date(&p.shoot_date).map(|(y, m, d)| drives::project_folder_name(&name, y, m, d)).unwrap_or_else(|| format!("{name} (2)"));
     std::iter::once(dated.clone()).chain((2..1000).map(|i| format!("{dated} ({i})")))
         .map(|n| usual.with_file_name(n))
@@ -1373,7 +1463,9 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
         return Err(format!("les retouches de ce projet sont sur un autre disque ({}) : branchez-le, puis recommencez", e.display()));
     }
     // Les retouches, et ce qui est posé juste à côté (« Awa - 12 décembre - RESEAUX SOCIAUX »).
-    let finished: Vec<PathBuf> = std::iter::once(apart.clone()).filter(|a| a.is_dir()).chain(beside_exports(&apart)).collect();
+    // Dans le projet (rangé par nom) : elles partent avec lui.
+    let inside = apart.starts_with(dir);
+    let finished: Vec<PathBuf> = std::iter::once(apart.clone()).filter(|a| a.is_dir() && !inside).chain(beside_exports(&apart)).collect();
     // Restées sur un autre disque que le projet : même place relative à ce disque.
     let from = drives::drive_root_of(&apart).unwrap_or_else(|| src_root.clone());
     let places = finished.iter().map(|f| f.strip_prefix(&from).map(|r| archive_root.join(r))).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
@@ -1396,7 +1488,7 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
                 }
                 save(&dst, &p)?;
                 // Les retouches archivées ne sont pas là où l'archive les chercherait.
-                if apart.is_dir() {
+                if apart.is_dir() && !inside {
                     keep_exports(&dst, &[(PathBuf::new(), archive_root.join(apart.strip_prefix(&from).unwrap_or(&apart)))]);
                 }
             }

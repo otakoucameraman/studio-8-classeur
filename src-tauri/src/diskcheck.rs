@@ -2,6 +2,8 @@
 //! savoir s'il vaut la peine de proposer « Ranger tout le disque avec Claude ».
 //!
 //! Règle de rangement attendue :
+//!   <CATÉGORIE>/<Nom>/PHOTOS/Shooting N/… et <CATÉGORIE>/<Nom>/VIDEOS/Tournage N/… (rangé par nom)
+//! ou, avant la version 5 des fiches :
 //!   PHOTOS/<CATÉGORIE>/<année>/<Mois>/<projet>/…   (les photos, jamais de vidéos)
 //!   VIDEOS/<CATÉGORIE>/<année>/<Mois>/<projet>/…   (les vidéos, jamais de photos)
 //!   MARIAGES et EVENEMENTS : /<année>/<client>/…, sans mois (un ancien mois reste accepté)
@@ -102,6 +104,24 @@ enum Place {
 }
 
 fn place(l: &drives::Layout, c: &[String]) -> Place {
+    if l.tree() == drives::Tree::Nom {
+        if let Some((_, video)) = l.named_shoot(c.iter().map(String::as_str)) {
+            return Place::Project(video, 4, false);
+        }
+        // « Awa/PHOTOS/Retouches - Shooting 1 » : gardées quand le shooting a été supprimé.
+        if c.len() > 3 && drives::is_export_subdir(&c[3]) && l.categories.iter().any(|k| same(&k.folder, &c[0])) {
+            return Place::Exports;
+        }
+        // PHOTOS/CLIENTS/2026/Décembre/… : l'ancien rangement, par mois.
+        return match place_by_date(&l.before_names(), c) {
+            Place::Project(video, n, _) => Place::Old(video, n),
+            p => p,
+        };
+    }
+    place_by_date(l, c)
+}
+
+fn place_by_date(l: &drives::Layout, c: &[String]) -> Place {
     let Some(top) = c.first() else { return Place::Outside };
     let video = if same(top, &l.videos) {
         true
@@ -246,6 +266,7 @@ pub fn quick_check_with(root: &Path, limit: Duration, max_entries: usize) -> Res
             if t.is_dir() {
                 // CaptureOne : cache et réglages de la session, pas des photos.
                 if name.eq_ignore_ascii_case("CaptureOne")
+                    || drives::off_limits_name(&name)
                     || SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(&name))
                     || PACKAGES.contains(&ext_of(&name).as_str())
                 {

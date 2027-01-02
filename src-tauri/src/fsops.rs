@@ -434,6 +434,7 @@ pub fn move_paths(app: Option<&AppHandle>, items: &[String], dest: &str) -> Resu
     if !Path::new(dest).is_dir() {
         return Err(format!("dossier de destination introuvable : {dest}"));
     }
+    drives::check_off_limits(items)?;
     Ok(transfer(app, items, groups(items), dest, false))
 }
 
@@ -608,6 +609,7 @@ pub(crate) fn rename_all(path: &str, new_name: &str) -> Result<(String, Vec<(Str
     if dst == src {
         return Ok((path.into(), Vec::new()));
     }
+    drives::check_off_limits(&[src])?;
     // Seule la casse change (Photo.jpg -> photo.jpg) : autorisé.
     let case_only = dst.to_string_lossy().to_lowercase() == src.to_string_lossy().to_lowercase();
     if dst.exists() && !case_only {
@@ -704,6 +706,7 @@ pub fn delete_dir(path: &str, permanent: bool) -> Result<(), String> {
         return Err("dossier introuvable".into());
     }
     can_delete(p)?;
+    drives::check_off_limits(&[p])?;
     if permanent {
         crate::corbeille::wipe(p, &mut || true).map_err(|e| e.to_string())
     } else {
@@ -879,9 +882,10 @@ fn delivery_elsewhere(root: &Path) -> Option<PathBuf> {
 /// dans le projet s'il contient des photos. Rien là : une ancienne livraison rangée ailleurs sous le
 /// même nom (« LIVRAISON CLIENTS/Awa »).
 fn deliveries_of(root: &Path) -> Vec<PathBuf> {
-    let apart = crate::projects::export_dir(root);
-    let old = subdir(root, drives::is_export_subdir);
-    let mut out: Vec<PathBuf> = [Some(apart.clone()), old.clone()].into_iter().flatten().filter(|d| !photos_in(d, 2).is_empty()).collect();
+    let mine = crate::projects::finished_dirs(root);
+    let apart = mine[0].clone();
+    let old = subdir(root, drives::is_export_subdir).filter(|d| !mine.contains(d));
+    let mut out: Vec<PathBuf> = mine.into_iter().chain(old.clone()).filter(|d| !photos_in(d, 2).is_empty()).collect();
     if out.is_empty() {
         // Encore vide : on montre quand même où arriveront les retouches.
         out.extend(delivery_elsewhere(root).or(Some(apart).filter(|d| d.is_dir())).or(old));

@@ -12,7 +12,7 @@
 
 use crate::corbeille::{self, Kept};
 use crate::dedupe::{safe_abs, Prog};
-use crate::{diskorg, fsops, projects, render};
+use crate::{diskorg, drives, fsops, projects, render};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -121,14 +121,19 @@ fn walk(root: &Path, start: &str, now: u64, job: &str, prog: &mut Prog) -> Resul
             n.lock = match diskorg::ext_of(&name).as_str() {
                 "app" => Some("Application"),
                 e if diskorg::PACKAGES.contains(&e) => Some("Bibliothèque d'un logiciel"),
-                _ if exports.contains(&diskorg::fold(&rel)) || diskorg::retouch_dir(&name) => Some("Retouches ou livraison"),
+                _ if drives::off_limits_name(&name) => Some("« Pas concerné » : je n'y touche pas"),
+                _ if exports.contains(&diskorg::fold(&rel)) || diskorg::retouch_dir(&name) || diskorg::finished_rel(&l, &rel) => Some("Retouches ou livraison"),
                 _ => None,
             };
             let mut c = rel.split('/');
             let first = c.next().unwrap_or("");
-            if (diskorg::same(first, &l.photos) || diskorg::same(first, &l.videos)) && c.count() <= 1 {
+            let named = l.tree() == drives::Tree::Nom && l.categories.iter().any(|k| diskorg::same(first, &k.folder));
+            let deep = c.count();
+            if (diskorg::same(first, &l.photos) || diskorg::same(first, &l.videos)) && deep <= 1 || named && deep == 0 {
                 n.open = Some("Grand dossier de rangement : ouvrez-le pour choisir dedans");
             }
+            // CLIENTS/Awa/PHOTOS/Shooting 1
+            n.shoot = named && deep == 3 && l.named_shoot(rel.split('/')).is_some();
         }
         n.rel = rel;
         n
@@ -169,7 +174,7 @@ fn walk(root: &Path, start: &str, now: u64, job: &str, prog: &mut Prog) -> Resul
                 continue;
             }
             if t.is_dir() {
-                if cache.as_ref().is_some_and(|c| *c == e.path()) || (!block && diskorg::skip_dir(&name)) {
+                if cache.as_ref().is_some_and(|c| *c == e.path()) || (!block && diskorg::skip_dir(&name) && !drives::off_limits_name(&name)) {
                     continue;
                 }
                 dirs.push(name);
@@ -234,7 +239,7 @@ fn total(nodes: &mut [Node]) {
             (0..4).for_each(|j| kinds[j] += n.kinds[j]);
             photos += n.photos;
             if n.count > 0 && nodes[i].lock.is_none() {
-                open = open.or(n.lock.map(|w| if w.starts_with("Retouches") { "Vos retouches sont dedans : ouvrez-le pour choisir le reste" } else { "Un catalogue ou une application est dedans : ouvrez-le" })).or(n.open);
+                open = open.or(n.lock.map(|w| if w.contains("Pas concerné") { "Un dossier « pas concerné » est dedans : ouvrez-le pour choisir le reste" } else if w.starts_with("Retouches") { "Vos retouches sont dedans : ouvrez-le pour choisir le reste" } else { "Un catalogue ou une application est dedans : ouvrez-le" })).or(n.open);
             }
         }
         let n = &mut nodes[i];
@@ -253,6 +258,17 @@ pub enum What {
     Raws,
     /// Les photos et vidéos posées directement dans un dossier : on l'ouvre pour choisir dedans.
     Ici,
+    /// Tous les RAW d'un shooting, sous-dossiers compris. Ses TIF, ses JPEG et ses retouches restent.
+    Bruts,
+}
+
+/// Ce que « Supprimer les RAW, garder les TIF » ferait d'un shooting.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bruts {
+    pub raws: usize,
+    pub bytes: u64,
+    /// TIFF et PSD qui restent (dossier à part compris) : zéro, on prévient avant.
+    pub tifs: usize,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -271,6 +287,8 @@ pub struct Row {
     pub open: Option<&'static str>,
     pub safe: Option<&'static str>,
     pub note: Option<&'static str>,
+    /// Un shooting avec des RAW : on peut supprimer les RAW et garder le reste.
+    pub bruts: Option<Bruts>,
     /// Sous-dossiers pas vides : sans eux, un dossier de photos montre tout de suite ses photos.
     pub dirs: usize,
     /// Quelques photos ou vidéos de dedans (chemins complets).
@@ -337,9 +355,51 @@ impl Scan {
         all.into_iter().map(|(rel, name, d, f)| Shot { path: self.path(d, f), rel: diskorg::join_rel(rel, name), bytes: self.nodes[d].files[f].size, lock: self.nodes[d].lock }).collect()
     }
 
+    /// Dossiers d'un shooting où il y a des RAW à supprimer : pas dans ses retouches, ni dans un cache.
+    fn raw_dirs(&self, i: usize) -> Vec<usize> {
+        let (mut out, mut stack) = (Vec::new(), vec![i]);
+        while let Some(d) = stack.pop() {
+            let n = &self.nodes[d];
+            if n.lock.is_some() || n.safe.is_some() {
+                continue;
+            }
+            if n.files.iter().any(|f| is_raw(&f.name)) {
+                out.push(d);
+            }
+            stack.extend(&n.kids);
+        }
+        out.sort();
+        out
+    }
+
+    fn bruts(&self, i: usize) -> Option<Bruts> {
+        if !self.nodes[i].shoot || self.nodes[i].lock.is_some() {
+            return None;
+        }
+        let mut b = Bruts::default();
+        for d in self.raw_dirs(i) {
+            for f in self.nodes[d].files.iter().filter(|f| is_raw(&f.name)) {
+                b.raws += 1;
+                b.bytes += f.size;
+            }
+        }
+        // Les retouches d'un shooting pas encore rangé par nom sont dans PHOTOS RETOUCHEES.
+        let apart = projects::export_dir(&diskorg::abs(&self.root, &self.nodes[i].rel));
+        let apart = apart.strip_prefix(&self.root).ok().map(|r| r.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("/"));
+        let (mut stack, mut seen) = (vec![i], HashSet::new());
+        stack.extend(apart.and_then(|r| self.at.get(&r).copied()));
+        while let Some(d) = stack.pop() {
+            if !self.nodes[d].gone && seen.insert(d) {
+                b.tifs += self.nodes[d].files.iter().filter(|f| ["tif", "tiff", "psd", "psb"].contains(&diskorg::ext_of(&f.name).as_str())).count();
+                stack.extend(&self.nodes[d].kids);
+            }
+        }
+        (b.raws > 0).then_some(b)
+    }
+
     fn dir_row(&self, i: usize) -> Row {
         let n = &self.nodes[i];
-        Row { what: What::Dir, rel: n.rel.clone(), bytes: n.bytes, files: n.count, photos: n.photos, newest: n.newest, kinds: n.kinds, lock: n.lock, open: if n.lock.is_some() { None } else { n.open }, safe: n.safe, note: n.note, dirs: n.kids.iter().filter(|&&k| self.nodes[k].count > 0).count(), samples: self.samples(i, true, false, 4) }
+        Row { what: What::Dir, rel: n.rel.clone(), bytes: n.bytes, files: n.count, photos: n.photos, newest: n.newest, kinds: n.kinds, lock: n.lock, open: if n.lock.is_some() { None } else { n.open }, safe: n.safe, note: n.note, bruts: self.bruts(i), dirs: n.kids.iter().filter(|&&k| self.nodes[k].count > 0).count(), samples: self.samples(i, true, false, 4) }
     }
 
     fn file_row(&self, i: usize, f: usize) -> Row {
@@ -351,7 +411,7 @@ impl Scan {
             what: What::File, rel: diskorg::join_rel(&n.rel, &r.name), bytes: r.size, files: 1, photos: (k < 2) as usize, newest: r.at, kinds,
             lock: n.lock.or(locked_file(&r.name).then_some("Catalogue ou séance d'un logiciel")), open: None,
             safe: n.safe.or((unfinished(&r.name) && r.at > 0 && projects::now().saturating_sub(r.at) > 2 * DAY).then_some("Téléchargement jamais fini")),
-            note: None, dirs: 0, samples: if diskorg::is_media(k) { vec![self.path(i, f)] } else { vec![] },
+            note: None, bruts: None, dirs: 0, samples: if diskorg::is_media(k) { vec![self.path(i, f)] } else { vec![] },
         }
     }
 
@@ -359,12 +419,12 @@ impl Scan {
         let n = &self.nodes[i];
         let raw: Vec<&FRec> = n.files.iter().filter(|f| is_raw(&f.name)).collect();
         let bytes = raw.iter().map(|f| f.size).sum();
-        Row { what: What::Raws, rel: n.rel.clone(), bytes, files: raw.len(), photos: raw.len(), newest: raw.iter().map(|f| f.at).max().unwrap_or(0), kinds: [bytes, 0, 0, 0], lock: n.lock, open: None, safe: None, note: None, dirs: 0, samples: self.samples(i, false, true, 4) }
+        Row { what: What::Raws, rel: n.rel.clone(), bytes, files: raw.len(), photos: raw.len(), newest: raw.iter().map(|f| f.at).max().unwrap_or(0), kinds: [bytes, 0, 0, 0], lock: n.lock, open: None, safe: None, note: None, bruts: None, dirs: 0, samples: self.samples(i, false, true, 4) }
     }
 
     fn here_row(&self, i: usize) -> Row {
         let n = &self.nodes[i];
-        let mut r = Row { what: What::Ici, rel: n.rel.clone(), bytes: 0, files: 0, photos: 0, newest: 0, kinds: [0; 4], lock: n.lock, open: Some("Ouvrez pour choisir dedans"), safe: None, note: None, dirs: 0, samples: self.samples(i, false, false, 4) };
+        let mut r = Row { what: What::Ici, rel: n.rel.clone(), bytes: 0, files: 0, photos: 0, newest: 0, kinds: [0; 4], lock: n.lock, open: Some("Ouvrez pour choisir dedans"), safe: None, note: None, bruts: None, dirs: 0, samples: self.samples(i, false, false, 4) };
         for (f, k) in n.files.iter().map(|f| (f, diskorg::kind_code(&f.name))).filter(|x| diskorg::is_media(x.1)) {
             r.bytes += f.size;
             r.files += 1;
@@ -454,7 +514,7 @@ impl Scan {
             List {
                 total: v.len(),
                 bytes: v.iter().map(|x| x.0).sum(),
-                rows: v.iter().take(max).map(|&(_, w, i, f)| match w { What::Dir => self.dir_row(i), What::File => self.file_row(i, f), What::Raws => self.raws_row(i), What::Ici => self.here_row(i) }).collect(),
+                rows: v.iter().take(max).map(|&(_, w, i, f)| match w { What::Dir => self.dir_row(i), What::File => self.file_row(i, f), What::Raws => self.raws_row(i), What::Ici => self.here_row(i), What::Bruts => self.dir_row(i) }).collect(),
             }
         };
         Lists { old: pack(old, MAX_ROWS), big: pack(big, MAX_ROWS), safe: pack(safe, 5000) }
@@ -483,6 +543,12 @@ impl Scan {
             What::Raws => {
                 if let Some(&i) = self.at.get(&it.rel) {
                     self.nodes[i].files.retain(|f| !is_raw(&f.name));
+                }
+            }
+            What::Bruts => {
+                let Some(&i) = self.at.get(&it.rel) else { return };
+                for d in self.raw_dirs(i) {
+                    self.nodes[d].files.retain(|f| !is_raw(&f.name));
                 }
             }
             What::Ici => {}
@@ -605,6 +671,7 @@ fn check(s: &Scan, it: &Item, job: &str) -> Result<(Vec<PathBuf>, usize, u64), S
             if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
                 return Err("introuvable (déjà déplacé ou supprimé)".into());
             }
+            drives::check_off_limits(&[&p])?;
             let fresh = walk(&s.root, &it.rel, now, job, &mut Prog::new(None, job))?;
             let (a, b) = (&s.nodes[i], &fresh[0]);
             if let Some(w) = b.lock.or(if b.safe.is_some() { None } else { b.open }) {
@@ -630,12 +697,35 @@ fn check(s: &Scan, it: &Item, job: &str) -> Result<(Vec<PathBuf>, usize, u64), S
             Ok((with, 1, f.size))
         }
         What::Ici => Err("ouvrez-le pour choisir dedans".into()),
-        What::Raws => {
+        What::Raws => raws_in(s, s.node(&it.rel)?),
+        What::Bruts => {
             let i = s.node(&it.rel)?;
-            let n = &s.nodes[i];
-            if let Some(w) = n.lock {
-                return Err(format!("gardé : {w}"));
+            if s.bruts(i).is_none() {
+                return Err("pas de RAW à supprimer dans ce shooting".into());
             }
+            let mut out = (Vec::new(), 0, 0);
+            for d in s.raw_dirs(i) {
+                let (p, n, b) = raws_in(s, d)?;
+                out.0.extend(p);
+                out.1 += n;
+                out.2 += b;
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// Les RAW posés dans un dossier de l'analyse, relus à l'instant.
+fn raws_in(s: &Scan, i: usize) -> Result<(Vec<PathBuf>, usize, u64), String> {
+    let changed = || "a changé depuis l'analyse".to_string();
+    let n = &s.nodes[i];
+    let p = safe_abs(&s.root, &n.rel).ok_or("chemin refusé")?;
+    drives::check_off_limits(&[&p])?;
+    if let Some(w) = n.lock {
+        return Err(format!("gardé : {w}"));
+    }
+    {
+        {
             let (mut names, mut sizes) = (Vec::new(), HashMap::new());
             for e in fs::read_dir(&p).map_err(|e| e.to_string())?.flatten() {
                 let Ok(md) = e.metadata() else { continue };

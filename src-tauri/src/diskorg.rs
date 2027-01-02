@@ -1009,6 +1009,13 @@ fn retouch_filler(w: &str) -> bool {
 /// Grand dossier de retouches ou de livraison (« PHOTO RETOUCHE », « LIVRAISON CLIENTS », « LIVRABLE
 /// JOSEY ») : ce qu'il contient, sauf les RAW, va dans le dossier à part. « À retoucher » n'en est
 /// pas un. « Final », « Master » avec un autre mot (« Finale Miss CI ») sont des noms de shooting.
+/// CLIENTS/Awa/PHOTOS/Shooting 1/JPEG (ou TIF, EXPORTS) : des retouches et des films finis, jamais supprimés
+/// avec les RAW. `rel` : depuis la racine du disque.
+pub(crate) fn finished_rel(l: &drives::Layout, rel: &str) -> bool {
+    let c: Vec<&str> = rel.split('/').collect();
+    c.len() == 5 && l.named_shoot(c.iter().copied()).is_some() && ([drives::TIF, drives::JPEG].iter().any(|n| same(n, c[4])) || retouch_dir(c[4]))
+}
+
 pub(crate) fn retouch_dir(name: &str) -> bool {
     if export_place(name, false).is_none() {
         return false;
@@ -1626,7 +1633,7 @@ fn export_pos(c: &[&str]) -> Pos {
 }
 
 pub(crate) fn skip_dir(name: &str) -> bool {
-    scan::is_hidden(name) || SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name))
+    scan::is_hidden(name) || drives::off_limits_name(name) || SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name))
 }
 
 /// Parcourt le disque. `cats` reçoit les catalogues trouvés (fichiers .lrcat / .cocatalogdb).

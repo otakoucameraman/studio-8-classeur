@@ -256,7 +256,7 @@ fn base_of(dir: &Path) -> PathBuf {
 
 /// Exports du dossier à part du projet qui contient `dir` (rien s'il n'est pas suivi).
 fn exported_apart(dir: &Path) -> Vec<String> {
-    crate::projects::find_root(dir).map(|r| exported_under(&crate::projects::export_dir(&r), &[])).unwrap_or_default()
+    crate::projects::find_root(dir).map(|r| crate::projects::finished_dirs(&r).iter().flat_map(|d| exported_under(d, &[])).collect()).unwrap_or_default()
 }
 
 /// Noms (sans extension, en minuscules) des fichiers exportés sous `base`,

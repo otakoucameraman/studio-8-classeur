@@ -404,14 +404,19 @@ fn copyish(name: &str) -> bool {
 /// Elle ne dépend que du chemin : deux dossiers ne se vident donc jamais l'un l'autre.
 fn dir_score(l: &drives::Layout, rel: &str, project: bool) -> (bool, bool, bool) {
     let first = rel.split('/').next().unwrap_or("");
-    let tree = !first.is_empty() && (diskorg::same(first, &l.photos) || diskorg::same(first, &l.videos));
+    let tree = !first.is_empty() && (diskorg::same(first, &l.photos) || diskorg::same(first, &l.videos) || by_name(l, first));
     let copy = rel.split('/').any(copyish);
     (!copy, tree, project)
 }
 
+/// CLIENTS, MODELES… : un dossier principal d'un disque rangé par nom.
+fn by_name(l: &drives::Layout, first: &str) -> bool {
+    l.tree() == drives::Tree::Nom && l.categories.iter().any(|c| diskorg::same(first, &c.folder))
+}
+
 fn structural(l: &drives::Layout, rel: &str) -> bool {
     let c: Vec<&str> = rel.split('/').collect();
-    c.len() <= 2 && (diskorg::same(c[0], &l.photos) || diskorg::same(c[0], &l.videos) || diskorg::same(c[0], diskorg::TRIAGE))
+    c.len() <= 2 && (diskorg::same(c[0], &l.photos) || diskorg::same(c[0], &l.videos) || by_name(l, c[0]) || diskorg::same(c[0], diskorg::TRIAGE))
 }
 
 fn depth(rel: &str) -> usize {
@@ -440,7 +445,7 @@ fn build(root: &Path, recs: &[DRec], cats: &[String], warnings: &mut Vec<String>
     // finales (PHOTOS RETOUCHEES, quel que soit son nom sur ce disque) : copies voulues.
     let mut work = vec![false; n];
     for d in 0..n {
-        let apart = [&l.photo_exports, &l.video_exports].into_iter().any(|x| diskorg::same(x, &recs[d].rel));
+        let apart = [&l.photo_exports, &l.video_exports].into_iter().any(|x| diskorg::same(x, &recs[d].rel)) || diskorg::finished_rel(&l, &recs[d].rel);
         work[d] = (d != 0 && (apart || diskorg::is_work_copy(diskorg::last_comp(&recs[d].rel)))) || recs[d].parent.is_some_and(|p| work[p]);
         let p = recs[d].parent;
         managed[d] = recs[d].managed || p.is_some_and(|p| managed[p]);
@@ -829,7 +834,7 @@ fn listing(dir: &Path) -> Result<BTreeMap<String, (PathBuf, u64)>, String> {
                 }
                 if diskorg::skip_dir(&name) {
                     if diskorg::has_files(&e.path()) {
-                        return Err(format!("contient un dossier caché avec des fichiers (« {name} »)"));
+                        return Err(format!("contient un dossier {} avec des fichiers (« {name} »)", if drives::off_limits_name(&name) { "où je ne touche à rien" } else { "caché" }));
                     }
                     continue;
                 }
@@ -1052,7 +1057,7 @@ fn remove_emptied(root: &Path, dirs: &[String], bin: &mut corbeille::Bin) -> usi
         let mut top: Option<String> = None;
         while !cur.is_empty() {
             let first = cur.split('/').next().unwrap_or("");
-            if diskorg::same(first, &l.photos) || diskorg::same(first, &l.videos) || diskorg::same(first, diskorg::TRIAGE) || first == drives::MARKER_DIR {
+            if diskorg::same(first, &l.photos) || diskorg::same(first, &l.videos) || by_name(&l, first) || diskorg::same(first, diskorg::TRIAGE) || first == drives::MARKER_DIR {
                 break;
             }
             let p = diskorg::abs(root, &cur);

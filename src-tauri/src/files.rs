@@ -524,6 +524,7 @@ pub fn wipe(paths: &[String], said: &mut dyn FnMut(usize, usize)) -> Result<usiz
     for p in paths.iter().map(Path::new).filter(|p| p.is_dir()) {
         crate::fsops::can_delete(p)?;
     }
+    crate::drives::check_off_limits(paths)?;
     let (set, targets) = with_sidecars(paths);
     let targets: Vec<PathBuf> = targets.into_iter().filter(|p| fs::symlink_metadata(p).is_ok()).collect();
     let total = targets.iter().map(|p| count(p)).sum::<usize>();
@@ -539,6 +540,7 @@ pub fn wipe(paths: &[String], said: &mut dyn FnMut(usize, usize)) -> Result<usiz
 
 /// Met des fichiers à la corbeille, avec leur XMP s'il ne sert à aucun autre fichier.
 pub fn trash(files: &[String], said: &dyn Fn(usize, usize)) -> Result<usize, String> {
+    crate::drives::check_off_limits(files)?;
     let (set, targets) = with_sidecars(files);
     let (left, why) = bin(&targets, &|n| said(n, targets.len()));
     let stay = left.iter().filter(|p| set.contains(*p)).count();

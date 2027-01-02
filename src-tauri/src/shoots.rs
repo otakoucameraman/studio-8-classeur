@@ -12,7 +12,8 @@
 //!   (CLIENT/aout/dalia, PROJET PERSO/2026/NOVEMBRE/Ivorianne, WEDDING/DECEMBRE/LAPKA).
 //!   Rangement de l'appli : PHOTOS/CLIENTS/2026/Décembre/« Awa - 12 décembre » (nom - date),
 //!   séance même vide ou avec seulement 02_SELECTION. Mariages et événements :
-//!   PHOTOS/MARIAGES/2026/« Stella », une seule séance avec DOT, CIVIL… dedans ;
+//!   PHOTOS/MARIAGES/2026/« Stella », une seule séance avec DOT, CIVIL… dedans. Rangement par nom :
+//!   CLIENTS/Awa/PHOTOS/« Shooting 1 », CLIENTS/Awa/VIDEOS/« Tournage 1 » ;
 //! - à part, les RETOUCHES et vidéos finales (PHOTOS RETOUCHEES, VIDEOS EXPORTEES) : jamais des
 //!   séances à suivre, même si leurs dossiers portent les mêmes noms.
 
@@ -135,6 +136,10 @@ fn is_year(w: &str) -> bool {
 
 /// Mot de catégorie -> type de projet.
 fn category_word(w: &str) -> Option<&'static str> {
+    // Écrit exactement : « Modeste » est un prénom.
+    if ["modele", "modeles"].contains(&w) {
+        return Some("perso");
+    }
     const C: &[(&str, &str)] = &[
         ("client", "client"), ("clients", "client"), ("wedding", "mariage"), ("weddings", "mariage"),
         ("mariage", "mariage"), ("mariages", "mariage"), ("perso", "perso"), ("personnel", "perso"),
@@ -504,12 +509,44 @@ fn dated_above(dir: &Path) -> bool {
     false
 }
 
+/// Une séance rangée par nom : « Shooting 1 » dans PHOTOS, « Tournage 2 » dans VIDEOS.
+pub fn numbered(dir: &Path) -> bool {
+    crate::drives::shoot_number(&name_of(dir)).is_some() && dir.parent().is_some_and(|p| side_name(&name_of(p)))
+}
+
+/// « PHOTOS », « VIDEOS », « Mes photos » : un côté du dossier d'une personne.
+fn side_name(n: &str) -> bool {
+    classify(n) == Kind::Generic && words(n).iter().any(|w| ["photo", "photos", "video", "videos"].contains(&w.as_str()))
+}
+
+/// Le dossier d'une personne (« Awa »), ou un de ses côtés (« Awa/PHOTOS »), avec des séances numérotées.
+fn holds_numbered(dir: &Path) -> bool {
+    let has = |d: &Path| side_name(&name_of(d)) && subdirs(d).iter().any(|s| numbered(s));
+    has(dir) || (!matches!(classify(&name_of(dir)), Kind::Category(_)) && subdirs(dir).iter().any(|d| has(d)))
+}
+
+/// Le nom à montrer et à donner à une séance : celui de la personne pour « Awa/PHOTOS/Shooting 1 », sinon
+/// celui du dossier.
+pub fn title(dir: &Path) -> String {
+    match dir.parent().and_then(Path::parent) {
+        Some(who) if numbered(dir) => label(who),
+        _ => label(dir),
+    }
+}
+
 /// Rôle d'un dossier rangé dans un dossier de rangement. `month_seen` : un mois a déjà été
 /// traversé au-dessus (un « Mars » rangé dans AVRIL est alors un modèle, pas un mois).
 /// `dated` : une année, un mois, une semaine ou une date a été traversé. Une catégorie
 /// n'est jamais rangée sous une date : « Mariage », « Shooting perso », « Client 2 » y sont
 /// des séances (noms proposés par l'appli quand le client est vide).
 pub fn role_in(dir: &Path, month_seen: bool, dated: bool) -> Role {
+    // CLIENTS/Awa/PHOTOS/Shooting 1 : la séance ; « Awa » et « PHOTOS » la rangent.
+    if numbered(dir) {
+        return Role::Shoot;
+    }
+    if holds_numbered(dir) {
+        return Role::Container;
+    }
     // « Awa - 12 décembre » : toujours une séance (photos dedans, seulement 02_SELECTION /
     // 04_LIVRAISON, ou encore vide), jamais un rangement.
     if project_date(&name_of(dir)).is_some() {
@@ -589,8 +626,8 @@ fn month_in(root: &Path, y: i32, m: u32) -> PathBuf {
 /// Fiche de projet mal placée, d'après le nom seul (rapide : sert à chaque note posée).
 /// Un mois n'est compté que s'il est rangé dans une catégorie ou une année.
 pub fn misplaced_quick(dir: &Path) -> bool {
-    // « Awa - 12 décembre », « Avril - 12 décembre » : un projet, jamais un rangement mal placé.
-    if project_date(&name_of(dir)).is_some() {
+    // « Awa - 12 décembre », « Avril - 12 décembre », « Awa/PHOTOS/Shooting 1 » : un projet, jamais un rangement mal placé.
+    if project_date(&name_of(dir)).is_some() || numbered(dir) {
         return false;
     }
     let under_month = dir.parent().is_some_and(|p| classify(&name_of(p)) == Kind::Month);
@@ -620,6 +657,9 @@ pub struct Found {
 
 /// Parcourt un dossier de rangement (une catégorie au départ).
 pub fn walk(dir: &Path, cat: &'static str, month_seen: bool, dated: bool, depth: u32, out: &mut Found) {
+    if crate::drives::off_limits_name(&name_of(dir)) {
+        return;
+    }
     let has_file = |d: &Path| d.join(crate::projects::FILE).exists();
     if has_file(dir) {
         out.misplaced.push(dir.to_path_buf());
@@ -697,6 +737,28 @@ mod tests {
         mk("b/PHOTO RETOUCHE/2026/12 - Décembre");
         assert_eq!(month_in(&t.join("b"), 2026, 12), t.join("b/PHOTO RETOUCHE/2026/12 - Décembre"));
         assert_eq!(month_in(&t.join("b"), 2027, 12), t.join("b/PHOTO RETOUCHE/2027/Décembre"));
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn people_folders() {
+        let t = std::env::temp_dir().join(format!("s8-personnes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        for p in ["CLIENTS/Awa/PHOTOS/Shooting 1/RAW", "CLIENTS/Awa/PHOTOS/Shooting 2 - DOT", "CLIENTS/Awa/VIDEOS/Tournage 1", "MODELES/Avril/PHOTOS/Shooting 1", "CLIENTS/dalia"] {
+            std::fs::create_dir_all(t.join(p)).unwrap();
+            std::fs::write(t.join(p).join("a.NEF"), b"x").unwrap();
+        }
+        let mut f = Found::default();
+        walk(&t.join("CLIENTS"), "client", false, false, 6, &mut f);
+        walk(&t.join("MODELES"), "perso", false, false, 6, &mut f);
+        let got: Vec<String> = f.shoots.iter().map(|(p, c)| format!("{c} {}", p.strip_prefix(&t).unwrap().to_string_lossy().replace('\\', "/"))).collect();
+        assert_eq!(got, ["client CLIENTS/Awa/PHOTOS/Shooting 1", "client CLIENTS/Awa/PHOTOS/Shooting 2 - DOT", "client CLIENTS/Awa/VIDEOS/Tournage 1", "client CLIENTS/dalia", "perso MODELES/Avril/PHOTOS/Shooting 1"]);
+        assert!(f.misplaced.is_empty() && f.loose.is_empty());
+        let one = t.join("MODELES/Avril/PHOTOS/Shooting 1");
+        assert_eq!((title(&one), title(&t.join("CLIENTS/dalia"))), ("Avril".to_string(), "dalia".to_string()));
+        assert!(!misplaced_quick(&one) && role(&one) == Role::Shoot && role(&t.join("CLIENTS/Awa")) == Role::Container);
+        assert_eq!(classify("MODELES"), Kind::Category("perso"));
+        assert_eq!((classify("Modeste"), classify("ELVIS MODEL")), (Kind::Name, Kind::Name));
         let _ = std::fs::remove_dir_all(&t);
     }
 

@@ -117,8 +117,12 @@ fn place(req: &ClientReq) -> Result<Place, String> {
         return Err("écrivez le nom du client".into());
     }
     let (y, m, d) = ymd;
+    let named = layout.tree() == drives::Tree::Nom;
     let folder = files::sanitize(&layout.folder_for(&cat.key, &name, y, m, d));
     let mut dirs = [false, true].map(|video| {
+        if named {
+            return drives::shoot_dir(&root, &layout, video, &cat, &name, y, m, d);
+        }
         let parent = drives::shoot_parent(&root, &layout, video, &cat, &name, y, m, d);
         // « stella » tapé en minuscules : c'est le dossier « Stella » déjà là.
         let there = shoots::subdirs(&parent).into_iter().find(|s| shoots::fold(&label(s)) == shoots::fold(&folder));
@@ -196,6 +200,9 @@ impl Place {
         let dir = &self.dirs[video as usize];
         if projects::load(dir).is_some() {
             return projects::export_dir(dir);
+        }
+        if self.layout.tree() == drives::Tree::Nom {
+            return dir.join(self.layout.finished_dir(video));
         }
         let own = self.sheet(video).exports;
         if !own.is_empty() {
@@ -620,7 +627,20 @@ impl Plan {
     /// Range une prise de vue (RAW, JPEG, réglages) sous un même nom, libre pour tous ses fichiers :
     /// « DSC_0001 », sinon « DSC_0001 (2) »… Déjà là à l'identique : rien à faire.
     fn put(&mut self, area: Area, rel: &Path, stem: &str, members: Vec<Member>) {
-        let dir = self.at(area, rel);
+        let mut dir = self.at(area, rel);
+        // Shooting rangé par nom : les TIFF et les PSD dans « TIF », le reste dans « JPEG ».
+        let jpeg = self.base[Area::PhotoOut as usize].clone();
+        if area == Area::PhotoOut && label(&jpeg) == drives::JPEG {
+            let heavy = |m: &Member| m.kind.is_some() && (m.kind == Some("psd") || is_tiff(&format!("a{}", m.tail)));
+            if members.iter().any(heavy) {
+                if members.iter().any(|m| m.kind.is_some() && !heavy(m)) {
+                    let (a, b): (Vec<Member>, Vec<Member>) = members.into_iter().partition(heavy);
+                    self.put(area, rel, stem, a);
+                    return self.put(area, rel, stem, b);
+                }
+                dir = jpeg.with_file_name(drives::TIF).join(dir.strip_prefix(&jpeg).unwrap_or(rel));
+            }
+        }
         let medias = members.iter().filter(|m| m.kind.is_some()).count();
         for i in 1..100_000 {
             let st = if i == 1 { stem.to_string() } else { format!("{stem} ({i})") };
@@ -1173,6 +1193,7 @@ struct Sources {
 }
 
 fn sources(p: &Place, paths: &[String]) -> Result<Sources, String> {
+    drives::check_off_limits(&paths.iter().map(|s| s.trim()).collect::<Vec<_>>())?;
     let mut list: Vec<PathBuf> = Vec::new();
     for s in paths {
         let q = PathBuf::from(s.trim());
@@ -1288,7 +1309,7 @@ fn plan(p: &Place, s: &Sources, copy: bool, exact: bool, keep: [bool; 7]) -> Pla
             l.media_dir(&p.dirs[0], false),
             l.media_dir(&p.dirs[1], true),
             p.work_dir(false, captureone::is_selection, "02_SELECTION"),
-            p.work_dir(true, is_assets, "03_ASSETS"),
+            p.work_dir(true, is_assets, if l.raw_in_root { "03_ASSETS" } else { "ASSETS" }),
             p.work_dir(true, is_montage, "02_MONTAGE"),
             p.exports(false),
             p.exports(true),
@@ -1719,7 +1740,8 @@ fn leftovers(dir: &Path) -> Result<Vec<Left>, String> {
         return Err("dossier introuvable".into());
     }
     let places = exports_places(dir);
-    if places.iter().any(|x| dir.starts_with(x)) {
+    let finished = |d: &Path| [drives::JPEG, drives::TIF, "EXPORTS"].contains(&label(d).as_str()) && d.parent().is_some_and(shoots::numbered);
+    if places.iter().any(|x| dir.starts_with(x)) || dir.ancestors().any(finished) {
         return Ok(Vec::new());
     }
     let load = |d: &Path| -> Result<(Node, HashSet<PathBuf>), String> {
@@ -1745,6 +1767,10 @@ fn leftovers(dir: &Path) -> Result<Vec<Left>, String> {
         // Copies de travail et petites images de l'application (ENVOI_SELECTION) : rien à garder.
         let small = core.contains("envoi") && core.contains("select");
         if n.sealed || n.media() == 0 || places.contains(&n.path) || small || ["proxy", "proxies", "mediacache", "autosave"].iter().any(|k| core.contains(k)) {
+            continue;
+        }
+        if finished(&n.path) {
+            out.push(Left { at: n.path.clone(), files: files_of(n) });
             continue;
         }
         let whole = holds_exports(n);
@@ -1820,6 +1846,12 @@ fn shelter(e: &Path, dir: &Path) -> PathBuf {
         .or_else(|| up.ancestors().take_while(|a| a.starts_with(dir)).filter(|a| matches!(shoots::role(a), shoots::Role::Shoot)).last().map(Path::to_path_buf))
         .unwrap_or_else(|| if e == dir { e.to_path_buf() } else { up.to_path_buf() });
     let mut to = projects::export_dir(&project);
+    if shoots::numbered(&project) && to.starts_with(dir) {
+        // Awa/PHOTOS/Shooting 1 supprimé en entier : « Awa/PHOTOS/Retouches - Shooting 1/JPEG ».
+        let rel: Vec<String> = project.strip_prefix(outside).unwrap_or(&project).iter().map(|c| c.to_string_lossy().into_owned()).collect();
+        let kept = outside.join(format!("Retouches - {}", rel.join(" - ")));
+        return if [drives::JPEG, drives::TIF].contains(&label(e).as_str()) { kept.join(label(e)) } else { kept };
+    }
     if to.starts_with(dir) {
         to = to.parent().and_then(Path::file_name).map(|n| outside.join(n)).unwrap_or_else(|| outside.join(&l.photo_exports)).join(label(&project));
     }
@@ -1834,6 +1866,16 @@ fn shelter(e: &Path, dir: &Path) -> PathBuf {
         to = to.join(label(e));
     }
     to
+}
+
+/// « JPEG » d'un shooting rangé par nom : ses TIFF et ses PSD vont dans « TIF », juste à côté.
+fn finished_in(to: &Path, file: &Path) -> PathBuf {
+    let n = label(file);
+    let tif = is_tiff(&n) || scan::kind_of(&ext_of(&n)) == Some("psd");
+    match to.ancestors().find(|a| label(a) == drives::JPEG && a.parent().is_some_and(shoots::numbered)) {
+        Some(j) if tif => j.with_file_name(drives::TIF).join(to.strip_prefix(j).unwrap_or(Path::new(""))),
+        _ => to.to_path_buf(),
+    }
 }
 
 /// Fichiers finis posés dans un projet hors de ses dossiers de retouches (DSC_1-retouche.jpg, DSC_1.psd,
@@ -1890,7 +1932,7 @@ pub fn exports_inside(dir: &str) -> Result<Inside, String> {
     let mut r = Inside::default();
     for l in leftovers(dir)? {
         let to = shelter(&l.at, dir);
-        let left = l.files.iter().filter(|(p, rel, media)| *media && fsops::free_slot(p, to.join(rel)).is_some()).count();
+        let left = l.files.iter().filter(|(p, rel, media)| *media && fsops::free_slot(p, finished_in(&to, p).join(rel)).is_some()).count();
         if left > 0 {
             r.files += left;
             r.dirs.push(text(&l.at));
@@ -1903,12 +1945,13 @@ pub fn exports_inside(dir: &str) -> Result<Inside, String> {
 /// s'annule avec `fsops::undo_moves`.
 pub fn rescue_exports(dir: &str) -> Result<Rescued, String> {
     let dir = Path::new(dir);
+    drives::check_off_limits(&[dir])?;
     let mut r = Rescued::default();
     let mut dests: Vec<PathBuf> = Vec::new();
     for l in leftovers(dir)? {
         let to = shelter(&l.at, dir);
         for (p, rel, media) in l.files {
-            let Some(dst) = fsops::free_slot(&p, to.join(rel)) else { continue };
+            let Some(dst) = fsops::free_slot(&p, finished_in(&to, &p).join(rel)) else { continue };
             let done = dst.parent().map(fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| fsops::move_one(&p, &dst));
             match done {
                 Ok(_) => {

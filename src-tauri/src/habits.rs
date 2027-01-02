@@ -203,6 +203,10 @@ fn when_of(rel: &Path, default: (i32, u32)) -> (i32, u32) {
 /// Où ranger une séance de ce type sur ce disque, comme le photographe. `None` : pas d'habitude,
 /// ou le rangement de Studio 8 est (devenu) le sien.
 pub fn place(root: &Path, cfg: &DriveConfig, cat: &str, video: bool, y: i32, m: u32) -> Option<Place> {
+    // Rangé par nom : chaque personne a sa place, il n'y a plus d'habitude à suivre.
+    if cfg.layout.tree() == drives::Tree::Nom {
+        return None;
+    }
     if let Some(h) = cfg.habits.iter().find(|h| h.category == cat && h.video == video) {
         if h.parent.is_empty() {
             return None;

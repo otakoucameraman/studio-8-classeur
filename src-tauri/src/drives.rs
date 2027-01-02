@@ -306,6 +306,25 @@ pub fn off_limits(path: &Path) -> bool {
     path.iter().any(|c| off_limits_name(&c.to_string_lossy()))
 }
 
+/// Un dossier « pas concerné » est-il quelque part dans celui-ci ?
+pub fn holds_off_limits(dir: &Path) -> bool {
+    sub_dirs(dir).iter().any(|d| off_limits_name(&crate::shoots::label(d)) || holds_off_limits(d))
+}
+
+/// Refus clair avant de déplacer, renommer ou supprimer : ces chemins sont-ils dans (ou contiennent-ils) un
+/// dossier « pas concerné » ?
+pub fn check_off_limits<P: AsRef<Path>>(paths: &[P]) -> Result<(), String> {
+    for p in paths.iter().map(AsRef::as_ref) {
+        if let Some(n) = p.iter().map(|c| c.to_string_lossy()).find(|c| off_limits_name(c)) {
+            return Err(format!("« {n} » est marqué « pas concerné » : je n'y touche pas. Enlevez ces mots du nom du dossier (sur votre ordinateur) si vous voulez y toucher."));
+        }
+        if holds_off_limits(p) {
+            return Err(format!("« {} » contient un dossier marqué « pas concerné » : je n'y touche pas. Sortez-le d'abord, ou enlevez ces mots de son nom.", crate::shoots::label(p)));
+        }
+    }
+    Ok(())
+}
+
 pub fn off_limits_name(name: &str) -> bool {
     let ws: String = crate::shoots::fold(name).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     ws.contains("pasconcerne") || ws.contains("nonconcerne")
@@ -622,7 +641,7 @@ pub fn week_of(d: u32) -> u32 {
 /// Par nom : CLIENTS/Awa/PHOTOS (le projet s'y appelle « Shooting 1 », voir `shoot_dir`).
 pub fn shoot_parent(root: &Path, l: &Layout, video: bool, cat: &Category, name: &str, y: i32, m: u32, d: u32) -> PathBuf {
     let side = if video { &l.videos } else { &l.photos };
-    let name = project_base(name);
+    let name = if l.tree() == Tree::Nom { person_name(&cat.key, name) } else { project_base(name) };
     // « awa » : c'est le dossier « Awa » déjà là.
     let own = |base: &Path| {
         let own = Some(sanitize(&name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Sans nom".into());
@@ -660,8 +679,36 @@ pub fn shoot_dir(root: &Path, l: &Layout, video: bool, cat: &Category, name: &st
     if let Some((_, s)) = subs.iter().find(|(_, s)| crate::projects::load(s).is_some_and(|p| p.shoot_date == date)) {
         return s.clone();
     }
+    // « Shooting 1 » préparé et encore vide : il sert.
+    if let Some((_, s)) = subs.iter().filter(|(_, s)| crate::projects::load(s).is_none() && !off_limits(s) && !has_files(s)).min() {
+        return s.clone();
+    }
     let n = subs.iter().map(|x| x.0).max().unwrap_or(0) + 1;
     parent.join(format!("{} {n}", shoot_word(video)))
+}
+
+/// Nom du dossier d'une personne, d'après le nom donné à une séance : « Awa - 12 décembre » -> « Awa »,
+/// « Mariage de Stella et Marc » (un mariage) -> « Stella et Marc ». Un type tout seul (« Mariage ») ne nomme personne.
+pub fn person_name(category: &str, name: &str) -> String {
+    let base = project_base(name);
+    let mut n = base.trim();
+    if matches!(category, "mariage" | "evenement") {
+        let f = crate::shoots::fold(n);
+        let cut = ["mariage ", "wedding "].iter().find(|w| f.starts_with(**w)).map_or(0, |w| w.len());
+        // Ces mots s'écrivent sans accent : autant de lettres dans le nom que dans sa forme simple.
+        let rest: String = n.chars().skip(cut).collect();
+        let low = rest.to_lowercase();
+        let link = ["de ", "des ", "du ", "d'", "d’", "- "].iter().find(|w| cut > 0 && low.starts_with(**w)).map_or(0, |w| w.chars().count());
+        let rest: String = rest.chars().skip(link).collect();
+        let rest = rest.trim();
+        if cut > 0 && !rest.is_empty() && !rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            return rest.to_string();
+        }
+    }
+    if matches!(crate::shoots::classify(n), crate::shoots::Kind::Category(_) | crate::shoots::Kind::Generic | crate::shoots::Kind::Work) {
+        n = "";
+    }
+    n.to_string()
 }
 
 /// « Awa - 12 décembre (2) » -> « Awa ».
@@ -767,6 +814,14 @@ pub fn unused_dirs(root: &Path) -> Result<Vec<String>, String> {
         for cat in sub_dirs(&root.join(b)) {
             for d in sub_dirs(&cat) {
                 collect_unused(&c.layout, &d, true, &mut out);
+            }
+        }
+    }
+    if c.layout.tree() == Tree::Nom {
+        // CLIENTS/Awa/PHOTOS : tout ce qui est vide sous une personne.
+        for cat in c.layout.categories.iter().filter(|k| safe_rel(&k.folder)) {
+            for d in sub_dirs(&root.join(&cat.folder)).iter().flat_map(|who| sub_dirs(who)) {
+                collect_unused(&c.layout, &d, false, &mut out);
             }
         }
     }
@@ -899,7 +954,7 @@ fn only_generated_below(l: &Layout, dir: &Path) -> bool {
 /// contient un (02_SELECTION d'un vieux projet vide…), ni un projet récent.
 fn removable(l: &Layout, dir: &Path) -> bool {
     let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    !kept_work_dir(l, &name) && !holds_work_dir(l, dir) && !holds_recent_project(l, dir, 6)
+    !kept_work_dir(l, &name) && !holds_work_dir(l, dir) && !holds_recent_project(l, dir, 6) && !off_limits(dir) && !holds_off_limits(dir)
 }
 
 fn safe_rel(p: &str) -> bool {
@@ -918,8 +973,8 @@ fn sub_dirs(dir: &Path) -> Vec<PathBuf> {
 /// l'application (2026 › Décembre, 2026 › 12 - Décembre › Semaine 3…).
 fn collect_unused(l: &Layout, dir: &Path, gen_path: bool, out: &mut Vec<PathBuf>) {
     let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // Dossier de travail (02_SELECTION…) : ni lui ni rien dedans.
-    if kept_work_dir(l, &name) {
+    // Dossier de travail (02_SELECTION…) : ni lui ni rien dedans. « Pas concerné » : jamais.
+    if kept_work_dir(l, &name) || off_limits_name(&name) {
         return;
     }
     let gen_path = gen_path && generated_name(l, &name);
@@ -1177,22 +1232,22 @@ pub(crate) mod tests {
         let old = root.join("PHOTOS/CLIENTS/2026/12 - Décembre/Semaine 3 - 15 au 21 déc/Client 1/01_RAW");
         fs::create_dir_all(&old).unwrap();
         let c = read_config(&root).unwrap();
-        assert_eq!(c.layout.tree(), Tree::Jour);
-        assert_eq!((c.layout.version, c.layout.placeholders, c.layout.raw_in_root), (LAYOUT_VERSION, 0, true));
-        assert_eq!(c.layout.photo_subdirs, ["02_SELECTION"]);
-        assert_eq!(c.layout.video_subdirs, ["02_MONTAGE", "03_ASSETS"]);
+        assert_eq!(c.layout.tree(), Tree::Nom);
+        assert_eq!((c.layout.version, c.layout.placeholders, c.layout.raw_in_root, c.layout.weekly), (LAYOUT_VERSION, 0, false, false));
+        assert_eq!(c.layout.photo_subdirs, ["RAW", "SELECTION", "TIF", "JPEG"]);
+        assert_eq!(c.layout.video_subdirs, ["RUSHES", "MONTAGE", "EXPORTS"]);
         assert_eq!((c.layout.photo_exports.as_str(), c.layout.video_exports.as_str()), ("PHOTOS RETOUCHEES", "VIDEOS EXPORTEES"));
         assert_eq!(c.layout.categories.len(), 1, "le reste de la fiche est gardé");
         // Fiche réécrite sur le disque.
         let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(marker_path(&root)).unwrap()).unwrap();
         assert_eq!(raw["layout"]["version"], LAYOUT_VERSION);
         assert_eq!(raw["layout"]["photoExports"], "PHOTOS RETOUCHEES");
-        assert_eq!(raw["layout"]["tree"], "jour");
-        assert_eq!(raw["layout"]["rawInRoot"], true);
+        assert_eq!(raw["layout"]["tree"], "nom");
+        assert_eq!(raw["layout"]["rawInRoot"], false);
         assert_eq!(raw["id"], "abc");
         // Aucun dossier déplacé ni supprimé.
         assert!(old.is_dir());
-        assert!(!root.join("PHOTOS/CLIENTS/2026/Décembre").exists());
+        assert!(!root.join("CLIENTS").exists());
         // Une fiche à jour (choix « semaine » enregistré ensuite) n'est plus modifiée.
         let mut c2 = c.clone();
         c2.layout.tree = "semaine".into();
@@ -1204,31 +1259,85 @@ pub(crate) mod tests {
     #[test]
     fn migration_variants() {
         let root = std::env::temp_dir().join("planche_migrate_v2_test");
-        // Version 2 (par jour, sans sous-dossier) : défauts actuels.
-        write_raw(&root, r#"{"photos":"PHOTOS","videos":"VIDEOS","tree":"jour","version":2,"placeholders":0,"photoSubdirs":[],"videoSubdirs":[]}"#);
+        // Toutes les anciennes fiches, même avec un choix fait en version 3 ou 4 : par nom, plus de mois.
+        for old in [
+            r#"{"photos":"PHOTOS","videos":"VIDEOS","tree":"jour","version":2,"placeholders":0,"photoSubdirs":[],"videoSubdirs":[]}"#,
+            r#"{"tree":"semaine","version":3,"rawInRoot":false,"placeholders":4,"photoSubdirs":["01_RAW","02_SELECTION"],"videoSubdirs":["01_RUSHES"]}"#,
+            r#"{"tree":"jour","version":4,"rawInRoot":true,"photoSubdirs":["02_SELECTION"],"videoSubdirs":["02_MONTAGE","03_ASSETS"]}"#,
+            r#"{"weekly":true}"#,
+        ] {
+            write_raw(&root, old);
+            let l = read_config(&root).unwrap().layout;
+            let want = Layout::by_names();
+            assert_eq!((l.tree(), l.version, l.raw_in_root, l.placeholders), (Tree::Nom, LAYOUT_VERSION, false, 0), "{old}");
+            assert_eq!((&l.photo_subdirs, &l.video_subdirs), (&want.photo_subdirs, &want.video_subdirs));
+        }
+        // PERSO devient MODELES ; un nom choisi par le photographe reste.
+        write_raw(&root, r#"{"version":4,"photos":"Mes photos","categories":[{"key":"perso","folder":"PERSO","prefix":"Projet"},{"key":"mariage","folder":"WEDDING","prefix":"Mariage"}]}"#);
         let l = read_config(&root).unwrap().layout;
-        assert_eq!((l.photo_subdirs.clone(), l.video_subdirs.clone()), (default_photo_subdirs(), default_video_subdirs()));
-        assert!(l.raw_in_root && l.version == LAYOUT_VERSION);
-        // Version 2 avec « semaine » : repasse par client et date (seul un choix fait en v3 reste).
-        write_raw(&root, r#"{"tree":"semaine","version":2,"placeholders":4,"photoSubdirs":["RAW","A retoucher"],"videoSubdirs":["Rushes"]}"#);
-        let l = read_config(&root).unwrap().layout;
-        assert_eq!(l.tree(), Tree::Jour);
-        assert_eq!(l.photo_subdirs, default_photo_subdirs());
-        assert_eq!(l.video_subdirs, default_video_subdirs());
-        // Listes personnalisées : on garde ce qui suit le dossier RAW, sans « à retoucher » ni livraison.
-        write_raw(&root, r#"{"photoSubdirs":["RAW","Selection client","Retouche à faire","Livraison"],"videoSubdirs":["Rushes","Montage"]}"#);
-        let l = read_config(&root).unwrap().layout;
-        assert_eq!(l.photo_subdirs, ["Selection client"]);
-        assert_eq!(l.video_subdirs, ["Montage"]);
-        // Fiche sans listes : valeurs par défaut, rien de retiré.
-        write_raw(&root, r#"{"weekly":true}"#);
-        let l = read_config(&root).unwrap().layout;
-        assert_eq!(l.photo_subdirs, default_photo_subdirs());
-        // Choix explicite enregistré en v3 : l'arborescence choisie n'est jamais remigrée.
-        write_raw(&root, r#"{"tree":"semaine","version":3,"rawInRoot":false,"placeholders":4,"photoSubdirs":["01_RAW","02_SELECTION"],"videoSubdirs":["01_RUSHES"]}"#);
-        let l = read_config(&root).unwrap().layout;
-        assert_eq!((l.tree(), l.raw_in_root, l.placeholders), (Tree::Semaine, false, 4));
-        assert_eq!(l.photo_subdirs, ["01_RAW", "02_SELECTION"]);
+        assert_eq!((l.category("perso").unwrap().folder.as_str(), l.category("mariage").unwrap().folder.as_str(), l.photos.as_str()), ("MODELES", "WEDDING", "Mes photos"));
+        assert_eq!(l.before_names().category("perso").unwrap().folder, "PERSO");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folders_by_name() {
+        let root = std::env::temp_dir().join(format!("planche_par_nom_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("CLIENTS/awa")).unwrap();
+        let l = Layout::by_names();
+        let at = |video: bool, cat: &str, name: &str, d: u32| {
+            shoot_dir(&root, &l, video, &l.category(cat).unwrap(), name, 2026, 12, d).strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/")
+        };
+        // Ni année ni mois ; le dossier déjà là garde son écriture ; photos et vidéos sous la même personne.
+        assert_eq!(at(false, "client", "Awa - 12 décembre", 12), "CLIENTS/awa/PHOTOS/Shooting 1");
+        assert_eq!(at(true, "client", "Awa", 12), "CLIENTS/awa/VIDEOS/Tournage 1");
+        assert_eq!(at(false, "perso", "Lyne", 12), "MODELES/Lyne/PHOTOS/Shooting 1");
+        assert_eq!(at(false, "mariage", "Stella et Marc", 12), "MARIAGES/Stella et Marc/PHOTOS/Shooting 1");
+        assert_eq!(at(true, "mariage", "Stella et Marc", 12), "MARIAGES/Stella et Marc/VIDEOS/Tournage 1");
+        assert_eq!(at(false, "evenement", "", 12), "EVENEMENTS/Sans nom/PHOTOS/Shooting 1");
+        assert_eq!(at(false, "mariage", "Mariage de Stella et Marc", 12), "MARIAGES/Stella et Marc/PHOTOS/Shooting 1");
+        assert_eq!(at(false, "mariage", "Mariage du 12-12-2026", 12), "MARIAGES/Sans nom/PHOTOS/Shooting 1");
+        fs::create_dir_all(root.join("MODELES/Inès/PHOTOS/Shooting 1/RAW")).unwrap();
+        assert_eq!(at(false, "perso", "ines", 12), "MODELES/Inès/PHOTOS/Shooting 1", "préparé, encore vide");
+        // Une autre carte du même jour rejoint le même shooting ; un autre jour fait le suivant.
+        let one = root.join("CLIENTS/awa/PHOTOS/Shooting 1");
+        fs::create_dir_all(&one).unwrap();
+        crate::projects::save(&one, &crate::projects::Project { id: "a".into(), shoot_date: "2026-12-12".into(), ..Default::default() }).unwrap();
+        assert_eq!(at(false, "client", "Awa", 12), "CLIENTS/awa/PHOTOS/Shooting 1");
+        assert_eq!(at(false, "client", "Awa", 20), "CLIENTS/awa/PHOTOS/Shooting 2");
+        // Où est-on ?
+        let who = |p: &str| l.named_shoot(p.split('/')).map(|(c, v)| (c, v));
+        assert_eq!(who("MODELES/Lyne/PHOTOS/Shooting 3 - DOT/RAW"), Some(("perso".into(), false)));
+        assert_eq!(who("mariages/Stella/Vidéos/Tournage 1"), Some(("mariage".into(), true)));
+        for no in ["CLIENTS/Awa/PHOTOS", "CLIENTS/Awa/PHOTOS/Shooting", "CLIENTS/Awa/RAW/Shooting 1", "Divers/Awa/PHOTOS/Shooting 1"] {
+            assert_eq!(who(no), None, "{no}");
+        }
+        // Un nouveau disque : rien n'est préparé d'avance.
+        write_config(&root, &DriveConfig { id: "x".into(), name: "B".into(), role: "baladeur".into(), layout: l.clone(), created: 1, habits: Vec::new() }).unwrap();
+        assert_eq!(ensure_tree(&root, 2026, 12, 20).unwrap(), 0);
+        assert_eq!(named_shoot_of(&one.join("RAW")).map(|x| (x.0, x.2)), Some((one.clone(), false)));
+        // Un vieux shooting vide est proposé au ménage, jamais un dossier « pas concerné ».
+        fs::create_dir_all(root.join("CLIENTS/awa/PHOTOS/Pas concerné")).unwrap();
+        assert!(unused_dirs(&root).unwrap().iter().all(|d| !d.contains("concern")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn marked_folders_are_off_limits() {
+        for n in ["PHOTOS RETOUCHEES - PAS CONCERNÉ", "pas concerné", "Pas  concernee", "MES JPEG (Pas concerné)", "non concernés"] {
+            assert!(off_limits_name(n), "{n}");
+        }
+        for n in ["PHOTOS RETOUCHEES", "Concerné", "Concert", "Pascal"] {
+            assert!(!off_limits_name(n), "{n}");
+        }
+        let root = std::env::temp_dir().join(format!("planche_marques_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Stella/retouches pas concerné")).unwrap();
+        fs::create_dir_all(root.join("Awa")).unwrap();
+        assert!(check_off_limits(&[root.join("Stella/retouches pas concerné/a.jpg")]).unwrap_err().contains("pas concerné"));
+        assert!(check_off_limits(&[root.join("Stella")]).unwrap_err().contains("« Stella » contient"));
+        assert!(check_off_limits(&[root.join("Awa")]).is_ok());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1347,9 +1456,5 @@ pub(crate) mod tests {
         for n in ["02_SELECTION", "02_MONTAGE", "03_ASSETS", "03_A_RETOUCHER", "Final Cut"] {
             assert!(!is_export_subdir(n), "{n}");
         }
-        // Fiche de la version 3 : livraison et export quittent le projet, le reste est gardé.
-        let mut v3 = Layout { version: 3, photo_subdirs: vec!["02_SELECTION".into(), "04_LIVRAISON".into(), "05_ALBUM".into()], video_subdirs: vec!["02_MONTAGE".into(), "03_EXPORT".into()], ..Layout::default() };
-        assert!(v3.migrate() && !v3.migrate());
-        assert_eq!((v3.photo_subdirs.join(","), v3.video_subdirs.join(",")), ("02_SELECTION,05_ALBUM".to_string(), "02_MONTAGE,03_ASSETS".to_string()));
     }
 }
