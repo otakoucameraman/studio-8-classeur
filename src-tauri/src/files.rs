@@ -529,7 +529,7 @@ pub fn wipe(paths: &[String], said: &mut dyn FnMut(usize, usize)) -> Result<usiz
     let total = targets.iter().map(|p| count(p)).sum::<usize>();
     let (mut n, mut why) = (0, None);
     for t in &targets {
-        if let Err(e) = crate::corbeille::wipe(t, &mut || { n += 1; said(n, total.max(n)) }) {
+        if let Err(e) = crate::corbeille::wipe(t, &mut || { n += 1; said(n, total.max(n)); true }) {
             why = Some(e.to_string());
         }
     }

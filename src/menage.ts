@@ -5,6 +5,7 @@
 import { api, isTauri, listen, pickFolder, fileUrl, PersonCard, reveal } from "./api";
 import { openDedupe } from "./dedupe";
 import { closeMenu, contextMenu } from "./menu";
+import { cotes, noteCote } from "./jobs";
 import { son } from "./sons";
 import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
@@ -14,7 +15,7 @@ interface View { rel: string; bytes: number; files: number; rows: Row[]; more: n
 interface List { rows: Row[]; total: number; bytes: number }
 interface Lists { old: List; big: List; safe: List }
 interface Report { bytes: number; files: number; free: number | null }
-interface Kept { files: number; bytes: number; times: number; left: string | null }
+interface Kept { files: number; bytes: number; times: number; left: string | null; cancelled?: boolean }
 interface Trashed { done: number[]; files: number; bytes: number; skipped: { path: string; reason: string }[]; cancelled: boolean }
 type Tab = "carte" | "old" | "big" | "safe";
 
@@ -113,6 +114,7 @@ function show(root: string): void {
   const abs = (rel: string) => root.replace(/[\\/]$/, "") + sep + rel.split("/").join(sep);
   let busy = false, job = "", closed = false, tab: Tab = "carte", months = 12, showKept = false;
   let rep: Report, view: View, lists: Lists, cote: Kept = { files: 0, bytes: 0, times: 0, left: null }, bravo: HTMLElement | null = null;
+  let autres: { root: string; bytes: number }[] = [];
   const picked = new Map<string, Row>();
   const kept = new Set(keeps()[root] ?? []);
   opened = true;
@@ -130,13 +132,16 @@ function show(root: string): void {
     put(m.body, h("div.mn-scan", h("div.mn-orbe", h("i"), h("i"), h("i"), h("span", "✦")), h("b", title), prog.el, p)); son("part");
     const stop = h("button", { onclick: () => { stop.setAttribute("disabled", ""); void (isTauri ? call("diskorg_cancel", { job }) : 0); } }, "Arrêter");
     put(m.foot, stop);
-    busy = true; job = "mn-" + Date.now().toString(36);
+    const was = busy; busy = true; job = "mn-" + Date.now().toString(36);
     const un = await listen<{ job: string; done: number; total: number; current: string }>("dedupe-progress", (x) => {
       if (x.job !== job) return;
       prog.set(x.done, x.total, last(x.current)); p.textContent = tell(x.done, x.total);
     });
-    try { return await call<T>(cmd, { root, job, ...args }); } finally { un(); busy = false; }
+    try { return await call<T>(cmd, { root, job, ...args }); } finally { un(); busy = was; }
   }
+  /** Une seule chose à la fois, même pendant les vérifications qui précèdent. */
+  async function seul(f: () => Promise<void>) { if (busy) return; busy = true; try { await f(); } finally { busy = false; } }
+  async function readCote() { cote = await call<Kept>("menage_kept", { root }); noteCote(root, cote.files); }
 
   // Cmd ou Ctrl + Z annule, la flèche arrière remonte d'un dossier, « supprimer » enlève ce qui est choisi.
   function keys(e: KeyboardEvent) {
@@ -154,7 +159,8 @@ function show(root: string): void {
     picked.clear(); bravo = null;
     try {
       rep = await work<Report>("Je regarde ce qui prend de la place…", "Rien n'est modifié.", "menage_scan", {}, (n) => `${n.toLocaleString("fr-FR")} dossiers lus… Rien n'est modifié.`);
-      [view, lists, cote] = await Promise.all([call<View>("menage_dir", { root, rel: "" }), call<Lists>("menage_lists", { root, months }), call<Kept>("menage_kept", { root })]);
+      [view, lists] = await Promise.all([call<View>("menage_dir", { root, rel: "" }), call<Lists>("menage_lists", { root, months }), readCote()]);
+      autres = (await Promise.all(cotes().filter((r) => r !== root).map(async (r) => ({ root: r, bytes: (await call<Kept>("menage_kept", { root: r }).catch(() => null))?.bytes ?? 0 })))).filter((x) => x.bytes);
     } catch (e) {
       const stop = /arrêt/i.test(String(e));
       put(m.body, h("div.card" + (stop ? ".soft" : ".err"), stop ? "Arrêté. Rien n'a été modifié." : String(e)));
@@ -313,6 +319,10 @@ function show(root: string): void {
   // ----- 3. Enlever, remettre, supprimer pour de bon -----
   /** Ce qui est de côté, pas encore supprimé : toujours sous les yeux, avec ses deux boutons. */
   function coteEl(): HTMLElement | null {
+    const loin = autres.map((x) => h("div.card.soft.row", h("span.grow", `${fmtSize(x.bytes)} enlevés dans « ${last(x.root.replace(/[\\/]$/, "").replace(/\\/g, "/"))} », pas encore supprimés.`), h("button.small", { title: x.root, onclick: () => { m.close(); if (closed) show(x.root); } }, "Y aller")));
+    const ici = coteIci(); return loin.length ? h("div", ici, ...loin) : ici;
+  }
+  function coteIci(): HTMLElement | null {
     if (!cote.files) return bravo;
     return h("div.card.soft.mn-fin.mn-cote", bravo ?? h("div", h("b", `${fmtSize(cote.bytes)} enlevés, pas encore supprimés`)),
       h("div.small.muted", "Tant que ce n'est pas supprimé pour de bon, la place n'est pas libérée et vous pouvez tout remettre."),
@@ -331,7 +341,7 @@ function show(root: string): void {
     // Le dossier ouvert a pu partir : on remonte jusqu'à un dossier qui existe.
     let rel = view.rel;
     for (;;) { try { view = await call<View>("menage_dir", { root, rel }); break; } catch (e) { if (!rel) throw e; rel = up(rel); } }
-    [lists, cote] = await Promise.all([call<Lists>("menage_lists", { root, months }), call<Kept>("menage_kept", { root })]);
+    [lists] = await Promise.all([call<Lists>("menage_lists", { root, months }), readCote()]);
     put(m.body, tabs, main);
     put(m.foot, sum, h("div.grow"), h("button", { onclick: () => m.close() }, "Fermer"), go);
     draw(); main.scrollTop = 0;
@@ -342,8 +352,9 @@ function show(root: string): void {
     put(m.foot, h("button", { onclick: () => m.close() }, "Fermer"), h("button.primary", { onclick: () => void look() }, "Relancer l'analyse"));
   }
 
-  async function remove(l: Row[]) {
-    if (busy || go.disabled && l.length === 0) return;
+  const remove = (l: Row[]) => seul(async () => {
+    if (!l.length) return;
+    put(sum, h("span", "Je vérifie…"));
     const bytes = l.reduce((s, r) => s + r.bytes, 0);
     // Des photos finies mêlées aux photos brutes, hors d'un dossier de retouches : on le dit avant. Sinon pas de question : ça s'annule.
     let finished = 0, unsure = 0;
@@ -351,39 +362,39 @@ function show(root: string): void {
     const open = l.filter((r) => r.note === "Projet pas marqué livré").length;
     const warn = [finished ? `${plural(finished, "photo retouchée ou vidéo finie est", "photos retouchées ou vidéos finies sont")} dedans, sans copie dans votre dossier de retouches.` : "",
       unsure ? `Je n'ai pas pu vérifier s'il reste des retouches dans ${plural(unsure, "dossier")}.` : "", open ? `${plural(open, "projet n'est pas marqué livré", "projets ne sont pas marqués livrés")}.` : ""].filter(Boolean);
-    if (warn.length && !(await confirmBox("Attention", `${warn.join(" ")} Vous pourrez encore remettre ces ${fmtSize(bytes)} tant que vous ne les supprimez pas pour de bon.`, "Enlever quand même", true))) return;
+    if (warn.length && !(await confirmBox("Attention", `${warn.join(" ")} Vous pourrez encore remettre ces ${fmtSize(bytes)} tant que vous ne les supprimez pas pour de bon.`, "Enlever quand même", true))) return foot();
     try {
       const r = await work<Trashed>("J'enlève…", "Chaque élément est relu avant de partir.", "menage_trash", { items: l.map((x) => ({ what: x.what, rel: x.rel })) }, (d, n) => `${d} sur ${n}. Chaque élément est relu avant de partir.`);
       for (const i of r.done) picked.delete(keyOf(l[i]));
       for (const x of [...picked.values()]) if (l.some((y, i) => r.done.includes(i) && y.what === "dir" && x.rel.startsWith(y.rel + "/"))) picked.delete(keyOf(x));
       rep = { ...rep, bytes: rep.bytes - r.bytes };
-      if (r.done.length) son("fini");
-      bravo = h("div", r.done.length ? compte(r.bytes) : null, h("b", r.cancelled ? "Arrêté." : r.done.length ? "✓ Enlevé" : "Rien n'est parti."), skips(r.skipped));
-      await again(false);
+      if (r.files) son("fini");
+      bravo = h("div", r.bytes ? compte(r.bytes) : null, h("b", r.cancelled ? "Arrêté." : r.done.length || r.files ? "✓ Enlevé" : "Rien n'est parti."), skips(r.skipped));
+      // Un élément parti seulement en partie : la carte est relue.
+      await again(r.files > 0 && r.skipped.length > 0);
     } catch (e) { failed(e); }
-  }
+  });
 
-  async function undo() {
-    if (busy) return;
-    if (!cote.times) return toast("Rien à annuler.");
+  const undo = () => seul(async () => {
+    if (!cote.times) return void toast("Rien à annuler.");
     try {
       const r = await call<Trashed>("menage_undo", { root });
       son("bulle"); bravo = r.skipped.length ? h("div", skips(r.skipped)) : null;
       await again(true);
-      toast(`${fmtSize(r.bytes)} remis à leur place`, "ok", 4000);
+      if (r.done.length) toast(`${fmtSize(r.bytes)} remis à leur place`, "ok", 4000);
     } catch (e) { failed(e); }
-  }
+  });
 
-  async function empty() {
-    if (busy || !(await confirmBox("Supprimer pour de bon ?", `${plural(cote.files, "fichier")}, ${fmtSize(cote.bytes)}. Après, plus personne ne peut les récupérer.`, "Supprimer pour de bon", true))) return;
+  const empty = () => seul(async () => {
+    if (!(await confirmBox("Supprimer pour de bon ?", `${plural(cote.files, "fichier")}, ${fmtSize(cote.bytes)}. Après, plus personne ne peut les récupérer.`, "Supprimer pour de bon", true))) return;
     try {
       const r = await work<Kept>("Je supprime pour de bon…", "La place se libère.", "menage_empty", {}, (d, n) => `${d.toLocaleString("fr-FR")} fichiers sur ${n.toLocaleString("fr-FR")}`);
       if (rep.free !== null) rep = { ...rep, free: rep.free + r.bytes };
       son("fini");
-      bravo = h("div.card.soft.mn-fin.bravo", compte(r.bytes), h("b", r.left ? `Libérés. Une partie a été refusée : ${r.left}` : "✓ Libérés sur ce disque"));
+      bravo = h("div.card.soft.mn-fin.bravo", compte(r.bytes), h("b", r.cancelled ? "Arrêté. Le reste est encore de côté." : r.left ? `Libérés. Une partie a été refusée : ${r.left}` : "✓ Libérés sur ce disque"));
       await again(false);
     } catch (e) { failed(e); }
-  }
+  });
   go.onclick = () => void remove(chosen());
 
   void look();

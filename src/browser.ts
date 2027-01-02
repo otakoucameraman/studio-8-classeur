@@ -25,11 +25,12 @@ import { openAssignClient } from "./client-dialog";
 import { openInC1, exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
   $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, finishedHint, hasExportsPlace, isExportsPlace, isUnfinished, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
-  settings, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, lasso, macRightClick } from "./ui";
+  settings, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, lasso, macRightClick, chiffre } from "./ui";
 
 type Undo =
   | { t: "meta"; items: { path: string; rating: number; label: Color | null }[] }
   | { t: "moves"; moves: [string, string][]; what: string; tries?: number }
+  | { t: "renames"; moves: [string, string][] }
   | { t: "rename"; from: string; to: string };
 /** Presse-papiers interne : Ctrl+C / Ctrl+X puis Ctrl+V dans un autre dossier. */
 let clip: { mode: "copy" | "cut"; paths: Set<string> } | null = null;
@@ -323,7 +324,7 @@ export class Browser {
       settings.lastFolder = path;
       settings.recent = [path, ...settings.recent.filter((r) => r !== path)].slice(0, 12);
       saveSettings();
-      this.sel.clear(); this.cur = -1; this.anchor = -1; this.undo = this.undo.filter((u) => u.t !== "meta");
+      this.sel.clear(); this.cur = -1; this.anchor = -1;
       this.refilter();
       this.renderFolders();
       this.showEmpty();
@@ -400,15 +401,17 @@ export class Browser {
     this.markPicked(); this.buildFilters(); this.repaint();
   }
 
-  /** Actualisation toute seule : fichiers arrivés, partis ou notés ailleurs ; sélection et défilement gardés. */
-  async autoRefresh() {
+  async autoRefresh() { await this.relire(); }
+  /** Actualisation toute seule : fichiers arrivés, partis ou notés ailleurs ; sélection et défilement gardés. Faux : pas pu lire. */
+  async relire(asked = false): Promise<boolean> {
     const f = this.folder;
-    if (!f || this.loading || this.viewer) return;
+    if (!f || this.loading || (this.viewer && !asked)) return false;
     const [list, dirs] = await Promise.all([api.listFolder(f, this.recursive).catch(() => null), api.listDirs(f).catch(() => null)]);
-    if (!list || this.folder !== f || this.loading || this.viewer) return;
+    if (this.folder !== f) return true;
+    if (!list || this.loading || (this.viewer && !asked)) return false;
     const sig = (l: Entry[]) => l.map((e) => [e.path, e.size, e.mtime, e.rating, e.label].join("|")).join("\n");
     if (dirs && dirs.map((d) => d.path).join("\n") !== this.subdirs.map((d) => d.path).join("\n")) { this.subdirs = dirs; this.renderFolders(); }
-    if (sig(list) === sig(this.all)) return;
+    if (sig(list) === sig(this.all)) return true;
     const old = new Map(this.all.map((e) => [e.path, e])), fresh = list.filter((e) => !old.has(e.path));
     for (const e of list) { const o = old.get(e.path); if (o) { e.c1 = o.c1; e.delivered = o.delivered; e.people = o.people; e.place = o.place; } }
     const top = this.grid.scrollTop, first = this.view[this.anchor]?.path;
@@ -417,6 +420,8 @@ export class Browser {
     this.anchor = first ? this.view.findIndex((e) => e.path === first) : -1;
     this.grid.scrollTop = top;
     if (fresh.length) { this.who.opened(f); api.warmCache(fresh.filter((e) => e.kind !== "video").map((e) => e.path)); this.loadC1(f, list); this.loadDelivered(f, list); }
+    this.showEmpty();
+    return true;
   }
 
   marksAt = 0;
@@ -481,7 +486,7 @@ export class Browser {
   refilter(keepCursor = true) {
     const f = this.filter;
     const t = f.text.trim().toLowerCase();
-    const curPath = this.view[this.cur]?.path;
+    const curPath = this.view[this.cur]?.path, was = this.cur, seen = this.viewer?.shown();
     this.view = this.all.filter((e) =>
       (f.rejected === "all" || (f.rejected === "hide" ? e.rating >= 0 : e.rating < 0)) &&
       (f.c1 === "all" || (f.c1 === "todo" ? !e.c1 && e.kind !== "video" : f.c1 === "edited" ? !!e.c1 : e.c1 === "exported")) &&
@@ -493,7 +498,9 @@ export class Browser {
     const visiblePaths = new Set(this.view.map((e) => e.path));
     for (const p of this.sel) if (!visiblePaths.has(p)) this.sel.delete(p);
     this.cur = keepCursor && curPath ? this.view.findIndex((e) => e.path === curPath) : -1;
-    if (this.cur < 0 && this.view.length) this.cur = 0;
+    // La photo n'est plus là (supprimée, filtrée) : on reste au même endroit, pas au début.
+    if (this.cur < 0 && this.view.length) this.cur = keepCursor && curPath ? Math.min(was, this.view.length - 1) : 0;
+    this.viewer?.recale(seen);
     this.buildFilters();
     this.renderBaskets();
     this.layout();
@@ -534,7 +541,7 @@ export class Browser {
     const bytes = this.view.reduce((s, e) => s + e.size, 0);
     const p = this.project;
     this.status.replaceChildren(
-      h("span", plural(photos, "photo"), " · ", plural(this.view.length - photos, "vidéo"), " · ", fmtSize(bytes)),
+      this.all.length ? h("span", plural(photos, "photo"), " · ", plural(this.view.length - photos, "vidéo"), bytes ? " · " + fmtSize(bytes) : "") : null,
       this.all.length !== this.view.length ? h("span.muted", ` (filtré sur ${this.all.length})`) : null,
       this.sel.size > 1 ? h("span.selcount", plural(this.sel.size, "sélectionnée", "sélectionnées")) : null,
       h("div.grow"),
@@ -735,6 +742,7 @@ export class Browser {
 
   onCellClick(ev: MouseEvent, i: number) {
     if (ev.button !== 0 || macRightClick(ev)) return;
+    this.autoSel = "";
     const p = this.view[i].path;
     if (ev.shiftKey && this.anchor >= 0 && this.anchor < this.view.length) {
       const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
@@ -754,6 +762,7 @@ export class Browser {
 
   /** Première photo, choisie d'office à l'ouverture d'un dossier : personne ne l'a encore demandée. */
   autoSel = "";
+  toutChoisir() { this.autoSel = ""; this.view.forEach((x) => this.sel.add(x.path)); this.repaint(); }
   setCursor(i: number, extend: boolean) {
     if (!this.view.length) return;
     this.autoSel = "";
@@ -842,19 +851,27 @@ export class Browser {
       }
       return this.reload(u.moves.flatMap(([a, b]) => [dirname(a), dirname(b)]));
     }
+    if (u.t === "renames") {
+      let n = 0, bad = "";
+      // À l'envers : un nom libéré par un fichier a pu être repris par le suivant.
+      for (const [from, to] of [...u.moves].reverse()) try { await api.renamePath(to, basename(from)); this.rekeyColors([[to, from]]); n++; } catch (e) { bad ||= String(e); }
+      toast(bad ? `Annulation incomplète : ${bad}` : `Annulé : ${plural(n, "nom")} d'origine`, bad ? "err" : "ok", bad ? 9000 : 3000);
+      return this.reload(u.moves.map(([from]) => dirname(from)));
+    }
     if (u.t === "rename") {
       try { await api.renamePath(u.to, basename(u.from)); this.rekeyColors([[u.to, u.from]]); toast("Nom d'origine rétabli", "ok"); }
       catch (e) { toast("Impossible d'annuler : " + e, "err"); }
       return this.reload([dirname(u.from)]);
     }
+    const here = new Map(this.all.map((e) => [e.path, e])), bad: string[] = [];
     for (const it of u.items) {
-      const e = this.all.find((x) => x.path === it.path);
-      if (!e) continue;
-      e.rating = it.rating; e.label = it.label;
-      await api.setMeta([e.path], it.rating, it.label ?? "").catch(() => {});
+      try { await api.setMeta([it.path], it.rating, it.label ?? ""); } catch (e) { bad.push(String(e)); continue; }
+      const e = here.get(it.path);
+      if (e) { e.rating = it.rating; e.label = it.label; }
     }
     this.repaint(); this.renderBaskets(); this.scheduleInfo(); this.viewer?.refresh();
-    toast("Annulé");
+    if (bad.length) toast(`Annulation incomplète (${bad.length} sur ${u.items.length}) : ${bad[0]}`, "err", 9000);
+    else toast(u.items.length === 1 ? `Annulé : étoiles et couleur de « ${basename(u.items[0].path)} »` : `Annulé : étoiles et couleurs de ${plural(u.items.length, "photo")}`);
   }
 
   async trash(list: Entry[]) {
@@ -1036,7 +1053,7 @@ export class Browser {
       { label: "Nouveau dossier…", key: "Ctrl+Maj+N", action: () => this.newFolderIn(here) },
       { label: clip ? `Coller ici (${clip.paths.size})` : "Coller ici", key: "Ctrl+V", disabled: !clip, action: () => this.pasteInto(here) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(here, () => void this.reload([here])) },
-      { label: "Tout sélectionner", key: "Ctrl+A", action: () => { this.view.forEach((x) => this.sel.add(x.path)); this.repaint(); } },
+      { label: "Tout sélectionner", key: "Ctrl+A", action: () => this.toutChoisir() },
       { label: "Actualiser", key: "F5", action: () => this.open(here) },
       { label: "Ouvrir dans Capture One", action: () => void openInC1(here) },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(here) },
@@ -1169,7 +1186,15 @@ export class Browser {
       const list = await api.listDirs(d).catch(() => null);
       if (list) kids.replaceChildren(...list.map((x) => this.treeNode(x)));
     }
-    if (this.folder && (set.has(this.folder) || [...set].some((d) => isInside(this.folder!, d)))) await this.open(this.folder);
+    if (this.folder && (set.has(this.folder) || [...set].some((d) => isInside(this.folder!, d)))) {
+      const f = this.folder;
+      // Même dossier : sélection, place et annulations gardées. Illisible : open() dit pourquoi.
+      if (!(await this.relire(true))) await this.open(f);
+      else {
+        const proj = await api.projectOf(f).catch(() => null);
+        if (this.folder === f) { this.project = proj; this.markPicked(); this.repaint(); this.scheduleInfo(); this.buildSide(); }
+      }
+    }
     else if (this.together) await this.openTogether(this.together.id, this.together.name);
     window.dispatchEvent(new Event("planche:fs-changed"));
   }
@@ -1195,19 +1220,19 @@ export class Browser {
     el.addEventListener("dragend", () => { dragging = []; document.querySelectorAll(".drop").forEach((x) => x.classList.remove("drop")); });
   }
 
-  /** Lâcher sur un dossier : déplacer (Alt / Option : copier). */
+  /** Lâcher sur un dossier : déplacer (Alt / Option ou Ctrl : copier). */
   dropTarget(el: HTMLElement, dest: string) {
     el.addEventListener("dragover", (ev) => {
       if (!dragging.length || dragging.includes(dest) || dragging.some((p) => isInside(dest, p))) return;
       ev.preventDefault();
-      if (ev.dataTransfer) ev.dataTransfer.dropEffect = ev.altKey ? "copy" : "move";
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = ev.altKey || ev.ctrlKey ? "copy" : "move";
       el.classList.add("drop");
     });
     el.addEventListener("dragleave", () => el.classList.remove("drop"));
     el.addEventListener("drop", (ev) => {
       ev.preventDefault(); el.classList.remove("drop");
       const list = dragging; dragging = [];
-      if (list.length) this.transfer(list, dest, ev.altKey ? "copy" : "move");
+      if (list.length) this.transfer(list, dest, ev.altKey || ev.ctrlKey ? "copy" : "move");
     });
   }
 
@@ -1228,7 +1253,7 @@ export class Browser {
   // ---------- clavier ----------
 
   onKey(e: KeyboardEvent) {
-    if (!this.visible || document.querySelector(".backdrop")) return;
+    if (!this.visible || document.querySelector(".backdrop, .ctx")) return;
     const t = e.target as HTMLElement;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && t && !isTyping(t)) t.blur();
     else if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) {
@@ -1239,11 +1264,11 @@ export class Browser {
     const list = this.viewer ? this.viewer.targets() : this.cibles();
     const k = e.key;
     if (mod && k.toLowerCase() === "z") { e.preventDefault(); this.undoLast(); return; }
-    if (mod && k.toLowerCase() === "a") { e.preventDefault(); this.view.forEach((x) => this.sel.add(x.path)); this.repaint(); return; }
+    if (mod && k.toLowerCase() === "a") { e.preventDefault(); this.toutChoisir(); return; }
     if (mod && k.toLowerCase() === "d") { e.preventDefault(); this.sel.clear(); this.repaint(); return; }
     if (mod && k.toLowerCase() === "f") { e.preventDefault(); ($(".search", this.filterBar) as HTMLInputElement)?.focus(); return; }
     if (mod && k.toLowerCase() === "e") { e.preventDefault(); this.exportSel(); return; }
-    if (mod && e.shiftKey && k.toLowerCase() === "c") { e.preventDefault(); this.copyDialog(this.targets()); return; }
+    if (mod && e.shiftKey && k.toLowerCase() === "c") { e.preventDefault(); this.copyDialog(this.viewer ? list : this.targets()); return; }
     if (mod && e.shiftKey && k.toLowerCase() === "n") { e.preventDefault(); if (this.folder) this.newFolderIn(this.folder); return; }
     if (mod && !e.shiftKey && (k.toLowerCase() === "c" || k.toLowerCase() === "x")) {
       if (window.getSelection()?.toString()) return; // texte sélectionné : copie normale
@@ -1254,11 +1279,10 @@ export class Browser {
     if ((k === "Delete" || k === "Backspace") && e.shiftKey && (k === "Delete" || mod)) { e.preventDefault(); this.deleteForever(list); return; }
     if (k === "Delete" || (k === "Backspace" && e.metaKey)) { e.preventDefault(); this.trash(list); return; }
     if (mod) return;
-    // e.code : les chiffres marchent sans Maj sur un clavier AZERTY (& é " ' ( …).
-    const digit = /^(Digit|Numpad)([0-9])$/.exec(e.code)?.[2] ?? (/^[0-9]$/.test(k) ? k : null);
-    if (digit !== null && +digit <= 5) { e.preventDefault(); this.rate(list, +digit); return; }
+    const digit = chiffre(e);
+    if (digit && +digit <= 5) { e.preventDefault(); this.rate(list, +digit); return; }
     const colorKey: Record<string, Color> = { "6": "red", "7": "yellow", "8": "green", "9": "blue" };
-    if (digit !== null && colorKey[digit]) { e.preventDefault(); this.label(list, colorKey[digit]); return; }
+    if (digit && colorKey[digit]) { e.preventDefault(); this.label(list, colorKey[digit]); return; }
     if (k === "v" || k === "V") { e.preventDefault(); this.label(list, "purple"); return; }
     if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
     if (k === "d" || k === "D") { e.preventDefault(); this.toLooks(); return; }
@@ -1374,9 +1398,10 @@ export class Browser {
   projectCard(path: string, p: Project): HTMLElement {
     const left = leftDays(p);
     const status = h("select.small.av", { "data-g": "Le projet", "data-nom": "Où en est-il ?", onchange: async (ev: Event) => {
-      p.status = (ev.target as HTMLSelectElement).value as Project["status"];
-      if (p.status === "livre") p.deliveredAt = Date.now();
-      await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt ?? null }); toast("Statut : " + STATUS_LABEL[p.status], "ok"); this.renderInfo();
+      const status = (ev.target as HTMLSelectElement).value as Project["status"], deliveredAt = status === "livre" ? Date.now() : p.deliveredAt;
+      try { await api.updateProject(path, { status, deliveredAt: deliveredAt ?? null }); Object.assign(p, { status, deliveredAt }); toast("Statut : " + STATUS_LABEL[status], "ok"); }
+      catch (e) { toast("Statut pas enregistré : " + e, "err", 7000); }
+      this.renderInfo();
     } }, ...Object.entries(STATUS_LABEL).map(([v, t]) => h("option", { value: v, selected: p.status === v }, t)));
     return h("div.card.soft.zone",
       h("div.small.muted", "Projet " + CATEGORY_LABEL[p.category]),
@@ -1387,8 +1412,9 @@ export class Browser {
       this.followBox(path, p),
       h("div.small.muted", "Dernière activité " + ago(p.lastActivity)),
       h("div.row.wrap", p.media !== "video" ? this.sendButton() : null, h("button.small" + (p.album?.url || delivered.has(path) ? ".on" : ""), { title: "Livrer les photos finies : un album en ligne, à télécharger en haute définition", onclick: () => void openAlbum(path, [], () => this.afterSend()) }, `Livrer au ${personLabel(p.category).toLowerCase()}`), h("button.small.av", { "data-g": "Livraison", title: `Comparer les photos retouchées avec la sélection du ${personLabel(p.category).toLowerCase()}`, onclick: () => deliveryDialog(path, p.name, async () => {
-        p.status = "livre"; p.deliveredAt = Date.now();
-        await api.updateProject(path, { status: p.status, deliveredAt: p.deliveredAt }); toast("Projet marqué livré", "ok"); this.renderInfo();
+        const fait = { status: "livre" as const, deliveredAt: Date.now() };
+        try { await api.updateProject(path, fait); Object.assign(p, fait); toast("Projet marqué livré", "ok"); } catch (e) { toast("Pas enregistré : " + e, "err", 7000); }
+        this.renderInfo();
       }) }, "Vérifier la livraison")),
       h("div.row", h("button.small.av", { title: exportsHint(p), onclick: () => void openExports(path, p) }, exportsLabel(p))),
       h("div.small.muted", exportsHint(p)),
@@ -1532,8 +1558,8 @@ export class Browser {
   exportSel() {
     // Dans la visionneuse ou avec une sélection : ces photos sont déjà cochées. Sinon, celles que le filtre montre.
     const pool = this.view.filter((e) => e.kind !== "video");
-    const sel = this.targets().filter((e) => e.kind !== "video" && e.path !== this.autoSel);
-    const filtered = this.view.length < this.all.length;
+    const sel = (this.viewer?.targets() ?? this.targets()).filter((e) => e.kind !== "video" && e.path !== this.autoSel);
+    const filtered = !this.viewer && this.view.length < this.all.length;
     openExport(pool, (sel.length > 1 || !filtered ? sel : pool).map((e) => e.path), this.baseFolder(), this.project?.[1].name ?? basename(this.baseFolder()));
   }
 
@@ -1609,6 +1635,17 @@ class Viewer {
     else if (e.key === "Escape") { if (this.zoomed) this.toggleZoom(); else this.b.poserVue("grille"); }
     else return false;
     return true;
+  }
+
+  shown() { return this.b.view[this.i]?.path; }
+  /** La liste a changé derrière : la photo affichée reste celle que les touches visent. */
+  recale(path?: string) {
+    if (this.compare) {
+      const now = new Map(this.b.all.map((e) => [e.path, e]));
+      this.compare = this.compare.map((e) => now.get(e.path) ?? e); return;
+    }
+    const k = this.b.view.findIndex((e) => e.path === path);
+    if (k >= 0) this.i = k; else this.reset();
   }
 
   targets(): Entry[] {

@@ -3,6 +3,7 @@
 // en trop à la corbeille. Rien n'est supprimé avant le clic ; chaque fichier est comparé octet
 // par octet avec l'exemplaire gardé juste avant de partir. Claude n'est pas appelé : c'est gratuit.
 import { isTauri, listen } from "./api";
+import { noteCote } from "./jobs";
 import { app, confirmBox, fmtSize, h, modal, plural, progressBar, toast } from "./ui";
 
 export interface DdFolder { id: number; keep: string; remove: string[]; files: number; bytes: number }
@@ -212,6 +213,7 @@ export function openDedupe(root: string): void {
         prog.set(p.total ? Math.round((p.done / p.total) * 100) : 0, 100, p.current ? base(p.current) : undefined);
         if (p.done > 0 && p.total > p.done) note.textContent = `Vérification · encore ≈ ${Math.max(1, Math.ceil(((Date.now() - t0) / p.done) * (p.total - p.done) / 60000))} min. Vous pouvez arrêter : ce qui est déjà parti peut être remis.`;
       }, () => ({ folders: 3, files: 3154, bytes, emptied: 2, skipped: [{ path: `${root}/Vrac/DSC_0500.NEF`, reason: "gardé : ses réglages (« DSC_0500.xmp ») diffèrent de ceux de l'exemplaire conservé" }], skippedCount: 1, cancelled: false }));
+      await readCote().catch(() => {});
       setBusy(false);
       fsChanged();
       done(r);
@@ -229,8 +231,8 @@ export function openDedupe(root: string): void {
         h("b", r.cancelled ? "Suppression arrêtée." : r.files ? "✓ Doublons enlevés." : "Rien n'a été enlevé."),
         h("p", { style: "margin:6px 0 0" }, `${plural(r.files, "fichier")} mis de côté`, r.folders ? ` (dont ${plural(r.folders, "dossier")} en double)` : "", ` : ${fmtSize(r.bytes || 1)}.`,
           r.emptied ? ` ${plural(r.emptied, "dossier")} devenu${r.emptied > 1 ? "s" : ""} vide${r.emptied > 1 ? "s" : ""} ${r.emptied > 1 ? "sont partis" : "est parti"} aussi.` : ""),
-        ...(r.files ? [h("p.small.muted", { style: "margin:6px 0 0" }, "La place est libérée quand vous supprimez pour de bon. Avant, vous pouvez encore tout remettre."),
-          h("div.row.mn-deux", h("button.big2", { onclick: () => void after("menage_undo") }, "↶ Remettre"), h("button.danger.big2", { onclick: () => void after("menage_empty") }, `Supprimer pour de bon (${fmtSize(r.bytes || 1)})`))] : [])),
+        ...(r.files ? [h("p.small.muted", { style: "margin:6px 0 0" }, "La place est libérée quand vous supprimez pour de bon. Avant, vous pouvez encore tout remettre.", cote.times > 1 ? ` « Supprimer pour de bon » efface aussi ce que vous aviez déjà enlevé avant sur ce disque (${fmtSize(cote.bytes)} en tout).` : ""),
+          h("div.row.mn-deux", h("button.big2", { onclick: () => void after("menage_undo") }, "↶ Remettre"), h("button.danger.big2", { onclick: () => void after("menage_empty") }, `Supprimer pour de bon (${fmtSize(cote.bytes || r.bytes || 1)})`))] : [])),
       r.skippedCount ? h("div.dd-sec",
         h("h3", { style: "margin:0 0 4px" }, `${plural(r.skippedCount, "fichier")} laissé${r.skippedCount > 1 ? "s" : ""} en place`),
         h("div.dd-list", ...r.skipped.map((s) => h("div.dd-row", h("div.dd-main", h("div.dk-ellip", { title: s.path }, relOf(root, s.path)), h("div.small.muted", s.reason)))),
@@ -239,9 +241,11 @@ export function openDedupe(root: string): void {
   }
 
   /** Après coup : tout remettre, ou effacer pour de bon ce qui est de côté sur ce disque. */
+  let cote = { files: 0, bytes: 0, times: 0 };
+  async function readCote() { cote = isTauri ? await invoke<typeof cote>("menage_kept", { root }) : { files: 3154, bytes: 3e9, times: 1 }; noteCote(root, cote.files); }
   async function after(cmd: "menage_undo" | "menage_empty") {
     const empty = cmd === "menage_empty";
-    if (empty && !(await confirmBox("Supprimer pour de bon ?", "Tout ce qui est de côté sur ce disque sera effacé. Après, plus personne ne peut le récupérer.", "Supprimer pour de bon", true))) return;
+    if (empty && !(await confirmBox("Supprimer pour de bon ?", `${plural(cote.files, "fichier")}, ${fmtSize(cote.bytes)}${cote.times > 1 ? ", y compris ce que vous aviez enlevé avant" : ""}. Après, plus personne ne peut les récupérer.`, "Supprimer pour de bon", true))) return;
     const prog = progressBar();
     put(body, h("div.card.dk-big", h("b", empty ? "Je supprime pour de bon…" : "Je remets tout en place…"), prog.el));
     put(m.foot);
@@ -249,8 +253,9 @@ export function openDedupe(root: string): void {
     let box: HTMLElement;
     try {
       const r = await run<{ bytes: number; left?: string | null; skipped?: { path: string; reason: string }[] }>(root, cmd, {}, (p) => prog.set(p.done, p.total), () => ({ bytes: 3e9 }));
+      await readCote().catch(() => {});
       const bad = r.left ?? r.skipped?.[0]?.reason;
-      box = h("div.card.soft.dk-big", h("b", `✓ ${fmtSize(r.bytes)} ${empty ? "libérés sur ce disque" : "remis à leur place"}`), bad ? h("p", `Une partie est restée de côté : ${bad}`) : null);
+      box = h("div.card.soft.dk-big", h("b", r.bytes ? `✓ ${fmtSize(r.bytes)} ${empty ? "libérés sur ce disque" : "remis à leur place"}` : empty ? "Rien n'a été supprimé." : "Rien n'a pu être remis."), bad ? h("p", `Une partie est restée de côté : ${bad}`) : null);
     } catch (e) { box = h("div.card.err", String(e)); }
     setBusy(false);
     fsChanged();

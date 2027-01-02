@@ -1208,7 +1208,8 @@ fn run_download(
     fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
     {
-        let _ = Command::new("attrib").arg("+h").arg(&stage).status();
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("attrib").arg("+h").arg(&stage).creation_flags(0x0800_0000).status();
     }
     // Lots sans doublon de nom (deux dossiers de la carte peuvent avoir le même nom de fichier).
     let mut batches: Vec<Vec<CardFile>> = vec![Vec::new()];
@@ -2638,7 +2639,8 @@ pub fn start(app: AppHandle, req: TetherReq) -> Result<(), String> {
             fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
             #[cfg(target_os = "windows")]
             {
-                let _ = Command::new("attrib").arg("+h").arg(&staging).status();
+                use std::os::windows::process::CommandExt;
+                let _ = Command::new("attrib").arg("+h").arg(&staging).creation_flags(0x0800_0000).status();
             }
             // Restes d'une séance précédente : aperçus de visée périmés.
             if let Ok(rd) = fs::read_dir(&staging) {

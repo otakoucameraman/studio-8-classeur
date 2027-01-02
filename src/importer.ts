@@ -129,11 +129,14 @@ export class Importer {
   }
 
   /** Rien en cours : on peut ouvrir une nouvelle source sans rien écraser. */
-  idle(): boolean { return !this.source || (!this.clientTyped && this.nameAuto); }
+  idle(): boolean { return !this.source || this.done || (!this.loading && !this.clientTyped && this.nameAuto); }
+  /** La copie est finie, seul le compte rendu est à l'écran. */
+  private done = false; private turn = 0;
 
   /** Ouvre l'import sur une carte ou un dossier. */
   async start(path: string) {
-    this.source = path; this.plus = this.dups = false;
+    const turn = ++this.turn, old = () => turn !== this.turn || this.source !== path;
+    this.source = path; this.done = false; this.plus = this.dups = false;
     this.crew.reset();
     this.items = [];
     this.unsupported = [];
@@ -144,14 +147,18 @@ export class Importer {
     this.render();
     try {
       const list = await api.scanSource(path);
+      if (old()) return; // une autre carte a été ouverte entre-temps
       this.items = list.map((f) => ({ ...f, ...localKey(f) })).sort((a, b) => a.day.localeCompare(b.day) || a.minutes - b.minutes);
       const days = [...new Set(this.items.map((i) => i.day))].sort();
       this.days = new Set(days.slice(-1));
       this.date = days[days.length - 1] ?? ymd(new Date());
       this.from = "00:00"; this.to = "23:59";
       this.skipTypes = new Set();
-      this.unsupported = (await api.sourceUnsupported(path).catch(() => null)) ?? [];
+      const unsupported = (await api.sourceUnsupported(path).catch(() => null)) ?? [];
+      if (old()) return;
+      this.unsupported = unsupported;
     } catch (e) {
+      if (old()) return;
       if (!accessHelp(e)) toast("Lecture impossible : " + e, "err", 8000);
       this.source = null;
     }
@@ -196,14 +203,6 @@ export class Importer {
     this.cont = null; this.photoDest = ""; this.videoDest = ""; this.nameAuto = true; this.deliverCount = null; this.assignee = "";
     this.date = [...this.days].sort().pop() ?? this.date;
     this.paintRecent?.();
-  }
-
-  /** Redessine tout pendant la frappe, sans perdre le champ ni la place du curseur. */
-  private retype(e: Event) {
-    const { id, selectionStart: at } = e.target as HTMLInputElement;
-    this.render();
-    const n = this.root.querySelector("#" + id) as HTMLInputElement | null;
-    n?.focus(); n?.setSelectionRange(at, at);
   }
 
   private paintRecent: (() => void) | null = null;
@@ -387,7 +386,15 @@ export class Importer {
     return "Il reste à " + (l.join(", puis ") || "écrire le nom des vidéos, dans « Plus d'options »") + ".";
   }
 
+  /** Redessine ; le champ où l'on écrit garde la main. */
   render() {
+    const a = document.activeElement as HTMLInputElement | null, id = a && this.root.contains(a) ? a.id : "", at = id ? a!.selectionStart : null;
+    this.draw();
+    const n = id ? this.root.querySelector<HTMLInputElement>("#" + CSS.escape(id)) : null;
+    if (n && n !== document.activeElement) { n.focus(); if (at !== null) n.setSelectionRange(at, at); }
+  }
+
+  private draw() {
     if (!this.source) return this.renderStart();
     if (this.loading) {
       this.root.replaceChildren(h("div.imp", h("div.loading", h("div.spinner"), "Lecture de ", basename(this.source), " et des heures de prise de vue…")));
@@ -477,7 +484,7 @@ export class Importer {
       const was = this.cont; this.leave();
       this.client = (e.target as HTMLInputElement).value;
       this.clientTyped = !!this.client.trim();
-      if (was) { this.autoName(); return this.retype(e); }
+      if (was) { this.autoName(); return this.render(); }
       if (this.autoName()) { const n = this.root.querySelector("#imp-name") as HTMLInputElement | null; if (n) n.value = this.name; }
       paintHint(); this.refreshGo();
     } }), nameHint, whoKnown()), this.crew.active() || simple ? null : this.metBox());
@@ -490,7 +497,7 @@ export class Importer {
         "Non importés (format non pris en charge) : ", this.unsupported.map(([e, n]) => `${n} ${e}`).join(", "),
         ". Copiez-les à la main avant de formater la carte.") : null;
     const nameField = apart ? null : h("label.field", h("span", "Nom du projet (libre)"), h("div.row",
-        h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Shooting perso - Awa" : "Shooting studio Awa", oninput: (e: Event) => { const was = this.cont; this.leave(); this.name = (e.target as HTMLInputElement).value; this.nameAuto = !this.name.trim(); if (was) this.retype(e); else this.refreshGo(); } }),
+        h("input#imp-name", { id: "imp-name", type: "text", value: this.name, placeholder: this.category === "mariage" ? "Mariage Kouamé & Ama" : this.category === "evenement" ? "Anniversaire Awa 30 ans" : this.category === "perso" ? "Shooting perso - Awa" : "Shooting studio Awa", oninput: (e: Event) => { const was = this.cont; this.leave(); this.name = (e.target as HTMLInputElement).value; this.nameAuto = !this.name.trim(); if (was) this.render(); else this.refreshGo(); } }),
         h("button.claude", { title: "Claude regarde quelques photos et propose le type et le nom", onclick: () => this.askClaude() }, "✦ Suggérer")));
     const reason = this.aiReason ? h("div.small.ai-reason", "✦ ", this.aiReason) : null;
     const sameBox = both && how === "ensemble" ? h("div.card.soft.same-shoot",
@@ -718,9 +725,12 @@ export class Importer {
         return;
       }
       const exportNow = async () => {
-        const list = (await api.listFolder(rawDir, how === "dossiers")).filter((e) => e.kind !== "video");
+        const all = await api.listFolder(rawDir, how === "dossiers").catch((e) => { toast("Impossible de lire le dossier : " + e, "err", 8000); return null; });
+        if (!all) return;
+        const list = all.filter((e) => e.kind !== "video");
         openExport(list, list.map((e) => e.path), photoDir!, c.name);
       };
+      this.done = !bad;
       box.replaceChildren(
         h("div.done-ico", bad ? { style: "background:color-mix(in srgb, var(--red) 25%, transparent);color:var(--red)" } : {}, bad ? "!" : "✓"),
         bad ? h("p.err-text", h("strong", warning + ".")) : h("h3", "Copie terminée et vérifiée"),

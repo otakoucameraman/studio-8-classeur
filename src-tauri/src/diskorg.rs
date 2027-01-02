@@ -3870,7 +3870,7 @@ impl Ctx<'_> {
         }
         self.mkdirs(unit, parent_rel(to))?;
         self.j.write(unit, "move", from, to)?;
-        fs::rename(&fa, &ta).map_err(|e| {
+        crate::corbeille::patient(&fa, &ta).map_err(|e| {
             if e.raw_os_error() == Some(18) || e.raw_os_error() == Some(17) {
                 "déplacement impossible entre deux disques".to_string()
             } else {
@@ -5091,7 +5091,7 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
             if let Some(p) = from.parent() {
                 let _ = fs::create_dir_all(p);
             }
-            match fs::rename(&to, &from) {
+            match crate::corbeille::patient(&to, &from) {
                 Ok(()) => {
                     rep.restored += 1;
                     if from.is_dir() {

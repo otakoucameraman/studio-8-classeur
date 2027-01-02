@@ -333,6 +333,41 @@ fn label(letter: char) -> String {
     format!("Disque {letter}:")
 }
 
+/// Ce disque répond-il ? Un disque du réseau éteint met jusqu'à vingt secondes à le dire : on attend une
+/// seconde, puis sa dernière réponse connue sert pendant que la question suit son cours.
+#[cfg(target_os = "windows")]
+fn answers(l: char, p: &Path) -> bool {
+    use std::sync::{mpsc, Mutex};
+    use std::time::{Duration, Instant};
+    use windows::{core::HSTRING, Win32::Storage::FileSystem::GetDriveTypeW};
+    const REMOTE: u32 = 4;
+    if unsafe { GetDriveTypeW(&HSTRING::from(p)) } != REMOTE {
+        return fs::metadata(p).is_ok();
+    }
+    // Par lettre : dernière réponse, son heure, question en cours.
+    static NET: Mutex<Vec<(char, bool, Instant, bool)>> = Mutex::new(Vec::new());
+    let set = move |ok: Option<bool>| {
+        let mut v = NET.lock().unwrap_or_else(|e| e.into_inner());
+        let was = v.iter().position(|x| x.0 == l).map(|i| v.swap_remove(i)).is_some_and(|x| x.1);
+        v.push((l, ok.unwrap_or(was), Instant::now(), ok.is_none()));
+        ok.unwrap_or(was)
+    };
+    if let Some(x) = NET.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|x| x.0 == l) {
+        if x.3 || x.2.elapsed() < Duration::from_secs(10) {
+            return x.1;
+        }
+    }
+    let was = set(None);
+    let (tx, rx) = mpsc::channel();
+    let p = p.to_path_buf();
+    std::thread::spawn(move || {
+        let ok = fs::metadata(&p).is_ok();
+        set(Some(ok));
+        let _ = tx.send(ok);
+    });
+    rx.recv_timeout(Duration::from_secs(1)).unwrap_or(was)
+}
+
 /// Disques montés (sans lire leurs fiches).
 pub fn mounted() -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
@@ -354,16 +389,22 @@ pub fn mounted() -> Vec<(String, PathBuf)> {
     #[cfg(target_os = "windows")]
     {
         use std::sync::{Mutex, OnceLock};
-        static LABELS: OnceLock<Mutex<std::collections::HashMap<char, String>>> = OnceLock::new();
+        type Names = Mutex<std::collections::HashMap<char, (String, std::time::Instant)>>;
+        static LABELS: OnceLock<Names> = OnceLock::new();
         let labels = LABELS.get_or_init(|| Mutex::new(Default::default()));
-        for l in 'C'..='Z' {
+        let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+        for l in ('C'..='Z').filter(|l| mask & (1 << (*l as u32 - 'A' as u32)) != 0) {
             let p = PathBuf::from(format!("{l}:\\"));
-            if fs::metadata(&p).is_ok() {
-                let mut m = labels.lock().unwrap();
-                let name = m.entry(l).or_insert_with(|| label(l)).clone();
-                out.push((name, p));
+            let mut m = labels.lock().unwrap_or_else(|e| e.into_inner());
+            if answers(l, &p) {
+                // Relu chaque minute : un disque renommé dans l'Explorateur change de nom ici aussi.
+                let e = m.entry(l).or_insert_with(|| (label(l), std::time::Instant::now()));
+                if e.1.elapsed().as_secs() > 60 {
+                    *e = (label(l), std::time::Instant::now());
+                }
+                out.push((e.0.clone(), p));
             } else {
-                labels.lock().unwrap().remove(&l);
+                m.remove(&l);
             }
         }
     }

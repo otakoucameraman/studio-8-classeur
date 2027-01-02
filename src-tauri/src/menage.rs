@@ -619,7 +619,11 @@ pub fn trash(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &s
                     out.bytes += bytes;
                     with(root, |s| { s.drop_item(it); Ok(()) })?;
                 } else {
-                    out.skipped.push(Skip { path: p, reason: format!("impossible à enlever : {}", err.unwrap_or_default()) });
+                    // Une partie est partie (800 RAW sauf un, ouvert ailleurs) : elle compte.
+                    out.files += bin.moved.0;
+                    out.bytes += bin.moved.1;
+                    let some = if gone.is_empty() { String::new() } else { format!("{} sur {} enlevés, le reste est ", gone.len(), paths.len()) };
+                    out.skipped.push(Skip { path: p, reason: format!("{some}impossible à enlever : {}", err.unwrap_or_default()) });
                 }
                 if let Some(j) = journal.as_mut() {
                     for g in &gone {
@@ -702,7 +706,10 @@ pub async fn menage_empty(app: AppHandle, root: String, job: String) -> Result<K
         let _work = diskorg::work_guard(root)?;
         let _busy = diskorg::exclusive_guard(root, Duration::from_secs(5))?;
         let mut prog = Prog::new(Some(&app), &job);
-        corbeille::empty(root, &mut |d, n| prog.emit("suppression", d, n, "", false))
+        diskorg::clear_cancel(&job);
+        let r = corbeille::empty(root, &mut |d, n| { prog.emit("suppression", d, n, "", false); !diskorg::cancelled(&job) });
+        diskorg::clear_cancel(&job);
+        r
     }).await
 }
 
@@ -838,7 +845,7 @@ mod tests {
         assert_eq!(fs::metadata(diskorg::abs(&d, "Vrac/installeur.dmg")).unwrap().len(), MIB + 1);
         // Ce qui n'a pas pu revenir est toujours de côté, et rien d'autre n'est effacé.
         assert_eq!(corbeille::kept(&d).files, 1);
-        assert_eq!(corbeille::empty(&d, &mut |_, _| {}).unwrap().files, 1);
+        assert_eq!(corbeille::empty(&d, &mut |_, _| true).unwrap().files, 1);
         assert_eq!(corbeille::kept(&d).files, 0);
         assert!(there("PHOTOS/CLIENTS/Awa/DSC_1.NEF") && there("Vrac/installeur.dmg"));
     }

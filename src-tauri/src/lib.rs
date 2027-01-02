@@ -56,7 +56,7 @@ pub(crate) fn write_safe(tmp: &Path, dest: &Path, bytes: &[u8]) -> R<()> {
         f.write_all(bytes)?;
         fsops::flush(&f)?;
         drop(f);
-        std::fs::rename(tmp, dest)
+        corbeille::patient(tmp, dest)
     };
     write().map_err(|e| e.to_string())
 }
@@ -124,13 +124,23 @@ async fn set_meta(paths: Vec<String>, rating: Option<i8>, label: Option<String>)
     blocking(move || {
         let _use = diskorg::use_guard(&paths)?;
         let lab = label.as_deref().map(|l| if l.is_empty() { None } else { Some(l) });
-        for p in &paths {
-            xmp::update(Path::new(p), rating, lab).map_err(|e| format!("{p} : {e}"))?;
+        // Une fiche occupée n'empêche pas de noter les autres photos.
+        let (mut bad, mut why) = (0, String::new());
+        for p in paths.iter().map(Path::new) {
+            let r = if p.exists() { xmp::update(p, rating, lab).map(|_| ()) } else { Err(std::io::Error::other("photo introuvable")) };
+            if let Err(e) = r {
+                bad += 1;
+                why = format!("{} : {e}", p.file_name().unwrap_or_default().to_string_lossy());
+            }
         }
         if let Some(first) = paths.first() {
             projects::touch(Path::new(first));
         }
-        Ok(())
+        match bad {
+            0 => Ok(()),
+            1 => Err(why),
+            n => Err(format!("{n} photos sur {}, dont {why}", paths.len())),
+        }
     })
     .await
 }
@@ -1246,6 +1256,13 @@ pub fn run() {
             std::fs::create_dir_all(cache.join("thumbs"))?;
             std::fs::create_dir_all(cache.join("previews"))?;
             let _ = render::CACHE_DIR.set(cache);
+            // Copies des fichiers déposés sur un album (src/films.ts) : gardées un mois.
+            std::thread::spawn(|| {
+                let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 30 * 86400);
+                for e in std::fs::read_dir(std::env::temp_dir().join("studio8-depot")).into_iter().flatten().flatten().filter(old) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            });
             if let Ok(d) = app.path().app_config_dir() {
                 let _ = std::fs::create_dir_all(&d);
                 let _ = projects::REGISTRY.set(d.join("projets-suivis.json"));

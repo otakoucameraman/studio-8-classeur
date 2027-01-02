@@ -6,7 +6,7 @@
 //    d'Opus pour les photos qu'il a vues, de Haiku pour les autres (fusion côté Rust : ai_merge_mixed).
 // Rien n'est appliqué sans votre clic : vous cochez, puis « Appliquer les notes cochées ».
 import { fileUrl, isTauri, listen } from "./api";
-import { h, modal, toast, plural, settings, stars } from "./ui";
+import { confirmBox, h, modal, toast, plural, settings, stars } from "./ui";
 
 // ---------- types ----------
 
@@ -263,6 +263,14 @@ export function openReview(photos: ReviewPhoto[], opts: ReviewOpts) {
   let batches: Batch[] = [];
 
   const m = modal(`✦ Trier avec l'IA · ${plural(list.length, "photo")}`, { wide: true, onClose: () => { cancelled = true; if (job) qualityCancel(job).catch(() => {}); } });
+
+  // Résultats pas encore appliqués : un clic à côté ou Échap ne les jette pas.
+  let fini = false;
+  m.beforeClose = () => {
+    if (fini || !rows.some((r) => r.q || r.ai || r.haiku || r.opusSent)) return true;
+    void confirmBox("Fermer sans appliquer ?", "Les notes proposées seront perdues. Si Claude a regardé les photos, il faudra le payer à nouveau.", "Fermer quand même", true).then((ok) => { if (ok) { fini = true; m.close(); } });
+    return false;
+  };
 
   // --- réglages ---
   let mode: "free" | "claude" = hasKey ? "claude" : "free";
@@ -578,7 +586,7 @@ export function openReview(photos: ReviewPhoto[], opts: ReviewOpts) {
     applyBtn.disabled = true; applyBtn.textContent = "Application…";
     try {
       await opts.applyRatings(changes);
-      m.close(); opts.onApplied();
+      fini = true; m.close(); opts.onApplied();
       toast(`${plural(changes.length, "note appliquée", "notes appliquées")}${opts.undoable === false ? "" : " (Ctrl+Z pour annuler)"}`, "ok");
     } catch (e) { toast("Notes non appliquées : " + String(e), "err", 6000); updateCount(); }
   }

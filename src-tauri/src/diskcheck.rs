@@ -124,8 +124,12 @@ fn place(l: &drives::Layout, c: &[String]) -> Place {
     let year = |s: &str| s.len() == 4 && s.chars().all(|x| x.is_ascii_digit());
     if !year(&c[2]) {
         // PERSO/Awa/2026/Awa - 12 décembre : un dossier par modèle.
-        if !l.by_name(&cat.key, &c[2]) || !c.get(3).is_some_and(|s| year(s)) {
+        if !l.by_name(&cat.key, &c[2]) {
             return Place::Outside;
+        }
+        // PERSO/Awa avec ses photos : déjà au nom du modèle, le rangement n'y touche pas.
+        if !c.get(3).is_some_and(|s| year(s)) {
+            return Place::Project(video, 3, false);
         }
         return match c.get(4) {
             None => Place::TreeLoose(video),

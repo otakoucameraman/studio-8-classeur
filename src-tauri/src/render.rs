@@ -315,13 +315,15 @@ pub fn load(path: &Path, edge: u32) -> R<DynamicImage> {
             Ok(orient(img, o))
         }
         Some("image") => decode_file(path).or_else(|e| {
-            embedded(path, edge)
-                .and_then(|(b, o, _)| {
-                    image::load_from_memory_with_format(&b, ImageFormat::Jpeg)
-                        .map(|i| orient(i, o))
-                        .map_err(s)
-                })
-                .map_err(|_| e)
+            let r = embedded(path, edge).and_then(|(b, o, _)| {
+                image::load_from_memory_with_format(&b, ImageFormat::Jpeg)
+                    .map(|i| orient(i, o))
+                    .map_err(s)
+            });
+            // Photos d'iPhone (.heic) : ce que l'Explorateur de Windows sait montrer.
+            #[cfg(windows)]
+            let r = r.or_else(|_| shell_thumb(path, edge as i32));
+            r.map_err(|_| e)
         }),
         _ => Err("format non affichable".into()),
     }
@@ -470,7 +472,7 @@ fn video_thumb(path: &Path) -> R<Vec<u8>> {
         }
         // 3. Windows : la vignette que l'Explorateur sait déjà faire.
         #[cfg(windows)]
-        if let Ok(img) = shell_thumb(path) {
+        if let Ok(img) = shell_thumb(path, 480) {
             return encode(&shrink(img, THUMB_EDGE), 82);
         }
         // 4. Mac : Coup d'œil, qui lit tout ce que le système sait lire.
@@ -512,7 +514,7 @@ fn finishes(c: &mut std::process::Command) -> bool {
 }
 
 #[cfg(windows)]
-fn shell_thumb(path: &Path) -> R<DynamicImage> {
+fn shell_thumb(path: &Path, edge: i32) -> R<DynamicImage> {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::*;
@@ -521,7 +523,7 @@ fn shell_thumb(path: &Path) -> R<DynamicImage> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).map_err(s)?;
-        let hbm = item.GetImage(SIZE { cx: 480, cy: 480 }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).map_err(s)?;
+        let hbm = item.GetImage(SIZE { cx: edge, cy: edge }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).map_err(s)?;
         let mut bm = BITMAP::default();
         GetObjectW(hbm.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _));
         let (w, hgt) = (bm.bmWidth, bm.bmHeight);

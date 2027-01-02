@@ -183,7 +183,9 @@ pub(crate) fn own_exports(dir: &Path, p: &mut Project) {
     let video = p.media == "video";
     let mine = root.join(l.export_rel(video, &shoots::label(dir), y, m, d));
     let taken: Vec<PathBuf> = l.categories.iter()
-        .flat_map(|c| shoots::subdirs(&drives::shoot_parent(&root, &l, video, c, &p.name, y, m, d)))
+        // "" : sous le mois, où étaient les modèles avant d'être réunis par nom.
+        .flat_map(|c| [p.name.as_str(), ""].map(|n| drives::shoot_parent(&root, &l, video, c, n, y, m, d)))
+        .flat_map(|p| shoots::subdirs(&p))
         .filter(|o| o != dir && load(o).is_some_and(|x| x.id != p.id))
         .map(|o| export_dir(&o))
         .collect();
@@ -263,6 +265,10 @@ pub(crate) fn find_projects(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     // Une fiche sur un dossier de rangement ne cache pas les vrais projets rangés dessous.
     if dir.join(FILE).exists() && !shoots::misplaced_quick(dir) {
         out.push(dir.to_path_buf());
+        // PERSO/Binta suivi comme un projet, puis PERSO/Binta/2026/Binta - 12 décembre : les deux comptent.
+        for y in shoots::subdirs(dir).iter().filter(|s| depth > 1 && shoots::classify(&shoots::label(s)) == shoots::Kind::Year) {
+            find_projects(y, depth - 1, out);
+        }
         return;
     }
     if depth == 0 {
@@ -1081,8 +1087,11 @@ fn target(root: &Path, cfg: &DriveConfig, cat: &Category, req: &ImportReq, video
             return Ok(Target { dir: named_in(l, &cat.key, &p.parent, &base, &req.date, p.dated), how: if p.shown { "appris" } else { "vu" } });
         }
     }
-    let folder = l.folder_for(&cat.key, &base, y, m, d);
-    Ok(Target { dir: drives::shoot_parent(root, l, video, cat, &base, y, m, d).join(files::sanitize(&folder)), how: "studio" })
+    let folder = files::sanitize(&l.folder_for(&cat.key, &base, y, m, d));
+    // Une autre carte d'une séance commencée avant le rangement par modèle : au même endroit.
+    let old = drives::shoot_parent(root, l, video, cat, "", y, m, d).join(&folder);
+    let dir = if cat.key == "perso" && load(&old).is_some() { old } else { drives::shoot_parent(root, l, video, cat, &base, y, m, d).join(&folder) };
+    Ok(Target { dir, how: "studio" })
 }
 
 /// Crée le dossier : (projet, dossier des fichiers). Chez le photographe, aucun sous-dossier vide.

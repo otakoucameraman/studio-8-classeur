@@ -379,7 +379,7 @@ function raccourcis(): HTMLElement {
     ["Espace ou Entrée", "Plein écran"], ["Z", "Zoom 100 %"], ["Échap", "Quitter le zoom, puis revenir à la grille"],
     ["Flèches, Maj+flèches", "Se déplacer, étendre la sélection"], ["Ctrl/Cmd + A, D", "Tout sélectionner, désélectionner"],
     ["Ctrl/Cmd + Z", "Annuler"], ["Ctrl/Cmd + Maj + C", "Copier vers…"], ["Ctrl/Cmd + E", "Exporter en JPEG"], ["Ctrl/Cmd + F", "Rechercher"],
-    ["Suppr", "Mettre à la corbeille"], ["Tab", "Masquer les panneaux"], ["Ctrl/Cmd + Maj + 2", "Ouvrir ou fermer le deuxième écran"], ["Retour arrière", "Dossier parent"], ["F5", "Actualiser"],
+    ["Suppr ou Retour arrière", "Mettre à la corbeille"], ["Tab", "Masquer les panneaux"], ["Ctrl/Cmd + Maj + 2", "Ouvrir ou fermer le deuxième écran"], ["F5", "Actualiser"],
   ];
   return h("dl.keys", ...rows.flatMap(([k, d]) => [h("dt", h("kbd", k)), h("dd", d)]));
 }

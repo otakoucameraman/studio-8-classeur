@@ -61,9 +61,15 @@ pub fn free_slot(src: &Path, target: PathBuf) -> Option<PathBuf> {
 }
 
 fn valid_name(name: &str) -> Result<&str, String> {
-    let n = name.trim();
-    if n.is_empty() || n == "." || n == ".." || n.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) || n.chars().any(char::is_control) {
+    // Windows retire lui-même les points et les espaces de la fin : le nom affiché serait faux.
+    let n = name.trim().trim_end_matches(['.', ' ']);
+    if n.is_empty() || n.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) || n.chars().any(char::is_control) {
         return Err("nom invalide (évitez / \\ : * ? \" < > |)".into());
+    }
+    let stem = n.split('.').next().unwrap_or(n).trim_end().to_ascii_uppercase();
+    let port = |p: &str| stem.strip_prefix(p).is_some_and(|x| matches!(x.as_bytes(), [b'1'..=b'9']));
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || port("COM") || port("LPT") {
+        return Err(format!("« {n} » est un nom réservé par Windows : choisissez-en un autre"));
     }
     Ok(n)
 }
@@ -290,7 +296,7 @@ fn copy_any(src: &Path, dst: &Path) -> io::Result<u64> {
 
 pub(crate) fn move_one(src: &Path, dst: &Path) -> io::Result<u64> {
     let bytes = size_of(src);
-    match fs::rename(src, dst) {
+    match crate::corbeille::patient(src, dst) {
         Ok(()) => Ok(bytes),
         // Autre disque : copie vérifiée, puis suppression de l'original.
         Err(e) if !dst.exists() => {
@@ -307,7 +313,8 @@ pub(crate) fn move_one(src: &Path, dst: &Path) -> io::Result<u64> {
             if size_of(dst) != bytes || size_of(src) != bytes {
                 return Err(io::Error::other("vérification de la copie échouée : l'original est gardé"));
             }
-            if src.is_dir() { fs::remove_dir_all(src) } else { fs::remove_file(src) }
+            // Lève la lecture seule des photos protégées dans l'appareil (Windows).
+            crate::corbeille::wipe(src, &mut || true)
                 .map_err(|e| io::Error::new(e.kind(), format!("tout est copié à destination, mais l'original n'a pas pu être entièrement effacé : un fichier est peut-être ouvert ({e})")))?;
             Ok(n)
         }
@@ -609,7 +616,7 @@ pub(crate) fn rename_all(path: &str, new_name: &str) -> Result<(String, Vec<(Str
     let is_file = src.is_file();
     // Le dossier des retouches porte le nom et la date du projet : il reste lié au projet renommé.
     let exports = if is_file { Vec::new() } else { projects::exports_under(src) };
-    fs::rename(src, &dst).map_err(|e| e.to_string())?;
+    crate::corbeille::rename(src, &dst)?;
     projects::keep_exports(&dst, &exports);
     let text = |p: &Path| p.to_string_lossy().into_owned();
     let mut moves = vec![(text(src), text(&dst))];
@@ -698,7 +705,7 @@ pub fn delete_dir(path: &str, permanent: bool) -> Result<(), String> {
     }
     can_delete(p)?;
     if permanent {
-        crate::corbeille::wipe(p, &mut || {}).map_err(|e| e.to_string())
+        crate::corbeille::wipe(p, &mut || true).map_err(|e| e.to_string())
     } else {
         trash::delete(p).map_err(|e| crate::files::because(&e))
     }
