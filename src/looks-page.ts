@@ -204,7 +204,7 @@ export class LooksPage {
     this.panel.replaceChildren(this.hist, h("div.dv-actions", h("button.small", { title: "Copier le look (Cmd/Ctrl + C)", disabled: !s, onclick: () => l.ask("copySet()") }, "Copier"),
       h("button.small", { title: "Coller le look sur les photos choisies en bas (Cmd/Ctrl + V)", disabled: !s?.paste, onclick: () => void this.paste() }, n > 1 ? `Coller sur ${n}` : "Coller"),
       h("button.small", { title: "Enlever le look", disabled: !s, onclick: () => l.ask("$('#bReset').click()") }, "↺"), h("div.grow"),
-      h("button.small", { title: "JPEG prêts à partir : taille, filigrane, dossier du mois (Cmd/Ctrl + E)", disabled: !s, onclick: () => void this.exportBox() }, "Exporter…")),
+      h("button.small", { title: "JPEG prêts à partir : taille, filigrane, dossier (Cmd/Ctrl + E)", disabled: !s, onclick: () => void this.exportBox() }, "Exporter…")),
       h("div.dv-actions.dv-save", video ? h("button.primary", { title: "Enregistre la vidéo avec son look", disabled: !s, onclick: () => void this.exportBox() }, "Enregistrer la vidéo…")
         : h("button.primary", { title: "Enregistre avec le look, à côté de vos photos retouchées (Cmd/Ctrl + S)", disabled: !s, onclick: () => void this.save() }, photos > 1 ? `Enregistrer les ${photos} photos` : "Enregistrer la photo")));
     this.place();

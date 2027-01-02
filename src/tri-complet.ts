@@ -6,7 +6,7 @@ import { Crit, CRIT, dayOf, facetKeys, fold, Host, openAdvanced, Photo, quality,
 import { runJob } from "./jobs";
 import { rekeyFolders, screens } from "./retouches";
 import { qualityAnalyze, qualityCancel } from "./review";
-import { h, modal, plural, saveSettings, settings, toast } from "./ui";
+import { h, modal, onNamedDisk, plural, saveSettings, settings, toast } from "./ui";
 
 export interface TriHost<T extends Photo> extends Host<T> {
   sort: Sort;
@@ -84,8 +84,9 @@ const DOSSIERS: [string, string, Nommer][] = [
   ["focal", "Focale", (_, s) => (s?.focal ? Math.round(s.focal) + " mm" : null)],
   ["flaw", "Nettes et ratées", (x) => { const f = quality.get(qualityKey(x))?.flaws; return f ? (f.includes("flou") ? "Floues" : f.includes("surexposee") ? "Trop claires" : f.includes("sousexposee") ? "Trop sombres" : f.includes("doublon") ? "Presque pareilles" : "Bonnes") : null; }],
   ["picked", "Choix du client", (x) => (x.picked ? "Choisies par le client" : "Pas choisies")],
-  ["adjusted", "Retouche", (x) => (x.c1 ? "Retouchées" : "Pas retouchées")],
+  ["adjusted", "Retouche", (x) => (x.c1 ? "Retouchées" : x.c1Lu || x.kind === "video" ? "Pas retouchées" : null)],
 ];
+const DATES = ["day", "month", "year"];
 const nommer = new Map(DOSSIERS.map(([k, , f]) => [k, f]));
 
 export interface Plan<T> { to: [string, T[]][]; rest: T[] }
@@ -182,17 +183,20 @@ export function openTri<T extends Photo>(host: TriHost<T>) {
 
   // ---------- ranger ----------
   const rangerBox = (): (Node | string | null)[] => {
+    const sansDates = !base || onNamedDisk(base), dossiers = DOSSIERS.filter(([k]) => !sansDates || !DATES.includes(k));
+    if (sansDates) { if (DATES.includes(levels[0])) levels[0] = "kind"; if (DATES.includes(levels[1])) levels[1] = ""; }
     const choix = host.chosen(), list = choix.length ? choix : host.view(), use = levels.filter(Boolean);
     const plan = base ? planFolders(list, use, base, host.shot) : null, total = plan?.to.reduce((n, [, l]) => n + l.length, 0) ?? 0;
     const select = (i: 0 | 1) => h("select", { "aria-label": i ? "Deuxième niveau de dossiers" : "Premier niveau de dossiers", onchange: (e: Event) => { levels[i] = (e.target as HTMLSelectElement).value; paint(); } },
       i ? h("option", { value: "", selected: !levels[1] }, "rien d'autre") : null,
-      ...DOSSIERS.filter(([k]) => !i || k !== levels[0]).map(([k, t]) => h("option", { value: k, selected: levels[i] === k }, t)));
+      ...dossiers.filter(([k]) => !i || k !== levels[0]).map(([k, t]) => h("option", { value: k, selected: levels[i] === k }, t)));
     if (levels[1] === levels[0]) levels[1] = "";
     const lus = host.progress();
     const faire = h("button.primary", { disabled: !total || !!lus, onclick: () => void ranger(plan!) }, `${how === "move" ? "Déplacer" : "Copier"} ${plural(total, "fichier")} dans ${plural(plan?.to.length ?? 0, "dossier")}`);
     return [
       ligne("Quoi", [h("strong", choix.length ? `${plural(list.length, "fichier choisi", "fichiers choisis")}` : `${plural(list.length, "fichier affiché", "fichiers affichés")}`), h("span.muted", choix.length ? "Votre sélection." : "Tout ce que les filtres laissent voir.")]),
       ligne("Un dossier par", [select(0), h("span", "puis par"), select(1)]),
+      sansDates ? h("p.muted.small", "Pas de dossiers par mois ici : la Bibliothèque a la vue « Par mois ».") : null,
       ligne("Dans", [h("span.path", base ?? "Aucun dossier choisi"), h("button.small", { onclick: async () => { const d = await pickFolder("Où créer les dossiers"); if (d) { base = d; paint(); } } }, "Changer…")]),
       ligne("Comment", [puce(how === "move", "Déplacer", () => { how = "move"; paint(); }), puce(how === "copy", "Copier (les originaux restent)", () => { how = "copy"; paint(); })]),
       lus ? h("p.muted", `Lecture des infos des photos : ${lus.done.toLocaleString("fr-FR")} sur ${lus.total.toLocaleString("fr-FR")}. Attendez la fin pour ranger.`) : null,

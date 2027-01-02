@@ -7,7 +7,7 @@ import { h, modal, plural, saveSettings, settings, toast } from "./ui";
 /** Ce qu'il faut savoir d'un fichier pour le filtrer (Entry de Trier, Item de la Bibliothèque). */
 export interface Photo {
   name: string; path: string; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null;
-  keywords?: string[]; c1?: "edited" | "exported"; picked?: boolean; remark?: { love: boolean; text: string }; isDir?: boolean;
+  keywords?: string[]; c1?: "edited" | "exported"; /** L'état Capture One de son dossier a été lu. */ c1Lu?: boolean; picked?: boolean; remark?: { love: boolean; text: string }; isDir?: boolean;
   /** Personnes et décor reconnus (onglet Personnes). */
   people?: string[]; place?: string | null;
 }

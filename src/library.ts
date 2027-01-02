@@ -6,6 +6,7 @@ import { makeVideoThumb } from "./browser";
 import { hasLook } from "./looks";
 import { canLook } from "./looks-page";
 import { folderIcon } from "./icons";
+import { aJour, aRelire, arrive, carteMois, type Demande, dansMois, horsLigne, lecture, lireVue, listeNoms, moisDe, moisDemande, moisTitre, nomContient, PAR_MOIS, PAR_NOM, relire, trouver, virtuel } from "./mois";
 import { binFiles, orWipe, runJob } from "./jobs";
 import { openOrganizer } from "./organize";
 import { diskNews, diskOrganizerMenuItems, isDriveRoot, undoLastDiskRun } from "./diskorg";
@@ -25,7 +26,11 @@ import { openAssignClient, openNewClient } from "./client-dialog";
 import { openInC1, guardExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import { accessHelp, app, confirmBox, fmtDateTime, fmtSize, followPath, h, isExportsPlace, modal, plural, saveSettings, settings, toast, isTyping, lasso, macRightClick, chiffre } from "./ui";
 
-export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; remark?: import("./api").Remark; picked?: boolean; pair?: Item }
+export interface Item { name: string; path: string; isDir: boolean; ext: string; kind: Kind | null; size: number; mtime: number; rating: number; label: Color | null; keywords: string[]; c1?: "edited" | "exported"; c1Lu?: boolean; remark?: import("./api").Remark; picked?: boolean; pair?: Item;
+  /** Vue « Par mois » : la personne, et si la date est celle du fichier faute de mieux. */
+  who?: string; byFile?: boolean;
+  /** Autres disques où une copie a été vue, et si celle-ci est celle de l'archive. */
+  copies?: string[]; onArchive?: boolean }
 type Mode = "icons" | "list" | "columns" | "film";
 
 const sepOf = (p: string) => (p.includes("\\") && !p.includes("/") ? "\\" : "/");
@@ -65,8 +70,8 @@ function fileIcon(it: Item, big = true): HTMLElement {
 
 /** Recherche « intelligente » : on écrit comme on parle. */
 function parseQuery(q: string) {
-  const words = norm(q).split(/\s+/).filter(Boolean);
-  const f = { kinds: new Set<string>(), minRating: 0, label: null as Color | null, since: 0, minSize: 0, dirs: false, text: [] as string[], iso: null as null | { op: string; v: number }, focal: 0 };
+  const quand = moisDemande(q), words = quand ? quand.reste : norm(q).split(/\s+/).filter(Boolean);
+  const f = { quand, kinds: new Set<string>(), minRating: 0, label: null as Color | null, since: 0, minSize: 0, dirs: false, text: [] as string[], iso: null as null | { op: string; v: number }, focal: 0 };
   const day = 864e5, now = Date.now();
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
@@ -96,6 +101,8 @@ function parseQuery(q: string) {
 }
 
 function matches(it: Item, f: ReturnType<typeof parseQuery>, shot?: Shot): boolean {
+  if (f.quand && !f.quand.mots.every((w) => norm(it.name).includes(w)) && (it.isDir || !dansMois(f.quand, moisDe(takenMs(shot?.taken) || it.mtime)))) return false;
+  if (f.quand && !f.quand.mots.length && it.isDir) return false;
   if (f.dirs && !it.isDir) return false;
   if (f.kinds.size) {
     const ok = (f.kinds.has("photo") && (it.kind === "raw" || it.kind === "image" || it.kind === "psd"))
@@ -115,7 +122,7 @@ function matches(it: Item, f: ReturnType<typeof parseQuery>, shot?: Shot): boole
   }
   if (f.focal && (!shot?.focal || Math.round(shot.focal) !== Math.round(f.focal))) return false;
   if (f.text.length) {
-    const n = norm([it.name, ...(it.keywords ?? []), shot?.camera ?? "", shot?.lens ?? ""].join(" "));
+    const n = norm([it.name, it.who ?? "", ...(it.keywords ?? []), shot?.camera ?? "", shot?.lens ?? ""].join(" "));
     if (!f.text.every((t) => n.includes(t))) return false;
   }
   return true;
@@ -126,6 +133,12 @@ const fromEntry = (e: Entry): Item => ({ name: e.name, path: e.path, isDir: fals
 export class Library {
   root: HTMLElement;
   cwd: string | null = null;
+  /** Dossier de l'application ouvert (« mois: », « mois:2026-12 », « nom: ») ; `cwd` est alors vide. */
+  virt: string | null = null;
+  /** Dossiers du disque d'où viennent les photos du mois affiché. */
+  virtDirs = new Set<string>();
+  virtOff: import("./api").Off[] = [];
+  moisBox = h("div.mo-trouve");
   colRoot: string | null = null;
   items: Item[] = [];
   shown: Item[] = [];
@@ -176,10 +189,18 @@ export class Library {
     this.root = root;
     this.mode = (settings.libMode as Mode) || "icons";
     root.classList.add("library");
-    root.append(this.side, h("section.lib-center", this.bar, this.crumbs, this.facetBox, this.main, this.status), this.info);
+    root.append(this.side, h("section.lib-center", this.bar, this.crumbs, this.facetBox, this.moisBox, this.main, this.status), this.info);
     this.buildBar();
     this.buildSide();
-    app.onChange(() => this.buildSide());
+    const branches = () => app.volumes.map((v) => v.path).join("|");
+    let disques = branches();
+    app.onChange(() => {
+      this.buildSide();
+      // Disque branché ou débranché : les mois et les noms le montrent, et un nouveau disque est lu.
+      if (disques === (disques = branches()) || !this.virt || !this.visible || this.quick) return;
+      const top = this.main.scrollTop;
+      void this.load().then(() => { this.main.scrollTop = top; void relire(true); });
+    });
     document.addEventListener("keydown", (e) => this.onKey(e));
     this.main.addEventListener("contextmenu", (ev) => { if (ev.target === this.main || (ev.target as HTMLElement).classList.contains("lib-grid")) void this.bgMenu(ev); });
     this.main.addEventListener("click", (ev) => { if (ev.target === this.main || (ev.target as HTMLElement).matches(".lib-grid, .lib-list")) { this.sel.clear(); this.cur = -1; this.paint(); } });
@@ -192,6 +213,19 @@ export class Library {
       this.hist = this.hist.map((p) => followPath(p, moves));
       if (settings.libLast) settings.libLast = followPath(settings.libLast, moves);
       saveSettings();
+      void arrive(moves.flat());
+    });
+    window.addEventListener("planche:mois", (e) => {
+      if (!this.visible || !this.virt) return;
+      // Le mois ouvert n'est refait qu'à la fin de la lecture, et jamais pendant un geste.
+      const fin = (e as CustomEvent).detail === "change", top = this.main.scrollTop;
+      // Seul le compteur avance : les cartes ne clignotent pas.
+      const dit = this.main.querySelector(".mo-lit .mo-texte");
+      if (!this.virtMonth) void lireVue().then((v) => {
+        if (!this.virt || this.virtMonth) return;
+        if (v === this.vue && dit && lecture().enCours) { dit.textContent = lecture().texte + " Vous pouvez continuer à travailler."; return; }
+        this.vue = v; this.renderVirt(); this.renderStatus();
+      }, () => {}); else if (fin && !this.sel.size && !this.quick) void this.load().then(() => { this.main.scrollTop = top; }); else this.renderStatus();
     });
     lasso(this.main, ".lib-cell, .film-cell, .lrow", (add) => {
       if (this.mode === "columns" || !this.shown.length) return null;
@@ -203,15 +237,15 @@ export class Library {
       };
     });
     window.addEventListener("planche:picked", () => { if (this.visible) void this.refresh(); });
-    window.addEventListener("planche:fs-changed", () => { if (this.visible) this.refresh(); else this.cache.clear(); });
+    window.addEventListener("planche:fs-changed", () => { aRelire(); if (this.visible) this.refresh(); else this.cache.clear(); });
     this.togglePanel(settings.libInfo !== false);
   }
 
   get visible() { return this.root.classList.contains("active"); }
 
   show() {
-    if (!this.cwd) {
-      const start = settings.libLast || settings.lastFolder || app.volumes[0]?.path;
+    if (!this.cwd && !this.virt) {
+      const start = settings.libLast || settings.lastFolder || (app.volumes.length ? PAR_NOM : "");
       if (start) this.go(start); else this.renderEmpty();
     } else this.refresh();
     setTimeout(() => this.main.focus(), 0);
@@ -230,7 +264,8 @@ export class Library {
     const up = h("button.nav", { title: "Dossier parent (Cmd/Ctrl + ↑)", onclick: () => this.up() }, "↑");
     const modes = h("div.seg.lib-modes", ...([["icons", "▦", "Icônes (Cmd/Ctrl + 1)"], ["list", "☰", "Liste (Cmd/Ctrl + 2)"], ["columns", "▥", "Colonnes (Cmd/Ctrl + 3)"], ["film", "▭", "Pellicule (Cmd/Ctrl + 4)"]] as [Mode, string, string][])
       .map(([m, ic, t]) => h("button" + (this.mode === m ? ".on" : "") + (m === "columns" || m === "film" ? ".av" : ""), { "data-g": "Présentation", title: t, "data-mode": m, onclick: () => this.setMode(m) }, ic, h("span", t.split(" (")[0]))));
-    this.search = h("input.search", { type: "search", placeholder: "Rechercher : « vidéos semaine », « 5 étoiles », « rouge »…", oninput: (e: Event) => { this.query = (e.target as HTMLInputElement).value; this.apply(); } }) as HTMLInputElement;
+    const vues = h("div.seg.lib-vues", ...([[PAR_NOM, "Par nom", "Tout le monde, de A à Z"], [PAR_MOIS, "Par mois", "Vos photos mois par mois. Rien ne bouge sur vos disques."]] as const).map(([v, t, dit]) => h("button", { title: dit, "data-vue": v, onclick: () => { this.viderRecherche(); void this.go(v); } }, t)));
+    this.search = h("input.search", { type: "search", placeholder: "Rechercher : « décembre », « Awa décembre », « 5 étoiles »…", oninput: (e: Event) => { this.query = (e.target as HTMLInputElement).value; this.apply(); } }) as HTMLInputElement;
     const deepBox = h("input", { type: "checkbox", onchange: (e: Event) => { this.deep = (e.target as HTMLInputElement).checked; this.refresh(); } }) as HTMLInputElement;
     const deep = h("label.check", { title: "Chercher aussi dans les sous-dossiers (photos et vidéos)" }, deepBox, "Sous-dossiers");
     const files = () => this.shown.filter((x) => !x.isDir);
@@ -246,11 +281,11 @@ export class Library {
     const stacks = h("label.check", { title: "Regrouper les rafales (photos prises à quelques secondes d'écart) en une seule vignette. G pour ouvrir ou fermer une pile." },
       h("input", { type: "checkbox", checked: settings.libStacks, onchange: (e: Event) => { settings.libStacks = (e.target as HTMLInputElement).checked; saveSettings(); gap.style.display = settings.libStacks ? "" : "none"; this.reapply(); } }), "Piles");
     this.bar.replaceChildren(
-      h("div.grp", back, fwd, up), modes, this.search, save, h("div.grow"), size, h("i.saut"), this.sortBox, tri,
+      h("div.grp", back, fwd, up), vues, modes, this.search, save, h("div.grow"), size, h("i.saut"), this.sortBox, tri,
       h("details.more", h("summary", { title: "Tri, sous-dossiers, RAW et JPEG ensemble, piles" }, "Affichage ▾"), h("div.pop", h("div.field", h("span", "Ranger par"), this.triBox), deep, pairs, h("div.row", stacks, gap))), h("div.grow"),
-      h("button.or", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd && window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) }, "Trier ici"),
+      h("button.or", { title: "Ouvrir ce dossier dans Trier (vignettes, étoiles, export)", onclick: () => this.cwd ? window.dispatchEvent(new CustomEvent("planche:open", { detail: this.cwd })) : this.ouvrirDAbord() }, "Trier ici"),
       h("button.av", { "data-g": "Les photos choisies", title: "Copier les photos choisies (ou toutes les photos étoilées affichées) dans le dossier Sélection du projet, à ouvrir dans Capture One (S)", onclick: () => this.toSelection() }, "★ Mettre dans Sélection"),
-      h("button", { title: "Livrer les photos finies : le client reçoit un lien et télécharge en haute définition (photos choisies, ou tout le dossier)", onclick: () => { const l = this.withAll(this.targets().filter((x) => this.sel.has(x.path))), ph = l.filter((x) => isPhoto(x) || (!x.isDir && isFilm(x))), d = l.length === 1 && l[0].isDir ? l[0].path : this.cwd; if (ph.length) void openAlbum(dirname(ph[0].path), ph.map((x) => x.path)); else if (d) void openAlbum(d); } }, "Livrer au client"),
+      h("button", { title: "Livrer les photos finies : le client reçoit un lien et télécharge en haute définition (photos choisies, ou tout le dossier)", onclick: () => void this.livrer(this.withAll(this.targets().filter((x) => this.sel.has(x.path)))) }, "Livrer au client"),
       h("button.rouge", { title: "Mettre ce qui est choisi à la corbeille (touche supprimer)", onclick: () => void this.trash() }, "🗑 Supprimer"),
       boutonPlus((ev) => [
         { label: "Nouveau dossier…", key: "Ctrl/Cmd+Maj+N", action: () => this.newFolder() },
@@ -265,6 +300,29 @@ export class Library {
     );
   }
 
+  viderRecherche() { this.query = this.search.value = ""; }
+  /** Le mois ouvert (« 2026-12 »), s'il y en a un. */
+  get virtMonth() { return this.virt?.startsWith(PAR_MOIS) ? this.virt.slice(PAR_MOIS.length) : ""; }
+  ouvrirDAbord() { if (this.virt) toast("Ouvrez d'abord le dossier d'une personne : un mois existe seulement dans l'application, pas sur le disque.", "info", 6000); }
+  /** Ce qui part chez un client, ou dans son dossier, doit venir d'une seule personne. Le doute arrête, ou demande. */
+  async uneSeule(l: Item[]): Promise<boolean> {
+    const non = (t: string) => { toast(t, "err", 7000); return false; };
+    if (!l.length) return non("Choisissez d'abord des photos.");
+    const dirs = [...new Set(l.map((x) => dirname(x.path)))];
+    if (dirs.length === 1) return true;
+    const eux = await api.monthsOwners(dirs).catch(() => null);
+    if (!eux) return non("Je n'ai pas pu vérifier à qui sont ces photos. Choisissez celles d'un seul dossier.");
+    if (new Set(eux.map(([, n]) => norm(n))).size > 1) return non("Ces photos sont à plusieurs personnes. Choisissez celles d'une seule personne.");
+    // Dossiers qui ne nomment personne : sûr seulement à l'intérieur du dossier ouvert.
+    if (!eux[0][1]) return !this.virt || non("Ces photos viennent de plusieurs dossiers sans nom de personne. Choisissez celles d'un seul dossier.");
+    const places = new Map(eux.map(([cle], i) => [cle, dirs[i]]));
+    return places.size === 1 || confirmBox("Est-ce la même personne ?", `Ces photos viennent de ${places.size} dossiers au nom de « ${eux[0][1]} » : ${[...places.values()].slice(0, 6).join(" ; ")}. Continuez seulement si c'est bien une seule personne.`, "Oui, la même personne");
+  }
+  async livrer(l: Item[]) {
+    const ph = l.filter((x) => isPhoto(x) || (!x.isDir && isFilm(x))), d = l.length === 1 && l[0].isDir ? l[0].path : this.cwd;
+    if (ph.length || !d) { if (await this.uneSeule(ph)) void openAlbum(dirname(ph[0].path), ph.map((x) => x.path)); } else void openAlbum(d);
+  }
+
   togglePanel(on?: boolean) {
     const v = on ?? this.root.classList.contains("info-off");
     this.root.classList.toggle("info-off", !v);
@@ -273,6 +331,7 @@ export class Library {
   }
 
   setMode(m: Mode) {
+    if (this.virt && m === "columns") return toast("Les colonnes montrent les dossiers du disque : ouvrez d'abord un dossier.", "info", 4000);
     this.mode = m; settings.libMode = m; saveSettings();
     this.bar.querySelectorAll<HTMLElement>(".lib-modes button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
     if (m === "columns" && this.cwd && (!this.colRoot || !isInside(this.cwd, this.colRoot))) this.colRoot = this.locationOf(this.cwd);
@@ -343,8 +402,11 @@ export class Library {
   async go(path: string, push = true) {
     if (push) { this.hist = this.hist.slice(0, this.hi + 1); this.hist.push(path); this.hi = this.hist.length - 1; }
     if (this.mode === "columns" && (!this.colRoot || !isInside(path, this.colRoot))) this.colRoot = this.locationOf(path);
-    const from = this.cwd;
-    this.cwd = path;
+    const from = this.cwd ?? this.virt, app = virtuel(path);
+    this.cwd = app ? null : path; this.virt = app ? path : null;
+    // Pas de colonnes dans un mois : elles reviennent en rouvrant un dossier du disque.
+    const mode = app && this.mode === "columns" ? "icons" : app ? this.mode : ((settings.libMode as Mode) || "icons");
+    if (mode !== this.mode) { this.mode = mode; this.bar.querySelectorAll<HTMLElement>(".lib-modes button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode)); }
     settings.libLast = path; saveSettings();
     this.sel.clear(); this.cur = -1;
     if (path !== from) this.f.leaveFolder();
@@ -356,7 +418,7 @@ export class Library {
 
   back() { if (this.hi > 0) { this.hi--; this.go(this.hist[this.hi], false); } }
   forward() { if (this.hi < this.hist.length - 1) { this.hi++; this.go(this.hist[this.hi], false); } }
-  up() { if (this.cwd && dirname(this.cwd) !== this.cwd) this.go(dirname(this.cwd)); }
+  up() { if (this.virtMonth) { this.viderRecherche(); void this.go(PAR_MOIS); return; } if (this.cwd && dirname(this.cwd) !== this.cwd) this.go(dirname(this.cwd)); }
 
   async list(path: string): Promise<Item[]> {
     const hit = this.cache.get(path);
@@ -371,6 +433,7 @@ export class Library {
   /** Photos choisies par le client (galerie en ligne) dans le projet du dossier ouvert. */
   picks = new Set<string>();
   async load() {
+    if (this.virt) return this.loadVirt();
     if (!this.cwd) return;
     const tok = ++this.loadToken;
     this.status.textContent = "Lecture…";
@@ -399,6 +462,75 @@ export class Library {
     void this.loadShots();
   }
 
+  /** « Par mois », « Par nom », ou les photos d'un mois. */
+  async loadVirt() {
+    const tok = ++this.loadToken, month = this.virtMonth;
+    if (!month) {
+      this.items = []; this.picks = new Set(); this.virtDirs.clear();
+      const v = await lireVue(true).catch((e) => { toast("Impossible de lire la liste des photos : " + e, "err", 6000); return null; });
+      if (tok !== this.loadToken) return;
+      if (v) this.vue = v;
+      this.apply();
+      void relire();
+      return;
+    }
+    this.status.textContent = "Lecture…";
+    try {
+      const r = await api.monthsPhotos(month);
+      // Cœurs et notes du client : ceux de chaque shooting du mois.
+      const dirs = [...new Set(r.items.map((x) => x.dir))], projs = await Promise.all(dirs.slice(0, 200).map((d) => api.projectOf(d).catch(() => null)));
+      if (tok !== this.loadToken) return;
+      const says = new Map(dirs.map((d, i) => [d, clientRemarks(projs[i] ?? null)]));
+      this.picks = new Set([...new Map(projs.flatMap((p) => (p ? [[p[0], p] as const] : []))).values()].flatMap((p) => [...clientPicks(p)]));
+      this.items = r.items.map((e) => ({ ...fromEntry(e), who: e.who, byFile: e.byFile, copies: e.copies, onArchive: e.onArchive, remark: says.get(e.dir)?.(e.path), picked: this.picks.has(pickKey(e.path)) }));
+      for (const d of dirs) this.virtDirs.add(d);
+      this.virtOff = r.off;
+    } catch (e) { if (tok !== this.loadToken) return; this.items = []; if (!accessHelp(e)) toast("Impossible d'ouvrir ce mois : " + e, "err", 6000); }
+    this.apply();
+    void this.loadC1();
+    void this.loadShots();
+    void relire();
+  }
+  vue: import("./api").MonthsView | null = null;
+
+  /** Ouvre un mois ; `q` : ne garder que « awa ». */
+  openMonth(id: string, q = "") { this.query = this.search.value = q; return this.go(PAR_MOIS + id); }
+
+  /** Recherche « décembre » : les mois trouvés passent devant les fichiers du dossier. */
+  async renderTrouve(d: Demande | null) {
+    const v = d && !(this.virt === PAR_MOIS) ? await lireVue().catch(() => null) : null;
+    if (d !== this.demande) return;
+    const l = d && v ? trouver(v, d).filter((m) => m.id !== this.virtMonth) : [];
+    this.moisBox.replaceChildren(...(l.length ? [h("div.mo-cartes", ...l.slice(0, 12).map((m) => carteMois(m, d, () => void this.openMonth(m.id, d!.reste.join(" ")))))]
+      : d && v && (!v.months.length || v.unread.length) ? [h("p.small.muted", v.months.length ? `Pas encore lu mois par mois : ${v.unread.map((x) => `« ${x} »`).join(", ")}. ` : "Vos disques n'ont pas encore été lus mois par mois. "), h("button.small", { onclick: () => { this.viderRecherche(); void this.go(PAR_MOIS); } }, "Ouvrir « Par mois »")] : []));
+  }
+  demande: Demande | null = null;
+
+  renderVirt() {
+    const v = this.vue, { enCours, texte } = lecture(), q = this.query.trim(), d = this.demande;
+    const attente = enCours ? h("div.card.soft.mo-lit", h("div.spinner"), h("span.grow.mo-texte", texte + " Vous pouvez continuer à travailler."), h("button.small", { onclick: () => void api.monthsStop() }, "Arrêter")) : null;
+    const jamais = v?.unread.length && !enCours ? h("div.card.soft.mo-lit", h("span.grow", `Pas encore lu en entier : ${v.unread.map((x) => `« ${x} »`).join(", ")}.`), h("button.small", { onclick: () => void relire(true) }, "Lire maintenant")) : null;
+    const top = this.main.scrollTop;
+    let corps: HTMLElement[];
+    if (this.virt === PAR_MOIS) {
+      const l = !v ? [] : d ? trouver(v, d) : q ? v.months.filter((m) => m.names.some(([n]) => nomContient(n, q))) : v.months;
+      corps = l.length ? [h("div.mo-cartes", ...l.map((m) => carteMois(m, d ?? (q ? { mois: [], sansDate: false, mots: [], reste: norm(q).split(/\s+/) } : null), () => void this.openMonth(m.id, d ? d.reste.join(" ") : q))))]
+        : [h("div.lib-empty", h("p", q ? "Aucun mois ne correspond à cette recherche." : enCours ? "Les mois vont apparaître ici." : "Aucune photo trouvée. Branchez un disque."))];
+    } else {
+      const l = !v ? [] : v.people.filter((p) => !q || nomContient(p.name, q));
+      corps = l.length ? listeNoms(l, (p, ev) => this.openPerson(p, ev)) : [h("div.lib-empty", h("p", q ? "Personne ne porte ce nom." : enCours ? "Les noms vont apparaître ici." : "Aucun dossier trouvé. Branchez un disque."))];
+    }
+    this.main.replaceChildren(h("div.mo-vue", attente, jamais, ...corps));
+    this.main.scrollTop = top;
+  }
+
+  openPerson(p: import("./api").PersonSum, ev: MouseEvent) {
+    const l = p.places.filter((x) => x.path), aller = (path: string) => { this.viderRecherche(); this.colRoot = null; void this.go(path); };
+    if (!l.length) return toast(`Branchez « ${[...new Set(p.places.map((x) => x.disk))].join(" » ou « ")} » pour ouvrir ce dossier.`, "info", 5000);
+    if (l.length === 1) return aller(l[0].path);
+    contextMenu(ev, l.map((x) => ({ label: `Sur « ${x.disk} » : ${basename(dirname(x.path))} › ${basename(x.path)}`, title: x.path, action: () => aller(x.path) })));
+  }
+
   // ---------- infos de prise de vue (appareil, objectif, ISO, focale) ----------
 
   shotKey(it: Item) { return it.path + "|" + it.mtime; }
@@ -425,13 +557,13 @@ export class Library {
   c1For = "";
   /** État Capture One (retouchée, exportée), lu seulement si un filtre ou le tri s'en sert. */
   async loadC1() {
-    const key = this.cwd + "|" + this.loadToken;
-    if (!this.cwd || this.c1For === key || !this.f.needs("c1", settings.libSort, this.tabs.open)) return;
+    const ici = () => (this.cwd ?? this.virtMonth) + "|" + this.loadToken, key = ici();
+    if (!(this.cwd || this.virtMonth) || this.c1For === key || !this.f.needs("c1", settings.libSort, this.tabs.open)) return;
     this.c1For = key;
-    for (const d of [...new Set(this.items.filter(isPhoto).map((x) => dirname(x.path)))].slice(0, 40)) {
+    for (const d of [...new Set(this.items.filter(isPhoto).map((x) => dirname(x.path)))]) {
       const st = await api.c1Status(d).catch(() => null);
-      if (this.c1For !== key || this.cwd + "|" + this.loadToken !== key) return;
-      if (st) for (const x of this.items) if (dirname(x.path) === d && st[x.name]) x.c1 = st[x.name];
+      if (this.c1For !== key || ici() !== key) return;
+      if (st) for (const x of this.items) if (dirname(x.path) === d) { x.c1Lu = true; if (st[x.name]) x.c1 = st[x.name]; }
     }
     this.reapply();
   }
@@ -470,14 +602,18 @@ export class Library {
   }
 
   async refresh() {
-    if (!this.cwd) return;
+    if (!this.cwd && !this.virt) return;
     this.cache.clear();
+    // Mois ouvert : on relit les dossiers d'où viennent ses photos (supprimées, remises, renommées…).
+    if (this.virtMonth) await aJour();
+    if (this.virtMonth) await api.monthsUpdate([...this.virtDirs], false).catch(() => null);
     await this.load();
   }
 
   apply() {
     const curPath = this.shown[this.cur]?.path;
     const f = parseQuery(this.query);
+    this.demande = f.quand; void this.renderTrouve(f.quand);
     let pool = this.items.map((it) => { delete it.pair; return it; });
     if (settings.libPairs) {
       const byStem = new Map<string, Item[]>();
@@ -492,7 +628,10 @@ export class Library {
     }
     this.facetPool = pool;
     const on = this.f.count > 0;
-    const by = sorter<Item>(settings.libSort, (x) => this.shotOf(x));
+    const tri = sorter<Item>(settings.libSort, (x) => this.shotOf(x));
+    // Un mois : par personne, de A à Z, puis le tri choisi. Sans nom : à la fin.
+    const rang = new Map(this.virtMonth ? [...new Set(pool.map((x) => x.who ?? ""))].sort((a, b) => Number(!a) - Number(!b) || a.localeCompare(b, "fr", { numeric: true })).map((n, i) => [n, i]) : []);
+    const by = this.virtMonth ? (a: Item, b: Item) => rang.get(a.who ?? "")! - rang.get(b.who ?? "")! || tri(a, b) : tri;
     this.shown = pool.filter((it) => matches(it, f, it.isDir ? undefined : this.shotOf(it)) && (!on || (!it.isDir && this.f.test(it, this.shotOf(it)))))
       .sort((a, b) => (Number(b.isDir) - Number(a.isDir)) || (a.isDir ? a.name.localeCompare(b.name, "fr", { numeric: true }) * (settings.libSort.key === "name" ? settings.libSort.dir : 1) : by(a, b)));
     // Piles : sur ce qui reste visible (après RAW+JPEG, filtres et recherche), par heure de prise de vue.
@@ -583,8 +722,10 @@ export class Library {
   render() {
     this.renderFacets();
     this.root.classList.toggle("cols-mode", this.mode === "columns");
-    if (!this.cwd) return this.renderEmpty();
+    this.bar.querySelectorAll<HTMLElement>(".lib-vues button").forEach((b) => b.classList.toggle("on", b.dataset.vue === (this.virt?.startsWith(PAR_MOIS) ? PAR_MOIS : PAR_NOM)));
+    if (!this.cwd && !this.virt) return this.renderEmpty();
     this.renderCrumbs();
+    if (this.virt && !this.virtMonth) { this.renderVirt(); this.renderInfo(); this.renderStatus(); return; }
     if (this.mode === "columns") this.renderColumns();
     else if (this.mode === "list") this.renderList();
     else if (this.mode === "film") this.renderFilm();
@@ -594,6 +735,11 @@ export class Library {
   }
 
   renderCrumbs() {
+    if (this.virt) {
+      const m = this.virtMonth, b = (t: string, go: string) => h("button.crumb", { onclick: () => { this.viderRecherche(); void this.go(go); } }, t);
+      return this.crumbs.replaceChildren(b(this.virt === PAR_NOM ? "Par nom" : "Par mois", this.virt === PAR_NOM ? PAR_NOM : PAR_MOIS), ...(m ? [h("span.sep", "›"), b(moisTitre(m), this.virt)] : []),
+        h("span.small.muted.mo-dit", m ? "Dossier de l'application : rien n'a bougé sur vos disques." : ""));
+    }
     const parts: { name: string; path: string }[] = [];
     let p = this.cwd!;
     for (let i = 0; i < 40; i++) {
@@ -610,6 +756,11 @@ export class Library {
   }
 
   renderStatus() {
+    if (this.virt && !this.virtMonth) {
+      const v = this.vue, n = v?.months.reduce((t, m) => t + m.photos, 0) ?? 0;
+      this.status.textContent = v ? `${plural(this.virt === PAR_NOM ? v.people.length : v.months.length, this.virt === PAR_NOM ? "nom" : "mois", this.virt === PAR_NOM ? "noms" : "mois")} · ${plural(n, "photo")}. Une photo copiée sur deux disques ne compte qu'une fois.` : "Lecture…";
+      return;
+    }
     const dirs = this.shown.filter((x) => x.isDir).length;
     const files = this.shown.length - dirs;
     const bytes = this.shown.reduce((s, x) => s + x.size, 0);
@@ -621,7 +772,7 @@ export class Library {
     const pile = st.stacks ? ` · ${plural(st.stacks, "pile")}${st.hidden ? ` (${plural(st.hidden, "photo")} dedans)` : ""}` : "";
     // Les photos rangées dans une pile fermée ne sont pas « filtrées » : on les compte.
     const visible = this.shown.length + st.hidden + this.shown.filter((x) => x.pair).length + hiddenPairs.length;
-    this.status.textContent = `${plural(dirs, "dossier")} · ${plural(files + st.hidden, "fichier")} · ${fmtSize(bytesAll)}${pile}${this.items.length !== visible ? ` (filtré sur ${this.items.length})` : ""}${sel}`;
+    this.status.textContent = `${this.virt ? "" : plural(dirs, "dossier") + " · "}${plural(files + st.hidden, "fichier")} · ${fmtSize(bytesAll)}${pile}${this.items.length !== visible ? ` (filtré sur ${this.items.length})` : ""}${sel}${this.virt && lecture().enCours ? " · " + lecture().texte : ""}`;
   }
 
   thumb(it: Item, cls = "img"): HTMLElement {
@@ -648,7 +799,7 @@ export class Library {
       ? h("span.stackb" + (open ? ".open" : ""), { title: open ? "Réduire la pile (G)" : `Pile de ${stk.members.length} vues prises en rafale · cliquer pour l'ouvrir (G)`,
         onmousedown: (e: Event) => e.stopPropagation(), onclick: (e: Event) => { e.stopPropagation(); this.toggleStack(stk); } }, (open ? "▾ " : "▤ ") + stk.members.length)
       : null;
-    return h("span.badges", sb, pk ? h("span.pickb", { title: "Choisie par le client dans sa galerie en ligne" }, "♥ Client") : null, hasLook(it.path) ? h("span.lookb", { title: "Enregistrée avec un look" }, "Look") : null, ...remarkBadges(it.remark), it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
+    return h("span.badges", sb, it.byFile ? h("span.pair", { title: "Date du fichier : la date de prise de vue n'est pas écrite dedans, ou la photo est restée en ligne" }, "≈") : null, it.onArchive ? h("span.pair", { title: "Cette photo est sur le disque d'archive : pas d'autre copie sur un disque de travail branché" }, "Archive") : null, pk ? h("span.pickb", { title: "Choisie par le client dans sa galerie en ligne" }, "♥ Client") : null, hasLook(it.path) ? h("span.lookb", { title: "Enregistrée avec un look" }, "Look") : null, ...remarkBadges(it.remark), it.pair ? h("span.pair", "+" + it.pair.ext.toUpperCase()) : null, it.rating > 0 ? h("span.stars", "★".repeat(it.rating)) : it.rating < 0 ? h("span.rej", "✕") : null, it.label ? h("span.dot." + it.label) : null);
   }
 
   wire(el: HTMLElement, it: Item, i: number) {
@@ -667,14 +818,38 @@ export class Library {
     if (it.isDir) this.browser.dropTarget(el, it.path);
   }
 
+  /** Mois ouvert : le nom de la personne au-dessus de ses photos. */
+  titreGroupe(i: number): HTMLElement | null {
+    const it = this.shown[i], who = it.who ?? "";
+    if (!this.virtMonth || (i && (this.shown[i - 1].who ?? "") === who)) return null;
+    const ici = this.shown.filter((x) => (x.who ?? "") === who), dirs = [...new Set(ici.map((x) => dirname(x.path)))];
+    return h("div.mo-groupe", h("h3", who || "Sans nom"), h("span.small.muted", plural(ici.length, "fichier")),
+      h("button.small", { onclick: () => { this.sel = new Set(ici.map((x) => x.path)); this.cur = this.anchor = i; this.paint(false); } }, "Tout choisir"),
+      h("button.small", { title: dirs.join("\n"), onclick: (ev: MouseEvent) => dirs.length > 1 ? contextMenu(ev, dirs.slice(0, 20).map((d) => ({ label: d.split(/[\\/]/).slice(-3).join(" › "), title: d, action: () => void this.go(d) }))) : void this.go(dirs[0]) }, "Ouvrir son dossier"));
+  }
+  /** Ce qu'il faut savoir en haut d'un mois : disque débranché, dates prises sur le fichier. */
+  avisMois(): HTMLElement | null {
+    if (!this.virtMonth) return null;
+    const n = this.items.filter((x) => x.byFile).length;
+    return !this.virtOff.length && !n ? null : h("div.mo-avis",
+      this.virtOff.length ? h("div.mo-off", `⚠ Il en manque : ${horsLigne(this.virtOff)}. Branchez le disque pour les voir. `, ...this.virtOff.filter((o) => o.id).map((o) => h("button.small", { title: "Disque perdu, vendu ou remis à neuf : ne plus l'annoncer ici", onclick: () => void this.oublier(o) }, `Oublier « ${o.disk} »`))) : null,
+      n ? h("div.small.muted", `${plural(n, "fichier est rangé", "fichiers sont rangés")} ici d'après la date du fichier (marque ≈) : la date de prise de vue n'est pas écrite dedans.`) : null);
+  }
+
+  async oublier(o: import("./api").Off) {
+    if (!(await confirmBox(`Oublier le disque « ${o.disk} » ?`, "Ses photos ne seront plus comptées dans la Bibliothèque. Rien n'est effacé sur le disque : si vous le rebranchez, il sera relu.", "Oublier ce disque"))) return;
+    try { await api.monthsForget(o.id); await this.load(); } catch (e) { toast("Impossible : " + e, "err", 6000); }
+  }
+
   renderIcons() {
-    const grid = h("div.lib-grid");
+    const grid = h("div.lib-grid", this.avisMois());
     this.shown.forEach((it, i) => {
+      const t = this.titreGroupe(i); if (t) grid.append(t);
       const el = h("div.lib-cell" + (it.isDir ? ".dir" : ""), h("div.thumb", this.thumb(it)), h("div.name", { title: it.name }, it.name), this.badges(it));
       this.wire(el, it, i);
       grid.append(el);
     });
-    this.main.replaceChildren(this.shown.length ? grid : this.emptyNote());
+    this.main.replaceChildren(...(this.shown.length ? [grid] : [this.avisMois(), this.emptyNote()].filter((x) => x !== null)));
   }
 
   /** Pellicule : une grande image et la bande des vignettes en dessous (Bridge, Lightroom). */
@@ -703,7 +878,7 @@ export class Library {
     big.replaceChildren(h("div.film-dir", fileIcon(it), h("p", it.name), h("button", { onclick: () => this.openItem(it) }, isPlayable(it) ? "Regarder" : "Ouvrir avec l'application")));
   }
 
-  emptyNote() { return h("div.lib-empty", h("p", this.query.trim() ? "Rien ne correspond à cette recherche." : this.f.count && this.items.length ? "Aucun fichier ne correspond aux filtres." : "Ce dossier est vide.")); }
+  emptyNote() { return h("div.lib-empty", h("p", this.query.trim() ? "Rien ne correspond à cette recherche." : this.f.count && this.items.length ? "Aucun fichier ne correspond aux filtres." : this.virtMonth ? "Aucune photo de ce mois sur les disques branchés." : "Ce dossier est vide.")); }
 
   renderList() {
     const so = settings.libSort;
@@ -712,6 +887,7 @@ export class Library {
       t, so.key === k ? (so.dir > 0 ? " ▲" : " ▼") : "")));
     const body = h("div.lbody");
     this.shown.forEach((it, i) => {
+      const t = this.titreGroupe(i); if (t) body.append(t);
       const el = h("div.lrow" + (it.isDir ? ".dir" : ""),
         h("div.c-name", h("span.lth", this.thumb(it, "mini")), h("span.nm", { title: it.name }, it.name)),
         h("div.c-type", typeName(it)), h("div.c-size", it.isDir ? "—" : fmtSize(it.size)), h("div.c-date", it.mtime ? fmtDateTime(it.mtime) : ""),
@@ -719,7 +895,7 @@ export class Library {
       this.wire(el, it, i);
       body.append(el);
     });
-    this.main.replaceChildren(h("div.lib-list", head, this.shown.length ? body : this.emptyNote()));
+    this.main.replaceChildren(h("div.lib-list", this.avisMois(), head, this.shown.length ? body : this.emptyNote()));
   }
 
   async renderColumns() {
@@ -1156,7 +1332,7 @@ export class Library {
   // ---------- rangement ----------
 
   async newFolder() {
-    if (!this.cwd) return;
+    if (!this.cwd) return this.ouvrirDAbord();
     const name = await askName("Nouveau dossier dans « " + basename(this.cwd) + " »", "Nouveau dossier", "Créer");
     if (!name) return;
     try {
@@ -1181,7 +1357,10 @@ export class Library {
     if (!list.length) return void toast("Cliquez d'abord sur ce que vous voulez supprimer (Cmd ou Ctrl + clic pour en choisir plusieurs).");
     if (list.length === 1 && list[0].isDir) { await this.browser.deleteFolder(list[0].path); return this.refresh(); }
     const dirs = list.filter((x) => x.isDir).length;
-    if (!(await confirmBox("Mettre à la corbeille ?", `${list.length === 1 ? `« ${list[0].name} »` : plural(list.length, "élément")}${dirs ? ` dont ${plural(dirs, "dossier")} avec tout leur contenu` : ""}. Vous pourrez les récupérer dans la corbeille.${list.some((x) => isExportsPlace(x.path)) ? " Attention : il y a vos photos retouchées ou vos vidéos finales dedans." : ""}`, "Mettre à la corbeille", true))) return;
+    const doubles = list.filter((x) => x.copies?.length), disques = [...new Set(doubles.flatMap((x) => x.copies!))].map((x) => `« ${x} »`).join(" ou ");
+    const ailleurs = doubles.length ? ` D'après la dernière lecture, ${list.length === 1 ? "une copie reste" : `${plural(doubles.length, "fichier a", "fichiers ont")} une autre copie, qui reste`} sur ${disques}.` : "";
+    const seules = list.filter((x) => x.onArchive && !x.copies?.length).length;
+    if (!(await confirmBox("Mettre à la corbeille ?", `${list.length === 1 ? `« ${list[0].name} »` : plural(list.length, "élément")}${dirs ? ` dont ${plural(dirs, "dossier")} avec tout leur contenu` : ""}. Vous pourrez les récupérer dans la corbeille.${ailleurs}${seules ? ` Attention : ${plural(seules, "fichier est", "fichiers sont")} sur le disque d'archive, sans autre copie connue.` : ""}${list.some((x) => isExportsPlace(x.path)) ? " Attention : il y a vos photos retouchées ou vos vidéos finales dedans." : ""}`, "Mettre à la corbeille", true))) return;
     // Des retouches restées dans un de ces dossiers : on propose de les mettre à l'abri d'abord.
     const rescued = dirs ? await guardExports(list.filter((x) => x.isDir).map((x) => x.path)) : [];
     if (!rescued) return this.refresh();
@@ -1214,6 +1393,7 @@ export class Library {
   }
 
   async paste(dest = this.cwd) {
+    if (this.clip && !dest) return this.ouvrirDAbord();
     if (!this.clip || !dest) return;
     const { mode, paths } = this.clip;
     const ok = await this.browser.transfer(paths, dest, mode === "cut" ? "move" : "copy");
@@ -1243,9 +1423,12 @@ export class Library {
 
   /** Export JPEG : les photos affichées sont proposées, celles de `list` déjà cochées. */
   async exportJpeg(list: Item[]) {
-    if (!this.cwd) return;
-    const proj = await api.projectOf(this.cwd).catch(() => null);
-    openExport(this.shown.filter(isPhoto), list.map((x) => x.path), proj?.[0] ?? this.cwd, proj?.[1].name ?? basename(this.cwd));
+    if (this.virt && !(await this.uneSeule(list))) return;
+    const siens = new Set(list.map((x) => dirname(x.path)));
+    const dir = this.cwd ?? (list[0] && dirname(list[0].path));
+    if (!dir) return;
+    const proj = await api.projectOf(dir).catch(() => null);
+    openExport(this.shown.filter((x) => isPhoto(x) && (!this.virt || siens.has(dirname(x.path)))), list.map((x) => x.path), proj?.[0] ?? dir, proj?.[1].name ?? (list[0]?.who || basename(dir)));
   }
 
   // ---------- planche contact PDF ----------
@@ -1301,6 +1484,7 @@ export class Library {
       const folders = [...new Set(photos.map((x) => dirname(x.path)))];
       let folder = folders[0];
       if (folders.length > 1) {
+        if (!(await this.uneSeule(photos))) return;
         const roots = new Set(await Promise.all(folders.map((f) => api.projectOf(f).then((r) => r?.[0] ?? "", () => ""))));
         if (roots.size > 1) return toast("Choisissez des photos d'une seule séance.", "err", 6000);
         const [root] = roots;
@@ -1309,7 +1493,7 @@ export class Library {
       return void sendToClient(folder, { files: photos.map((x) => x.path), onChange });
     }
     const folder = dirs.length === 1 ? dirs[0].path : this.cwd;
-    if (!folder) return toast("Ouvrez d'abord un dossier.");
+    if (!folder) return toast(this.virt ? "Choisissez d'abord les photos d'une seule personne." : "Ouvrez d'abord un dossier.");
     void sendToClient(folder, { onChange });
   }
 
@@ -1327,6 +1511,7 @@ export class Library {
   /** Bouton « Ranger avec Claude » : à la racine d'un disque, on propose aussi de ranger tout le disque. */
   async organizeMenu(ev: MouseEvent) {
     const root = this.cwd;
+    if (!root && this.virt) return this.ouvrirDAbord();
     if (!root || !isDriveRoot(root)) return this.organize();
     const news = await diskNews(root).catch(() => null);
     contextMenu(ev, [
@@ -1357,14 +1542,15 @@ export class Library {
       one?.isDir ? { label: "Ouvrir", key: "Entrée", action: () => this.go(one.path) } : null,
       one && !one.isDir && isPlayable(one) ? { label: "Regarder", key: "Espace", action: () => this.quickLook(one) } : null,
       list.some(canLook) ? { label: "Ouvrir dans Looks", key: "D", action: () => this.toLooks() } : null,
-      one?.isDir ? { label: "Ouvrir dans Capture One", action: () => void openInC1(one.path) } : this.cwd && photos.length ? { label: "Ouvrir ce dossier dans Capture One", action: () => void openInC1(dirname(photos[0].path)) } : null,
+      one?.isDir ? { label: "Ouvrir dans Capture One", action: () => void openInC1(one.path) } : photos.length ? { label: this.virt ? "Ouvrir son dossier dans Capture One" : "Ouvrir ce dossier dans Capture One", action: () => void openInC1(dirname(photos[0].path)) } : null,
       one && !one.isDir ? { label: "Ouvrir avec l'application", key: "Cmd/Ctrl+O", action: () => this.openDefault(one) } : null,
+      one && this.virt ? { label: "Aller dans son dossier", action: () => { const p = one.path; this.viderRecherche(); void this.go(dirname(p)).then(() => this.point(p)); } } : null,
       one ? { label: navigator.userAgent.includes("Windows") ? "Afficher dans l'Explorateur" : "Afficher dans le Finder", action: () => reveal(one.path) } : null,
       one?.isDir ? { label: "Trier ce dossier", action: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: one.path })) } : null,
       { label: "C'est pour un client…", action: () => openAssignClient(this.withAll(list).map((x) => x.path)) },
       photos.length ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(photos) } : null,
       one?.isDir ? { label: "Faire choisir le client…", action: () => this.sendToClient([one]) } : photos.length ? { label: "Faire choisir le client…", action: () => this.sendToClient(photos) } : null,
-      one?.isDir ? { label: "Livrer au client…", action: () => void openAlbum(one.path) } : goods.length ? { label: "Livrer au client…", action: () => void openAlbum(dirname(goods[0].path), goods.map((x) => x.path)) } : null,
+      one?.isDir ? { label: "Livrer au client…", action: () => void openAlbum(one.path) } : goods.length ? { label: "Livrer au client…", action: () => void this.livrer(goods) } : null,
       one?.isDir ? { label: "♥ Récupérer la sélection", action: () => void recoverSelection(one.path, () => window.dispatchEvent(new Event("planche:fs-changed"))) } : null,
       "-",
       media.length ? { row: h("div.ctx-meta", ...[1, 2, 3, 4, 5].map((n) => h("button.star", { title: `${n} étoile(s)`, onclick: () => { this.rate(n); } }, "★")), h("span.grow"), ...COLORS.map((c) => h("button.dotbtn", { title: settings.labels[c].name, onclick: () => this.labelSel(c) }, h("span.dot." + c)))) } : null,
@@ -1400,6 +1586,11 @@ export class Library {
     ev.preventDefault(); ev.stopPropagation();
     // À la racine d'un disque : état du rangement (« Ranger les nouveautés » seulement si déjà rangé).
     const news = this.cwd && isDriveRoot(this.cwd) ? await diskNews(this.cwd).catch(() => null) : null;
+    if (this.virt) return contextMenu(ev, [
+      { label: "Tout choisir", key: "Cmd/Ctrl+A", disabled: !this.shown.length, action: () => { this.shown.forEach((x) => this.sel.add(x.path)); this.paint(false); } },
+      { label: "Relire les disques", action: () => void relire(true) },
+      { label: "Actualiser", key: "Cmd/Ctrl+R", action: () => this.refresh() },
+    ]);
     contextMenu(ev, [
       { label: "Nouveau dossier…", key: "Cmd/Ctrl+Maj+N", action: () => this.newFolder() },
       { label: "Coller ici", key: "Cmd/Ctrl+V", disabled: !this.clip, action: () => this.paste() },
@@ -1452,17 +1643,18 @@ export class Library {
   }
 
   context(): { text: string; label: string } {
-    if (!this.cwd) return { text: "", label: "" };
+    if (!this.cwd && !this.virtMonth) return { text: "", label: "" };
+    const ici = this.cwd ? `Dossier ouvert dans la Bibliothèque : ${this.cwd}` : `Vue de la Bibliothèque, qui n'est pas un dossier du disque : ${moisTitre(this.virtMonth)}`;
     const sel = this.targets().filter((x) => this.sel.has(x.path));
-    const lines = [`Dossier ouvert dans la Bibliothèque : ${this.cwd}`];
+    const lines = [ici];
     if (sel.length) lines.push(`Éléments sélectionnés (${sel.length}) :`, ...sel.slice(0, 200).map((e) => (e.isDir ? "[dossier] " : "") + e.path));
-    return { text: lines.join("\n"), label: `« ${basename(this.cwd)} »` + (sel.length ? ` et ${sel.length} sélectionné(s)` : "") };
+    return { text: lines.join("\n"), label: `« ${this.cwd ? basename(this.cwd) : moisTitre(this.virtMonth)} »` + (sel.length ? ` et ${sel.length} sélectionné(s)` : "") };
   }
 
   askClaude() {
-    const ideas = ["Range ce dossier : un sous-dossier par date de prise de vue", "Sépare les photos et les vidéos dans deux dossiers", "Trouve les doublons et dis-moi lesquels supprimer", "Fais le point : combien de photos, de vidéos, et ce qui prend le plus de place", "Renomme les fichiers sélectionnés proprement avec le nom du client"];
+    const ideas = ["Range ce dossier : un dossier par personne, de A à Z", "Sépare les photos et les vidéos dans deux dossiers", "Trouve les doublons et dis-moi lesquels supprimer", "Fais le point : combien de photos, de vidéos, et ce qui prend le plus de place", "Renomme les fichiers sélectionnés proprement avec le nom du client"];
     const m = h("div.lib-ask");
-    const input = h("textarea", { rows: 2, placeholder: "Ex. : range les vidéos de ce dossier par jour de tournage" }) as HTMLTextAreaElement;
+    const input = h("textarea", { rows: 2, placeholder: "Ex. : mets les vidéos de ce dossier dans le dossier de la bonne personne" }) as HTMLTextAreaElement;
     const send = (t: string) => { if (!t.trim()) return; close(); window.dispatchEvent(new CustomEvent("planche:ask-claude", { detail: t.trim() })); };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input.value); } if (e.key === "Escape") close(); });
     const close = () => m.remove();

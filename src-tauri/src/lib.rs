@@ -23,6 +23,7 @@ mod diskorg;
 mod online;
 mod looks;
 mod menage;
+mod mois;
 mod organize;
 mod people;
 mod pool;
@@ -1305,6 +1306,13 @@ pub fn run() {
             people::people_split_stop,
             people::people_known,
             ai_places,
+            mois::months_view,
+            mois::months_photos,
+            mois::months_scan,
+            mois::months_stop,
+            mois::months_update,
+            mois::months_owners,
+            mois::months_forget,
             find::find_names,
             find::find_stop,
             find::scene_estimate,

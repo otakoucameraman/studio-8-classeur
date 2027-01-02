@@ -56,7 +56,7 @@ fn rank(q: &[String], name: &str, rel: &str) -> Option<u8> {
 }
 
 /// Dossiers où il n'y a rien à chercher : caches des logiciels, système.
-fn skip_dir(name: &str, depth: usize) -> bool {
+pub(crate) fn skip_dir(name: &str, depth: usize) -> bool {
     let l = name.to_lowercase();
     scan::is_hidden(name)
         || crate::sauvegarde::is_home(name)

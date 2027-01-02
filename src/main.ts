@@ -33,7 +33,7 @@ const AIDE: Record<Tab, string> = {
   trier: "Cliquez sur une photo, puis appuyez sur 1 à 5 pour la noter, X pour la rejeter, Espace pour la voir en grand.",
   looks: "Touchez un effet à droite, réglez-le, puis « Enregistrer la photo ». Votre photo d'origine n'est jamais changée.",
   projets: "Une ligne par shooting. Le bouton à droite fait la prochaine étape.",
-  bibliotheque: "Double-cliquez sur un dossier pour l'ouvrir. Espace montre la photo en grand.",
+  bibliotheque: "« Par nom » : vos clients de A à Z. « Par mois » : vos photos mois par mois, sans rien déplacer. Espace montre une photo en grand.",
   studio: "Branchez l'appareil avec son câble, écrivez le nom, puis « Démarrer le shooting ».",
   sauvegarde: "Une copie de tout votre disque sur un autre. La première fois est longue ; ensuite, seulement ce qui a changé.",
   equipe: "Qui fait quoi, et pour quand.",
@@ -171,6 +171,7 @@ async function main() {
   window.addEventListener("planche:reveal", (e) => { const { to, path } = (e as CustomEvent<{ to: "trier" | "bibliotheque"; path: string }>).detail; show(to); void (to === "trier" ? browser : library).reveal(path); });
   // Une carte, plusieurs personnes : leurs photos ensemble, chacune restant dans son dossier.
   window.addEventListener("planche:open-many", (e) => { show("trier"); void browser.openMany((e as CustomEvent<{ dir: string; base: string; name: string }[]>).detail); });
+  window.addEventListener("planche:mois-ouvrir", (e) => { const { id, q } = (e as CustomEvent<{ id: string; q: string }>).detail; show("bibliotheque"); void library.openMonth(id, q); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 
   // Après la mise à jour (rangement Année › Mois › Jour › Client) : on propose UNE fois par disque

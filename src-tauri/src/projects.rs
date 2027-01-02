@@ -1514,6 +1514,7 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
             rep.failed.extend(r.failed);
         }
         files::copy_rest(app, dir, &dst, &shootings, &mut rep);
+        rep.dest = dst.to_string_lossy().into_owned();
         return Ok(rep);
     }
     let dst = sheet.as_ref().and_then(|p| archived_at(p, archive_root)).unwrap_or_else(|| archive_place(dir, sheet.as_ref(), archive_root.join(rel)));
@@ -1537,6 +1538,7 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
         files::copy_tree_beside(app, f, to, &mut rep);
     }
     files::copy_tree(app, dir, &dst, &mut rep);
+    rep.dest = dst.to_string_lossy().into_owned();
     if rep.failed.is_empty() {
         if let Some(mut p) = load(dir) {
             p.archived_at = Some(now());

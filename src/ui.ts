@@ -383,10 +383,17 @@ export function isExportFolder(name: string): boolean {
   if (f.includes("aretoucher") || f.includes("retoucheafaire") || f.includes("finalcut")) return false;
   return ["livr", "deliver", "export", "retouch", "final"].some((k) => f.includes(k));
 }
+const namedDisk = (path: string) => {
+  // Windows : « D:\ » finit par sa barre, et Looks écrit « D:/CLIENTS ».
+  const plain = (p: string) => p.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase() + "/";
+  return app.volumes.find((x) => x.config && layoutTree(x.config.layout) === "nom" && plain(path).startsWith(plain(x.path)));
+};
+/** Disque rangé par nom : on n'y propose ni dossier d'année, ni de mois, ni de jour (c'est « Par mois » dans la Bibliothèque). */
+export const onNamedDisk = (path: string) => !!namedDisk(path);
 /** Dans un shooting rangé par nom, le chemin est-il (dans) ses JPEG, ses TIF ou ses vidéos finales ?
  *  « Retouches - Shooting 1 » : gardées quand le shooting a été supprimé (clients.rs, shelter). */
 export function inNamedExports(path: string): boolean {
-  const v = app.volumes.find((x) => x.config && layoutTree(x.config.layout) === "nom" && path.startsWith(x.path) && /^[\\/]/.test(path.slice(x.path.length)));
+  const v = namedDisk(path);
   if (!v) return false;
   const l = v.config!.layout, seg = path.slice(v.path.length).split(/[\\/]+/).filter(Boolean), same = (a: string, b: string) => foldName(a) === foldName(b);
   if (!l.categories.some((c) => same(c.folder, seg[0] ?? ""))) return false;
