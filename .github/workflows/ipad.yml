@@ -1,6 +1,6 @@
 name: Application iPad
 
-# Fabrique l'application et l'essaie dans le simulateur. Une étiquette « ipad-N » la publie, seulement si l'essai réussit.
+# Fabrique l'application et l'essaie dans le simulateur. Une page de version « ipad-N », créée sur GitHub, reçoit l'application si l'essai réussit.
 on:
   push:
     branches: [claude/corriger-classement]
@@ -51,7 +51,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ipad
-      - name: Publier, sans prendre la place de la version Mac et Windows
+      - name: Ajouter l'application à la page, sans prendre la place de la version Mac et Windows
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Studio-8-iPad.ipa --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Sixtine Studio 8 pour iPad" --notes "Application iPad, à installer avec AltStore."
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease --latest=false --title "Sixtine Studio 8 pour iPad" --notes "Application iPad, à installer avec AltStore."
+          gh release edit "$GITHUB_REF_NAME" --prerelease --latest=false
+          gh release upload "$GITHUB_REF_NAME" Studio-8-iPad.ipa --clobber
