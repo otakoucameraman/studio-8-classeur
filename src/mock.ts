@@ -255,7 +255,9 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "disk_quick_check": return String(args.path).endsWith("Kobayashi") && !location.search.includes("range")
       ? { photos: 15_872, videos: 412, misplacedPhotos: 1240, misplacedVideos: 86, videosInPhotos: 31, photosInVideos: 0, loose: 57, mixedProjects: 12, oldFormat: 9, partial: false, registered: true, role: "archive", name: "Kobayashi" }
       : { photos: 3210, videos: 40, misplacedPhotos: 0, misplacedVideos: 0, videosInPhotos: 0, photosInVideos: 0, loose: 0, mixedProjects: 0, oldFormat: 0, partial: false, registered: true, role: "baladeur", name: "Baladeur 1" };
-    case "list_projects": return projects;
+    // ?clients=vieux : un client livré depuis longtemps, pour « Avez-vous terminé ? ».
+    case "list_projects": if (location.search.includes("clients=vieux")) Object.assign(projects.find((p) => p.category !== "perso")!, { status: "livre", deliveredAt: now - 50 * 864e5, created: now - 80 * 864e5, lastActivity: now - 50 * 864e5, lastFileChange: now - 60 * 864e5 }); return projects;
+    case "archive_project": await fakeProgress(args.job as string, 120, 800); return { copied: 120, skipped: 0, failed: [], dest: args.archive, bytes: 3e9 };
     case "folder_stamp": return (window as unknown as { __stamp?: string }).__stamp ?? "0";
     case "scan_source": return source();
     case "import_places": {

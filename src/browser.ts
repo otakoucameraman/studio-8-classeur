@@ -15,6 +15,7 @@ import { openExport } from "./export-dialog";
 import { basculer, plier } from "./ecrans";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
+import { disque, proposerArchive } from "./archive";
 import { openTri, TriHost, triVif } from "./tri-complet";
 import { activeChips, Filters, Host, rateBar, renderPanel, Shots, sideTabs, sortControl, sorter } from "./filters";
 import { clientPicks, clientRemarks, pickKey, remarkBadges, remarkCard, recoverSelection, sendToClient } from "./online";
@@ -1049,6 +1050,7 @@ export class Browser {
       } },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
       { label: "C'est pour un client…", action: () => openAssignClient([path]) },
+      { label: "Copier sur l'archive…", action: () => void proposerArchive([path], basename(path), true) },
       { label: "Faire choisir le client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
       { label: "Livrer au client…", action: () => void openAlbum(path, [], () => this.afterSend()) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
@@ -1123,7 +1125,18 @@ export class Browser {
     const msg = `${plural(r.done, "élément")} ${how === "move" ? "déplacé(s)" : "copié(s)"} vers « ${basename(dest)} »` + (r.renamed.length ? ` · ${r.renamed.length} renommé(s) pour ne rien écraser` : "") + (how === "move" ? " · Ctrl+Z pour annuler" : "");
     if (r.failed.length) toast(`${msg} — ${r.failed.length} échec(s) : ${r.failed[0][1]}`, "err", 9000); else toast(msg, "ok", 3500);
     await this.reload([dest, ...paths.map(dirname)]);
+    void this.doubler(paths, dest, r);
     return true;
+  }
+
+  /** Un client ou un dossier vient d'arriver d'un autre disque : on propose la deuxième copie, sur l'archive. */
+  private async doubler(paths: string[], dest: string, r: OpReport) {
+    if (!r.done || r.failed.length || paths.every((p) => disque(p) === disque(dest))) return;
+    const proj = await api.projectOf(dest).catch(() => null);
+    if (proj) { if (proj[1].category !== "perso") await proposerArchive([proj[0]], proj[1].name); return; }
+    // Renommé pour ne rien écraser, ou de simples fichiers : on ne devine pas quel dossier copier.
+    const dirs = r.renamed.length ? [] : (await api.listDirs(dest).catch(() => [])).filter((d) => paths.some((p) => basename(p) === d.name)).map((d) => d.path);
+    if (dirs.length) await proposerArchive(dirs, dirs.length > 1 ? plural(dirs.length, "dossier") : basename(dirs[0]));
   }
 
   /** Les couleurs et icônes choisies suivent un dossier déplacé ou renommé. */

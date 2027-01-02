@@ -410,6 +410,11 @@ export interface Settings {
   /** Nom sous lequel le démarrage automatique est inscrit : à refaire quand l'application change de nom. */
   autostartName: string;
   notified: Record<string, string>;
+  /** Dossiers à copier sur l'archive dès qu'elle est branchée, et ceux pour lesquels on a dit non. */
+  aArchiver: { dir: string; name: string }[];
+  archiveNon: string[];
+  /** « Avez-vous terminé ? » : par projet, quand le redemander. */
+  rappelFini: Record<string, number>;
   ignoredDrives: string[];
   defaultDrive: string;
   claudeKey: string;
@@ -500,7 +505,7 @@ export const DEFAULTS: Settings = {
   notify: true,
   autostart: false,
   autostartName: "",
-  notified: {},
+  notified: {}, aArchiver: [], archiveNon: [], rappelFini: {},
   ignoredDrives: [],
   defaultDrive: "",
   claudeKey: "",
