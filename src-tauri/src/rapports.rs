@@ -414,10 +414,6 @@ fn surveiller(app: AppHandle, d: PathBuf, reglages: PathBuf) {
     static ATTENTE: AtomicU32 = AtomicU32::new(0);
     let mut vues = Vec::new();
     for tour in 1u64.. {
-        if tour == 12 && std::env::var_os("S8_GEL").is_some() {
-            let _ = app.run_on_main_thread(|| std::thread::sleep(Duration::from_secs(14)));
-            std::thread::spawn(|| panic!("essai réel sur /Volumes/Zoé/x.jpg"));
-        }
         std::thread::sleep(Duration::from_secs(1));
         let n = DEMANDE.load(Ordering::Relaxed);
         if REPONSE.load(Ordering::Relaxed) == n {

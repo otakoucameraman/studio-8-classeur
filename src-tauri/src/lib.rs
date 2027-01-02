@@ -1246,7 +1246,7 @@ pub fn run() {
     if cfg!(windows) && !first_instance(&std::env::temp_dir(), std::time::Duration::from_secs(3)) {
         return;
     }
-    tauri::Builder::default().any_thread()
+    tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1536,12 +1536,6 @@ mod tests {
         }
         assert!(new_name(&exe("Sixtine Studio 8.app")).is_none());
         assert!(new_name(Path::new("/home/x/planche")).is_none());
-    }
-
-    #[test]
-    #[ignore]
-    fn lancer_pour_de_vrai() {
-        run();
     }
 
     #[test]
