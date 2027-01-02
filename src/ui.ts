@@ -385,8 +385,11 @@ export function isExportFolder(name: string): boolean {
 }
 /** Dans un shooting rangé par nom, le chemin est-il (dans) ses JPEG, ses TIF ou ses vidéos finales ?
  *  « Retouches - Shooting 1 » : gardées quand le shooting a été supprimé (clients.rs, shelter). */
+const namedDisk = (path: string) => app.volumes.find((x) => x.config && layoutTree(x.config.layout) === "nom" && path.startsWith(x.path) && /^([\\/]|$)/.test(path.slice(x.path.length)));
+/** Disque rangé par nom : on n'y propose ni dossier d'année, ni de mois, ni de jour (c'est « Par mois » dans la Bibliothèque). */
+export const onNamedDisk = (path: string) => !!namedDisk(path);
 export function inNamedExports(path: string): boolean {
-  const v = app.volumes.find((x) => x.config && layoutTree(x.config.layout) === "nom" && path.startsWith(x.path) && /^[\\/]/.test(path.slice(x.path.length)));
+  const v = namedDisk(path);
   if (!v) return false;
   const l = v.config!.layout, seg = path.slice(v.path.length).split(/[\\/]+/).filter(Boolean), same = (a: string, b: string) => foldName(a) === foldName(b);
   if (!l.categories.some((c) => same(c.folder, seg[0] ?? ""))) return false;

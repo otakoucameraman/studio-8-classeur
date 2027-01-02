@@ -196,6 +196,11 @@ fn taken(ex: &Ex) -> Option<String> {
     })
 }
 
+/// Date de prise de vue seule (HEIC, PNG, WebP).
+pub fn taken_at(path: &Path) -> Option<String> {
+    taken(&read_exif(path)?)
+}
+
 fn uint(ex: &Ex, t: exif::Tag) -> Option<u32> {
     ex.get(t).and_then(|f| f.value.get_uint(0))
 }

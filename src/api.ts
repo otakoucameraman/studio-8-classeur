@@ -338,6 +338,13 @@ export const api = {
   exportJpeg: (req: Record<string, unknown>, job?: string) => call<ExportReport>("export_jpeg", { req, job }),
   /** Polices de cet ordinateur qui savent écrire un nom. */
   fonts: () => call<FontInfo[]>("fonts"),
+  /** « Par mois » et « Par nom » de la Bibliothèque (mois.rs) : lus dans la liste gardée sur l'ordinateur. */
+  monthsView: () => call<MonthsView>("months_view"),
+  monthsPhotos: (month: string) => call<MonthPhotos>("months_photos", { month }),
+  /** Relit les disques branchés ; seuls les fichiers nouveaux sont ouverts. */
+  monthsScan: () => call<MonthsDone>("months_scan", { tz: -new Date().getTimezoneOffset() }),
+  monthsStop: () => call<void>("months_stop"),
+  monthsUpdate: (dirs: string[], deep: boolean) => call<MonthsDone>("months_update", { dirs, deep, tz: -new Date().getTimezoneOffset() }),
   /** Dossier du mois parmi les photos retouchées du disque où est ce fichier (rien n'est créé). */
   exportsMonth: (dir: string, year: number, month: number) => call<string>("exports_month", { dir, year, month }),
   onlinePing: (cfg: OnlineCfg) => call<void>("online_ping", { cfg }),
@@ -369,6 +376,14 @@ if (isTauri) import("@tauri-apps/api/core").then((m) => (convert = m.convertFile
  *  un an en cache, et une rotation écrite dans le XMP ne change pas la date du fichier. */
 const rotVersion = new Map<string, number>();
 export function bumpVersion(path: string) { rotVersion.set(path, (rotVersion.get(path) ?? 0) + 1); }
+
+export interface Off { disk: string; count: number }
+/** `id` : « 2026-12 » ou « sans-date » ; `off` : ce qui est sur des disques débranchés. */
+export interface MonthSum { id: string; photos: number; videos: number; byFile: number; names: [string, number][]; covers: string[]; off: Off[] }
+export interface PersonSum { cat: string; name: string; photos: number; videos: number; cover: string | null; places: { path: string; disk: string }[] }
+export interface MonthsView { months: MonthSum[]; people: PersonSum[]; unread: string[] }
+export interface MonthPhotos { items: (Entry & { who: string; byFile: boolean })[]; off: Off[] }
+export interface MonthsDone { found: number; read: number; gone: number; stopped: boolean }
 
 /** URL d'un fichier servie par un protocole interne (thumb, preview, full, media). */
 export function fileUrl(scheme: "thumb" | "preview" | "full" | "media", path: string, v?: number | string): string {

@@ -37,6 +37,29 @@ function entries(dir: string) {
     };
   });
 }
+// « Par mois » : quatorze mois, et « Archive 2 » débranchée. « ?beaucoup » : 10 000 photos dans chaque mois.
+const gens: [string, string, string][] = [["client", "Awa", "CLIENTS"], ["client", "Fatou", "CLIENTS"], ["perso", "Binta", "MODELES"], ["perso", "Lyne", "MODELES"], ["mariage", "Stella et Marc", "MARIAGES"], ["evenement", "Gala de fin d'année", "EVENEMENTS"]];
+const moisIds = Array.from({ length: 14 }, (_, i) => { const d = new Date(new Date().getFullYear(), new Date().getMonth() - i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; });
+let moisVus = !location.search.includes("neuf"), moisStop = false;
+const parMois = (id: string) => {
+  const k = id === "sans-date" ? 3 : moisIds.indexOf(id), n = location.search.includes("beaucoup") ? 2000 : 24 + (k % 4) * 8;
+  return gens.filter((_, i) => id === "sans-date" ? i === 2 : (i + k) % 3 !== 0).flatMap(([, who, dir], g) => {
+    const d = `/Volumes/${g % 2 ? "Kobayashi" : "Baladeur 1"}/${dir}/${who}/PHOTOS/Shooting 1/RAW`, un = entries(d);
+    return Array.from({ length: n }, (_, i) => { const e = un[i % un.length], name = i < un.length ? e.name : `LOT${Math.floor(i / un.length)}_${e.name}`; return { ...e, name, path: `${d}/${name}`, who, byFile: id === "sans-date" ? false : i % 15 === 4, mtime: +new Date(+id.slice(0, 4) || 1980, (+id.slice(5) || 1) - 1, 12, 10, i % 60) }; });
+  });
+};
+function vueMois() {
+  if (!moisVus) return { months: [], people: [], unread: ["Baladeur 1", "Kobayashi"] };
+  const months = [...moisIds, "sans-date"].map((id, k) => {
+    const l = parMois(id), names = gens.map(([, n]): [string, number] => [n, l.filter((x) => x.who === n).length]).filter((x) => x[1]);
+    return { id, photos: l.filter((x) => x.kind !== "video").length, videos: l.filter((x) => x.kind === "video").length, byFile: l.filter((x) => x.byFile).length, names,
+      covers: names.slice(0, 4).map(([n]) => l.find((x) => x.who === n)!.path), off: k === 1 || k > 10 ? [{ disk: "Archive 2", count: 120 + k }] : [] };
+  });
+  return { months, unread: [], people: [...gens, ["client", "Mireille", "CLIENTS"], ["client", "Zoé", "CLIENTS"]].map(([cat, name, dir], i) => ({
+    cat, name, photos: i < 6 ? 180 + i * 41 : i === 6 ? 320 : 0, videos: i < 6 ? 4 : 0, cover: i < 6 ? `/Volumes/Baladeur 1/${dir}/${name}/PHOTOS/Shooting 1/RAW/DSC_1200.JPG` : null,
+    places: i === 6 ? [{ path: "", disk: "Archive 2" }] : [{ path: `/Volumes/Baladeur 1/${dir}/${name}`, disk: "Baladeur 1" }, ...(i === 0 ? [{ path: `/Volumes/Kobayashi/${dir}/${name}`, disk: "Kobayashi" }] : [])],
+  })).sort((a, b) => a.name.localeCompare(b.name, "fr")) };
+}
 // Personnes et décors fictifs : un rond de couleur pour visage.
 const face = (c: string) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="${c}"/><circle cx="48" cy="40" r="19" fill="#fff8"/><ellipse cx="48" cy="92" rx="34" ry="30" fill="#fff8"/></svg>`);
 const card = (n: number, id: string, name: string | null, c: string) => ({ n, id, name, face: c ? face(c) : null, also: [] as number[] });
@@ -247,6 +270,16 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       return ["Capture", "Selects", "Output"].map((n) => ({ name: n, path: `${args.path}/${n}` }));
     case "home_dirs": return [{ name: "Accueil", path: "/Users/moi" }, { name: "Images", path: "/Users/moi/Pictures" }];
     case "volumes": return volumes;
+    case "months_view": return vueMois();
+    case "months_photos": return { items: parMois(String(args.month)), off: vueMois().months.find((m) => m.id === args.month)?.off ?? [] };
+    case "months_update": return { found: 0, read: 0, gone: 0, stopped: false };
+    case "months_stop": moisStop = true; return;
+    case "months_scan": {
+      moisStop = false;
+      for (let i = 1; i <= 8 && !moisStop; i++) { await new Promise((r) => setTimeout(r, 300)); emit("months-progress", ["Kobayashi", i * 6100, moisVus ? 0 : i * 5900]); }
+      if (!moisStop) moisVus = true;
+      return { found: 48800, read: 0, gone: 0, stopped: moisStop };
+    }
     // Examen rapide au branchement : l'archive « Kobayashi » n'est pas rangée (?rangé : tout est en ordre).
     case "disk_quick_check": return String(args.path).endsWith("Kobayashi") && !location.search.includes("range")
       ? { photos: 15_872, videos: 412, misplacedPhotos: 1240, misplacedVideos: 86, videosInPhotos: 31, photosInVideos: 0, loose: 57, mixedProjects: 12, oldFormat: 9, partial: false, registered: true, role: "archive", name: "Kobayashi" }

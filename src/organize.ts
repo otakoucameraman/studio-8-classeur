@@ -144,7 +144,7 @@ export async function openOrganizer(root: string, deps0: { refresh(): void }) {
   let busy = false;
   const m = modal(`✦ Ranger avec Claude · ${base(root)}`, { wide: true });
   const brief = h("textarea", { rows: 3, style: "width:100%;resize:vertical",
-    placeholder: "Ce que vous voulez (facultatif). Ex. : « Range par client et par date, mets en rouge ce qui reste à livrer »" }) as HTMLTextAreaElement;
+    placeholder: "Ce que vous voulez (facultatif). Ex. : « Range par client, de A à Z, mets en rouge ce qui reste à livrer »" }) as HTMLTextAreaElement;
   const out = h("div");
   const ask = h("button.primary", { onclick: () => run() }, "Demander à Claude") as HTMLButtonElement;
   m.body.append(

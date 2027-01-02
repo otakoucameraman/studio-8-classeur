@@ -275,7 +275,7 @@ function driveEditor(v: Volume, draft?: DriveConfig): HTMLElement {
       // Les dossiers préparés n'existent pas en rangement par client et date : on redessine la carte.
       const card = (e.target as HTMLElement).closest(".card.drive");
       card?.replaceWith(driveEditor(v, c));
-    } }, ...([["nom", "Par nom, de A à Z (Clients › Awa › Photos › Shooting 1)"], ["jour", "Par client et date (ancien)"], ["semaine", "Par semaine (ancien)"], ["mois", "Par mois"]] as const).map(([k, t]) =>
+    } }, ...([["nom", "Par nom, de A à Z (Clients › Awa › Photos › Shooting 1)"], ["jour", "Par client et date (ancien)"], ["semaine", "Par semaine (ancien)"], ["mois", "Par mois (ancien)"]] as const).filter(([k]) => k === "nom" || k === layoutTree(v.config?.layout ?? l)).map(([k, t]) =>
       h("option", { value: k, selected: layoutTree(l) === k }, t)))),
     named || layoutTree(l) === "jour" ? null : h("label.field.inline", h("span", "Dossiers préparés à l'avance"), h("input.num", { type: "number", min: 0, max: 20, value: l.placeholders, oninput: (e: Event) => (l.placeholders = Math.max(0, +(e.target as HTMLInputElement).value || 0)) })),
     named ? null : h("label.check.block", h("input", { type: "checkbox", checked: rawRoot(), onchange: (e: Event) => {
