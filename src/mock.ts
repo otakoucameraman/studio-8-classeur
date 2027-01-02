@@ -1,22 +1,20 @@
 // Données fictives pour travailler sur l'interface dans un navigateur, hors application.
 import { type Design, fileUrl } from "./api";
-import { exportFolderPath, isExportFolder, shootFolderPath } from "./ui";
+import { exportFolderPath, isExportFolder, projectPath } from "./ui";
 const DAY = 86_400_000;
 const now = Date.now();
 const layout = {
   photos: "PHOTOS", videos: "VIDEOS",
   categories: [
-    { key: "perso", folder: "PERSO", prefix: "Projet" },
+    { key: "perso", folder: "MODELES", prefix: "Projet" },
     { key: "client", folder: "CLIENTS", prefix: "Client" },
     { key: "mariage", folder: "MARIAGES", prefix: "Mariage" },
     { key: "evenement", folder: "EVENEMENTS", prefix: "Evenement" },
   ],
-  // Rangement par client et date : PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre, photos directement
-  // dedans, plus 02_SELECTION créé vide ; mariages et événements : PHOTOS/MARIAGES/2026/Stella.
-  // Retouches et exports à part : PHOTOS RETOUCHEES, VIDEOS EXPORTEES.
-  tree: "jour", version: 4, weekly: false, placeholders: 0, rawInRoot: true,
-  photoSubdirs: ["02_SELECTION"],
-  videoSubdirs: ["02_MONTAGE", "03_ASSETS"],
+  // Rangement par nom : CLIENTS/Awa/PHOTOS/Shooting 1/RAW, retouches dans JPEG et TIF, juste à côté.
+  tree: "nom", version: 5, weekly: false, placeholders: 0, rawInRoot: false,
+  photoSubdirs: ["RAW", "SELECTION", "TIF", "JPEG"],
+  videoSubdirs: ["RUSHES", "MONTAGE", "EXPORTS"],
   photoExports: "PHOTOS RETOUCHEES", videoExports: "VIDEOS EXPORTEES",
 };
 const volumes = [
@@ -91,14 +89,12 @@ function shotOf(path: string) {
     taken: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`,
   };
 }
-const CAT_DIR: Record<string, string> = { perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" };
-const byClient = (c: string) => c === "mariage" || c === "evenement";
 function project(i: number, name: string, category: string, ageDays: number, deadline: number | null, status: string, touched: boolean, media = "photo") {
   const created = now - ageDays * DAY;
   return {
     id: "p" + i, name, client: name.split(" ").pop(), category, media, created, shootDate: new Date(created).toISOString().slice(0, 10),
     deadlineDays: deadline, status, deliveredAt: status === "livre" ? now - DAY : null, lastActivity: touched ? now - DAY / 3 : created,
-    archivedAt: null, archivePath: "", notes: "", deliverCount: category === "perso" ? null : [8, 60, 10, 60, 15, null][i - 1] ?? null, assignee: ["Awa", "Kader", "", "Kader", "Awa", ""][i - 1] ?? "", path: `/Volumes/Baladeur 1/${media === "video" ? "VIDEOS" : "PHOTOS"}/${CAT_DIR[category] ?? "CLIENTS"}/2026/${byClient(category) ? name : `Décembre/${name} - ${String(Math.min(21, 10 + i)).padStart(2, "0")} décembre`}`,
+    archivedAt: null, archivePath: "", notes: "", deliverCount: category === "perso" ? null : [8, 60, 10, 60, 15, null][i - 1] ?? null, assignee: ["Awa", "Kader", "", "Kader", "Awa", ""][i - 1] ?? "", path: ["/Volumes/Baladeur 1", ...projectPath("2026-12-12", name, layout, category, media === "video")].join("/"),
     drivePath: "/Volumes/Baladeur 1", driveName: "Baladeur 1", lastFileChange: created, fileCount: 300 + i * 41,
   };
 }
@@ -139,8 +135,8 @@ let settings: unknown = null;
 // ---- Clients et dossiers à part (démo de drives.rs / projects.rs) ----
 type Proj = (typeof projects)[number];
 type Req = { drive: string; category: string; name: string; date: string; paths: string[]; photo: boolean; video: boolean };
-/** Dossier d'une séance (« Awa - 12 décembre », « MARIAGES/2026/Stella ») : photos ou rushes dedans. */
-const isShoot = (p: string) => / - \d{2} [a-zéû]+$/.test(p) || projects.some((x) => x.path === p);
+/** Dossier d'une séance (« Shooting 1 », « Awa - 12 décembre ») : photos ou rushes dedans. */
+const isShoot = (p: string) => /\/(Shooting|Tournage) \d+$/.test(p) || / - \d{2} [a-zéû]+$/.test(p) || projects.some((x) => x.path === p);
 /** Vieux projets de la démo où il reste des retouches : le lookbook (04_LIVRAISON), et le dossier « PHOTO RETOUCHE ». */
 const rescued = new Set<string>();
 const oldExports = (dir: string): string[] => {
@@ -149,8 +145,8 @@ const oldExports = (dir: string): string[] => {
   return all.filter((x) => x === dir || x.startsWith(dir + "/"));
 };
 const workDirs = (p: string) => [...(p.includes("/VIDEOS/") ? layout.videoSubdirs : layout.photoSubdirs), ...oldExports(p).filter((x) => x !== p).map((x) => x.split("/").pop()!)];
-const clientDir = (r: Req, video: boolean) => [r.drive, video ? "VIDEOS" : "PHOTOS", CAT_DIR[r.category] ?? "CLIENTS", ...shootFolderPath(r.date, r.name, layout, r.category)].join("/");
-const exportDir = (p: Proj) => [p.drivePath, ...exportFolderPath(p.shootDate, p.path.split("/").pop()!, layout, p.media === "video")].join("/");
+const clientDir = (r: Req, video: boolean) => [r.drive, ...projectPath(r.date, r.name, layout, r.category, video)].join("/");
+const exportDir = (p: Proj) => `${p.path}/${p.media === "video" ? "EXPORTS" : "JPEG"}`;
 function ensureClient(r: Req, video: boolean): string {
   const path = clientDir(r, video);
   if (!projects.some((x) => x.path === path)) projects.unshift({
@@ -167,7 +163,7 @@ function assignReport(r: Req) {
   const raw = dirs.length - ret.length;
   const photos = raw * 342 + files.filter((p) => !isVideo(p)).length, videos = raw * 18 + files.filter(isVideo).length, retouched = raw * 12 + ret.length * 96;
   const copy = !r.paths.every((p) => p.startsWith(r.drive + "/"));
-  const exp = (video: boolean) => [r.drive, ...exportFolderPath(r.date, r.name, layout, video)].join("/");
+  const exp = (video: boolean) => [r.drive, ...exportFolderPath(r.date, r.name, layout, video, r.category)].join("/");
   const photoDir = photos ? clientDir(r, false) : null, videoDir = videos ? clientDir(r, true) : null;
   return {
     photos, videos, retouched, others: raw, bytes: photos * 28e6 + videos * 640e6 + retouched * 9e6, copy, photoDir, videoDir,
@@ -493,7 +489,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
     case "gallery_apply": return { copied: 8, already: 0, missing: [], dest: "/Volumes/Baladeur 1/…/02_SELECTION" };
     // Même calcul de place et de taille que le vrai filigrane (export.rs), en plus simple.
     case "fonts": return ["Arial", "Courier New", "Georgia", "Times New Roman"].flatMap((f) => ["", "Bold"].map((s) => ({ id: f.replace(/ /g, "") + (s && "-" + s), family: f, style: s })));
-    case "exports_month": { const r = args as { dir: string; year: number; month: number }, v = volumes.find((x) => r.dir.startsWith(x.path)); return [v?.path ?? "/Users/studio/Pictures", ...exportFolderPath(`${r.year}-${r.month}-01`, "x").slice(0, 3)].join("/"); }
+    case "exports_month": { const r = args as { dir: string; year: number; month: number }, v = volumes.find((x) => r.dir.startsWith(x.path)); return [v?.path ?? "/Users/studio/Pictures", ...exportFolderPath(`${r.year}-${r.month}-01`, "x", { tree: "jour" }).slice(0, 3)].join("/"); }
     case "gallery_preview": {
       const r = args as { files: string[]; maxEdge: number; watermark: { text: string; position: string; opacity: number; scale: number } | null };
       const im = new Image(); im.src = fileUrl("preview", r.files[0]); await im.decode();
@@ -580,7 +576,7 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
       await fakeProgress(args.job as string, r.files.length, 300);
       return { photoDir: clientDir(r, false).toString(), videoDir: null, report: { copied: r.files.length, skipped: 0, failed: [], dest: "", bytes: r.files.length * 3e7 } };
     }
-      await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/PHOTOS/CLIENTS/2026/Décembre/Shooting studio Awa - 21 décembre", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
+      await fakeProgress(args.job as string, 180, 4000); return { photoDir: "/Volumes/Baladeur 1/CLIENTS/Awa/PHOTOS/Shooting 2", videoDir: null, report: { copied: 180, skipped: 0, failed: [], dest: "", bytes: 5.4e9 } };
     case "ai_suggest_import": return { category: "client", projectName: "Shooting studio Awa", reason: "Fond uni et éclairage de studio, une seule personne : séance client en studio." };
     // Tri avec l'IA : review.ts a sa propre démo ; ces réponses servent seulement si on appelle les commandes directement.
     case "quality_analyze": return (args.paths as string[]).map((path, i) => ({ path, sharpness: (i * 37) % 100, brightness: 128, highlights: 0, shadows: 0, flags: (i * 37) % 100 < 15 ? ["flou"] : [], groupId: null, groupSize: 0, duplicateOf: null, error: null }));

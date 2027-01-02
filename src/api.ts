@@ -41,9 +41,9 @@ export interface DriveCategory { key: Category; folder: string; prefix: string }
 export interface Layout {
   photos: string; videos: string; categories: DriveCategory[]; weekly: boolean;
   placeholders: number; photoSubdirs: string[]; videoSubdirs: string[];
-  /** Rangement des séances : « jour » = par client et date (Année › Mois › Client - date, défaut),
-   *  par semaine (ancien) ou par mois. */
-  tree?: "jour" | "semaine" | "mois"; version?: number;
+  /** Rangement des séances : « nom » = un dossier par personne (CLIENTS › Awa › PHOTOS › Shooting 1, défaut),
+   *  « jour » = Année › Mois › Client - date, par semaine ou par mois (anciens). */
+  tree?: "nom" | "jour" | "semaine" | "mois"; version?: number;
   /** Photos / rushes directement dans le dossier du projet (défaut) ; photoSubdirs / videoSubdirs ne
    *  listent alors que les dossiers créés en plus (02_SELECTION…). false : dans le 1er sous-dossier. */
   rawInRoot?: boolean;
@@ -134,7 +134,7 @@ export interface ProjectEntry extends Project {
 export interface RepairSummary { retired: string[]; flagged: string[] }
 export interface SourceFile { path: string; name: string; kind: Kind; size: number; mtime: number; taken: string | null }
 export interface Report { copied: number; skipped: number; failed: [string, string][]; dest: string; bytes: number }
-export interface ImportResult { rawDir?: string | null; photoDir: string | null; videoDir: string | null; report: Report }
+export interface ImportResult { /** Tous les shootings remplis (une carte, plusieurs personnes). */ dirs?: string[]; rawDir?: string | null; photoDir: string | null; videoDir: string | null; report: Report }
 /** Photo reçue en prise de vue connectée. */
 export interface TetherShot { path: string; name: string; kind: Entry["kind"]; size: number; mtime: number; count: number; backup: boolean | null; error: string | null }
 /** Infos de prise de vue d'une photo (lues dans l'EXIF). */

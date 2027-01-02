@@ -1,10 +1,10 @@
 // « Ranger tout le disque avec Claude » : on lit tout un disque (baladeur ou archive), on
 // regroupe les fichiers par séance, Claude donne un type et un nom à chaque groupe, puis on
 // range le tout selon la même arborescence que l'importateur :
-//   PHOTOS | VIDEOS › CLIENTS › année › mois › projet ; PERSO › nom › année › projet (photos directement dedans)
-//   PHOTOS | VIDEOS › MARIAGES | EVENEMENTS › année › client (« Stella »)
-//   PHOTOS RETOUCHEES | VIDEOS EXPORTEES › année › mois › projet (à part, jamais avec les photos brutes)
-// Mariages et événements : l'appli ne devine pas, ils restent en place tant qu'on n'a pas dit quel client c'est.
+//   CLIENTS | MODELES | MARIAGES | EVENEMENTS › nom › PHOTOS › Shooting 1 › RAW, SELECTION, TIF, JPEG
+//                                                  › VIDEOS › Tournage 1 › RUSHES, MONTAGE, EXPORTS
+// Un dossier où photos et vidéos sont mêlées est partagé entre les deux. Un mariage sans nom reste en place tant
+// qu'on n'a pas dit à qui il est. Ce qui est marqué « pas concerné » et les anciens dossiers de retouches ne bougent pas.
 // Rien ne bouge avant le clic sur « Ranger » : on relit, on corrige, on décoche, puis on range.
 // Aucun fichier n'est supprimé ni écrasé ; tout reste sur le même disque (pas de copie) ;
 // le rangement peut être annulé, mis en pause et repris, même après avoir quitté l'application.
@@ -13,7 +13,7 @@ import { folderIcon } from "./icons";
 import { background } from "./background";
 import { binFiles, runJob, runningJobs } from "./jobs";
 import type { MenuItem } from "./menu";
-import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast, exportFolderPath, shootFolderPath } from "./ui";
+import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast, projectPath } from "./ui";
 import { rekeyFolders as followMoves } from "./retouches";
 import { rolePicker } from "./settings-view";
 import { openDedupe } from "./dedupe";
@@ -395,8 +395,8 @@ export function fmtCost(usd: number): string {
   return `≈ ${usd.toFixed(2).replace(".", ",")} $ (environ ${fmtN(fcfa)} FCFA)`;
 }
 
-export const CAT_LABEL: Record<DkCategory, string> = { client: "Clients", mariage: "Mariages", evenement: "Événements", perso: "Perso", retouche: "Retouches", divers: "À trier" };
-const CAT_ONE: Record<DkCategory, string> = { client: "Client", mariage: "Mariage", evenement: "Événement", perso: "Perso", retouche: "Retouches", divers: "À trier" };
+export const CAT_LABEL: Record<DkCategory, string> = { client: "Clients", mariage: "Mariages", evenement: "Événements", perso: "Modèles", retouche: "Retouches", divers: "À trier" };
+const CAT_ONE: Record<DkCategory, string> = { client: "Client", mariage: "Mariage", evenement: "Événement", perso: "Modèle", retouche: "Retouches", divers: "À trier" };
 const CAT_ICON: Record<DkCategory, string> = { client: "◆", mariage: "♥", evenement: "★", perso: "✦", retouche: "✎", divers: "?" };
 const CAT_TONE: Record<DkCategory, string> = { client: "var(--sky, #4aa3f0)", mariage: "var(--pink, #ec5f9c)", evenement: "var(--amber, #f2a93b)", perso: "var(--teal, #2fb8a6)", retouche: "var(--purple, #9b6ad6)", divers: "var(--slate, #8a93a6)" };
 const CATS: DkCategory[] = ["client", "mariage", "evenement", "perso", "retouche", "divers"];
@@ -668,7 +668,7 @@ function showExam(v: Volume, q: DkQuick, onRegistered?: () => void): Promise<voi
     m.body.append(
       h("p", "Le disque ", h("b", name), " n'est pas rangé selon votre organisation : ", quickText(q), "."),
       extra ? h("p.small.muted", extra + (q.partial ? " (examen rapide : le disque est grand, il y en a sans doute plus)." : "")) : null,
-      h("p", "Claude peut tout examiner et vous proposer un rangement complet : photos d'un côté, vidéos de l'autre, clients par mois, modèles par nom, et vos retouches dans un dossier à part. Les mariages et événements restent en place : c'est vous qui dites à quel client ils sont. ",
+      h("p", "Claude peut tout examiner et vous proposer un rangement complet : un dossier par personne, de A à Z, avec ses photos et ses vidéos séparées. Les mariages sont à part. Vos dossiers de retouches et ceux marqués « pas concerné » ne bougent pas. ",
         h("b", "Rien ne bouge sans votre accord, et tout s'annule.")),
       regBox);
     renderReg();
@@ -805,7 +805,8 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
             h("li", h("b", "Rien ne bouge"), " avant votre clic sur « Ranger » (étape 5). Vous relisez tout avant."),
             h("li", "Aucun fichier n'est ", h("b", "supprimé"), " ni ", h("b", "écrasé"), ". Les doublons s'enlèvent à part, avec « Supprimer les doublons »."),
             h("li", "Les sessions ", h("b", "Capture One"), " et catalogues ", h("b", "Lightroom"), " bougent en entier : ils continuent de marcher."),
-            h("li", "Les ", h("b", "mariages et événements"), " restent où ils sont : vous dites vous-même à quel client ils sont."),
+            h("li", "Photos et vidéos mêlées dans un dossier : elles sont ", h("b", "séparées"), ", les réglages suivent leurs photos."),
+            h("li", "Vos dossiers de ", h("b", "retouches"), " et tout dossier marqué ", h("b", "« pas concerné »"), " ne bougent jamais."),
             h("li", "Tout reste sur le même disque : c'est ", h("b", "instantané"), ", rien n'est copié."),
             h("li", "Vous pouvez ", h("b", "mettre en pause"), ", reprendre plus tard, et ", h("b", "annuler"), " le rangement."))),
         h("div",
@@ -814,20 +815,18 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
             ...(() => {
               // Même rangement que le disque (règle par défaut si rien n'est réglé).
               const l = app.volumes.find((v) => v.path === root)?.config?.layout;
-              const day = "2026-12-12", cat = (k: string, d: string) => l?.categories.find((c) => c.key === k)?.folder ?? d;
-              const way = (parts: string[]) => h("div.dk-ind", ex(parts.join(" › ")));
+              const tree = (k: string, who: string, video = false) => {
+                const [top, ...rest] = projectPath("2026-12-12", who, l, k, video);
+                return [ex(top), h("div.dk-ind", ex(rest.join(" › ")))];
+              };
+              const inside = (subs?: string[]) => (subs?.length ? [h("div.dk-ind.muted.small", "dedans : " + subs.join(", "))] : []);
               return [
-                ex(l?.photos ?? "PHOTOS"),
-                way([cat("client", "CLIENTS"), ...shootFolderPath(day, "Awa", l, "client")]),
-                way([cat("mariage", "MARIAGES"), ...shootFolderPath(day, "Stella", l, "mariage")]),
-                way([cat("perso", "PERSO"), ...shootFolderPath(day, "Awa", l, "perso")]),
-                way([cat("evenement", "EVENEMENTS"), ...shootFolderPath(day, "Stella", l, "evenement")]),
-                ex(l?.videos ?? "VIDEOS"), h("div.dk-ind.muted.small", "pareil pour les vidéos, avec le même nom"),
-                ex(exportFolderPath(day, "Awa", l)[0]), way(exportFolderPath(day, "Awa", l).slice(1)),
-                ex(exportFolderPath(day, "Awa", l, true)[0]), h("div.dk-ind.muted.small", "vos vidéos finales"),
+                ...tree("client", "Awa"), ...inside(l?.photoSubdirs ?? ["RAW", "SELECTION", "TIF", "JPEG"]),
+                ...tree("client", "Awa", true).slice(1), ...inside(l?.videoSubdirs ?? ["RUSHES", "MONTAGE", "EXPORTS"]),
+                ...tree("perso", "Lyne"), ...tree("mariage", "Stella et Marc"), ...tree("evenement", "Gala Rotary"),
               ];
             })()),
-          h("p.small.muted", { style: "margin-top:6px" }, "Vos retouches sont à part : vous pouvez supprimer les photos brutes d'un projet terminé sans les perdre. L'import suit le même rangement."))),
+          h("p.small.muted", { style: "margin-top:6px" }, "Tout est par ordre alphabétique, sans mois. Les retouches restent avec la personne : « Supprimer les RAW, garder les TIF » n'y touche pas. L'import suit le même rangement."))),
     );
     const go = h("button.primary.dk-cta", { onclick: () => runScan() }, incremental ? "Chercher les nouveautés" : "Analyser le disque") as HTMLButtonElement;
     put(m.foot, closeBtn("Annuler"), go);
@@ -1098,8 +1097,8 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       put(summary,
         h("div.dk-cats", ...cats,
           h("div.dk-cat.dk-cat-static", h("div.dk-cat-h", "✓ Déjà rangés"), h("div.dk-cat-n", fmtN(placed)), h("div.small.muted", stay ? `${fmtN(stay)} autre${stay > 1 ? "s" : ""} reste${stay > 1 ? "nt" : ""} en place` : "ne bougent pas"))),
-        w && view !== "wait" ? h("div.dk-wait", h("span.dk-wait-i", "♥"), h("div.grow", h("b", "Mariages et événements : je n'y touche pas."),
-          h("div.small.muted", `${plural(w, "dossier")} ${w > 1 ? "restent" : "reste"} en place. Dites-moi à quel client ${w > 1 ? "ils sont" : "il est"}, et je ${w > 1 ? "les range" : "le range"}.`)),
+        w && view !== "wait" ? h("div.dk-wait", h("span.dk-wait-i", "♥"), h("div.grow", h("b", "Mariages et événements à nommer."),
+          h("div.small.muted", `${plural(w, "dossier")} ${w > 1 ? "restent" : "reste"} en place. Dites-moi à qui ${w > 1 ? "ils sont" : "il est"}, et je ${w > 1 ? "les range" : "le range"}.`)),
           h("button.small", { onclick: () => { view = "wait"; redraw(); } }, "Dire quel client c'est")) : null,
         h("div.dk-years", h("span.small.muted", "Années :"),
           ...[...years.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([y, n]) =>
@@ -1208,7 +1207,7 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
       const cat = h("select", { disabled: locked, title: "Type",
         onchange: () => { i.category = cat.value as DkCategory; i.by = "vous"; queue({ id: i.id, category: i.category }); } },
         ...CATS.map((c) => h("option", { value: c, selected: c === i.category }, `${CAT_ICON[c]} ${CAT_ONE[c]}`))) as HTMLSelectElement;
-      const date = h("input", { type: "date", value: i.date ?? "", disabled: locked, title: "Date de la séance (année, mois, jour)",
+      const date = h("input", { type: "date", value: i.date ?? "", disabled: locked, title: "Date de la séance",
         onchange: () => { if (!date.value) { date.value = i.date ?? ""; return; } i.date = date.value; i.by = "vous"; queue({ id: i.id, date: i.date }); } }) as HTMLInputElement;
       const pct = Math.round(i.confidence * 100);
       const conf = i.placed ? h("span.dk-conf.muted", "·")
@@ -1254,8 +1253,8 @@ export async function openDiskOrganizer(root: string, opts: { incremental?: bool
     }
     function waitView(): HTMLElement {
       return h("div",
-        h("div.card.soft", h("b", "Mariages et événements : je n'y touche pas"), h("p.small.muted", { style: "margin:4px 0 0" },
-          "Ces dossiers restent où ils sont, parce que je ne devine pas à quel client ils sont. C'est quel client ? Écrivez son nom, vérifiez le type et la date, puis « C'est ce client ». Je sépare alors les photos et les vidéos, avec le même nom des deux côtés. Vous pouvez aussi le faire plus tard : clic droit sur un dossier, « C'est pour un client… ».")),
+        h("div.card.soft", h("b", "Mariages et événements à nommer"), h("p.small.muted", { style: "margin:4px 0 0" },
+          "Ces dossiers restent où ils sont : je ne sais pas à qui ils sont. C'est quel client ? Écrivez son nom, vérifiez le type et la date, puis « C'est ce client ». Je sépare alors les photos et les vidéos, avec le même nom des deux côtés. Vous pouvez aussi le faire plus tard : clic droit sur un dossier, « C'est pour un client… ».")),
         h("div.dk-head.dk-wrow", h("span", "Dossier"), h("span", "C'est quel client ?"), h("span", "Type"), h("span", "Date"), h("span")),
         vbox);
     }
@@ -1509,10 +1508,11 @@ const DEMO: DemoRow[] = [
   ["Capture One/Session Yao & Mireille", "captureone", 1210, 340, 0, 2, 61.2, "2026-04-11", "2026-04-11", "Nikon Z 6_2", "mariage", "photo", "Mariage Yao & Mireille", 0.95, "Session Capture One nommée d'après les mariés.", "regle", false, 0],
   ["Capture One/Catalogue Studio 2025.cocatalog", "captureone", 0, 0, 0, 1, 3.4, "2025-01-03", "2025-12-30", "", "divers", "photo", "Catalogue Studio 2025", 0.5, "Catalogue Capture One : bouge en entier ; type incertain.", "regle", false, 0],
   ["Lightroom/Catalogue 2024", "lightroom", 0, 0, 0, 3, 2.1, "2024-02-01", "2024-12-20", "", "divers", "photo", "Catalogue Lightroom 2024", 0.45, "Catalogue Lightroom et ses aperçus : bougent ensemble.", "regle", false, 0],
-  ["PHOTOS/CLIENTS/2026/Mars/Fatou - 12 mars", "projet", 240, 60, 0, 1, 11.8, "2026-03-12", "2026-03-12", "Nikon Z 6_2", "client", "photo", "Fatou", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
-  ["PHOTOS/MARIAGES/2026/Mariage Diallo", "projet", 1530, 410, 0, 0, 74.5, "2026-02-21", "2026-02-21", "Nikon Z 6_2", "mariage", "photo", "Mariage Diallo", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
-  ["PHOTOS/PERSO/2026/Juin/Awa - 03 juin", "projet", 180, 20, 0, 0, 8.2, "2026-06-03", "2026-06-03", "Nikon Z 6_2", "perso", "photo", "Awa", 1, "Déjà à sa place.", "regle", true, 0],
-  ["VIDEOS/CLIENTS/2026/Juillet/Clip - Didi B - 02 juillet", "projet", 0, 0, 86, 4, 212.0, "2026-07-02", "2026-07-03", "Sony FX3", "client", "video", "Clip - Didi B", 1, "Déjà à sa place.", "regle", true, 0],
+  ["CLIENTS/Fatou/PHOTOS/Shooting 1", "projet", 240, 60, 0, 1, 11.8, "2026-03-12", "2026-03-12", "Nikon Z 6_2", "client", "photo", "Fatou", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
+  ["MARIAGES/Diallo/PHOTOS/Shooting 1", "projet", 1530, 410, 0, 0, 74.5, "2026-02-21", "2026-02-21", "Nikon Z 6_2", "mariage", "photo", "Mariage Diallo", 1, "Déjà à sa place (projet suivi).", "regle", true, 0],
+  ["MODELES/Awa/PHOTOS/Shooting 1", "projet", 180, 20, 0, 0, 8.2, "2026-06-03", "2026-06-03", "Nikon Z 6_2", "perso", "photo", "Awa", 1, "Déjà à sa place.", "regle", true, 0],
+  ["WEDDING/Stella et Marc", "seance", 640, 90, 24, 3, 88.4, "2026-12-12", "2026-12-12", "Nikon Z 6_2, Sony FX3", "mariage", "mixte", "Stella et Marc", 0.97, "Photos et vidéos mêlées : les photos vont dans PHOTOS, les vidéos dans VIDEOS.", "regle", false, 0],
+  ["CLIENTS/Didi B/VIDEOS/Tournage 1", "projet", 0, 0, 86, 4, 212.0, "2026-07-02", "2026-07-03", "Sony FX3", "client", "video", "Clip - Didi B", 1, "Déjà à sa place.", "regle", true, 0],
   ["Bureau/photos anniv fatou", "seance", 0, 320, 0, 0, 2.9, "2025-12-20", "2025-12-20", "iPhone 15 Pro", "evenement", "photo", "Anniversaire 30 ans Fatou", 0.88, "Nom du dossier : « anniv fatou » ; gâteau, ballons « 30 ».", "claude", false, 0],
   ["Séance du 2026-02-14", "vrac", 0, 46, 0, 0, 0.4, "2026-02-14", "2026-02-14", "iPhone 15 Pro", "perso", "photo", "Séance du 14 février 2026", 0.42, "Photos en vrac à la racine, sans indice clair.", "claude", false, 46],
   ["Séance du 2025-08-30", "vrac", 88, 0, 0, 0, 3.8, "2025-08-30", "2025-08-30", "Nikon D750", "client", "photo", "Entreprise Sotra", 0.55, "Portraits en costume, fond gris : sans doute une entreprise.", "claude", false, 0],
@@ -1545,24 +1545,13 @@ const DEMO: DemoRow[] = [
   ["Clients 2023/Bapteme Grace", "seance", 300, 0, 0, 0, 13.0, "2023-09-09", "2023-09-09", "Nikon D750", "evenement", "photo", "Baptême - Grâce", 0.87, "Nom du dossier.", "regle", false, 0],
 ];
 
-const DEFAULT_FOLDERS: Record<Exclude<DkCategory, "divers" | "retouche">, string> = { client: "CLIENTS", mariage: "MARIAGES", perso: "PERSO", evenement: "EVENEMENTS" };
-
-/** Destination calculée comme le moteur (drives::shoot_parent + project_folder), avec la règle par défaut (Année › Mois › Client - date).
- *  Mariages et événements : en place tant que le photographe n'a pas dit quel client c'est. */
+/** Destination calculée comme le moteur (diskorg/noms.rs) : un dossier par personne. Les retouches restent en place. */
 function demoTarget(root: string, i: Pick<DkItem, "from" | "category" | "media" | "date" | "name" | "placed" | "kind" | "counts" | "by">): [string | null, string | null] {
-  if (i.placed) return [null, null];
-  if (i.kind === "divers") return [null, null];
+  if (i.placed || i.kind === "divers" || i.category === "retouche") return [null, null];
   const media = filesOf(i.counts) === i.counts.other ? null : i.media;
   if (!media) return [null, null];
   if (i.category === "divers" || !i.date) return [`${root}/À TRIER/${relOf(root, i.from)}`, null];
-  if ((i.category === "mariage" || i.category === "evenement") && i.by !== "vous") return [null, null];
-  const n = cleanName(i.name) || "Sans nom";
-  if (i.category === "retouche") {
-    const out = (video: boolean) => [root, ...exportFolderPath(i.date!, n, undefined, video)].join("/");
-    return media === "video" ? [null, out(true)] : [out(false), media === "mixte" ? out(true) : null];
-  }
-  const w = shootFolderPath(i.date, n, undefined, i.category).join("/");
-  const at = (video: boolean) => `${root}/${video ? "VIDEOS" : "PHOTOS"}/${DEFAULT_FOLDERS[i.category as Exclude<DkCategory, "divers" | "retouche">]}/${w}`;
+  const at = (video: boolean) => [root, ...projectPath(i.date!, cleanName(i.name) || "Sans nom", undefined, i.category, video)].join("/");
   if (media === "video") return [null, at(true)];
   if (media === "mixte" && i.kind !== "captureone" && i.kind !== "lightroom") return [at(false), at(true)];
   return [at(false), null];

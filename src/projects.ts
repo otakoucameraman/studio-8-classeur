@@ -144,7 +144,7 @@ export class Projects {
         kpi(untouched.length, "pas encore touchés", "idle"), kpi(open.length, "en cours", "")),
       !this.loading && !this.list.length ? h("div.card.soft.center",
         h("p.strong", "Aucun projet trouvé sur les disques branchés"),
-        h("p.muted", "Cliquez sur « + Nouveau client » pour créer un client et lui donner ses photos. Les imports et les dossiers déjà rangés dans PHOTOS et VIDEOS (CLIENTS, MARIAGES, EVENEMENTS, PERSO) deviennent aussi des projets, tout seuls.")) : null,
+        h("p.muted", "Cliquez sur « + Nouveau client » pour créer un client et lui donner ses photos. Les imports et les dossiers déjà rangés (CLIENTS, MODELES, MARIAGES, EVENEMENTS) deviennent aussi des projets, tout seuls.")) : null,
       this.loading && !this.list.length ? h("div.loading", h("div.spinner"), "Recherche des projets sur les disques…") : null,
       ...this.list.filter((p) => p.misplaced).map((p) => this.misplacedRow(p)),
       h("div.plist", ...shown.map((g) => this.row(g))),

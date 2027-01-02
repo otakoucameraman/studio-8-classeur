@@ -4,7 +4,7 @@
 import { api, AssignReport, basename, Category, ClientInfo, ClientReq, dirname, listen, pickFolder } from "./api";
 import { runJob } from "./jobs";
 import { failedList, rekeyFolders, screens } from "./retouches";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, exportFolderPath, fmtSize, h, modal, plural, progressBar, shootFolderPath, toast, ymd } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, exportFolderPath, fmtSize, h, layoutTree, modal, personName, plural, progressBar, projectPath, toast, ymd } from "./ui";
 
 const TYPES: Category[] = ["mariage", "evenement", "client", "perso"];
 const drives = () => [...app.baladeurs(), ...app.archives()];
@@ -59,16 +59,22 @@ export function openNewClient(o: { drive?: string; files?: string[] } = {}) {
     const ready = !!st.name.trim() && !!st.category && !!lay;
     go.disabled = !ready;
     if (!ready) { preview.replaceChildren(h("p.small.muted", !st.name.trim() ? "Écrivez le nom du client pour voir les dossiers qui seront créés." : "Choisissez le type pour voir les dossiers qui seront créés.")); return; }
-    const cat = lay!.categories.find((c) => c.key === st.category)?.folder ?? CATEGORY_LABEL[st.category!].toUpperCase();
-    const at = (root: string) => [root, cat, ...shootFolderPath(st.date, st.name, lay, st.category!)].join(" › ");
+    const named = layoutTree(lay) === "nom", cat = st.category!, who = (n: string) => personName(n, cat).toLowerCase();
+    // Déjà venue : le même jour, son shooting est repris ; un autre jour, le numéro suivant.
+    const hers = named ? known.filter((k) => k.category === cat && who(k.name) === who(st.name)) : [];
+    const no = (video: boolean) => {
+      const num = (k: (typeof hers)[0]) => +((video ? k.videoDir : k.photoDir)?.match(/(?:shooting|tournage) (\d+)[^\\/]*$/i)?.[1] ?? 0);
+      return hers.filter((k) => k.date === st.date).map(num).find(Boolean) ?? Math.max(0, ...hers.map(num)) + 1;
+    };
+    const at = (video: boolean) => projectPath(st.date, st.name, lay, cat, video, no(video)).join(" › "), done = (video: boolean) => exportFolderPath(st.date, st.name, lay, video, cat, no(video)).join(" › ");
     const photo = media() !== "video", video = media() !== "photo";
     const twin = known.find((k) => k.name.trim().toLowerCase() === st.name.trim().toLowerCase() && k.category === st.category && k.date === st.date);
     const box = [
-      photo ? line("📷", "Photos brutes" + subs(lay!.photoSubdirs), at(lay!.photos)) : null,
-      video ? line("🎬", "Rushes vidéo" + subs(lay!.videoSubdirs), at(lay!.videos)) : null,
-      h("div.cl-apart", "À part, pour ne jamais les supprimer avec le reste :"),
-      photo ? line("✨", "Photos retouchées", exportFolderPath(st.date, st.name, lay).join(" › ")) : null,
-      video ? line("✨", "Vidéos finales", exportFolderPath(st.date, st.name, lay, true).join(" › ")) : null,
+      photo ? line("📷", "Photos brutes" + subs(lay!.photoSubdirs), at(false)) : null,
+      video ? line("🎬", "Rushes vidéo" + subs(lay!.videoSubdirs), at(true)) : null,
+      h("div.cl-apart", named ? "Avec la personne, et jamais supprimées avec les RAW :" : "À part, pour ne jamais les supprimer avec le reste :"),
+      photo ? line("✨", "Photos retouchées", done(false)) : null,
+      video ? line("✨", "Vidéos finales", done(true)) : null,
       twin ? h("p.small.cl-twin", `${st.name.trim()} existe déjà sur ce disque : ses dossiers seront repris, rien ne sera écrasé.`) : null,
     ];
     preview.replaceChildren(...box.filter((x): x is HTMLElement => !!x));

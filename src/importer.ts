@@ -10,7 +10,7 @@ import { failedList } from "./retouches";
 import { learnAct } from "./learn";
 import { openExport } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
-import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, modal, plural, recentExports, saveSettings, settings, toast, shootFolderPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
+import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, modal, plural, recentExports, saveSettings, settings, toast, layoutTree, projectPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
 
 /** Un shooting récent : son dossier photo et son dossier vidéo. */
 interface Shoot { key: string; p: ProjectEntry; photo: string; video: string; at: number }
@@ -326,7 +326,7 @@ export class Importer {
   /** Demande au moteur où ira la copie ; l'écran se remet à jour quand la réponse change. */
   async findPlaces(sel: Item[]) {
     const some = [sel.find((i) => i.kind !== "video"), sel.find((i) => i.kind === "video")].filter((i): i is Item => !!i).map((i) => i.path);
-    const req = this.request(some, this.crew.how === "projets" ? this.crew.plan()[0]?.name : undefined);
+    const req = this.request(some, this.crew.how === "projets" || this.alone() ? this.crew.plan()[0]?.name : undefined);
     const key = JSON.stringify(req);
     if (key === this.placesFor) return;
     this.placesFor = key;
@@ -337,6 +337,12 @@ export class Importer {
   }
   private paintDest: (() => void) | null = null;
 
+  /** Disque rangé par nom : chaque personne de la carte a son propre dossier (projects.rs, per_person), même
+   *  dans une seule copie. Un mariage reste un seul dossier. */
+  private alone(): boolean {
+    const l = app.volumes.find((v) => v.path === this.drive)?.config?.layout;
+    return this.crew.how === "dossiers" && !!l && layoutTree(l) === "nom" && (this.category === "client" || this.category === "perso") && !this.photoDest && !this.videoDest && this.crew.plan().length > 0;
+  }
   /** `who` : le projet de cette personne seule (« des shootings différents »). */
   request(files: string[], who?: string) {
     const client = who ?? this.client.trim();
@@ -411,7 +417,7 @@ export class Importer {
     const byDay = new Map<string, Item[]>();
     for (const i of this.items) (byDay.get(i.day) ?? byDay.set(i.day, []).get(i.day)!).push(i);
     void this.crew.find();
-    const sel = this.selected(), how = this.crew.how, apart = how === "projets";
+    const sel = this.selected(), how = this.crew.how, apart = how === "projets" || this.alone();
     // Relu à chaque affichage : un nom de personne tapé change le dossier annoncé.
     const crowd = () => (how === "ensemble" ? [] : this.crew.plan().map((p) => p.name)), called = () => (apart ? crowd()[0] ?? "" : this.name);
     const selPhotos = sel.filter((i) => i.kind !== "video").length;
@@ -435,12 +441,11 @@ export class Importer {
     const disks = app.disks();
     if (!this.drive || !disks.some((v) => v.path === this.drive)) this.drive = disks.find((v) => v.config?.name === settings.defaultDrive)?.path ?? disks[0]?.path ?? "";
     const drive = disks.find((v) => v.path === this.drive);
-    const cat = drive?.config?.layout.categories.find((c) => c.key === this.category);
     const both = selPhotos > 0 && sel.length - selPhotos > 0;
     const vName = both && !this.sameShoot && how === "ensemble" ? this.videoName.trim() : null;
     const nVideos = sel.length - selPhotos;
     const auto = (video: boolean) => drive?.config && this.category
-      ? [drive.config.name, video ? drive.config.layout.videos : drive.config.layout.photos, cat?.folder ?? ({ perso: "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[this.category], ...shootFolderPath(this.date, video ? vName ?? called() : called(), drive.config.layout, this.category)].join(" › ")
+      ? [drive.config.name, ...projectPath(this.date, video ? vName ?? called() : called(), drive.config.layout, this.category, video)].join(" › ")
       : "";
     const destBox = h("div.dest");
     const HOW = { choisi: "", appris: "Comme la dernière fois sur ce disque", vu: "Comme vos autres dossiers sur ce disque", studio: "" };
@@ -717,7 +722,7 @@ export class Importer {
       const bad = rep.failed.length;
       const warning = `${plural(bad, "fichier n'a pas été copié", "fichiers n'ont pas été copiés")} : ne formatez pas la carte`;
       notify("Sixtine Studio 8", `Import « ${c.name} » terminé : ${plural(rep.copied, "fichier copié", "fichiers copiés")}${bad ? `. ${warning}` : ""}`);
-      if (!bad && c.category !== "perso") void proposerArchive([photoDir, r.videoDir].filter((x): x is string => !!x), c.name);
+      if (!bad && c.category !== "perso") void proposerArchive(r.dirs?.length ? r.dirs : [photoDir, r.videoDir].filter((x): x is string => !!x), c.name);
       if (!box.isConnected) { // l'utilisateur prépare déjà un autre import
         if (bad) {
           const m = modal(`Import « ${c.name} »`);

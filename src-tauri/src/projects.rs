@@ -1203,6 +1203,8 @@ pub fn places(req: &ImportReq) -> Result<Places, String> {
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportResult {
+    /// Tous les shootings remplis par cette copie (une carte, plusieurs personnes).
+    pub dirs: Vec<String>,
     pub photo_dir: Option<String>,
     /// Là où sont les photos (le dossier du projet, ou son 01_RAW).
     pub raw_dir: Option<String>,
@@ -1225,6 +1227,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         let done = res.report.copied + res.report.skipped + res.report.failed.len();
         let (photo, raw, video) = (res.photo_dir.take(), res.raw_dir.take(), res.video_dir.take());
         import_one(app, r, done, total, &mut res)?;
+        res.dirs.extend([&res.photo_dir, &res.video_dir].into_iter().flatten().cloned().collect::<Vec<_>>());
         // Plusieurs personnes : on montre la première.
         res.photo_dir = photo.or(res.photo_dir);
         res.raw_dir = raw.or(res.raw_dir);
@@ -2380,7 +2383,7 @@ mod auto_tests {
             groups: vec![group("Awa", &[&card[0], &card[3]]), group("Lyne", &[&card[1]])],
         };
         let r = import(None, req).unwrap();
-        assert_eq!((r.report.copied, r.report.failed.len()), (4, 0));
+        assert_eq!((r.report.copied, r.report.failed.len(), r.dirs.len()), (4, 0, 4));
         for f in ["Awa/PHOTOS/Shooting 1/RAW/DSC_1.NEF", "Awa/VIDEOS/Tournage 1/RUSHES/C0001.MP4", "Lyne/PHOTOS/Shooting 1/RAW/DSC_2.NEF", "Séance de mars/PHOTOS/Shooting 1/RAW/DSC_3.NEF"] {
             assert!(drive.join("MODELES").join(f).is_file(), "{f}");
         }

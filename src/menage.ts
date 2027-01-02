@@ -9,8 +9,8 @@ import { cotes, noteCote } from "./jobs";
 import { son } from "./sons";
 import { app, confirmBox, fmtSize, h, modal, plural, progressBar, saveSettings, settings, toast } from "./ui";
 
-type What = "dir" | "file" | "raws" | "ici";
-interface Row { what: What; rel: string; bytes: number; files: number; photos: number; newest: number; kinds: number[]; lock: string | null; open: string | null; safe: string | null; note: string | null; dirs: number; samples: string[] }
+type What = "dir" | "file" | "raws" | "ici" | "bruts";
+interface Row { what: What; rel: string; bytes: number; files: number; photos: number; newest: number; kinds: number[]; lock: string | null; open: string | null; safe: string | null; note: string | null; /** Un shooting : ses RAW, et les TIF qui resteraient. */ bruts?: { raws: number; bytes: number; tifs: number } | null; dirs: number; samples: string[] }
 interface Shot { path: string; rel: string; bytes: number; lock: string | null }
 interface View { rel: string; bytes: number; files: number; rows: Row[]; loose: number; more: number; moreBytes: number }
 interface List { rows: Row[]; total: number; bytes: number }
@@ -327,7 +327,8 @@ function show(root: string): void {
         r.lock ? h("div.small.dd-keep", "Gardé : " + r.lock.toLowerCase()) : r.open ? h("div.small.accent", r.open) : null),
       who(r),
       h("b.mn-size", fmtSize(r.bytes)),
-      ok ? h("span.mn-acts", h("button.small", { title: "Ne plus le proposer", onclick: () => keep(r, true) }, "Garder"), h("button.small.rouge", { title: "L'enlever maintenant (vous pourrez annuler)", onclick: () => void remove([r]) }, "Enlever")) : isKept ? h("button.small", { onclick: () => keep(r, false) }, "Ne plus garder") : h("span.mn-vide"));
+      ok || (r.bruts && !isKept) ? h("span.mn-acts", r.bruts && !isKept ? h("button.small", { title: `${plural(r.bruts.raws, "RAW", "RAW")}, ${fmtSize(r.bruts.bytes)}. Les TIF et les JPEG restent. Vous pourrez annuler.`, onclick: () => void dropRaws(r) }, "Supprimer les RAW, garder les TIF") : null,
+        ok ? h("button.small", { title: "Ne plus le proposer", onclick: () => keep(r, true) }, "Garder") : null, ok ? h("button.small.rouge", { title: "L'enlever maintenant (vous pourrez annuler)", onclick: () => void remove([r]) }, "Enlever") : null) : isKept ? h("button.small", { onclick: () => keep(r, false) }, "Ne plus garder") : h("span.mn-vide"));
   }
 
   /** Clic droit, sur une ligne ou une bulle. */
@@ -339,6 +340,7 @@ function show(root: string): void {
       { label: win ? "Montrer dans l'Explorateur" : "Montrer dans le Finder", action: () => void reveal(abs(r.rel)) },
       ...(r.what === "file" ? [] : [{ label: "Ouvrir dans Trier", action: () => { m.close(); window.dispatchEvent(new CustomEvent("planche:open", { detail: abs(r.rel) })); } }]),
       { label: "Copier l'adresse du dossier", action: () => void navigator.clipboard.writeText(abs(r.rel)).then(() => toast("Adresse copiée", "ok")) }, "-",
+      ...(r.bruts && !kept.has(keyOf(r)) ? [{ label: "Supprimer les RAW, garder les TIF", action: () => void dropRaws(r) }] : []),
       ...(ok ? [{ label: on ? "Décocher" : "Cocher", action: () => pick(r, !on) }, { label: "Je garde", action: () => keep(r, true) }, { label: "Enlever", key: "Suppr", danger: true, action: () => void remove([r]) }]
         : [{ label: r.lock ? `Gardé : ${r.lock.toLowerCase()}` : r.open ? "Ouvrez-le pour choisir dedans" : "Ne plus garder", disabled: !!(r.lock || r.open), action: () => keep(r, false) }]),
     ]);
@@ -462,6 +464,13 @@ function show(root: string): void {
     } catch (e) { failed(e); }
   });
 
+  /** Le shooting est fini : tous ses RAW partent (même convertis en TIF), ses TIF et ses JPEG restent. */
+  async function dropRaws(r: Row) {
+    const b = r.bruts!, raws = plural(b.raws, "RAW", "RAW");
+    if (!b.tifs && !(await confirmBox("Il n'y a aucun TIF dans ce shooting", `Les ${raws} de « ${last(r.rel)} » n'ont pas été convertis en TIF. Si vous les supprimez, il ne restera pas de fichier natif, seulement les JPEG s'il y en a.`, "Supprimer les RAW quand même", true))) return;
+    await remove([{ ...r, what: "bruts", bytes: b.bytes, files: b.raws }]);
+  }
+
   const undo = () => seul(async () => {
     if (!cote.times) return void toast("Rien à annuler.");
     try {
@@ -497,6 +506,8 @@ const DEMO: [string, number, number, number, number, string?, string?, string?, 
   ["WEDDING/Mariage Sarah et Koné", 128, 3100, 2.3, 0, , , , "Projet livré"], ["WEDDING/Mariage Aïcha et Yao", 117, 2900, 1.6, 0, , , , "Projet livré"], ["WEDDING/Mariage Grâce et Serge", 143, 3800, .3, 0, , , , "Projet pas marqué livré"],
   ["Sauvegarde 2022/Shooting Awa", 58, 1600, 3.9, 0], ["Sauvegarde 2022/Défilé Plateau", 83, 2500, 3.6, 0],
   ["Vrac/interview-brute.mov", 31, 0, 1.9, 2], ["Vrac/Captures", 4, 320, 1.2, 1], ["Vrac/installeur-capture-one.dmg", 1.2, 0, 2.1, 3], ["Lightroom/Previews.lrdata", 54, 0, 2.2, 3, , , "Aperçus de Lightroom, refaits tout seuls"], ["Lightroom/Studio.lrcat", 3, 0, 2.2, 3, "Catalogue ou séance d'un logiciel"],
+  ["CLIENTS", 210, 5200, .1, 0, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"], ["CLIENTS/Awa", 84, 2100, .1, 0, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"], ["CLIENTS/Awa/PHOTOS", 84, 2100, .1, 0, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"],
+  ["CLIENTS/Awa/PHOTOS/Shooting 1", 52, 1300, 1.2, 0, , , , "Projet livré"], ["CLIENTS/Awa/PHOTOS/Shooting 2", 32, 800, .1, 0], ["CLIENTS/Awa/PHOTOS/Shooting 1/RAW", 44, 1100, 1.2, 0], ["CLIENTS/Awa/PHOTOS/Shooting 1/TIF", 7, 24, 1.2, 1, "Retouches ou livraison"], ["CLIENTS/Awa/PHOTOS/Shooting 1/JPEG", 1, 176, 1.2, 1, "Retouches ou livraison"],
   ["VIDEOS/CLIENTS", 274, 0, .2, 2, , "Grand dossier de rangement : ouvrez-le pour choisir dedans"], ["VIDEOS/CLIENTS/clip-final-prores.mov", 88, 0, .9, 2],
 ];
 /** Têtes dessinées, pour la démonstration. */
@@ -513,7 +524,7 @@ async function demo(cmd: string, a: Record<string, unknown>): Promise<unknown> {
   await new Promise((r) => setTimeout(r, cmd === "menage_scan" ? 500 : 30));
   const live = DEMO.filter((d) => ![...demoGone].some((g) => d[0] === g || d[0].startsWith(g + "/")));
   const less = (p: string) => DEMO.filter((d) => demoGone.has(d[0]) && d[0].startsWith(p + "/")).reduce((s, d) => s + d[1], 0);
-  const row = ([rel, go, photos, y, k, lock, open, safe, note]: (typeof DEMO)[0]): Row => ({ what: /\.(mov|dmg|lrcat)$/.test(rel) ? "file" : "dir", rel, bytes: (go - less(rel)) * GO, files: photos || 12, photos, newest: Date.now() - y * YEAR, kinds: [0, 1, 2, 3].map((i) => (i === k ? go * GO * .9 : 0)), lock: lock ?? null, open: open ?? null, safe: safe ?? null, note: note ?? null, dirs: DEMO.filter((d) => up(d[0]) === rel && !/\.\w+$/.test(d[0])).length, samples: photos ? [1, 2, 3, 4].map((i) => `/demo/${rel}/IMG_${i}.NEF`) : k === 2 ? [`/demo/${rel}`] : [] });
+  const row = ([rel, go, photos, y, k, lock, open, safe, note]: (typeof DEMO)[0]): Row => ({ what: /\.(mov|dmg|lrcat)$/.test(rel) ? "file" : "dir", rel, bytes: (go - less(rel)) * GO, files: photos || 12, photos, newest: Date.now() - y * YEAR, kinds: [0, 1, 2, 3].map((i) => (i === k ? go * GO * .9 : 0)), lock: lock ?? null, open: open ?? null, safe: safe ?? null, note: note ?? null, bruts: /Shooting \d+$/.test(rel) && !demoGone.has(rel + "/RAW") ? { raws: photos, bytes: go * GO * .84, tifs: rel.endsWith("1") ? 24 : 0 } : null, dirs: DEMO.filter((d) => up(d[0]) === rel && !/\.\w+$/.test(d[0])).length, samples: photos ? [1, 2, 3, 4].map((i) => `/demo/${rel}/IMG_${i}.NEF`) : k === 2 ? [`/demo/${rel}`] : [] });
   const list = (f: (r: Row) => boolean): List => { const rows = live.map(row).filter(f).sort((x, y) => y.bytes - x.bytes); return { rows, total: rows.length, bytes: rows.reduce((s, r) => s + r.bytes, 0) }; };
   switch (cmd) {
     case "menage_scan": return { bytes: 1638 * GO, files: 48210, free: 92 * GO };
@@ -524,7 +535,7 @@ async function demo(cmd: string, a: Record<string, unknown>): Promise<unknown> {
     case "menage_kept": { const l = demoTimes.flat(); return { files: l.length * 120, bytes: DEMO.filter((d) => l.includes(d[0])).reduce((x, d) => x + d[1], 0) * GO, times: demoTimes.length, left: null }; }
     case "menage_undo": { const l = demoTimes.pop() ?? []; l.forEach((x) => demoGone.delete(x)); return { done: l.map((_, i) => i), files: l.length, bytes: DEMO.filter((d) => l.includes(d[0])).reduce((x, d) => x + d[1], 0) * GO, skipped: [], cancelled: false }; }
     case "menage_empty": { const k = await demo("menage_kept", a); demoTimes.length = 0; return k; }
-    case "menage_trash": { demoTimes.push((a.items as Row[]).map((x) => x.rel)); const it = a.items as Row[]; it.forEach((x) => demoGone.add(x.rel)); return { done: it.map((_, i) => i), files: it.length, bytes: DEMO.filter((d) => it.some((x) => x.rel === d[0])).reduce((s, d) => s + d[1], 0) * GO, skipped: [], cancelled: false }; }
+    case "menage_trash": { const it = (a.items as Row[]).map((x) => (x.what === "bruts" ? { ...x, rel: x.rel + "/RAW" } : x)); demoTimes.push(it.map((x) => x.rel)); it.forEach((x) => demoGone.add(x.rel)); return { done: it.map((_, i) => i), files: it.length, bytes: DEMO.filter((d) => it.some((x) => x.rel === d[0])).reduce((s, d) => s + d[1], 0) * GO, skipped: [], cancelled: false }; }
   }
   return null;
 }

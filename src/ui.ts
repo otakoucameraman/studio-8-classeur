@@ -141,16 +141,19 @@ export const CATEGORY_ICON: Record<Category, string> = { perso: "✦", client: "
 export const STATUS_LABEL = { tri: "À trier", retouche: "En retouche", a_livrer: "À livrer", livre: "Livré" } as const;
 
 // Arborescence des séances (même règle que le moteur drives.rs, pour afficher le chemin à l'avance).
-// Par client et date (défaut, valeur « jour ») : 2026 › Décembre › Awa - 12 décembre, photos directement
+// Par nom (défaut, valeur « nom ») : CLIENTS › Awa › PHOTOS › Shooting 1 › RAW, SELECTION, TIF, JPEG ;
+// CLIENTS › Awa › VIDEOS › Tournage 1 › RUSHES, MONTAGE, EXPORTS. Les retouches restent avec la personne.
+// Par client et date (ancien, valeur « jour ») : 2026 › Décembre › Awa - 12 décembre, photos directement
 // dans le dossier du client (+ 02_SELECTION créé vide). Mariages et événements : un dossier par client
 // directement sous l'année (2026 › Stella). Les retouches et exports vont dans un dossier à part, à la
 // racine du disque : PHOTOS RETOUCHEES › 2026 › Décembre › Stella - 12 décembre (voir exportFolderPath).
 // Par semaine (ancien) : 2026 › 12 - Décembre › Semaine 3 - 15 au 21 déc. Par mois : 2026 › 12 - Décembre.
 export const MONTHS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 const MONTHS_SHORT = ["janv", "févr", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc"];
-/** Rangement choisi pour un disque : « jour » si rien n'est dit. */
-export function layoutTree(layout?: { tree?: string; weekly?: boolean }): "jour" | "semaine" | "mois" {
-  return layout?.tree === "semaine" || layout?.tree === "mois" ? layout.tree : "jour";
+/** Rangement choisi pour un disque : « nom » si rien n'est dit. */
+export function layoutTree(layout?: { tree?: string; weekly?: boolean }): "nom" | "jour" | "semaine" | "mois" {
+  const t = layout?.tree;
+  return t === "jour" || t === "semaine" || t === "mois" ? t : "nom";
 }
 /** Mariages et événements : un seul dossier par client, directement sous l'année (Layout::by_client). */
 const byClient = (layout?: { tree?: string }, category?: string) => layoutTree(layout) === "jour" && (category === "mariage" || category === "evenement");
@@ -344,9 +347,30 @@ export function shootFolderPath(dateStr: string, name: string, layout?: { tree?:
   if (category === "perso" && layoutTree(layout) === "jour" && name.trim() && isPlainName(own)) return [own, dateStr.slice(0, 4), projectFolderName(n, dateStr)];
   return [...shootPath(dateStr, layout), layoutTree(layout) === "jour" && name.trim() ? projectFolderName(n, dateStr) : n];
 }
-/** Dossier à part des photos retouchées (ou vidéos exportées) d'une séance, depuis la racine du disque :
+type Lay = { tree?: string; weekly?: boolean; photos?: string; videos?: string; categories?: { key: string; folder: string }[]; videoSubdirs?: string[]; photoExports?: string; videoExports?: string };
+/** Nom du dossier d'une personne : « Awa - 12 décembre » -> « Awa », « Mariage de Stella et Marc » (un mariage)
+ *  -> « Stella et Marc » (drives::person_name). */
+export function personName(name: string, category?: string): string {
+  const n = name.trim().replace(/\s*\(\d+\)$/, "");
+  let who = trailingDate(n)?.base ?? n;
+  const m = category === "mariage" || category === "evenement" ? who.match(/^(?:mariage|wedding) (?:de |des |du |d['’]|- )?\s*(\D.*)$/i) : null;
+  if (m) who = m[1].trim();
+  return who && isPlainName(who) ? who.replace(/[\\/:*?"<>|]/g, "-") : "";
+}
+/** Chemin d'une séance depuis la racine du disque : ["CLIENTS", "Awa", "PHOTOS", "Shooting 1"] par nom,
+ *  ["PHOTOS", "CLIENTS", "2026", "Décembre", "Awa - 12 décembre"] dans les anciens rangements.
+ *  `no` : son numéro, quand la personne est déjà venue. */
+export function projectPath(dateStr: string, name: string, layout?: Lay, category = "client", video = false, no = 1): string[] {
+  const named = layoutTree(layout) === "nom";
+  const cat = layout?.categories?.find((c) => c.key === category)?.folder ?? ({ perso: named ? "MODELES" : "PERSO", client: "CLIENTS", mariage: "MARIAGES", evenement: "EVENEMENTS" } as Record<string, string>)[category] ?? "CLIENTS";
+  const side = (video ? layout?.videos : layout?.photos) || (video ? "VIDEOS" : "PHOTOS");
+  return named ? [cat, name.trim() ? personName(name, category) || "Sans nom" : "…", side, `${video ? "Tournage" : "Shooting"} ${no}`] : [side, cat, ...shootFolderPath(dateStr, name, layout, category)];
+}
+/** Où vont les photos retouchées (ou les vidéos finales) d'une séance, depuis la racine du disque : dans le
+ *  shooting, par nom (CLIENTS › Awa › PHOTOS › Shooting 1 › JPEG) ; sinon dans le dossier à part
  *  ["PHOTOS RETOUCHEES", "2026", "Décembre", "Stella - 12 décembre"] (Layout::export_rel, toujours daté). */
-export function exportFolderPath(dateStr: string, name: string, layout?: { tree?: string; photoExports?: string; videoExports?: string }, video = false): string[] {
+export function exportFolderPath(dateStr: string, name: string, layout?: Lay, video = false, category = "client", no = 1): string[] {
+  if (layoutTree(layout) === "nom") return [...projectPath(dateStr, name, layout, category, video, no), video ? layout?.videoSubdirs?.find(isExportFolder) ?? "EXPORTS" : "JPEG"];
   const [y, m] = dateStr.split("-").map(Number);
   const month = layoutTree(layout) === "jour" ? MONTHS[m - 1] : `${String(m).padStart(2, "0")} - ${MONTHS[m - 1]}`;
   const root = (video ? layout?.videoExports : layout?.photoExports) || (video ? "VIDEOS EXPORTEES" : "PHOTOS RETOUCHEES");
@@ -359,9 +383,19 @@ export function isExportFolder(name: string): boolean {
   if (f.includes("aretoucher") || f.includes("retoucheafaire") || f.includes("finalcut")) return false;
   return ["livr", "deliver", "export", "retouch", "final"].some((k) => f.includes(k));
 }
-/** Vrai si le chemin est (dans) le dossier à part des retouches ou des vidéos exportées d'un disque. */
+/** Dans un shooting rangé par nom, le chemin est-il (dans) ses JPEG, ses TIF ou ses vidéos finales ?
+ *  « Retouches - Shooting 1 » : gardées quand le shooting a été supprimé (clients.rs, shelter). */
+export function inNamedExports(path: string): boolean {
+  const v = app.volumes.find((x) => x.config && layoutTree(x.config.layout) === "nom" && path.startsWith(x.path) && /^[\\/]/.test(path.slice(x.path.length)));
+  if (!v) return false;
+  const l = v.config!.layout, seg = path.slice(v.path.length).split(/[\\/]+/).filter(Boolean), same = (a: string, b: string) => foldName(a) === foldName(b);
+  if (!l.categories.some((c) => same(c.folder, seg[0] ?? ""))) return false;
+  if (seg.slice(1, 4).some((s) => /^retouches - ./i.test(s))) return true;
+  return seg.length > 4 && [l.photos, l.videos].some((s) => same(s, seg[2])) && /^(shooting|tournage) \d{1,4}( |$)/i.test(seg[3]) && (["jpeg", "tif"].includes(foldName(seg[4])) || isExportFolder(seg[4]));
+}
+/** Vrai si le chemin est là où vont les retouches et les vidéos finales d'un disque enregistré. */
 export function isExportsPlace(path: string): boolean {
-  return app.volumes.some((v) => v.config && [v.config.layout.photoExports || "PHOTOS RETOUCHEES", v.config.layout.videoExports || "VIDEOS EXPORTEES"].some((d) => {
+  return inNamedExports(path) || app.volumes.some((v) => v.config && [v.config.layout.photoExports || "PHOTOS RETOUCHEES", v.config.layout.videoExports || "VIDEOS EXPORTEES"].some((d) => {
     const place = join(v.path, d);
     return path === place || path.startsWith(place + (place.includes("\\") ? "\\" : "/"));
   }));
@@ -371,7 +405,7 @@ export function isExportsPlace(path: string): boolean {
 export const colorApart = (c: Color) => c === "green" || c === "blue" || isExportFolder(settings.labels[c].folder);
 /** Ce qu'on peut dire du dossier où vont des photos finies. On ne rassure que si c'est vrai : le dossier
  *  à part d'un disque enregistré. */
-export const finishedHint = (d: string) => (!d ? "" : isExportsPlace(d) ? "Dossier à part : il ne part pas quand vous supprimez les photos brutes."
+export const finishedHint = (d: string) => (!d ? "" : inNamedExports(d) ? "Dans le dossier de la personne, à côté des RAW : supprimer les RAW ne les touche pas." : isExportsPlace(d) ? "Dossier à part : il ne part pas quand vous supprimez les photos brutes."
   : "Attention : ce n'est pas le dossier à part de vos retouches. Regardez où il est avant de supprimer des photos brutes.");
 /** Les photos finies de ce dossier iront-elles dans le dossier à part d'un disque enregistré ? */
 export const hasExportsPlace = (base: string) => isExportsPlace(base) || app.volumes.some((v) => v.config && /^[\\/]/.test(base.slice(v.path.length)) && base.startsWith(v.path));
@@ -385,8 +419,11 @@ export async function exportDest(base: string, folder: string, color?: Color): P
   // Déjà dans le dossier à part, ou à la racine d'un disque : rien à éviter.
   if (!(color ? colorApart(color) : isExportFolder(folder)) || isExportsPlace(base) || app.volumes.some((v) => v.path === base)) return join(base, folder);
   const d = await api.deliveryFolder(base);
-  // Réseaux sociaux : juste à côté des retouches, pour ne pas être comptés comme des photos livrées.
-  return color === "blue" ? join(dirname(d), `${basename(d)} - ${folder.replace(/^[\d\s_-]+/, "") || "RESEAUX SOCIAUX"}`) : d;
+  if (color !== "blue") return d;
+  const net = folder.replace(/^[\d\s_-]+/, "") || "RESEAUX SOCIAUX";
+  // Réseaux sociaux : dans les JPEG du shooting (protégés avec eux) ; rangé par mois, juste à côté des
+  // retouches, pour ne pas être comptés comme des photos livrées.
+  return inNamedExports(d) ? join(d, net) : join(dirname(d), `${basename(d)} - ${net}`);
 }
 /** Sous-dossier où vont les photos (ou rushes) d'un projet : "" = directement dans le dossier du projet. */
 export function rawSubdir(layout: { rawInRoot?: boolean; photoSubdirs: string[]; videoSubdirs: string[] } | undefined | null, video = false): string {

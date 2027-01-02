@@ -2,7 +2,7 @@
 import { livePreview } from "./live-preview";
 import { api, dirname, join, pickFolder } from "./api";
 import { type Frame, looksFinish } from "./looks";
-import { h, isExportFolder, isExportsPlace, modal, MONTHS, plural, saveSettings, settings } from "./ui";
+import { h, inNamedExports, isExportFolder, isExportsPlace, modal, MONTHS, plural, saveSettings, settings } from "./ui";
 import { watermarkBox } from "./watermark-box";
 
 /** Destinations toutes prêtes. Tailles lues sur les pages d'aide d'Instagram et de WhatsApp (décembre 2026). `edge` : bord long, sans recadrage. */
@@ -28,8 +28,10 @@ const markOf = (on: boolean) => { const w = settings.watermark, m = settings.loo
 export function openLookExport(o: { n: number; photo: string; home: string; project: boolean; render: (quality: number) => Promise<Uint8Array>; other: () => void; go: (r: LookExport) => void }) {
   const st = settings.lookExport, m = modal(o.n > 1 ? `Exporter ${o.n} photos` : "Exporter la photo", { wide: true, onClose: () => live.stop() });
   const now = new Date(), last = o.home.split(/[\\/]/).pop()!;
+  // Disque rangé par nom : plus de dossier du mois, les retouches vont avec la personne.
+  const named = o.project && inNamedExports(o.home);
   // Photo déjà dans « PHOTOS RETOUCHEES › 2026 › Décembre › Stella » : ses exports restent avec elle.
-  const shoot = o.project || (isExportsPlace(o.home) && !isExportFolder(last) && !/^\d{1,4}( - .*)?$/.test(last) && !MONTHS.some((x) => x.toLowerCase() === last.toLowerCase())) ? last : "";
+  const shoot = named ? "" : o.project || (isExportsPlace(o.home) && !isExportFolder(last) && !/^\d{1,4}( - .*)?$/.test(last) && !MONTHS.some((x) => x.toLowerCase() === last.toLowerCase())) ? last : "";
   let month = "", other = "", small: Promise<Uint8Array> | null = null, pos: number | null = null;
   const dest = () => TO.find((x) => x.id === st.to) ?? TO[0];
   const out = () => { const d = dest(); return { frame: d.w ? { w: d.w, h: d.h!, fit: st.fit, pos } : null, maxEdge: d.w ? null : d.id === "libre" ? st.maxEdge : d.edge ?? null, quality: d.q ?? st.quality, watermark: markOf(st.wm) }; };
@@ -53,9 +55,9 @@ export function openLookExport(o: { n: number; photo: string; home: string; proj
     if (where.value === "autre") { const d = await pickFolder("Exporter vers…", other || month); if (d) other = d; else if (!other) { where.value = st.place; return; } }
     if ((where.value === "origine") !== (st.place === "origine")) sub.value = where.value === "origine" ? "" : shoot;
     st.place = where.value as typeof st.place; place();
-  } }, ...[["mois", `Dossier du mois (${MONTHS[now.getMonth()]} ${now.getFullYear()})`], ...(o.project ? [["seance", "Dossier de la séance"]] : []), ["origine", o.n > 1 ? "Dossier d'origine de chaque photo" : "Dossier d'origine de la photo"], ["autre", "Autre dossier…"]].map(([v, t]) => h("option", { value: v }, t))) as HTMLSelectElement;
+  } }, ...[...(named ? [] : [["mois", `Dossier du mois (${MONTHS[now.getMonth()]} ${now.getFullYear()})`]]), ...(o.project ? [["seance", named ? "Avec ses retouches (JPEG du shooting)" : "Dossier de la séance"]] : []), ["origine", o.n > 1 ? "Dossier d'origine de chaque photo" : "Dossier d'origine de la photo"], ["autre", "Autre dossier…"]].map(([v, t]) => h("option", { value: v }, t))) as HTMLSelectElement;
   // « Autre dossier » se choisit à chaque fois ; sans séance suivie, le mois.
-  if (st.place === "autre" || (st.place === "seance" && !o.project)) st.place = "mois"; if (st.place === "origine") sub.value = ""; where.value = st.place; place();
+  if (named && st.place !== "origine") st.place = "seance"; else if (st.place === "autre" || (st.place === "seance" && !o.project)) st.place = "mois"; if (st.place === "origine") sub.value = ""; where.value = st.place; place();
   api.exportsMonth(o.photo, now.getFullYear(), now.getMonth() + 1).then((d) => { month = d; place(); }, (e) => { path.textContent = "Dossier introuvable : " + e; });
 
   // ---------- taille, qualité, filigrane ----------

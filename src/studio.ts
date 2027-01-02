@@ -10,7 +10,7 @@ import { whoKnown } from "./people";
 import { count, Counts, drawGuides, drawScope, faceLight, FALSE, falseColor, ScopeKind, stops } from "./scopes";
 import { attachLoupe, clipMask, drawnRect, focusMask, pixels, positionOverlay, toCanvas } from "./viewtools";
 import { rolePicker, roleLabel } from "./settings-view";
-import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtSize, personLabel, personPlaceholder, h, isSelectAll, lasso, macRightClick, plural, progressBar, saveSettings, settings, shootFolderPath, shotNames, shotPattern, rawSubdir, stars, toast, ymd } from "./ui";
+import { app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtSize, personLabel, personPlaceholder, h, isSelectAll, lasso, macRightClick, plural, progressBar, saveSettings, settings, projectPath, shotNames, shotPattern, rawSubdir, stars, toast, ymd } from "./ui";
 
 const field = (label: string, ...c: (Node | string | null)[]) => h("label.field", h("span", label), ...c);
 type Mode = "camera" | "folder";
@@ -383,7 +383,7 @@ export class Studio {
           ? field("Disque", h("select", { disabled: dis, onchange: (e: Event) => { this.drive = (e.target as HTMLSelectElement).value; this.renderSetup(); } }, ...balad.map((v) => h("option", { value: v.path, selected: v.path === this.drive }, `${v.config?.name ?? v.name} · ${roleLabel(v)}`))))
           : h("div.card.err.small", "Branchez un disque, ou choisissez « Dossier existant ».");
       const role = driveV ? rolePicker(driveV, () => this.renderSetup()) : null;
-      const place = lay ? this.placeLine(driveV!.path, driveV!.config!.name, [driveV!.config!.name, lay.photos, lay.categories.find((c) => c.key === this.category)?.folder ?? "", ...shootFolderPath(this.projDate(), this.projName(), lay, this.category), rawSubdir(lay)].filter(Boolean).join(" › ")) : null;
+      const place = lay ? this.placeLine(driveV!.path, driveV!.config!.name, [driveV!.config!.name, ...projectPath(this.projDate(), this.projName(), lay, this.category ?? undefined), rawSubdir(lay)].filter(Boolean).join(" › ")) : null;
       const rest = [project, count, disk, role, place];
       // En simple, le disque ne se montre que s'il manque quelque chose.
       if (simple) { const show = driveV?.config ? [] : [disk, role]; destBox = h("div", types, who, ...show); more = rest.filter((x) => !show.includes(x)); }
