@@ -1,6 +1,6 @@
 // Deux exemplaires du travail des clients : la copie sur le disque d'archive, demandée toute seule,
 // et, longtemps après, la question « Avez-vous terminé ? » avant de libérer les disques.
-import { api, basename, ProjectEntry, Volume } from "./api";
+import { api, basename, ProjectEntry, Sauvegarde, Volume } from "./api";
 import { diskExamIdle } from "./diskorg";
 import { orWipe, runJob } from "./jobs";
 import { guardExports, screens } from "./retouches";
@@ -13,8 +13,8 @@ const LONGTEMPS = 30;
 const racine = (v: Volume) => v.path.replace(/[\\/]+$/, "");
 export const disque = (p: string): Volume | undefined => app.volumes.filter((v) => p === v.path || p.startsWith(racine(v) + "/") || p.startsWith(racine(v) + "\\")).sort((a, b) => b.path.length - a.path.length)[0];
 const surBaladeur = (p: string) => disque(p)?.config?.role === "baladeur";
-/** Son disque a déjà sa sauvegarde complète (sauvegarde.ts) : une seule question, pas deux. */
-const suivi = (p: string) => { const s = settings.sauvegardes[disque(p)?.config?.id ?? ""]; return !!s && !s.non; };
+/** Son disque a une sauvegarde entière et récente (sauvegarde.ts), relue sur un disque branché : une seule question, pas deux. */
+export const suivi = (p: string, l: Sauvegarde[], now = Date.now()) => { const id = disque(p)?.config?.id; return !!id && !settings.sauvegardes[id]?.non && l.some((s) => s.id === id && s.runs.some((r) => r.complete && now - r.date < 7 * JOUR)); };
 const nomDe = (v: Volume) => v.config?.name ?? v.name;
 const oublier = (dirs: string[]) => { settings.aArchiver = settings.aArchiver.filter((x) => !dirs.includes(x.dir)); };
 
@@ -125,11 +125,14 @@ async function demander(list: ProjectEntry[], refresh: () => void) {
   const arch = app.archives().map((v) => v.path).sort().join("|"), today = ymd(new Date());
   occupe = true;
   try {
+    const sauves = await api.sauvegardes().catch(() => [] as Sauvegarde[]);
+    // Le disque entier est en train d'être copié : on en reparle après.
+    if (sauves.some((s) => s.running)) return veillerClients(list, refresh, 600_000);
     settings.aArchiver = settings.aArchiver.filter((x) => !disque(x.dir) || !list.some((p) => p.path === x.dir && p.archivedAt));
     // À chaque branchement de l'archive, une fois.
     if (arch && arch !== branchees) {
       branchees = arch;
-      const cs = pasArchives(list).filter((c) => !suivi(c.main.path)), pris = new Set(cs.flatMap((c) => c.here.map((p) => p.path))), extra = settings.aArchiver.filter((x) => surBaladeur(x.dir) && !pris.has(x.dir) && !suivi(x.dir));
+      const cs = pasArchives(list).filter((c) => !suivi(c.main.path, sauves)), pris = new Set(cs.flatMap((c) => c.here.map((p) => p.path))), extra = settings.aArchiver.filter((x) => surBaladeur(x.dir) && !pris.has(x.dir) && !suivi(x.dir, sauves));
       if (cs.length + extra.length) return await proposerListe(cs, extra, refresh);
     }
     if (!arch) branchees = "";

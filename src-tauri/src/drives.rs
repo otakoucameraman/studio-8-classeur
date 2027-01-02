@@ -316,7 +316,7 @@ pub fn holds_off_limits(dir: &Path) -> bool {
 pub fn check_off_limits<P: AsRef<Path>>(paths: &[P]) -> Result<(), String> {
     for p in paths.iter().map(AsRef::as_ref) {
         if let Some(n) = p.iter().map(|c| c.to_string_lossy()).find(|c| off_limits_name(c)) {
-            if n == crate::sauvegarde::HOME {
+            if crate::sauvegarde::is_home(&n) {
                 return Err(crate::sauvegarde::KEEP.into());
             }
             return Err(format!("« {n} » est marqué « pas concerné » : je n'y touche pas. Enlevez ces mots du nom du dossier (sur votre ordinateur) si vous voulez y toucher."));
@@ -330,7 +330,7 @@ pub fn check_off_limits<P: AsRef<Path>>(paths: &[P]) -> Result<(), String> {
 
 /// Vrai aussi pour le dossier des sauvegardes : un double de chaque fichier, à ne ranger, nettoyer ni suivre.
 pub fn off_limits_name(name: &str) -> bool {
-    if name == crate::sauvegarde::HOME {
+    if crate::sauvegarde::is_home(name) {
         return true;
     }
     let ws: String = crate::shoots::fold(name).chars().filter(|c| c.is_ascii_alphanumeric()).collect();

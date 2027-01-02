@@ -1,6 +1,6 @@
 //! Sauvegarde progressive d'un disque entier sur un autre, à la façon de Time Machine.
 //!
-//! Sur le disque qui reçoit, `SAUVEGARDES/<nom du disque>/` contient :
+//! Sur le disque qui reçoit, `SAUVEGARDES STUDIO 8/<nom du disque>/` contient :
 //! - `Disque/` : le disque tel qu'il est, mêmes dossiers ; un fichier supprimé du disque y reste ;
 //! - `Anciennes versions/<moment>/` : ce qu'un fichier changé a remplacé ;
 //! - `Historique/<moment>.jsonl` : la liste exacte des fichiers du disque à chaque passage ;
@@ -14,7 +14,7 @@
 use crate::files::{self, copy_watched, hash_watched, sanitize, ymd};
 use crate::{clients, corbeille, diskorg, drives, fsops, projects, scan};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-pub const HOME: &str = "SAUVEGARDES";
+/// Un nom à nous : « SAUVEGARDES » tout court est souvent déjà un dossier du photographe, qui doit rester cherchable et rangeable.
+pub const HOME: &str = "SAUVEGARDES STUDIO 8";
 pub const KEEP: &str = "Ce dossier est une sauvegarde : l'application n'y change rien. Pour reprendre un fichier, ouvrez « Sauvegarde » dans le Menu.";
 const CARD: &str = "sauvegarde.json";
 const DISK: &str = "Disque";
@@ -39,6 +40,9 @@ const SPARE: u64 = 100 << 20;
 /// En dessous, on compare le contenu plutôt que de croire une date décalée : une fiche d'étoiles change
 /// sans changer de taille.
 const SMALL: u64 = 1 << 20;
+
+/// Empreintes mises à l'abri sur le disque tous les tant de fichiers, ou d'octets : autant de moins à relire après une coupure.
+const FLUSH: (usize, u64) = (200, 2_000_000_000);
 
 type R<T> = Result<T, String>;
 
@@ -83,21 +87,28 @@ fn resolve(base: &Path, rel: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// Le dossier des sauvegardes. Les disques ne distinguent pas les majuscules : il a pu en changer.
+pub fn is_home(name: &str) -> bool {
+    name.eq_ignore_ascii_case(HOME)
+}
+
 /// Ce chemin est-il le dossier des sauvegardes, ou dedans ?
 pub fn inside(p: &Path) -> bool {
-    p.ancestors().filter(|a| a.file_name().is_some_and(|n| n == HOME)).any(|a| {
+    p.ancestors().filter(|a| a.file_name().is_some_and(|n| is_home(&n.to_string_lossy()))).any(|a| {
         fs::read_dir(a).into_iter().flatten().flatten().any(|e| e.path().join(CARD).is_file())
     })
 }
 
+/// La sauvegarde d'un autre disque : deux disques qui se sauvegardent l'un l'autre grossiraient sans fin.
+fn other_backup(parent: &Path, path: &Path) -> bool {
+    parent.file_name().is_some_and(|n| is_home(&n.to_string_lossy())) && path.join(CARD).is_file()
+}
+
 /// Dossiers du système, et la corbeille de l'application.
-fn skip_dir(parent: &Path, name: &str, path: &Path) -> bool {
+fn skip_dir(parent: &Path, name: &str) -> bool {
     const SYS: &[&str] = &["$recycle.bin", "system volume information", "recycler", "recycled", "lost+found", ".trashes", ".spotlight-v100", ".fseventsd", ".temporaryitems", ".documentrevisions-v100"];
-    let up = |n: &str| parent.file_name().is_some_and(|p| p == n);
     let l = name.to_lowercase();
-    SYS.contains(&l.as_str()) || l.starts_with(".trash-") || (name == "corbeille" && up(drives::MARKER_DIR))
-        // La sauvegarde d'un autre disque : deux disques qui se sauvegardent l'un l'autre grossiraient sans fin.
-        || (up(HOME) && path.join(CARD).is_file())
+    SYS.contains(&l.as_str()) || l.starts_with(".trash-") || (name == "corbeille" && parent.file_name().is_some_and(|p| p == drives::MARKER_DIR))
 }
 
 fn skip_file(name: &str) -> bool {
@@ -131,6 +142,8 @@ struct Seen {
     empty: Vec<String>,
     unread: Vec<(String, String)>,
     links: usize,
+    /// Sauvegardes d'autres disques trouvées ici, laissées de côté.
+    others: Vec<String>,
 }
 
 /// Tous les fichiers sous `base/rel0`. Les liens ne sont pas suivis.
@@ -142,7 +155,7 @@ fn walk(base: &Path, rel0: &str, bar: &mut Bar, out: &mut Seen) -> R<()> {
             Ok(l) => l,
             Err(e) if rel == rel0 => return Err(e.to_string()),
             Err(e) => {
-                out.unread.push((rel, plain(&e.to_string())));
+                out.unread.push((rel, format!("dossier entier : {}", plain(&e.to_string()))));
                 continue;
             }
         };
@@ -158,7 +171,9 @@ fn walk(base: &Path, rel0: &str, bar: &mut Bar, out: &mut Seen) -> R<()> {
             if t.is_symlink() {
                 out.links += 1;
             } else if t.is_dir() {
-                if !skip_dir(&dir, &name, &path) {
+                if other_backup(&dir, &path) {
+                    out.others.push(name);
+                } else if !skip_dir(&dir, &name) {
                     none = false;
                     todo.push((path, r));
                 }
@@ -213,7 +228,10 @@ fn kept(home: &Path, bar: &mut Bar) -> R<Vec<Rec>> {
     }
     let known = index(home);
     for r in &mut s.files {
-        r.hash = known.get(&key(&r.rel)).filter(|k| k.size == r.size && gap(k.time, r.time).is_some()).and_then(|k| k.hash);
+        if let Some(k) = known.get(&key(&r.rel)).filter(|k| k.size == r.size && gap(k.time, r.time).is_some()) {
+            // L'heure exacte lue sur le disque d'origine, pas celle que le disque de sauvegarde a arrondie.
+            (r.hash, r.time) = (k.hash, k.time);
+        }
     }
     Ok(s.files)
 }
@@ -287,7 +305,7 @@ fn go(b: u64) -> String {
 
 fn room(home: &Path, need: u64) -> R<()> {
     match fsops::free_space(home) {
-        Some(free) if need > free => Err(format!("Pas assez de place sur le disque de sauvegarde : il manque {} (il faut {}, il reste {}). Libérez de la place ou choisissez un disque plus grand, puis recommencez.", go(need - free), go(need), go(free))),
+        Some(free) if need > free => Err(format!("Pas assez de place sur le disque de sauvegarde : il manque {} (il faut {}, il reste {}). Libérez de la place dans vos autres dossiers de ce disque, ou choisissez un disque plus grand, puis recommencez.", go(need - free), go(need), go(free))),
         _ => Ok(()),
     }
 }
@@ -349,20 +367,19 @@ fn run_path(home: &Path, id: &str) -> PathBuf {
     home.join(RUNS).join(format!("{id}.jsonl"))
 }
 
+/// La première ligne d'un passage : ses chiffres, et ce qui n'a pas pu être copié.
+fn first_line(home: &Path, id: &str) -> Option<First> {
+    let mut l = String::new();
+    std::io::BufReader::new(fs::File::open(run_path(home, id)).ok()?).read_line(&mut l).ok()?;
+    serde_json::from_str::<First>(&l).ok().filter(|x| x.head.id == id)
+}
+
 /// Un passage écrit juste avant une coupure, pas encore dans la fiche.
 fn missed_runs(home: &Path, c: &mut Card) {
     for e in fs::read_dir(home.join(RUNS)).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let Some(id) = n.strip_suffix(".jsonl").filter(|id| !n.starts_with("._") && !c.runs.iter().any(|r| r.id == *id)) else { continue };
-        let Ok(f) = fs::File::open(e.path()) else { continue };
-        let mut l = String::new();
-        if std::io::BufReader::new(f).read_line(&mut l).is_ok() {
-            if let Ok(x) = serde_json::from_str::<First>(&l) {
-                if x.head.id == id {
-                    c.runs.push(x.head);
-                }
-            }
-        }
+        c.runs.extend(first_line(home, id).map(|x| x.head));
     }
     c.runs.sort_by_key(|r| r.date);
 }
@@ -370,7 +387,10 @@ fn missed_runs(home: &Path, c: &mut Card) {
 /// Les fichiers du disque à ce passage.
 fn listed(home: &Path, run: &str) -> R<Arc<Vec<Rec>>> {
     static LAST: Mutex<Option<(PathBuf, Arc<Vec<Rec>>)>> = Mutex::new(None);
-    let c = card(home).ok_or("sauvegarde introuvable : le disque est peut-être débranché")?;
+    let mut c = card(home).ok_or("sauvegarde introuvable : le disque est peut-être débranché")?;
+    if !c.runs.iter().any(|r| r.id == run) {
+        missed_runs(home, &mut c);
+    }
     let id = c.runs.iter().find(|r| r.id == run).map(|r| r.like.clone().unwrap_or_else(|| r.id.clone())).ok_or("cette date n'est plus dans l'historique")?;
     let p = run_path(home, &id);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -466,7 +486,16 @@ struct Both {
     /// Ce fichier gardé est aussi sur le disque, au même endroit.
     used: Vec<bool>,
     by_size: HashMap<u64, Vec<usize>>,
+    /// Fichiers du disque gardés sous un autre nom : le leur se confond avec celui d'un autre.
+    alias: HashMap<usize, String>,
     failed: Vec<(String, String)>,
+}
+
+/// « photo.NEF » -> « photo [2].NEF »
+fn numbered(rel: &str, n: usize) -> String {
+    let name = rel.rfind('/').map_or(0, |i| i + 1);
+    let dot = rel[name..].rfind('.').filter(|&i| i > 0).map_or(rel.len(), |i| name + i);
+    format!("{} [{n}]{}", &rel[..dot], &rel[dot..])
 }
 
 fn compare(src: &Path, home: Option<&Path>, bar: &mut Bar) -> R<Both> {
@@ -474,6 +503,18 @@ fn compare(src: &Path, home: Option<&Path>, bar: &mut Bar) -> R<Both> {
     walk(src, "", bar, &mut seen)?;
     seen.files.sort_by(|a, b| a.rel.cmp(&b.rel));
     let have = home.map_or(Ok(vec![]), |h| kept(h, bar))?;
+    // Deux noms qu'on croit pareils : « Éloïse » écrit par un Mac et par un PC, ou une majuscule. Le deuxième est gardé sous un nom à lui.
+    let mut keys: Vec<String> = seen.files.iter().map(|f| key(&f.rel)).collect();
+    let all: HashSet<String> = keys.iter().cloned().collect();
+    let (mut taken, mut alias) = (HashSet::with_capacity(keys.len()), HashMap::new());
+    for (i, k) in keys.iter_mut().enumerate() {
+        if !taken.insert(k.clone()) {
+            let name = (2..).map(|n| numbered(&seen.files[i].rel, n)).find(|n| !all.contains(&key(n)) && !taken.contains(&key(n))).unwrap_or_default();
+            *k = key(&name);
+            taken.insert(k.clone());
+            alias.insert(i, name);
+        }
+    }
     let pre = key(DISK) + "/";
     let live: HashMap<String, usize> = have.iter().enumerate().filter_map(|(i, r)| Some((key(&r.rel).strip_prefix(&pre)?.to_string(), i))).collect();
     let mut by_size: HashMap<u64, Vec<usize>> = HashMap::new();
@@ -482,8 +523,8 @@ fn compare(src: &Path, home: Option<&Path>, bar: &mut Bar) -> R<Both> {
     }
     // Un décalage d'heure se voit sur beaucoup de fichiers à la fois ; un seul fichier décalé a pu changer.
     let (mut shifts, mut pairs) = (HashMap::<i64, usize>::new(), 0);
-    for f in &seen.files {
-        if let Some(r) = live.get(&key(&f.rel)).map(|&i| &have[i]).filter(|r| r.size == f.size) {
+    for (f, k) in seen.files.iter().zip(&keys) {
+        if let Some(r) = live.get(k).map(|&i| &have[i]).filter(|r| r.size == f.size) {
             pairs += 1;
             if let Some(q) = gap(f.time, r.time) {
                 *shifts.entry(q).or_default() += 1;
@@ -492,32 +533,28 @@ fn compare(src: &Path, home: Option<&Path>, bar: &mut Bar) -> R<Both> {
     }
     let shifted = |q: i64| q == 0 || shifts.get(&q).is_some_and(|&n| n >= 3 && n * 10 >= pairs);
     let mut used = vec![false; have.len()];
-    let mut failed = Vec::new();
-    let mut names = HashMap::new();
-    let state = seen.files.iter().map(|f| {
-        let k = key(&f.rel);
-        if let Some(other) = names.insert(k.clone(), &f.rel) {
-            failed.push((f.rel.clone(), format!("même nom que « {other} », à une majuscule près : renommez l'un des deux")));
-            return State::Left;
-        }
-        match live.get(&k) {
-            Some(&i) if have[i].size == f.size => match gap(f.time, have[i].time) {
-                Some(0) => State::Same(i),
-                Some(q) if f.size > SMALL && shifted(q) => State::Same(i),
-                _ => State::Check(i),
-            },
-            _ => State::Todo,
-        }
+    let state = seen.files.iter().zip(&keys).map(|(f, k)| match live.get(k) {
+        Some(&i) if have[i].size == f.size => match gap(f.time, have[i].time) {
+            // Des étoiles changées deux fois en deux secondes : même taille, presque la même heure.
+            _ if f.size <= SMALL => if f.time == have[i].time { State::Same(i) } else { State::Check(i) },
+            Some(q) if shifted(q) => State::Same(i),
+            _ => State::Check(i),
+        },
+        _ => State::Todo,
     }).collect::<Vec<_>>();
     for s in &state {
         if let State::Same(i) | State::Check(i) = s {
             used[*i] = true;
         }
     }
-    Ok(Both { src: seen, have, live, state, used, by_size, failed })
+    Ok(Both { src: seen, have, live, state, used, by_size, alias, failed: vec![] })
 }
 
 impl Both {
+    /// Où ce fichier du disque est rangé, sous `Disque/`.
+    fn place(&self, i: usize) -> &str {
+        self.alias.get(&i).unwrap_or(&self.src.files[i].rel)
+    }
     /// Fichiers gardés qui pourraient être celui-ci, rangé ailleurs depuis : même taille, même date.
     fn candidates(&self, f: &Rec) -> Vec<usize> {
         self.by_size.get(&f.size).into_iter().flatten().copied().filter(|&i| !self.used[i] && gap(f.time, self.have[i].time).is_some()).collect()
@@ -547,6 +584,8 @@ pub struct Plan {
     missing: u64,
     unread: usize,
     links: usize,
+    /// Sauvegardes d'autres disques, qui ne seront pas copiées.
+    others: Vec<String>,
     /// Octets par seconde, d'après le dernier passage.
     speed: Option<u64>,
 }
@@ -572,9 +611,9 @@ fn plan(src: &Path, dst: &Path, say: &mut dyn FnMut(&Progress), stop: &AtomicBoo
     let mut bar = Bar::new(say, stop);
     let b = compare(src, home.as_ref().map(|h| h.0.as_path()), &mut bar)?;
     let free = fsops::free_space(dst);
-    let mut p = Plan { first: home.as_ref().is_none_or(|h| h.1.runs.is_empty()), files: b.src.files.len(), bytes: b.src.files.iter().map(|f| f.size).sum(), unread: b.src.unread.len() + b.failed.len(), links: b.src.links, ..Default::default() };
-    for (f, s) in b.src.files.iter().zip(&b.state) {
-        let there = b.live.contains_key(&key(&f.rel));
+    let mut p = Plan { first: home.as_ref().is_none_or(|h| h.1.runs.is_empty()), files: b.src.files.len(), bytes: b.src.files.iter().map(|f| f.size).sum(), unread: b.src.unread.len() + b.failed.len(), links: b.src.links, others: b.src.others.clone(), ..Default::default() };
+    for (i, (f, s)) in b.src.files.iter().zip(&b.state).enumerate() {
+        let there = b.live.contains_key(&key(b.place(i)));
         match s {
             State::Todo if !b.candidates(f).is_empty() => p.moved += 1,
             State::Todo | State::Check(_) => {
@@ -615,7 +654,10 @@ struct Run<'a> {
     when: String,
     b: Both,
     bar: Bar<'a>,
-    log: fs::File,
+    /// Fermé avant de réécrire les empreintes : Windows ne remplace pas un fichier ouvert sur un disque exFAT.
+    log: Option<fs::File>,
+    /// Fichiers et octets notés depuis la dernière mise à l'abri des empreintes.
+    unsaved: (usize, u64),
     head: Head,
     /// Numéro des copies dans « En cours ».
     temp: usize,
@@ -645,7 +687,13 @@ impl Run<'_> {
 
     fn note(&mut self, j: usize) {
         // Une ligne perdue se recalcule au prochain passage.
-        let _ = self.log.write_all(self.b.have[j].line().as_bytes());
+        let Some(log) = &mut self.log else { return };
+        let _ = log.write_all(self.b.have[j].line().as_bytes());
+        self.unsaved = (self.unsaved.0 + 1, self.unsaved.1 + self.b.have[j].size);
+        if self.unsaved.0 >= FLUSH.0 || self.unsaved.1 >= FLUSH.1 {
+            let _ = fsops::flush(log);
+            self.unsaved = (0, 0);
+        }
     }
 
     /// Change un fichier gardé de place dans la sauvegarde. La place visée est libre.
@@ -715,15 +763,16 @@ impl Run<'_> {
     fn settle(&mut self, i: usize, j: usize) {
         self.b.state[i] = State::Same(j);
         self.b.used[j] = true;
-        self.b.live.insert(key(&self.b.src.files[i].rel), j);
+        self.b.live.insert(key(self.b.place(i)), j);
     }
 
-    /// Même nom et même taille : le contenu dit s'il a changé. Empreinte perdue dans une coupure : recalculée.
+    /// Même nom et même taille : le contenu dit s'il a changé. Empreinte perdue dans une coupure : recalculée,
+    /// et comparée à l'original, car la coupure a pu abîmer la copie sans changer sa taille.
     fn check(&mut self, i: usize) -> Result<(), Halt> {
         let (f, st) = (self.b.src.files[i].clone(), self.b.state[i]);
-        let (j, ask) = match st {
-            State::Check(j) => (j, true),
-            State::Same(j) if self.b.have[j].hash.is_none() => (j, false),
+        let j = match st {
+            State::Check(j) => j,
+            State::Same(j) if self.b.have[j].hash.is_none() => j,
             _ => return Ok(()),
         };
         let from = self.bar.half;
@@ -741,7 +790,7 @@ impl Run<'_> {
             }
             self.note(j);
         }
-        if ask && self.b.state[i] != State::Todo {
+        if self.b.state[i] != State::Todo {
             match self.bar.hash(&at_source(&self.src, &f.rel)) {
                 Ok(h) if Some(h) == self.b.have[j].hash => {
                     if let Ok(x) = fs::File::options().write(true).open(&kept) {
@@ -779,6 +828,7 @@ impl Run<'_> {
                 return Ok(());
             }
         };
+        let place = self.b.place(i).to_string();
         for j in self.b.candidates(&f) {
             if self.b.have[j].hash.is_none() {
                 match self.bar.hash(&at(&self.home, &self.b.have[j].rel)) {
@@ -794,7 +844,7 @@ impl Run<'_> {
                 continue;
             }
             let was = key(&self.b.have[j].rel);
-            let done = self.make_way(&f.rel).and_then(|_| self.shift(j, format!("{DISK}/{}", f.rel)));
+            let done = self.make_way(&place).and_then(|_| self.shift(j, format!("{DISK}/{place}")));
             if let Err(e) = done {
                 let e = self.because(e.to_string(), 0)?;
                 self.fail(i, e);
@@ -827,11 +877,12 @@ impl Run<'_> {
             }
             Ok(h)
         });
-        let was = self.b.live.contains_key(&key(&f.rel));
-        let rel = format!("{DISK}/{}", f.rel);
+        let place = self.b.place(i).to_string();
+        let was = self.b.live.contains_key(&key(&place));
+        let rel = format!("{DISK}/{place}");
         let done = got.and_then(|h| {
             // Vérifiée avant de toucher à l'ancienne version : une coupure ici laisse l'une ou l'autre.
-            self.make_way(&f.rel).and_then(|_| {
+            self.make_way(&place).and_then(|_| {
                 let to = at(&self.home, &rel);
                 fs::create_dir_all(to.parent().unwrap_or(&self.home))?;
                 corbeille::patient(&tmp, &to)
@@ -899,23 +950,29 @@ impl Run<'_> {
 
     /// Écrit le passage dans l'historique, puis la fiche et les empreintes.
     fn finish(&mut self, complete: bool, t0: Instant) -> R<()> {
+        self.log = None;
         let b = &self.b;
         let mut list: Vec<Rec> = Vec::with_capacity(b.src.files.len());
-        for (f, s) in b.src.files.iter().zip(&b.state) {
+        let mut now = HashSet::new();
+        for (i, (f, s)) in b.src.files.iter().zip(&b.state).enumerate() {
+            let k = key(b.place(i));
             match s {
                 State::Same(j) => list.push(Rec { hash: b.have[*j].hash, ..f.clone() }),
                 // Pas (encore) copié : la dernière version connue.
-                _ => list.extend(b.live.get(&key(&f.rel)).map(|&j| Rec { rel: f.rel.clone(), ..b.have[j].clone() })),
+                _ => list.extend(b.live.get(&k).map(|&j| Rec { rel: f.rel.clone(), ..b.have[j].clone() })),
             }
+            now.insert(k);
         }
         for (d, _) in &b.src.unread {
             let d = key(d);
-            list.extend(b.live.iter().filter(|(k, _)| below(k, &d)).map(|(_, &j)| Rec { rel: b.have[j].rel[DISK.len() + 1..].to_string(), ..b.have[j].clone() }));
+            for (k, &j) in b.live.iter().filter(|(k, _)| below(k, &d)) {
+                list.push(Rec { rel: b.have[j].rel[DISK.len() + 1..].to_string(), ..b.have[j].clone() });
+                now.insert(k.clone());
+            }
         }
         list.sort_by(|a, b| a.rel.cmp(&b.rel));
         list.dedup_by(|a, b| a.rel == b.rel);
         let lines: String = list.iter().map(Rec::line).collect();
-        let now: std::collections::HashSet<String> = list.iter().map(|r| key(&r.rel)).collect();
         let mut c = card(&self.home).ok_or("le disque de sauvegarde ne répond plus")?;
         let h = &mut self.head;
         h.files = list.len();
@@ -936,10 +993,12 @@ impl Run<'_> {
         }
         c.open = !complete;
         c.name = self.name.clone();
+        save_card(&self.home, &c)?;
+        // Seulement pour raccourcir ce fichier : ses lignes ajoutées au fil du passage suffisent.
         let all: String = b.have.iter().filter(|r| r.hash.is_some()).map(Rec::line).collect();
         let p = index_path(&self.home);
-        crate::write_safe(&p.with_extension("s8tmp"), &p, all.as_bytes())?;
-        save_card(&self.home, &c)
+        let _ = crate::write_safe(&p.with_extension("s8tmp"), &p, all.as_bytes());
+        Ok(())
     }
 }
 
@@ -988,7 +1047,7 @@ fn run(src: &Path, dst: &Path, when: &str, say: &mut dyn FnMut(&Progress), stop:
     // Après une ligne coupée par une panne.
     log.write_all(b"\n").map_err(write)?;
     let head = Head { id: when.clone(), date: projects::now(), ..Default::default() };
-    let mut r = Run { src: src.to_path_buf(), id: cfg.id, name: cfg.name, home, when, b, bar, log, head, temp: 0 };
+    let mut r = Run { src: src.to_path_buf(), id: cfg.id, name: cfg.name, home, when, b, bar, log: Some(log), unsaved: (0, 0), head, temp: 0 };
     let end = r.work();
     // Débranché : rien à écrire, le prochain passage relit les disques.
     let noted = r.finish(end.is_ok(), t0);
@@ -1068,7 +1127,9 @@ fn restore(home: &Path, run: &str, path: &str, dest: &Path, whole: bool, say: &m
     if list.is_empty() {
         return Err("rien à remettre ici".into());
     }
-    let need: u64 = list.iter().filter(|(_, to)| !to.exists()).map(|(f, _)| f.size + CLUSTER).sum();
+    let fits = |p: &Path, f: &Rec| fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == f.size);
+    let taken = |p: &PathBuf| fs::symlink_metadata(p).is_ok();
+    let need: u64 = list.iter().filter(|(f, to)| !fsops::names(to).take_while(taken).any(|p| fits(&p, f))).map(|(f, _)| f.size + CLUSTER).sum();
     fsops::room(dest, need)?;
     let mut by: HashMap<(u64, u64), Vec<String>> = HashMap::new();
     for r in index(home).into_values() {
@@ -1081,12 +1142,14 @@ fn restore(home: &Path, run: &str, path: &str, dest: &Path, whole: bool, say: &m
     for (f, to) in list {
         let from = bar.half;
         bar.p.name = f.rel.clone();
-        let there = fs::symlink_metadata(&to).is_ok();
-        if there && fs::metadata(&to).is_ok_and(|m| m.is_file() && m.len() == f.size) && f.hash.is_some() && bar.hash(&to).ok() == f.hash {
+        let there = taken(&to);
+        // Déjà là, ou déjà remis à côté (« nom (2) ») par un essai arrêté en route.
+        if f.hash.is_some() && fsops::names(&to).take_while(taken).any(|p| !stop.load(Relaxed) && fits(&p, f) && bar.hash(&p).ok() == f.hash) {
             out.there += 1;
             bar.past(from, f.size);
             continue;
         }
+        bar.half = from;
         let target = fsops::unique(to);
         let mut why = "introuvable dans la sauvegarde".to_string();
         let mut done = false;
@@ -1240,6 +1303,12 @@ pub async fn sauvegarde_browse(home: String, run: String, path: String) -> R<Vec
     crate::blocking(move || browse(Path::new(&home), &run, &path)).await
 }
 
+/// Ce que ce passage n'a pas pu copier, et pourquoi.
+#[tauri::command]
+pub async fn sauvegarde_failed(home: String, run: String) -> R<Vec<(String, String)>> {
+    crate::blocking(move || first_line(Path::new(&home), &run).map(|f| f.failed).ok_or("liste introuvable : le disque est peut-être débranché".into())).await
+}
+
 /// `dest` : un dossier choisi ; sans lui, à sa place sur le disque d'origine.
 #[tauri::command]
 pub async fn sauvegarde_restore(app: AppHandle, home: String, run: String, path: String, dest: Option<String>, job: String) -> R<Restored> {
@@ -1335,16 +1404,17 @@ mod tests {
         put(&l.a, "CLIENTS/Léa/PHOTOS/Shooting 1/RAW/Lea_0001.xmp", "5 étoiles", T0 + 5);
         put(&l.a, "CLIENTS/Léa/PHOTOS/Shooting 1/.planche.json", "{}", T0);
         put(&l.a, "retouches pas concerné/a.tif", "tif", T0);
-        for junk in ["$RECYCLE.BIN/x.NEF", "System Volume Information/x", ".Trashes/501/x", ".Spotlight-V100/x", ".fseventsd/x", ".planche/corbeille/17/x.NEF", "CLIENTS/._Lea", "CLIENTS/.DS_Store", "SAUVEGARDES/Autre/Disque/x.NEF"] {
+        for junk in ["$RECYCLE.BIN/x.NEF", "System Volume Information/x", ".Trashes/501/x", ".Spotlight-V100/x", ".fseventsd/x", ".planche/corbeille/17/x.NEF", "CLIENTS/._Lea", "CLIENTS/.DS_Store", "SAUVEGARDES studio 8/Autre/Disque/x.NEF"] {
             put(&l.a, junk, "à laisser", T0);
         }
-        put(&l.a, "SAUVEGARDES/Autre/sauvegarde.json", "{}", T0);
+        put(&l.a, "SAUVEGARDES studio 8/Autre/sauvegarde.json", "{}", T0);
         fs::create_dir_all(l.a.join("CLIENTS/Awa/SELECTION")).unwrap();
 
         let stop = AtomicBool::new(false);
         let p = plan(&l.a, &l.b, &mut |_| {}, &stop).unwrap();
         // Les quatre fichiers et la fiche du disque.
         assert_eq!((p.first, p.files, p.todo, p.moved, p.missing), (true, 5, 5, 0, 0));
+        assert_eq!(p.others, ["Autre"], "et c'est dit");
         assert!(!l.b.join(HOME).exists(), "regarder n'écrit rien");
 
         let o = l.run("2027-01-02 18h30");
@@ -1529,6 +1599,10 @@ mod tests {
         assert_eq!(read(&l.a.join("CLIENTS/Awa/a.tif")).as_deref(), Some("après"));
         assert_eq!(read(&l.a.join("CLIENTS/Awa/a (2).tif")).as_deref(), Some("avant"));
         assert_eq!(read(&l.a.join("CLIENTS/Awa/c.tif")).as_deref(), Some("perdu"));
+        // Recommencer (un disque débranché en route) n'ajoute pas « a (3) ».
+        let r = restore(&l.home(), "un", "CLIENTS/Awa", &l.a, true, &mut |_| {}, &stop).unwrap();
+        assert_eq!((r.copied, r.there, r.beside.len()), (0, 3, 0), "{r:?}");
+        assert!(!l.a.join("CLIENTS/Awa/a (3).tif").exists());
         // Une copie abîmée n'est pas rendue comme si de rien n'était.
         put(&l.home(), "Disque/CLIENTS/Awa/b.tif", "PAREIL", T0);
         let to = l.dir.join("dossier");
@@ -1604,6 +1678,90 @@ mod tests {
         assert!(resolve(&l.home(), "Disque/CLIENTS/Le\u{301}a/a.NEF").is_some());
     }
 
+    /// Un disque exFAT passé du Mac au PC : deux dossiers qu'on croit identiques à l'écran.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn two_names_that_look_the_same_are_both_kept() {
+        let l = lab("jumeaux");
+        let (mac, pc) = ("CLIENTS/E\u{301}loi/a.NEF", "CLIENTS/\u{c9}loi/a.NEF");
+        put(&l.a, mac, "du Mac", T0);
+        put(&l.a, pc, "du PC", T0);
+        put(&l.a, "CLIENTS/\u{c9}loi/a [2].NEF", "déjà pris", T0);
+        let o = l.run("un");
+        assert_eq!((counts(&o), o.head.gone), ((4, 0, 0, 0), 0), "{o:?}");
+        assert!(["du Mac", "du PC", "déjà pris"].iter().all(|c| l.contents().contains(*c)));
+        let o = l.run("deux");
+        assert_eq!((counts(&o), o.head.gone), ((0, 0, 0, 0), 0), "toujours les mêmes places : {o:?}");
+        let to = l.dir.join("repris");
+        restore(&l.home(), "deux", "", &to, true, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!((read(&to.join(mac)).as_deref(), read(&to.join(pc)).as_deref()), (Some("du Mac"), Some("du PC")));
+        // L'un des deux renommé : l'autre reprend le vrai nom, sans recopie.
+        fs::rename(l.a.join("CLIENTS/E\u{301}loi"), l.a.join("CLIENTS/Autre")).unwrap();
+        let o = l.run("trois");
+        assert_eq!((o.head.copied, o.failed.len()), (0, 0), "{o:?}");
+        assert_eq!(listed(&l.home(), "trois").unwrap().len(), 4);
+        assert!(["du Mac", "du PC", "déjà pris"].iter().all(|c| l.contents().contains(*c)));
+    }
+
+    #[test]
+    fn stars_changed_twice_within_two_seconds_are_saved() {
+        let l = lab("etoiles");
+        put(&l.a, "Awa.xmp", "3", T0);
+        l.run("un");
+        put(&l.a, "Awa.xmp", "4", T0 + 1_500);
+        // Le disque de sauvegarde arrondit les dates à deux secondes : rien n'est relu pour autant.
+        put(&l.a, "b.xmp", "5", T0 + 1_001);
+        assert_eq!(counts(&l.run("deux")), (1, 1, 0, 0));
+        assert_eq!(l.saved("Awa.xmp").as_deref(), Some("4"));
+        put(&l.home(), "Disque/b.xmp", "5", T0);
+        let mut read = 0;
+        run(&l.a, &l.b, "trois", &mut |p| if p.step == "verifie" { read = p.total }, &AtomicBool::new(false)).unwrap();
+        assert_eq!(read, 0);
+    }
+
+    #[test]
+    fn a_copy_damaged_by_a_power_cut_is_made_again() {
+        let l = lab("abimee");
+        put(&l.a, "film.mov", "images", T0);
+        l.run("un");
+        // Bonne taille, bonne date, contenu perdu, et l'empreinte n'a pas eu le temps d'être écrite.
+        put(&l.home(), "Disque/film.mov", "\0\0\0\0\0\0", T0);
+        fs::remove_file(index_path(&l.home())).unwrap();
+        assert_eq!(l.run("deux").failed.len(), 0);
+        assert_eq!(l.saved("film.mov").as_deref(), Some("images"));
+    }
+
+    #[test]
+    fn a_cut_before_the_card_or_the_index_loses_nothing() {
+        let l = lab("fiche");
+        put(&l.a, "a.NEF", "a", T0);
+        let before = { l.run("un"); card(&l.home()).unwrap() };
+        put(&l.a, "b.NEF", "bb", T0);
+        // Empreintes impossibles à réécrire : la sauvegarde est bonne, et le dit.
+        fs::create_dir(index_path(&l.home()).with_extension("s8tmp")).unwrap();
+        l.run("deux");
+        assert!(!card(&l.home()).unwrap().open);
+        assert!(index(&l.home()).contains_key("disque/b.nef"));
+        // Courant coupé entre l'historique et la fiche : la date se regarde et se reprend quand même.
+        save_card(&l.home(), &before).unwrap();
+        assert_eq!(browse(&l.home(), "deux", "").unwrap().iter().filter(|i| !i.dir).count(), 2);
+        let to = l.dir.join("repris");
+        assert_eq!(restore(&l.home(), "deux", "b.NEF", &to, false, &mut |_| {}, &AtomicBool::new(false)).unwrap().copied, 1);
+        assert!(listed(&l.home(), "jamais").is_err());
+    }
+
+    #[test]
+    fn a_folder_of_the_photographer_named_sauvegardes_stays_his() {
+        let l = lab("sien");
+        put(&l.b, "Sauvegardes/vieux téléphone/a.jpg", "à lui", T0);
+        put(&l.a, "a.NEF", "a", T0);
+        l.run("un");
+        let his = l.b.join("Sauvegardes");
+        assert!(crate::shoots::subdirs(&l.b).contains(&his) && drives::check_off_limits(&[&his]).is_ok() && !inside(&his));
+        assert!(!drives::off_limits_name("SAUVEGARDES") && drives::off_limits_name("Sauvegardes Studio 8"));
+        assert!(drives::check_off_limits(&[l.b.join(HOME)]).is_err() && inside(&l.home()));
+    }
+
     #[test]
     fn an_unreadable_file_is_listed_and_the_rest_goes_on() {
         let l = lab("illisible");
@@ -1616,6 +1774,7 @@ mod tests {
         let o = run(&l.a, &l.b, "deux", &mut |p| if p.step == "copie" { let _ = fs::remove_file(l.a.join("a.NEF")); }, &AtomicBool::new(false)).unwrap();
         assert_eq!((counts(&o), o.failed[0].0.as_str()), ((1, 0, 0, 1), "a.NEF"));
         assert!(o.head.complete && o.head.bad == 1);
+        assert_eq!(first_line(&l.home(), "deux").unwrap().failed, o.failed, "la liste se rouvre plus tard");
         // La version d'avant est intacte, et reste dans la liste de ce jour.
         assert_eq!(l.saved("a.NEF").as_deref(), Some("a"));
         assert!(listed(&l.home(), "deux").unwrap().iter().any(|r| r.rel == "a.NEF" && r.size == 1));

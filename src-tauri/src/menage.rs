@@ -121,7 +121,7 @@ fn walk(root: &Path, start: &str, now: u64, job: &str, prog: &mut Prog) -> Resul
             n.lock = match diskorg::ext_of(&name).as_str() {
                 "app" => Some("Application"),
                 e if diskorg::PACKAGES.contains(&e) => Some("Bibliothèque d'un logiciel"),
-                _ if name == crate::sauvegarde::HOME => Some("Vos sauvegardes : je n'y touche pas"),
+                _ if crate::sauvegarde::is_home(&name) => Some("Vos sauvegardes : je n'y touche pas"),
                 _ if drives::off_limits_name(&name) => Some("« Pas concerné » : je n'y touche pas"),
                 _ if exports.contains(&diskorg::fold(&rel)) || diskorg::retouch_dir(&name) || diskorg::finished_rel(&l, &rel) => Some("Retouches ou livraison"),
                 _ => None,

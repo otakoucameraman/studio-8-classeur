@@ -59,7 +59,7 @@ fn rank(q: &[String], name: &str, rel: &str) -> Option<u8> {
 fn skip_dir(name: &str, depth: usize) -> bool {
     let l = name.to_lowercase();
     scan::is_hidden(name)
-        || name == crate::sauvegarde::HOME
+        || crate::sauvegarde::is_home(name)
         || ["captureone", "appdata", "thmbnl"].contains(&l.as_str())
         || [".lrdata", ".app", ".photoslibrary", ".fcpbundle", ".cocatalog"].iter().any(|e| l.ends_with(e))
         || (depth == 0 && ["windows", "program files", "program files (x86)", "programdata", "recovery", "perflogs"].contains(&l.as_str()))

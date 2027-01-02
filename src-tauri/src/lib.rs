@@ -1474,6 +1474,7 @@ pub fn run() {
             sauvegarde::sauvegarde_run,
             sauvegarde::sauvegarde_stop,
             sauvegarde::sauvegarde_browse,
+            sauvegarde::sauvegarde_failed,
             sauvegarde::sauvegarde_restore,
             load_settings,
             save_settings,

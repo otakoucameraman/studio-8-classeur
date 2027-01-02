@@ -49,8 +49,8 @@ export async function sauvegarder(src: Volume, dst: Volume): Promise<void> {
 }
 
 function pasCopies(nom: string, l: [string, string][]) {
-  const m = modal(`« ${nom} » est sauvegardé, sauf ${fichiers(l.length)}`);
-  m.body.append(h("p", "Tout le reste est copié et vérifié. Je réessaierai ceux-là la prochaine fois."),
+  const m = modal(`« ${nom} » est sauvegardé, sauf ${plural(l.length, "élément")}`);
+  m.body.append(h("p", "Tout le reste est copié et vérifié. Je réessaierai ceux-là la prochaine fois. D'ici là, gardez-les bien sur leur disque."),
     h("div.arc-list", ...l.slice(0, 200).map(([p, why]) => h("div.sv-rate", h("span", p || "Disque"), h("span.small.muted", why)))),
     l.length > 200 ? h("p.small.muted", `… et ${l.length - 200} autres.`) : "");
   m.foot.append(h("div.grow"), h("button.primary", { onclick: () => m.close() }, "D'accord"));
@@ -89,14 +89,15 @@ export class SauvegardePage {
   }
 
   private carte(s: Sauvegarde) {
-    const src = aCe(s.source), dst = aCe(s.archive), fini = [...s.runs].reverse().find((r) => r.complete), dernier = s.runs[s.runs.length - 1], run = encours.get(s.id);
+    const src = aCe(s.source), dst = aCe(s.archive), fini = [...s.runs].reverse().find((r) => r.complete), dernier = s.runs[s.runs.length - 1], run = encours.get(s.id), rates = fini && !run ? dernier.bad : 0;
     const pref = settings.sauvegardes[s.id];
     return h("section.card.sv-carte",
-      h("div.row", h("h2.grow", `${s.name}  →  ${nomDe(dst)}`), s.open && !run ? h("span.sv-etat.attente", "Pas terminée") : fini && !run ? h("span.sv-etat.ok", "✓ À l'abri") : null),
+      h("div.row", h("h2.grow", `${s.name}  →  ${nomDe(dst)}`), s.open && !run ? h("span.sv-etat.attente", "Pas terminée") : rates ? h("span.sv-etat.attente", "Presque tout est à l'abri") : fini && !run ? h("span.sv-etat.ok", "✓ À l'abri") : null),
       run ? this.avancement(run) : h("p", s.open
         ? "Elle s'est arrêtée avant la fin. Ce qui est copié est bon : elle continuera où elle en était."
         : fini ? `Dernière sauvegarde ${ago(dernier.date)} : ${resume(dernier)}. ${fichiers(dernier.files)}, ${fmtSize(dernier.bytes)}.` : "Pas encore commencée."),
-      fini && !run && dernier.bad ? h("p.small.muted", `${fichiers(dernier.bad)} n'${dernier.bad > 1 ? "ont" : "a"} pas pu être copié${dernier.bad > 1 ? "s" : ""} : je réessaierai.`) : null,
+      rates ? h("div.row", h("p.grow", `${plural(rates, "élément")} n'${rates > 1 ? "ont" : "a"} pas pu être copié${rates > 1 ? "s" : ""} : je réessaierai.`),
+        h("button", { onclick: () => void api.sauvegardePasCopies(s.home, dernier.id).then((l) => pasCopies(s.name, l), (e) => toast(String(e), "err")) }, "Voir la liste")) : null,
       run ? null : h("div.row.sv-actions",
         h("button.primary", { disabled: !src || !dst || s.running, onclick: () => void sauvegarder(src!, dst!) }, "Continuer la sauvegarde"),
         h("button", { disabled: !s.runs.length, onclick: () => remonter(s) }, "Retrouver un fichier d'avant")),
@@ -141,11 +142,12 @@ export class SauvegardePage {
   private compte() { return "Je compare les disques…" + (this.vus ? ` ${fichiers(this.vus)}` : ""); }
 
   private prevu(p: SauvePlan, dst: Volume) {
-    if (p.missing) return h("p.err-text", `Il manque ${fmtSize(p.missing)} sur « ${nomDe(dst)} » : il y a ${fmtSize(p.todoBytes)} à copier et ${fmtSize(p.free ?? 0)} de libre. Libérez de la place, ou choisissez un disque plus grand.`);
+    if (p.missing) return h("p.err-text", `Il manque ${fmtSize(p.missing)} sur « ${nomDe(dst)} » : il y a ${fmtSize(p.todoBytes)} à copier et ${fmtSize(p.free ?? 0)} de libre. Libérez de la place dans vos autres dossiers de ce disque, ou choisissez un disque plus grand.`);
     return [h("p", p.todo ? [h("strong", `${fichiers(p.todo)}, ${fmtSize(p.todoBytes)}`), ` à copier. Comptez à peu près ${duree(p.todoBytes / (p.speed || 60e6))}.`] : h("strong", "Tout est déjà sauvegardé."),
       p.moved ? ` ${fichiers(p.moved)} à remettre à ${p.moved > 1 ? "leur" : "sa"} nouvelle place, sans recopie.` : ""),
       h("p.small.muted", p.free !== null ? `${fmtSize(p.free)} libres sur « ${nomDe(dst)} ». ` : "", "Chaque fichier est vérifié. Vous pouvez mettre en pause : elle reprendra où elle en était.",
-        p.unread ? ` ${plural(p.unread, "élément")} illisible${p.unread > 1 ? "s" : ""} : je vous donnerai la liste.` : "", p.links ? ` ${plural(p.links, "raccourci")} ne ${p.links > 1 ? "seront" : "sera"} pas copié${p.links > 1 ? "s" : ""}.` : "")];
+        p.unread ? ` ${plural(p.unread, "élément")} illisible${p.unread > 1 ? "s" : ""} : je vous donnerai la liste.` : "", p.links ? ` ${plural(p.links, "raccourci")} ne ${p.links > 1 ? "seront" : "sera"} pas copié${p.links > 1 ? "s" : ""}.` : ""),
+      p.others.length ? h("p", `À savoir : ${p.others.length > 1 ? "les sauvegardes d'autres disques" : "la sauvegarde d'un autre disque"} (${p.others.join(", ")}) ne ${p.others.length > 1 ? "seront pas copiées" : "sera pas copiée"}. Pour en avoir une deuxième, branchez ce disque et sauvegardez-le directement.`) : null];
   }
 
   private choisir(de: string, vers: string) {
