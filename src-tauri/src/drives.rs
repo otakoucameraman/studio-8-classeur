@@ -35,7 +35,8 @@ pub struct Layout {
     /// Ancien réglage (lu pour compatibilité) : la logique suit `tree`.
     pub weekly: bool,
     /// Arborescence sous l'année : "jour" (Décembre/Awa - 12 décembre : par client et date),
-    /// "semaine" (12 - Décembre/Semaine 3 - …/Awa) ou "mois" (12 - Décembre/Awa).
+    /// "semaine" (12 - Décembre/Semaine 3 - …/Awa) ou "mois" (12 - Décembre/Awa). Depuis la version 5 :
+    /// "nom" (CLIENTS/Awa/PHOTOS/Shooting 1 : par ordre alphabétique, sans année ni mois).
     pub tree: String,
     /// Photos et rushes directement dans le dossier du projet : `photo_subdirs` / `video_subdirs`
     /// ne listent alors que les dossiers créés en plus (02_SELECTION…). Faux (ancienne
@@ -55,7 +56,44 @@ pub struct Layout {
 }
 
 impl Default for Layout {
+    /// Un disque neuf est rangé par nom. Les essais d'avant la version 5 décrivent le rangement par date.
     fn default() -> Self {
+        if cfg!(test) { Self::by_date() } else { Self::by_names() }
+    }
+}
+
+impl Layout {
+    /// CLIENTS/Awa/PHOTOS/Shooting 1/{RAW, SELECTION, TIF, JPEG} ; CLIENTS/Awa/VIDEOS/Tournage 1/{RUSHES, MONTAGE, EXPORTS}.
+    pub fn by_names() -> Self {
+        let mut l = Self::by_date();
+        l.to_names();
+        l
+    }
+
+    /// Les noms de dossiers choisis par le photographe restent ; PERSO devient MODELES.
+    fn to_names(&mut self) {
+        let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
+        self.tree = "nom".into();
+        self.weekly = false;
+        self.placeholders = 0;
+        self.raw_in_root = false;
+        self.photo_subdirs = list(&["RAW", "SELECTION", TIF, JPEG]);
+        self.video_subdirs = list(&["RUSHES", "MONTAGE", "EXPORTS"]);
+        for c in self.categories.iter_mut().filter(|c| c.key == "perso" && c.folder == "PERSO") {
+            c.folder = "MODELES".into();
+        }
+    }
+
+    /// Le rangement par date que ce disque suivait avant, pour reconnaître ce qui n'est pas encore rangé par nom.
+    pub fn before_names(&self) -> Self {
+        let mut l = Layout { tree: "jour".into(), raw_in_root: true, photo_subdirs: default_photo_subdirs(), video_subdirs: default_video_subdirs(), ..self.clone() };
+        for c in l.categories.iter_mut().filter(|c| c.key == "perso" && c.folder == "MODELES") {
+            c.folder = "PERSO".into();
+        }
+        l
+    }
+
+    fn by_date() -> Self {
         let cat = |k: &str, f: &str, p: &str| Category { key: k.into(), folder: f.into(), prefix: p.into() };
         Layout {
             photos: "PHOTOS".into(),
@@ -78,6 +116,10 @@ impl Default for Layout {
         }
     }
 }
+
+/// Dossiers des retouches dans un shooting rangé par nom.
+pub const TIF: &str = "TIF";
+pub const JPEG: &str = "JPEG";
 
 fn default_photo_subdirs() -> Vec<String> {
     vec!["02_SELECTION".into()]
@@ -122,15 +164,18 @@ pub enum Tree {
     Semaine,
     /// PHOTOS/CLIENTS/2026/12 - Décembre/<projet>
     Mois,
+    /// CLIENTS/Awa/PHOTOS/Shooting 1 (par ordre alphabétique)
+    Nom,
 }
 
-pub const LAYOUT_VERSION: u32 = 4;
+pub const LAYOUT_VERSION: u32 = 5;
 
 impl Layout {
     pub fn tree(&self) -> Tree {
         match self.tree.trim() {
             "semaine" => Tree::Semaine,
             "mois" => Tree::Mois,
+            "nom" => Tree::Nom,
             _ => Tree::Jour,
         }
     }
@@ -138,46 +183,15 @@ impl Layout {
     /// Met une ancienne fiche au format actuel. Ne touche à aucun dossier du disque.
     /// - Avant la version 3 (semaines, dossiers préparés, 01_RAW…) -> Année › Mois ›
     ///   « Client - date », photos directement dans le dossier du projet.
-    /// - Version 4 : plus de livraison ni d'export dans le projet, ils sont à part.
+    /// - Version 5 : par nom, sans année ni mois, les retouches dans le dossier du client.
     /// Renvoie vrai si la fiche a changé.
     pub fn migrate(&mut self) -> bool {
         if self.version >= LAYOUT_VERSION {
             return false;
         }
-        if self.version < 3 {
-            self.migrate_v3();
-        }
-        let had_export = self.video_subdirs.iter().any(|s| is_export_subdir(s));
-        self.photo_subdirs.retain(|s| !is_export_subdir(s));
-        self.video_subdirs.retain(|s| !is_export_subdir(s));
-        if had_export && !self.video_subdirs.iter().any(|s| work_core(s).starts_with("asset")) {
-            self.video_subdirs.push("03_ASSETS".into());
-        }
-        if self.photo_subdirs.is_empty() {
-            self.photo_subdirs = default_photo_subdirs();
-        }
-        if self.video_subdirs.is_empty() {
-            self.video_subdirs = default_video_subdirs();
-        }
+        self.to_names();
         self.version = LAYOUT_VERSION;
         true
-    }
-
-    fn migrate_v3(&mut self) {
-        // Liste absente de l'ancienne fiche : elle a déjà la valeur par défaut, rien à retirer.
-        let rest = |v: &[String], def: Vec<String>| -> Vec<String> {
-            if v == def.as_slice() {
-                return def;
-            }
-            let out: Vec<String> = v.iter().skip(1).filter(|s| !is_to_retouch(s)).cloned().collect();
-            if out.is_empty() { def } else { out }
-        };
-        self.photo_subdirs = rest(&self.photo_subdirs, default_photo_subdirs());
-        self.video_subdirs = rest(&self.video_subdirs, default_video_subdirs());
-        self.tree = "jour".into();
-        self.weekly = false;
-        self.placeholders = 0;
-        self.raw_in_root = true;
     }
 
     /// Dossiers créés dans un projet photo ou vidéo.
@@ -189,6 +203,11 @@ impl Layout {
     /// directement dans le projet, sinon le premier de la liste (01_RAW…).
     pub fn media_subdir(&self, video: bool) -> Option<&str> {
         if self.raw_in_root { None } else { self.subdirs(video).first().map(String::as_str) }
+    }
+
+    /// Où vont les fichiers finis d'un shooting rangé par nom.
+    pub fn finished_dir(&self, video: bool) -> &str {
+        if video { self.video_subdirs.iter().find(|s| is_export_subdir(s)).map_or("EXPORTS", String::as_str) } else { JPEG }
     }
 
     /// Dossier où arrivent les photos / rushes du projet `pdir`.
@@ -240,6 +259,56 @@ impl Layout {
             _ => name.trim().to_string(),
         }
     }
+
+    /// CLIENTS/Awa/PHOTOS/Shooting 1[/…] : (type, côté vidéo). `rel` : dossiers depuis la racine du disque.
+    pub fn named_shoot<'a>(&self, rel: impl IntoIterator<Item = &'a str>) -> Option<(String, bool)> {
+        use crate::shoots::fold;
+        let mut it = rel.into_iter();
+        let (cat, _, side, shoot) = (it.next()?, it.next()?, it.next()?, it.next()?);
+        if self.tree() != Tree::Nom || shoot_number(shoot).is_none() {
+            return None;
+        }
+        let video = fold(side) == fold(&self.videos);
+        if !video && fold(side) != fold(&self.photos) {
+            return None;
+        }
+        // Un type ajouté après l'enregistrement du disque prend son dossier par défaut.
+        let known = self.categories.iter().cloned().chain(Self::by_names().categories.into_iter().filter(|d| !self.categories.iter().any(|c| c.key == d.key)));
+        known.into_iter().find(|c| fold(&c.folder) == fold(cat)).map(|c| (c.key, video))
+    }
+}
+
+/// « Shooting 2 », « Tournage 1 », « Shooting 3 - DOT » : son numéro.
+pub fn shoot_number(name: &str) -> Option<u32> {
+    let f = crate::shoots::fold(name.trim());
+    let r = f.strip_prefix("shooting ").or_else(|| f.strip_prefix("tournage "))?;
+    let n: String = r.chars().take_while(char::is_ascii_digit).collect();
+    (n.len() <= 4 && matches!(r[n.len()..].chars().next(), None | Some(' '))).then(|| n.parse().ok()).flatten()
+}
+
+/// « Shooting » ou « Tournage », devant son numéro.
+pub fn shoot_word(video: bool) -> &'static str {
+    if video { "Tournage" } else { "Shooting" }
+}
+
+/// Ce dossier est-il un shooting rangé par nom (ou dedans) ? Rend le shooting et la disposition du disque.
+pub fn named_shoot_of(dir: &Path) -> Option<(PathBuf, Layout, bool)> {
+    let root = drive_root_of(dir)?;
+    let l = read_config(&root)?.layout;
+    let rel: Vec<String> = dir.strip_prefix(&root).ok()?.iter().map(|c| c.to_string_lossy().into_owned()).collect();
+    let (_, video) = l.named_shoot(rel.iter().map(String::as_str))?;
+    Some((rel[..4].iter().fold(root, |p, c| p.join(c)), l, video))
+}
+
+/// Le photographe a écrit « pas concerné » dans le nom de ce dossier, ou d'un dossier au-dessus : on n'y
+/// range rien, on n'y déplace rien, on n'y supprime rien.
+pub fn off_limits(path: &Path) -> bool {
+    path.iter().any(|c| off_limits_name(&c.to_string_lossy()))
+}
+
+pub fn off_limits_name(name: &str) -> bool {
+    let ws: String = crate::shoots::fold(name).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    ws.contains("pasconcerne") || ws.contains("nonconcerne")
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -497,7 +566,7 @@ pub fn month_folder(m: u32) -> String {
 /// Dossier du mois selon l'arborescence du disque : « Décembre » (jour) ou « 12 - Décembre ».
 pub fn layout_month_folder(l: &Layout, m: u32) -> String {
     match l.tree() {
-        Tree::Jour => MONTHS[(m - 1) as usize].to_string(),
+        Tree::Jour | Tree::Nom => MONTHS[(m - 1) as usize].to_string(),
         _ => month_folder(m),
     }
 }
@@ -550,14 +619,22 @@ pub fn week_of(d: u32) -> u32 {
 /// jour -> …/2026/Décembre (le projet s'y appelle « Awa - 12 décembre »), ou …/2026 pour un mariage
 /// ou un événement (le projet s'y appelle « Stella », voir `folder_for`), ou …/PERSO/Awa/2026 pour un modèle ;
 /// semaine -> …/2026/12 - Décembre/Semaine 3 - … ; mois -> …/2026/12 - Décembre.
+/// Par nom : CLIENTS/Awa/PHOTOS (le projet s'y appelle « Shooting 1 », voir `shoot_dir`).
 pub fn shoot_parent(root: &Path, l: &Layout, video: bool, cat: &Category, name: &str, y: i32, m: u32, d: u32) -> PathBuf {
-    let base = root.join(if video { &l.videos } else { &l.photos }).join(&cat.folder);
+    let side = if video { &l.videos } else { &l.photos };
     let name = project_base(name);
+    // « awa » : c'est le dossier « Awa » déjà là.
+    let own = |base: &Path| {
+        let own = Some(sanitize(&name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Sans nom".into());
+        let there = if root.as_os_str().is_empty() { None } else { sub_dirs(base).into_iter().find(|s| crate::shoots::fold(&crate::shoots::label(s)) == crate::shoots::fold(&own)) };
+        there.unwrap_or_else(|| base.join(own))
+    };
+    if l.tree() == Tree::Nom {
+        return own(&root.join(&cat.folder)).join(side);
+    }
+    let base = root.join(side).join(&cat.folder);
     if l.by_name(&cat.key, &name) {
-        let own = crate::files::sanitize(&name);
-        // « awa » : c'est le dossier « Awa » déjà là.
-        let there = if root.as_os_str().is_empty() { None } else { sub_dirs(&base).into_iter().find(|s| crate::shoots::fold(&crate::shoots::label(s)) == crate::shoots::fold(&own)) };
-        return there.unwrap_or_else(|| base.join(own)).join(y.to_string());
+        return own(&base).join(y.to_string());
     }
     let base = base.join(y.to_string());
     if l.by_client(&cat.key) {
@@ -565,7 +642,7 @@ pub fn shoot_parent(root: &Path, l: &Layout, video: bool, cat: &Category, name: 
     }
     let base = base.join(layout_month_folder(l, m));
     match l.tree() {
-        Tree::Jour | Tree::Mois => base,
+        Tree::Jour | Tree::Mois | Tree::Nom => base,
         Tree::Semaine => {
             let n = week_of(d);
             let (_, a, b) = weeks(y, m)[(n - 1) as usize];
@@ -574,8 +651,21 @@ pub fn shoot_parent(root: &Path, l: &Layout, video: bool, cat: &Category, name: 
     }
 }
 
+/// Dossier d'un shooting rangé par nom : celui de ce jour-là s'il existe (une autre carte), sinon le
+/// numéro suivant. Rien n'est créé ici.
+pub fn shoot_dir(root: &Path, l: &Layout, video: bool, cat: &Category, name: &str, y: i32, m: u32, d: u32) -> PathBuf {
+    let parent = shoot_parent(root, l, video, cat, name, y, m, d);
+    let date = format!("{y:04}-{m:02}-{d:02}");
+    let subs: Vec<(u32, PathBuf)> = sub_dirs(&parent).into_iter().filter_map(|s| Some((shoot_number(&crate::shoots::label(&s))?, s))).collect();
+    if let Some((_, s)) = subs.iter().find(|(_, s)| crate::projects::load(s).is_some_and(|p| p.shoot_date == date)) {
+        return s.clone();
+    }
+    let n = subs.iter().map(|x| x.0).max().unwrap_or(0) + 1;
+    parent.join(format!("{} {n}", shoot_word(video)))
+}
+
 /// « Awa - 12 décembre (2) » -> « Awa ».
-fn project_base(name: &str) -> String {
+pub fn project_base(name: &str) -> String {
     let single = crate::shoots::without_copy_number(name.trim());
     crate::shoots::trailing_date(single).map_or_else(|| single.to_string(), |t| t.base.to_string())
 }
@@ -598,7 +688,7 @@ fn make_project_dirs(dir: &Path, subdirs: &[String]) -> std::io::Result<()> {
 pub fn ensure_tree(root: &Path, y: i32, m: u32, d: u32) -> Result<u32, String> {
     let c = read_config(root).ok_or("disque non enregistré")?;
     let l = &c.layout;
-    if l.tree() == Tree::Jour {
+    if matches!(l.tree(), Tree::Jour | Tree::Nom) {
         return Ok(0);
     }
     let mut created = 0;
