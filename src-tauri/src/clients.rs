@@ -376,8 +376,13 @@ fn is_assets(name: &str) -> bool {
     drives::work_core(name).starts_with("asset")
 }
 
-fn is_montage(name: &str) -> bool {
+pub(crate) fn is_montage(name: &str) -> bool {
     matches!(drives::work_core(name).as_str(), "montage" | "montages")
+}
+
+/// « MONTAGE », « 03_ASSETS », « Musique » : ce qui sert à monter le film.
+pub(crate) fn montage_dir(name: &str) -> bool {
+    is_montage(name) || is_assets(name) || ASSET_DIRS.contains(&drives::work_core(name).as_str())
 }
 
 /// Dossier d'appareil : 100NIKON, 101SIXTN, 100_FUJI.
@@ -1876,6 +1881,23 @@ fn finished_in(to: &Path, file: &Path) -> PathBuf {
         Some(j) if tif => j.with_file_name(drives::TIF).join(to.strip_prefix(j).unwrap_or(Path::new(""))),
         _ => to.to_path_buf(),
     }
+}
+
+/// Fichiers finis, d'après leur nom, posés directement dans ce dossier (sans lire ses sous-dossiers).
+pub(crate) fn finished_files(dir: &Path) -> std::collections::HashSet<String> {
+    let mut n = Node { path: dir.to_path_buf(), name: label(dir), ..Default::default() };
+    for e in fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        n.files.push(FileE { size: 0, kind: scan::kind_of(&ext_of(&name)).filter(|_| !name.starts_with('.')), name });
+    }
+    count(&mut n);
+    n.files.iter().filter(|f| is_done(&n, f)).map(|f| f.name.clone()).collect()
+}
+
+/// Musique, sous-titres, projet de montage : avec le montage du film.
+pub(crate) fn montage_file(name: &str) -> bool {
+    let e = ext_of(name);
+    ASSET_EXT.contains(&e.as_str()) || EDIT_EXT.contains(&e.as_str()) || e == "srt" || e == "vtt"
 }
 
 /// Fichiers finis posés dans un projet hors de ses dossiers de retouches (DSC_1-retouche.jpg, DSC_1.psd,

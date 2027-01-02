@@ -1,11 +1,11 @@
 //! « Ranger tout le disque avec Claude » : on parcourt un disque entier (baladeur ou archive),
 //! on le découpe en « blocs » qui doivent bouger ensemble (séance Capture One, catalogue,
 //! projet déjà suivi, dossier d'un shooting, photos en vrac d'un même jour), Claude donne à
-//! chaque bloc un type et un nom propre, puis tout est rangé selon la convention du studio :
-//! PHOTOS|VIDEOS / CLIENTS|MARIAGES|PERSO|EVENEMENTS / année / mois / projet. Les photos retouchées
-//! et les exports vont à part, à la racine (PHOTOS RETOUCHEES, VIDEOS EXPORTEES) : le photographe
-//! supprime le dossier des photos brutes sans regarder. Un mariage ou un événement reste où il est
-//! tant qu'il n'a pas dit lui-même à quel client il appartient.
+//! chaque bloc un type et un nom propre, puis tout est rangé au nom de la personne :
+//! CLIENTS|MODELES|MARIAGES|EVENEMENTS / Awa / PHOTOS|VIDEOS / Shooting 1 (voir `noms`), les retouches
+//! dedans (TIF, JPEG). Les grands dossiers de retouches d'avant et ceux marqués « pas concerné » ne
+//! bougent pas. Un mariage dont on ne connaît pas le nom reste où il est. Les disques d'avant
+//! (PHOTOS / CLIENTS / année / mois / projet, retouches à part) sont reconnus.
 //!
 //! Règles de sécurité :
 //! - rien ne bouge avant l'accord du photographe (le plan est d'abord montré) ;
@@ -33,6 +33,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
+mod noms;
+
 // Modèle : Fable 5.2 par défaut, Opus 5.5 au choix (réglage « Claude ») — voir models.rs.
 /// Blocs envoyés à Claude par appel.
 const BATCH: usize = 100;
@@ -55,9 +57,9 @@ pub const TRIAGE: &str = "À TRIER";
 const MAX_PATH: usize = 240;
 const STATE_FILE: &str = "etat.json";
 const JOURNAL_FILE: &str = "journal.jsonl";
-/// Version du plan gardé : en dessous, il suit l'ancienne organisation (retouches dans le projet,
-/// mariages devinés) et ne peut plus être appliqué sans une nouvelle analyse.
-const STATE_VERSION: u32 = 3;
+/// Version du plan gardé : en dessous, il suit l'ancienne organisation (par année et par mois) et ne
+/// peut plus être appliqué sans une nouvelle analyse.
+const STATE_VERSION: u32 = 4;
 /// Type d'un bloc fait seulement de photos retouchées ou d'exports : rangé dans le dossier à part.
 const RETOUCHE: &str = "retouche";
 /// Fiche posée sur le disque une fois rangé (suit la convention, même pour les nouveaux fichiers).
@@ -527,10 +529,11 @@ vidéaste professionnel à Abidjan. Avant de classer son disque, tu lui poses de
 dans ses dossiers et comment il veut les ranger. Il a été déçu par un rangement fait sans lui demander : ne devine pas, \
 demande.
 
-L'application rangera ensuite chaque shooting par type (clients, mariages, événements, perso, à trier), puis par année, \
-mois et projet, ou le laissera où il est s'il le souhaite. Les photos retouchées et les vidéos exportées vont dans un \
-dossier à part, jamais avec les photos brutes. Ce qui est dans un dossier « perso » est perso : ne le redemande pas. Les \
-mariages et les événements restent en place tant qu'il n'a pas dit à quel client ils appartiennent.
+L'application rangera ensuite chaque shooting par type (clients, modèles, mariages, événements, à trier), puis par nom, \
+dans l'ordre alphabétique : un dossier par personne (ou par couple), avec ses photos, ses vidéos et ses retouches dedans. \
+Pas de mois ni d'année. Ou elle le laissera où il est s'il le souhaite. Ses grands dossiers de photos retouchées et ceux \
+qu'il a marqués « pas concerné » ne bougent pas. Ce qui est dans un dossier « perso » ou « modèles » est un modèle : ne le \
+redemande pas. Un mariage ou un événement reste en place tant qu'on ne sait pas de qui il est.
 
 Questions : 6 au plus à la fois, la plus utile d'abord. Commence par les gros dossiers et par ceux dont le nom ne suffit \
 pas à savoir ce qu'ils contiennent, ou qui mélangent plusieurs choses. Demande ce qu'il y a dans tel dossier, à quoi il \
@@ -608,10 +611,10 @@ vidéaste professionnel à Abidjan. Son disque est découpé en blocs, chacun av
 photographe te dit, avec ses mots (souvent dictés, avec des fautes), ce qui est mal classé. Tu traduis sa demande en \
 changements précis.
 
-Types : « client », « mariage », « evenement », « perso », « retouche » (photos retouchées ou vidéos exportées, livrées \
-au client : elles vont dans un dossier à part), « divers » (à trier). « inchange » garde le type actuel. Un mariage ou un \
-événement reste en place tant que le photographe n'a pas dit à quel client il appartient ; quand il le dit (« ça, c'est \
-Stella »), mets seulement ce prénom ou ce nom dans « name », le même pour tous les blocs de ce client, sans « Mariage » devant.
+Types : « client », « mariage », « evenement », « perso » (un modèle), « retouche » (un grand dossier de photos \
+retouchées, à laisser à part), « divers » (à trier). « inchange » garde le type actuel. Chaque bloc va dans le dossier de la \
+personne (ou du couple) nommée : « name » est ce nom. Un mariage sans nom reste en place tant que le photographe n'a pas \
+dit de qui il est ; quand il le dit (« ça, c'est Stella »), mets seulement ce prénom ou ce nom dans « name », le même pour tous les blocs de ce client, sans « Mariage » devant.
 
 Règles : change seulement ce qu'il demande, et tous les blocs que sa demande couvre (« tout le dossier X » = tous les \
 blocs dont le chemin actuel ou d'origine passe par X). Retrouve les noms malgré les fautes d'orthographe ou de dictée. \
@@ -640,12 +643,13 @@ fiançailles ; « evenement » : anniversaires, baptêmes, fêtes, cérémonies,
 « retouche » : bloc fait seulement de photos déjà retouchées ou de vidéos finales exportées, prêtes à livrer, jamais un \
 bloc qui contient des RAW ; \
 « divers » : seulement si ce ne sont clairement pas des travaux photo/vidéo, comme des captures d'écran, des \
-téléchargements, des images de logiciels), un nom de dossier propre et clair (sans date, la date est déjà dans le \
-chemin), le jour du shooting et ta confiance.
+téléchargements, des images de logiciels), le nom du dossier de la personne (sans date), le jour du shooting et ta \
+confiance.
 
-Noms : courts, en français, compréhensibles par n'importe qui. Exemples : « Mariage Kouamé & Ama », \
-« Awa », « Anniversaire 30 ans Fatou », « Shooting studio - Société Ivoire Café », \
-« Baptême bébé Koffi ». Reprends les noms de personnes ou d'entreprises trouvés dans les chemins. Sans indice, \
+Noms : chaque personne, couple ou entreprise a UN dossier, avec tous ses shootings dedans : donne seulement son nom, \
+écrit pareil pour tous ses blocs. Exemples : « Awa », « Kouamé & Ama » (un mariage, sans « Mariage » devant), « Société \
+Ivoire Café », « Anniversaire 30 ans Fatou », « Baptême bébé Koffi ». Reprends les noms de personnes ou d'entreprises \
+trouvés dans les chemins. Sans indice, \
 décris ce que montrent les vignettes (« Portraits en extérieur ») ou mets « Séance photo ». Jamais de / \\ : * ? \" < > |.
 
 Date : garde le jour principal donné dans l'inventaire, sauf indice clair dans les noms (ex. « 2019-05-03 Mariage »).
@@ -853,7 +857,7 @@ fn generic_container(name: &str) -> bool {
         "photos", "photo", "videos", "vidéos", "video", "vidéo", "images", "image", "pictures", "movies", "films", "archives",
         "archive", "backup", "backups", "sauvegarde", "sauvegardes", "divers", "bureau", "desktop", "downloads",
         "téléchargements", "telechargements", "documents", "travaux", "projet", "projets", "shooting", "shootings", "rushes",
-        "client", "clients", "mariage", "mariages", "wedding", "weddings", "perso", "personnel", "personnels", "evenement",
+        "client", "clients", "modele", "modeles", "modèle", "modèles", "mariage", "mariages", "wedding", "weddings", "perso", "personnel", "personnels", "evenement",
         "evenements", "événement", "événements", "event", "events", "anniversaires", "trier", "à", "a", "de", "du", "des",
         "les", "mes", "et", "my", "old", "anciens", "ancien", "dcim",
     ];
@@ -1115,7 +1119,16 @@ fn is_event(cat: &str) -> bool {
 }
 
 /// Laisse un mariage ou un événement en place : c'est le photographe qui dit à quel client il est.
-fn hold(u: &mut Unit) {
+/// Rangé par nom : seulement s'il n'y a pas de nom.
+fn hold(l: &drives::Layout, u: &mut Unit) {
+    if is_event(&u.category) && u.source != "manuel" && noms::on(l) {
+        if !noms::named(l, u) {
+            u.held = true;
+            u.checked = false;
+            u.reason = format!("{} sans nom : dites à qui il est pour le ranger.", if u.category == "mariage" { "Mariage" } else { "Événement" });
+        }
+        return;
+    }
     if is_event(&u.category) && u.source != "manuel" {
         u.held = true;
         u.checked = false;
@@ -1127,7 +1140,7 @@ fn hold(u: &mut Unit) {
 /// Le chemin est-il du côté des vidéos (VIDEOS, ou VIDEOS EXPORTEES) ?
 fn in_videos(l: &drives::Layout, rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or("");
-    same(top, &l.videos) || same(top, &l.video_exports)
+    same(top, &l.videos) || same(top, &l.video_exports) || noms::video_side(l, rel)
 }
 
 /// Nom parlant (pas « DCIM », « 100NIKON », « Nouveau dossier », une date seule…).
@@ -1501,7 +1514,8 @@ enum Pos {
 
 fn cat_folders(l: &drives::Layout) -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = l.categories.iter().map(|c| (c.key.clone(), c.folder.clone())).collect();
-    for c in drives::Layout::default().categories {
+    let all = drives::Layout::by_names();
+    for c in if noms::on(l) { all } else { all.before_names() }.categories {
         if !v.iter().any(|(k, _)| *k == c.key) {
             v.push((c.key, c.folder));
         }
@@ -1510,6 +1524,10 @@ fn cat_folders(l: &drives::Layout) -> Vec<(String, String)> {
 }
 
 fn tree_pos(l: &drives::Layout, rel: &str) -> Pos {
+    if noms::on(l) {
+        // D'abord CLIENTS/Awa/PHOTOS/Shooting 1, sinon l'arborescence d'avant.
+        return noms::pos(l, rel).unwrap_or_else(|| tree_pos(&l.before_names(), rel));
+    }
     let c: Vec<&str> = rel.split('/').filter(|x| !x.is_empty()).collect();
     if c.first().is_some_and(|t| same(t, &l.photo_exports) || same(t, &l.video_exports)) {
         return export_pos(&c);
@@ -1721,7 +1739,7 @@ fn walk(root: &Path, l: &drives::Layout, quick: bool, job: &str, prog: &mut Prog
                 }
             } else if let Pos::Project(..) = tree_pos(l, &rel) {
                 mark = Mark::Range;
-                sealed = quick;
+                sealed = quick && !noms::old_place(l, &rel);
             }
             let k = recs.len();
             recs.push(DRec { rel, parent: Some(i), files: vec![], kids: vec![], mark, has_c1: false, sealed });
@@ -1967,7 +1985,9 @@ fn decide(l: &drives::Layout, recs: &[DRec], below: &Below, d: usize, out: &mut 
             return;
         }
         let up = parent_rel(&r.rel);
-        let event = up.split('/').any(|c| matches!(classify(c), Kind::Category("mariage" | "evenement")));
+        let event = up.split('/').any(|c| matches!(classify(c), Kind::Category("mariage" | "evenement")))
+            // « Mariage Stella » n'importe où : tout ce qu'il contient, photos et vidéos mêlées, est à elle.
+            || (noms::on(l) && clue_category(name) == Some("mariage") && !ceremony(name));
         // « WEDDING/ABIDJAN/DECEMBRE/LAPKA » : ABIDJAN range plusieurs mariages.
         let person = |n: &str| is_name(n) && !ceremony(n);
         let several = event && !kid(&person) && names_under(recs, media_below, d);
@@ -2277,7 +2297,7 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
     if quick {
         // Nouveautés : on ne garde que ce qui n'est pas encore à sa place ; une décision
         // déjà prise sur un bloc inchangé est reprise (pas de nouvel appel à Claude).
-        st.units.retain(|u| u.kind != "range");
+        st.units.retain(|u| u.kind != "range" || noms::old_place(&l, &u.rel));
         for (i, u) in st.units.iter_mut().enumerate() {
             u.id = i as u32;
         }
@@ -2298,7 +2318,7 @@ pub fn scan(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str, quick
                 u.held = o.held;
                 // Plan d'une ancienne version : mariage coché d'office.
                 if !u.held {
-                    hold(u);
+                    hold(&l, u);
                 }
             }
         }
@@ -2503,7 +2523,7 @@ fn retouch_label(u: &Unit) -> String {
 
 /// Classements sûrs, même quand le photographe a expliqué son disque : ses dossiers de retouches et
 /// son dossier perso. Claude ne les change pas ; une correction du photographe, si.
-fn sure(u: &Unit) -> Option<(&'static str, String, &'static str)> {
+fn sure(l: &drives::Layout, u: &Unit) -> Option<(&'static str, String, &'static str)> {
     let k = u.kind.as_str();
     let media = u.raw + u.image + u.video;
     if u.moved || !["session", "dossier", "vrac", "projet"].contains(&k) || media == 0 {
@@ -2511,7 +2531,8 @@ fn sure(u: &Unit) -> Option<(&'static str, String, &'static str)> {
     }
     // Des RAW dans un dossier de livraison ne sont pas des retouches : règle normale (sauf un DNG
     // oublié au milieu des photos livrées).
-    if k != "session" && ((u.raw * 2 < media && under_retouch(&u.rel)) || (u.raw == 0 && k == "dossier" && u.exports == media)) {
+    // (Rangé par nom : les retouches d'une personne vont dans son dossier, comme le reste.)
+    if !noms::on(l) && k != "session" && ((u.raw * 2 < media && under_retouch(&u.rel)) || (u.raw == 0 && k == "dossier" && u.exports == media)) {
         let why = if u.raw == 0 {
             "Photos retouchées ou exports : dans le dossier à part des retouches, jamais avec les photos brutes."
         } else {
@@ -2539,6 +2560,7 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
         u.source = "regle".into();
     };
     match u.kind.as_str() {
+        "range" if noms::on(l) => noms::rule_range(root, l, u),
         "range" => {
             let (cat, date) = match tree_pos(l, &u.rel) {
                 // Dossier de client sans date (MARIAGES/2026/Stella) : la fiche, sinon les photos.
@@ -2609,7 +2631,7 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
             let name = clean_name(if p.name.trim().is_empty() { &own } else { &p.name });
             set(u, &cat, name, p.shoot_date.clone(), 95, "Projet déjà suivi dans Studio 8 : déplacé en entier à sa place.");
             u.checked = true;
-            hold(u);
+            hold(l, u);
         }
         "catalogue" => {
             let cat = chain_clue(u).map(|c| c.0).unwrap_or("divers");
@@ -2623,8 +2645,10 @@ fn rule(root: &Path, l: &drives::Layout, u: &mut Unit) -> bool {
                 // Laissé en place de toute façon : pas besoin de Claude. Nom proposé : le client
                 // (« WEDDING/LAPKA/CIVIL » -> « LAPKA »).
                 let name = label_of(u).map(|n| if l.by_client(cat) { n } else { tidy_name(cat, &n) }).unwrap_or_else(|| fallback_name(u));
-                set(u, cat, name, day, 80, "");
-                hold(u);
+                let reason = if noms::on(l) { format!("D'après le nom du dossier « {from} ».") } else { String::new() };
+                set(u, cat, name, day, 80, &reason);
+                u.checked = noms::on(l);
+                hold(l, u);
                 return true;
             }
             if u.kind == "vrac" || !meaningful(&own) {
@@ -2657,7 +2681,18 @@ fn apply_rules(root: &Path, l: &drives::Layout, st: &mut State, explained: bool,
             u.source.clear();
         }
         if !u.fixed && u.source != "manuel" && u.before.is_none() && ["todo", "skipped", ""].contains(&u.status.as_str()) {
-            if let Some((cat, name, reason)) = sure(u) {
+            if noms::on(l) && noms::retouched(u) {
+                u.category = RETOUCHE.into();
+                u.name = retouch_label(u);
+                u.date = u.day.clone();
+                u.confidence = 100;
+                u.reason = "Photos retouchées : je n'y touche pas.".into();
+                u.source = "regle".into();
+                u.fixed = true;
+                u.checked = false;
+                continue;
+            }
+            if let Some((cat, name, reason)) = sure(l, u) {
                 // Aussi à la place d'un ancien choix de Claude ; une case décochée le reste.
                 if u.source.is_empty() || u.category != cat {
                     let stay = leave.iter().any(|f| inside(&u.rel, f));
@@ -2671,7 +2706,7 @@ fn apply_rules(root: &Path, l: &drives::Layout, st: &mut State, explained: bool,
                     u.checked = u.linked.is_empty() && !stay;
                 }
                 // PERSO/Binta, ses photos dedans : déjà à son nom.
-                if cat == "perso" && same(&base_dests(l, u).0, &u.rel) {
+                if cat == "perso" && !noms::on(l) && same(&base_dests(l, u).0, &u.rel) {
                     u.fixed = true;
                     u.checked = false;
                     u.reason = "Déjà rangé au nom du modèle.".into();
@@ -2768,7 +2803,7 @@ fn batch_prompt(root: &Path, st: &State, ids: &[u32]) -> (String, Vec<(String, P
     (text, thumbs)
 }
 
-fn merge(st: &mut State, ids: &[u32], verdicts: Vec<Verdict>) -> usize {
+fn merge(l: &drives::Layout, st: &mut State, ids: &[u32], verdicts: Vec<Verdict>) -> usize {
     let wanted: HashSet<u32> = ids.iter().copied().collect();
     let mut n = 0;
     let mut seen = HashSet::new();
@@ -2781,7 +2816,7 @@ fn merge(st: &mut State, ids: &[u32], verdicts: Vec<Verdict>) -> usize {
             continue;
         }
         // Retouches et perso reconnus par leur dossier : Claude ne change pas le type.
-        let cat = sure(u).map(|s| s.0).unwrap_or(v.category.key());
+        let cat = sure(l, u).map(|s| s.0).unwrap_or(v.category.key());
         u.category = cat.into();
         // La date de Claude n'est gardée que si elle tombe dans les dates du bloc,
         // ou si elle vient d'un nom de dossier (l'appareil était peut-être mal réglé).
@@ -2797,6 +2832,9 @@ fn merge(st: &mut State, ids: &[u32], verdicts: Vec<Verdict>) -> usize {
         if v.keep {
             u.reason = format!("Laissé en place, comme vous l'avez demandé. {}", u.reason);
             u.held = is_event(cat);
+        } else if cat == RETOUCHE && noms::on(l) {
+            u.checked = false;
+            u.reason = "Photos retouchées : elles restent où elles sont. Dites à qui elles sont pour les mettre dans son dossier.".into();
         } else if cat == RETOUCHE && u.raw > 0 {
             // Des RAW ne vont jamais avec les retouches.
             u.category = "divers".into();
@@ -2804,7 +2842,7 @@ fn merge(st: &mut State, ids: &[u32], verdicts: Vec<Verdict>) -> usize {
             u.confidence = 0;
             u.reason = "Il y a des photos brutes (RAW) dedans, ce ne sont pas des retouches : à vérifier.".into();
         } else {
-            hold(u);
+            hold(l, u);
         }
         n += 1;
     }
@@ -2920,7 +2958,7 @@ where
         };
         match res {
             Ok(v) => {
-                merge(&mut st, &ids, v);
+                merge(&l, &mut st, &ids, v);
             }
             Err(e) if transient(&e) => {
                 save(st).await?;
@@ -3042,7 +3080,9 @@ fn base_dests(l: &drives::Layout, u: &Unit) -> (String, String) {
         // Déjà rangé, puis corrigé : le dossier du projet, sans refaire toute son arborescence.
         if u.moved {
             let v = if u.rel_video.is_empty() { String::new() } else { join_rel(TRIAGE, &format!("{} - vidéos", last_comp(&u.rel_video))) };
-            return (join_rel(TRIAGE, last_comp(&u.rel)), v);
+            // « Shooting 2 » ne dit pas de qui.
+            let own = if noms::on(l) { format!("{} - {}", u.name, last_comp(&u.rel)) } else { last_comp(&u.rel).to_string() };
+            return (join_rel(TRIAGE, &own), v);
         }
         return (join_rel(TRIAGE, &u.rel), String::new());
     }
@@ -3060,6 +3100,9 @@ fn base_dests(l: &drives::Layout, u: &Unit) -> (String, String) {
             "mixte" if ["dossier", "range", "vrac"].contains(&u.kind.as_str()) => (side(false), side(true)),
             _ => (side(false), String::new()),
         };
+    }
+    if noms::on(l) {
+        return noms::dests(l, u);
     }
     if only_exports(u) {
         return (u.rel.clone(), String::new());
@@ -3155,6 +3198,9 @@ fn disk_spelling(root: &Path, rel: &str, tops: &mut HashMap<String, String>) -> 
 /// Comme `plan_dests`, mais seulement pour les blocs `only` (corrections) : les autres gardent
 /// leur destination, qui compte comme déjà prise.
 fn plan_dests_for(root: &Path, l: &drives::Layout, st: &mut State, only: Option<&HashSet<u32>>) {
+    if noms::on(l) {
+        return noms::plan(root, l, st, only);
+    }
     // Plusieurs blocs pour un même client (mariage, événement) : leurs places se décident ensemble.
     let open = |u: &Unit| u.status != "done" && !kept_dest(root, u);
     let mut clients: HashMap<String, usize> = HashMap::new();
@@ -3872,6 +3918,10 @@ impl Ctx<'_> {
     /// Déplace (renomme) un élément sur le même disque. L'intention est écrite avant.
     fn mv(&mut self, unit: u32, from: &str, to: &str) -> Result<(), String> {
         let (fa, ta) = (abs(self.root, from), abs(self.root, to));
+        // « Pas concerné » : ni lui, ni un dossier qui le contient.
+        if drives::off_limits(Path::new(from)) || (fa.is_dir() && drives::holds_off_limits(&fa)) {
+            return Err(format!("« {} » est (ou contient) un dossier marqué « pas concerné » : je n'y touche pas", last_comp(from)));
+        }
         if fs::symlink_metadata(&ta).is_ok() {
             return Err(format!("« {to} » existe déjà"));
         }
@@ -3908,7 +3958,7 @@ impl Ctx<'_> {
     /// Retire un dossier où il ne reste aucun fichier. Chaque dossier est noté : l'annulation les remet.
     fn drop_empty(&mut self, unit: u32, rel: &str) -> Result<(), String> {
         let top = abs(self.root, rel);
-        if !top.is_dir() || has_files(&top) {
+        if !top.is_dir() || has_files(&top) || drives::off_limits(Path::new(rel)) || drives::holds_off_limits(&top) {
             return Ok(());
         }
         let mut list = vec![rel.to_string()];
@@ -3943,6 +3993,10 @@ impl Ctx<'_> {
         }
         let mut c = want.to_string();
         let mut i = 2;
+        // « Shooting 2 » pris depuis le plan : le numéro suivant.
+        if crate::shoots::numbered(&abs(self.root, want)) && fs::symlink_metadata(abs(self.root, want)).is_ok() {
+            c = noms::next_free(self.root, want);
+        }
         while fs::symlink_metadata(abs(self.root, &c)).is_ok() {
             c = with_suffix(want, i);
             i += 1;
@@ -4163,7 +4217,7 @@ fn register_project(cx: &mut Ctx, l: &drives::Layout, u: &Unit, rel: &str, media
     if !dir.is_dir() || dir.join(projects::FILE).exists() {
         return Ok(false);
     }
-    let pair = other.map(str::to_string).or_else(|| twin(l, rel)).and_then(|r| projects::load(&abs(cx.root, &r)));
+    let pair = other.map(str::to_string).or_else(|| noms::twin(cx.root, l, rel, &u.date)).or_else(|| twin(l, rel)).and_then(|r| projects::load(&abs(cx.root, &r)));
     let id = pair
         .filter(|p| !p.id.is_empty() && p.category == u.category && p.name == u.name)
         .map(|p| p.id)
@@ -4207,7 +4261,11 @@ fn export_home(root: &Path, rel: &str) -> Option<String> {
 
 /// Dossier à part du projet avant sa correction, gardé dans le journal : après une coupure, la fiche
 /// a peut-être déjà changé.
-fn old_home(cx: &mut Ctx, u: &Unit, side: &str, rel: &str, prev: &HashMap<(u32, String), String>) -> Result<Option<String>, String> {
+fn old_home(cx: &mut Ctx, l: &drives::Layout, u: &Unit, side: &str, rel: &str, prev: &HashMap<(u32, String), String>) -> Result<Option<String>, String> {
+    // Rangé par nom : elles sont dans le shooting et changent de place avec lui ; les grands dossiers d'avant restent.
+    if noms::on(l) {
+        return Ok(None);
+    }
     let key = dest_key(u, &format!("{side}, retouches"));
     if let Some(p) = prev.get(&(u.id, key.clone())) {
         return Ok(Some(p.clone()));
@@ -4270,7 +4328,7 @@ fn apply_moved(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(
             continue;
         }
         let mut to = from.clone();
-        let mut old_exports = old_home(cx, u, side, from, prev_dest)?;
+        let mut old_exports = old_home(cx, l, u, side, from, prev_dest)?;
         // Sorti du dossier d'un client (Stella/DOT) : s'il n'y reste rien, sa fiche suit.
         let old_root = Some(parent_rel(from).to_string()).filter(|p| matches!(tree_pos(l, p), Pos::Project(_, _, 0, _)));
         if !same(from, want) {
@@ -4298,7 +4356,7 @@ fn apply_moved(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(
             let proj = client_root(l, u, &to).unwrap_or_else(|| to.clone());
             if let Some(o) = old_root.filter(|o| !same(o, &proj) && only_sheet(&abs(cx.root, o))) {
                 if old_exports.is_none() {
-                    old_exports = old_home(cx, u, side, &o, prev_dest)?;
+                    old_exports = old_home(cx, l, u, side, &o, prev_dest)?;
                 }
                 if !abs(cx.root, &proj).join(projects::FILE).exists() {
                     correct_project(cx, u, &o)?;
@@ -4689,6 +4747,9 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
     if u.moved {
         return apply_moved(cx, l, u, prev_dest);
     }
+    if noms::sorts(cx.root, l, u) {
+        return noms::sort(cx, l, u, prev_dest);
+    }
     // Projet déjà au bon endroit : seul l'intérieur est refait.
     let in_place = u.kind == "range" && same(&u.dest, &u.rel);
     // (Des photos en vrac peuvent aller dans un nouveau dossier juste à côté d'elles.)
@@ -4817,7 +4878,7 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
             return raws_home(cx, l, u, prev_dest).map(|(m, n)| (m, nproj + n));
         }
         if !in_place {
-            let old_exports = old_home(cx, u, "photo", &u.rel, prev_dest)?;
+            let old_exports = old_home(cx, l, u, "photo", &u.rel, prev_dest)?;
             let had = known(cx, &pdest);
             if pours(&pdest) {
                 one_sheet(cx, u.id, l, &u.rel, &pdest)?;
@@ -4864,7 +4925,7 @@ fn apply_unit(cx: &mut Ctx, l: &drives::Layout, u: &Unit, prev_dest: &HashMap<(u
     // puis les dossiers de travail de la fiche. (Séances Capture One et catalogues : intacts.)
     // Après la fiche : c'est elle qui donne la place des retouches.
     // Dans une séance, et dans un mariage déjà rangé, seules les retouches bougent.
-    if !divers && u.kind != "catalogue" && abs(cx.root, &pdest).is_dir() {
+    if !divers && u.kind != "catalogue" && !noms::on(l) && abs(cx.root, &pdest).is_dir() {
         if u.kind == "session" || only_exports(u) || is_session(&abs(cx.root, &pdest)) {
             send_exports(cx, u.id, &proj, &pdest, video)?;
         } else {
@@ -4898,11 +4959,12 @@ pub fn apply(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> R
         return Err("Faites d'abord classer le disque.".into());
     }
     if st.version < STATE_VERSION && st.phase != "applying" {
-        return Err("Le rangement a changé depuis cette analyse (retouches à part, mariages laissés en place) : analysez de nouveau le disque.".into());
+        return Err("Le rangement a changé depuis cette analyse (un dossier par personne, sans mois) : analysez de nouveau le disque.".into());
     }
     let cfg = drives::read_config(root).ok_or("Dites d'abord si ce disque est un baladeur ou une archive (enregistrez le disque).")?;
     check_writable(root)?;
-    let l = cfg.layout;
+    // Un rangement commencé avant le rangement par nom se termine comme il a commencé.
+    let l = if st.version < STATE_VERSION && noms::on(&cfg.layout) { cfg.layout.before_names() } else { cfg.layout };
     // Reprise : on continue le même passage, avec les dossiers déjà choisis.
     let journal = read_journal(store, root);
     let resuming = st.phase == "applying";
@@ -5341,12 +5403,13 @@ pub fn empty_dirs(store: &Path, root: &Path) -> Vec<String> {
         let mut top: Option<String> = None;
         while !cur.is_empty() {
             let first = cur.split('/').next().unwrap_or("");
-            if same(first, TRIAGE) || first == drives::MARKER_DIR {
+            if same(first, TRIAGE) || first == drives::MARKER_DIR || noms::pos(&l, &cur) == Some(Pos::Tree) {
                 break;
             }
             // Dans PHOTOS / VIDEOS : jamais le dossier du type ni l'année, seulement ce qu'il y a
             // dessous (ancien mois « 12 - Décembre », semaine, jour, dossiers préparés vides).
-            if (same(first, &l.photos) || same(first, &l.videos)) && cur.split('/').count() <= 3 {
+            // (Rangé par nom : toute l'ancienne arborescence vidée peut partir.)
+            if !noms::on(&l) && (same(first, &l.photos) || same(first, &l.videos)) && cur.split('/').count() <= 3 {
                 break;
             }
             // Dossier à part des retouches : jamais lui ni l'année.
@@ -5354,7 +5417,7 @@ pub fn empty_dirs(store: &Path, root: &Path) -> Vec<String> {
                 break;
             }
             let p = abs(root, &cur);
-            if !p.is_dir() || has_files(&p) {
+            if !p.is_dir() || has_files(&p) || drives::off_limits(&p) || drives::holds_off_limits(&p) {
                 break;
             }
             top = Some(cur.clone());
@@ -5377,7 +5440,7 @@ pub fn remove_empty(root: &Path, dirs: &[String]) -> usize {
     for d in dirs {
         let p = Path::new(d);
         let inside = p.strip_prefix(root).map(|r| r.components().count() >= 1 && r.components().all(|c| matches!(c, std::path::Component::Normal(_)))).unwrap_or(false);
-        if !inside || !p.is_dir() || has_files(p) {
+        if !inside || !p.is_dir() || has_files(p) || drives::check_off_limits(&[p]).is_err() {
             continue;
         }
         if trash::delete(p).is_ok() {
@@ -5623,7 +5686,7 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn tmp(tag: &str) -> (PathBuf, PathBuf) {
+    pub(super) fn tmp(tag: &str) -> (PathBuf, PathBuf) {
         let d = std::env::temp_dir().join(format!("s8-diskorg-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let root = d.join("disque");
@@ -5635,7 +5698,7 @@ mod tests {
 
     thread_local! {
         /// Coupure simulée : nombre de lignes de journal encore écrites avant l'arrêt brutal.
-        static CRASH: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+        pub(super) static CRASH: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     }
 
     pub(super) fn maybe_crash() {
@@ -5651,7 +5714,7 @@ mod tests {
     }
 
     /// Crée un fichier daté (date du fichier = jour donné, à midi).
-    fn put(root: &Path, rel: &str, date: &str) {
+    pub(super) fn put(root: &Path, rel: &str, date: &str) {
         let p = abs(root, rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, rel.as_bytes()).unwrap();
@@ -5664,12 +5727,12 @@ mod tests {
         st.units.iter().find(|u| u.kind == kind && u.rel == rel).unwrap_or_else(|| panic!("bloc {kind} {rel} absent : {:#?}", st.units.iter().map(|u| (&u.kind, &u.rel, &u.day)).collect::<Vec<_>>()))
     }
 
-    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    pub(super) fn block_on<F: std::future::Future>(f: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
     }
 
     /// Faux Claude : chaque bloc devient un shooting client « Shooting <n> ».
-    fn fake(ids_text: String, _t: Vec<(String, PathBuf)>) -> impl std::future::Future<Output = Result<Vec<Verdict>, String>> {
+    pub(super) fn fake(ids_text: String, _t: Vec<(String, PathBuf)>) -> impl std::future::Future<Output = Result<Vec<Verdict>, String>> {
         let ids: Vec<u32> = ids_text.lines().filter_map(|l| l.strip_prefix('#')).filter_map(|l| l.split(' ').next()?.parse().ok()).collect();
         async move {
             Ok(ids.into_iter().map(|id| Verdict { id, category: Cat::Client, name: format!("Shooting {id} / test"), date: "1800-01-01".into(), confidence: 85, reason: "test".into(), keep: false }).collect())
@@ -6607,7 +6670,7 @@ mod tests {
         (root, store)
     }
 
-    fn by_origin(st: &State, start: &str) -> Unit {
+    pub(super) fn by_origin(st: &State, start: &str) -> Unit {
         st.units
             .iter()
             .find(|u| {
@@ -6860,7 +6923,7 @@ mod tests {
 
     /// Tout ce qu'il y a sur le disque (sauf les notes de l'application) : dossiers (« / » à la fin)
     /// et fichiers avec leur contenu.
-    fn tree(root: &Path) -> Vec<String> {
+    pub(super) fn tree(root: &Path) -> Vec<String> {
         let mut out = Vec::new();
         let mut stack = vec![root.to_path_buf()];
         while let Some(d) = stack.pop() {
@@ -6891,7 +6954,7 @@ mod tests {
     }
 
     /// Le disque du photographe, en petit : perso, clients, retouches, mariage, vidéos, livraisons.
-    fn his_drive(root: &Path) {
+    pub(super) fn his_drive(root: &Path) {
         drives::register(root, "Baladeur test", "baladeur").unwrap();
         for (rel, date) in [
             ("MR KOBAYASHY 2026/PROJÀET PERSO/2026/DECEMBRE/Lyne/DSC_1.ARW", "2026-12-05"),
@@ -7297,18 +7360,18 @@ mod tests {
         (root, store, before)
     }
 
-    fn again(store: &Path, root: &Path) {
+    pub(super) fn again(store: &Path, root: &Path) {
         scan(None, store, root, "", false).unwrap();
         block_on(classify_with(None, store, root, "", fake)).unwrap();
     }
 
-    fn apply_ok(store: &Path, root: &Path) {
+    pub(super) fn apply_ok(store: &Path, root: &Path) {
         let rep = apply(None, store, root, "").unwrap();
         assert_eq!(rep.failed, 0, "{:?}", rep.errors);
     }
 
     /// Plus rien à faire à la deuxième analyse, puis retour exact au départ.
-    fn stable_then_back(store: &Path, root: &Path, before: &[String]) {
+    pub(super) fn stable_then_back(store: &Path, root: &Path, before: &[String]) {
         again(store, root);
         let st = load_state(store, root).unwrap();
         assert!(st.units.iter().all(|u| u.fixed || u.held), "{:#?}", st.units.iter().map(|u| (&u.rel, &u.dest, &u.reason)).collect::<Vec<_>>());

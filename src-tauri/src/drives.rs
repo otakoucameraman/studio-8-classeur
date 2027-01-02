@@ -1089,6 +1089,14 @@ pub(crate) mod tests {
         write_config(root, &c).unwrap();
     }
 
+    /// Un disque rangé par nom (le rangement de tous les disques depuis la version 5).
+    pub(crate) fn register_named(root: &Path, role: &str) -> Layout {
+        let mut c = register(root, "Disque", role).unwrap();
+        c.layout = Layout::by_names();
+        write_config(root, &c).unwrap();
+        c.layout
+    }
+
     #[test]
     fn unused_dirs_are_only_empty_ones() {
         let root = std::env::temp_dir().join("planche_unused_test");
