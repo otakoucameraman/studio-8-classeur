@@ -329,17 +329,23 @@ pub fn copy_into_with(app: Option<&AppHandle>, job: CopyJob, known: &[(String, S
 /// n'est jamais remplacée ; un réglage (.xmp, session…) l'est seulement par une version plus récente.
 /// La fiche d'une autre séance n'est jamais touchée.
 pub fn copy_tree(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Report) {
-    copy_tree_with(app, src, dst, false, rep)
+    copy_tree_with(app, src, dst, false, &[], rep)
 }
 
 /// Pareil, sans jamais remplacer un fichier différent déjà là : le nouveau devient « nom (2) ».
 pub fn copy_tree_beside(app: Option<&AppHandle>, src: &Path, dst: &Path, rep: &mut Report) {
-    copy_tree_with(app, src, dst, true, rep)
+    copy_tree_with(app, src, dst, true, &[], rep)
 }
 
-fn copy_tree_with(app: Option<&AppHandle>, src: &Path, dst: &Path, beside: bool, rep: &mut Report) {
+/// Comme `copy_tree`, sans ces dossiers-là.
+pub fn copy_rest(app: Option<&AppHandle>, src: &Path, dst: &Path, skip: &[PathBuf], rep: &mut Report) {
+    copy_tree_with(app, src, dst, false, skip, rep)
+}
+
+fn copy_tree_with(app: Option<&AppHandle>, src: &Path, dst: &Path, beside: bool, skip: &[PathBuf], rep: &mut Report) {
     let mut all = Vec::new();
     collect(src, &mut all, &mut rep.failed);
+    all.retain(|f| !skip.iter().any(|s| f.starts_with(s)));
     let total = all.len();
     for (i, f) in all.iter().enumerate() {
         let rel = f.strip_prefix(src).unwrap_or(f);

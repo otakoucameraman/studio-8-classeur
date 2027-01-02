@@ -1419,24 +1419,57 @@ pub fn prepare(req: &ImportReq) -> Result<(String, String), String> {
 }
 
 /// Place d'un projet sur l'archive : la même que sur son disque, sauf si une AUTRE séance du même nom
-/// y est déjà (deux « Stella » de deux baladeurs) : alors « Stella - 12 décembre ».
-fn archive_place(p: Option<&Project>, usual: PathBuf) -> PathBuf {
+/// y est déjà (deux « Stella » de deux baladeurs) : alors « Stella - 12 décembre ». Rangé par nom : le
+/// « Shooting 1 » d'une autre séance fait prendre le premier numéro libre.
+fn archive_place(dir: &Path, p: Option<&Project>, usual: PathBuf) -> PathBuf {
+    if let Some(n) = drives::shoot_number(&shoots::label(&usual)).filter(|_| shoots::numbered(&usual)) {
+        let name = shoots::label(&usual);
+        let word = name.split(' ').next().unwrap_or("Shooting");
+        let mine = shots_in(dir);
+        // Une fiche des deux côtés le dit ; sinon, les mêmes photos.
+        let other = |d: &Path| match (p, load(d)) {
+            (Some(p), Some(q)) if !p.id.is_empty() && !q.id.is_empty() => q.id != p.id && q.shoot_date != p.shoot_date,
+            _ => { let there = shots_in(d); !there.is_empty() && there.is_disjoint(&mine) }
+        };
+        // Déjà archivée sous un autre numéro : elle y retourne.
+        let id = p.map(|p| p.id.as_str()).filter(|i| !i.is_empty());
+        let known = |d: &PathBuf| match (id, load(d)) { (Some(i), Some(q)) => q.id == i, (None, _) => !shots_in(d).is_disjoint(&mine), _ => false };
+        if let Some(d) = shoots::subdirs(usual.parent().unwrap_or(&usual)).into_iter().filter(|d| shoots::numbered(d)).find(known) {
+            return d;
+        }
+        return std::iter::once(usual.clone()).chain((n + 1..10_000).map(|i| usual.with_file_name(format!("{word} {i}")))).find(|d| !other(d)).unwrap_or(usual);
+    }
     let Some(p) = p else { return usual };
     let other = |d: &Path| load(d).is_some_and(|q| q.id != p.id && !q.id.is_empty() && q.shoot_date != p.shoot_date);
     if !other(&usual) {
         return usual;
     }
     let name = shoots::label(&usual);
-    // « Shooting 1 » d'une autre séance : le premier numéro libre.
-    if let Some(n) = drives::shoot_number(&name).filter(|_| shoots::numbered(&usual)) {
-        let word = name.split(' ').next().unwrap_or("Shooting");
-        return (n + 1..10_000).map(|i| usual.with_file_name(format!("{word} {i}"))).find(|d| !other(d)).unwrap_or(usual);
-    }
     let dated = parse_date(&p.shoot_date).map(|(y, m, d)| drives::project_folder_name(&name, y, m, d)).unwrap_or_else(|| format!("{name} (2)"));
     std::iter::once(dated.clone()).chain((2..1000).map(|i| format!("{dated} ({i})")))
         .map(|n| usual.with_file_name(n))
         .find(|d| *d != usual && !other(d))
         .unwrap_or(usual)
+}
+
+/// Photos et vidéos d'un dossier (nom, taille), pour reconnaître une séance sans fiche.
+fn shots_in(dir: &Path) -> std::collections::HashSet<(String, u64)> {
+    let (mut out, mut todo) = (std::collections::HashSet::new(), vec![dir.to_path_buf()]);
+    while let Some(d) = todo.pop() {
+        todo.extend(shoots::subdirs(&d));
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if scan::kind_of(&Path::new(&n).extension().unwrap_or_default().to_string_lossy()).is_some() {
+                out.extend(e.metadata().ok().filter(|m| m.is_file()).map(|m| (n, m.len())));
+            }
+        }
+    }
+    out
+}
+
+/// Shootings numérotés rangés sous ce dossier (« CLIENTS/Awa », « CLIENTS/Awa/PHOTOS »).
+fn numbered_in(dir: &Path) -> Vec<PathBuf> {
+    shoots::subdirs(dir).into_iter().flat_map(|d| if shoots::numbered(&d) { vec![d] } else { shoots::subdirs(&d).into_iter().filter(|s| shoots::numbered(s)).collect() }).collect()
 }
 
 /// Copies rangées à côté des retouches d'un projet : « Awa - 12 décembre - RESEAUX SOCIAUX ».
@@ -1455,7 +1488,21 @@ pub fn archive(app: Option<&AppHandle>, dir: &Path, archive_root: &Path) -> Resu
     let src_root = drives::drive_root_of(dir).ok_or("le projet n'est pas sur un disque Sixtine Studio 8")?;
     let rel = dir.strip_prefix(&src_root).map_err(|e| e.to_string())?;
     let sheet = load(dir);
-    let dst = archive_place(sheet.as_ref(), archive_root.join(rel));
+    // Tout le dossier d'une personne : chaque shooting à sa place, jamais mêlé à un autre du même numéro.
+    let shootings = if sheet.is_none() { numbered_in(dir) } else { Vec::new() };
+    if !shootings.is_empty() {
+        let (mut rep, dst) = (Report::default(), archive_root.join(rel));
+        for s in &shootings {
+            let r = archive(app, s, archive_root)?;
+            rep.copied += r.copied;
+            rep.skipped += r.skipped;
+            rep.bytes += r.bytes;
+            rep.failed.extend(r.failed);
+        }
+        files::copy_rest(app, dir, &dst, &shootings, &mut rep);
+        return Ok(rep);
+    }
+    let dst = archive_place(dir, sheet.as_ref(), archive_root.join(rel));
     let mut rep = Report::default();
     let apart = export_dir(dir);
     // L'ancien disque n'est plus là, mais les retouches sont aussi à leur place habituelle : rien ne bloque.
@@ -2267,6 +2314,76 @@ mod auto_tests {
         assert_eq!(fs::read_to_string(places[1].join("DSC_1.NEF")).unwrap(), "deux");
         assert_eq!(fs::read_to_string(places[1].join("DSC_1 (2).NEF")).unwrap(), "autre contenu");
         assert_eq!(fs::read_to_string(places[1].join("DSC_1.xmp")).unwrap(), "cinq étoiles");
+        let _ = fs::remove_dir_all(&b);
+    }
+
+    /// Rangé par nom : même place sur l'archive, jamais mêlé au « Shooting 1 » d'une autre séance, avec ou
+    /// sans fiche ; les retouches rangées dedans partent avec.
+    #[test]
+    fn archive_by_name_never_mixes_two_shootings() {
+        let b = base("archive-noms");
+        let named = |n: &str, role: &str| { let d = b.join(n); fs::create_dir_all(&d).unwrap(); drives::tests::register_named(&d, role); d };
+        let (one, two, arch) = (named("un", "baladeur"), named("deux", "baladeur"), named("archive", "archive"));
+        let first = shoot(&b, &one, "client", "Awa", "2026-03-07", "un").unwrap();
+        assert_eq!(first, one.join("CLIENTS/Awa/PHOTOS/Shooting 1"));
+        for (f, t) in [("JPEG/DSC_1.jpg", "jpeg"), ("TIF/DSC_1.tif", "tif")] {
+            put(first.join(f), t);
+        }
+        let to = |p: &Path| { let r = archive(None, p, &arch).unwrap(); assert!(r.failed.is_empty(), "{:?}", r.failed); PathBuf::from(r.dest) };
+        let at = arch.join("CLIENTS/Awa/PHOTOS");
+        assert_eq!(to(&first), at.join("Shooting 1"));
+        for f in ["RAW/DSC_1.NEF", "JPEG/DSC_1.jpg", "TIF/DSC_1.tif"] {
+            assert!(at.join("Shooting 1").join(f).is_file(), "{f}");
+        }
+        assert_eq!(export_dir(&at.join("Shooting 1")), at.join("Shooting 1/JPEG"));
+
+        // Une autre séance d'Awa, sur un autre baladeur, elle aussi « Shooting 1 ».
+        let other = shoot(&b, &two, "client", "Awa", "2026-12-12", "deux !").unwrap();
+        assert_eq!(other, two.join("CLIENTS/Awa/PHOTOS/Shooting 1"));
+        assert_eq!((to(&other), to(&other), to(&first)), (at.join("Shooting 2"), at.join("Shooting 2"), at.join("Shooting 1")), "toujours la même place");
+        assert_eq!(fs::read_to_string(at.join("Shooting 1/RAW/DSC_1.NEF")).unwrap(), "un");
+        assert_eq!(fs::read_to_string(at.join("Shooting 2/RAW/DSC_1.NEF")).unwrap(), "deux !");
+
+        // Un mariage : photos et vidéos, sous le même nom.
+        let wedding = two.join("MARIAGES/Stella et Marc/VIDEOS/Tournage 1");
+        put(wedding.join("RUSHES/C0001.MP4"), "film");
+        assert_eq!(to(&wedding), arch.join("MARIAGES/Stella et Marc/VIDEOS/Tournage 1"));
+
+        // Sans fiche : reconnue à ses photos.
+        let bare = two.join("CLIENTS/Awa/PHOTOS/Shooting 2");
+        put(bare.join("RAW/DSC_77.NEF"), "sans fiche");
+        assert_eq!((to(&bare), to(&bare)), (at.join("Shooting 3"), at.join("Shooting 3")));
+        assert!(!at.join("Shooting 2/RAW/DSC_77.NEF").exists() && at.join("Shooting 3/RAW/DSC_77.NEF").is_file());
+
+        // Tout le dossier d'Awa d'un coup : mêmes places, et ce qui est posé à côté aussi.
+        put(two.join("CLIENTS/Awa/contrat.pdf"), "papier");
+        let before = shoots::subdirs(&at).len();
+        assert_eq!(to(&two.join("CLIENTS/Awa")), arch.join("CLIENTS/Awa"));
+        assert!(arch.join("CLIENTS/Awa/contrat.pdf").is_file());
+        assert_eq!(shoots::subdirs(&at).len(), before);
+        assert_eq!(fs::read_to_string(at.join("Shooting 1/RAW/DSC_1.NEF")).unwrap(), "un");
+        let _ = fs::remove_dir_all(&b);
+    }
+
+    /// Une carte avec plusieurs personnes : chacune son dossier.
+    #[test]
+    fn each_person_of_a_card_gets_their_own_folder() {
+        let b = base("carte-personnes");
+        let drive = b.join("disque");
+        fs::create_dir_all(&drive).unwrap();
+        drives::tests::register_named(&drive, "baladeur");
+        let card: Vec<String> = ["DSC_1.NEF", "DSC_2.NEF", "DSC_3.NEF", "C0001.MP4"].iter().map(|n| { let p = b.join("carte").join(n); put(p.clone(), n); p.to_string_lossy().into_owned() }).collect();
+        let group = |f: &str, files: &[&String]| Group { folder: f.into(), rename: None, files: files.iter().map(|s| s.to_string()).collect() };
+        let req = ImportReq {
+            files: card.clone(), drive: drive.to_string_lossy().into_owned(), category: "perso".into(), name: "Séance de mars".into(), client: String::new(), date: "2026-03-07".into(),
+            deadline_days: None, rename: None, notes: String::new(), deliver_count: None, assignee: String::new(), video_name: None, photo_dest: None, video_dest: None, studio_layout: false, known: Vec::new(),
+            groups: vec![group("Awa", &[&card[0], &card[3]]), group("Lyne", &[&card[1]])],
+        };
+        let r = import(None, req).unwrap();
+        assert_eq!((r.report.copied, r.report.failed.len()), (4, 0));
+        for f in ["Awa/PHOTOS/Shooting 1/RAW/DSC_1.NEF", "Awa/VIDEOS/Tournage 1/RUSHES/C0001.MP4", "Lyne/PHOTOS/Shooting 1/RAW/DSC_2.NEF", "Séance de mars/PHOTOS/Shooting 1/RAW/DSC_3.NEF"] {
+            assert!(drive.join("MODELES").join(f).is_file(), "{f}");
+        }
         let _ = fs::remove_dir_all(&b);
     }
 

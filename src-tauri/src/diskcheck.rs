@@ -458,6 +458,20 @@ mod tests {
         let _ = fs::remove_dir_all(&r);
     }
 
+    /// Rangé par nom : rien à faire ; l'ancien rangement par mois est signalé ; « pas concerné » ne compte pas.
+    #[test]
+    fn folders_by_name() {
+        let d = tmp("noms");
+        drives::tests::register_named(&d, "baladeur");
+        for f in ["CLIENTS/Awa/PHOTOS/Shooting 1/RAW/DSC_1.NEF", "CLIENTS/Awa/VIDEOS/Tournage 1/RUSHES/C0001.MP4", "MARIAGES/Stella et Marc/PHOTOS/Shooting 1/RAW/DOT/DSC_2.NEF", "WEDDING - pas concerné/DSC_3.NEF"] {
+            touch(&d, f);
+        }
+        assert!(!quick_check(&d).unwrap().needs_work(), "{:?}", quick_check(&d).unwrap());
+        touch(&d, "PHOTOS/CLIENTS/2026/Décembre/Awa - 12 décembre/DSC_4.NEF");
+        assert!(quick_check(&d).unwrap().needs_work());
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn place_rules() {
         let l = drives::Layout::default();

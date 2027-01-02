@@ -724,25 +724,21 @@ fn raws_in(s: &Scan, i: usize) -> Result<(Vec<PathBuf>, usize, u64), String> {
     if let Some(w) = n.lock {
         return Err(format!("gardé : {w}"));
     }
-    {
-        {
-            let (mut names, mut sizes) = (Vec::new(), HashMap::new());
-            for e in fs::read_dir(&p).map_err(|e| e.to_string())?.flatten() {
-                let Ok(md) = e.metadata() else { continue };
-                if md.is_file() {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    sizes.insert(name.clone(), md.len());
-                    names.push(name);
-                }
-            }
-            names.retain(|n| !diskorg::junk(n) && !n.starts_with('.'));
-            let old: Vec<&FRec> = n.files.iter().filter(|f| is_raw(&f.name)).collect();
-            if old.is_empty() || names.iter().filter(|n| is_raw(n)).count() != old.len() || old.iter().any(|f| sizes.get(&f.name) != Some(&f.size)) {
-                return Err(changed());
-            }
-            Ok((raw_paths(&p, &names), old.len(), old.iter().map(|f| f.size).sum()))
+    let (mut names, mut sizes) = (Vec::new(), HashMap::new());
+    for e in fs::read_dir(&p).map_err(|e| e.to_string())?.flatten() {
+        let Ok(md) = e.metadata() else { continue };
+        if md.is_file() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            sizes.insert(name.clone(), md.len());
+            names.push(name);
         }
     }
+    names.retain(|n| !diskorg::junk(n) && !n.starts_with('.'));
+    let old: Vec<&FRec> = n.files.iter().filter(|f| is_raw(&f.name)).collect();
+    if old.is_empty() || names.iter().filter(|n| is_raw(n)).count() != old.len() || old.iter().any(|f| sizes.get(&f.name) != Some(&f.size)) {
+        return Err(changed());
+    }
+    Ok((raw_paths(&p, &names), old.len(), old.iter().map(|f| f.size).sum()))
 }
 
 pub fn trash(app: Option<&AppHandle>, store: Option<&Path>, root: &Path, job: &str, items: &[Item]) -> Result<Trashed, String> {
@@ -1048,6 +1044,34 @@ mod tests {
         assert_eq!(corbeille::empty(&d, &mut |_, _| true).unwrap().files, 1);
         assert_eq!(corbeille::kept(&d).files, 0);
         assert!(there("PHOTOS/CLIENTS/Awa/DSC_1.NEF") && there("Vrac/installeur.dmg"));
+    }
+
+    #[test]
+    fn raws_can_go_and_the_tifs_stay() {
+        let d = disk("bruts");
+        drives::tests::register_named(&d, "baladeur");
+        let s = "CLIENTS/Awa/PHOTOS/Shooting 1";
+        for f in ["RAW/DSC_1.NEF", "RAW/DSC_1.xmp", "RAW/DOT/DSC_2.NEF", "SELECTION/DSC_1.NEF", "TIF/DSC_1.tif", "JPEG/DSC_1.jpg"] {
+            put(&d, &format!("{s}/{f}"), 2, 0);
+        }
+        put(&d, "CLIENTS/Lyne/PHOTOS/Shooting 1/RAW/DSC_9.NEF", 2, 0);
+        put(&d, "CLIENTS/Lyne/VIDEOS/Tournage 1/EXPORTS/film.mp4", 2, 0);
+        put(&d, "PHOTOS RETOUCHEES - PAS CONCERNÉ/stella/DSC_3.jpg", 2, 0);
+        scan(None, &d, "").unwrap();
+        let row = |rel: &str| with(&d, |s| { let i = s.node(rel)?; Ok(s.dir_row(i)) }).unwrap();
+        let b = row(s).bruts.unwrap();
+        assert_eq!((b.raws, b.tifs), (3, 1));
+        assert_eq!(row("CLIENTS/Lyne/PHOTOS/Shooting 1").bruts.unwrap().tifs, 0, "pas de TIF : on prévient avant");
+        assert!(row("CLIENTS/Awa").bruts.is_none());
+        // Les retouches et ce qui est marqué ne partent jamais.
+        for r in [&format!("{s}/JPEG"), &format!("{s}/TIF"), "CLIENTS/Lyne/VIDEOS/Tournage 1/EXPORTS", "PHOTOS RETOUCHEES - PAS CONCERNÉ"] {
+            assert!(row(r).lock.is_some(), "{r}");
+        }
+        let out = trash(None, None, &d, "", &[it(What::Bruts, s), it(What::Dir, "PHOTOS RETOUCHEES - PAS CONCERNÉ"), it(What::Dir, &format!("{s}/TIF"))]).unwrap();
+        assert_eq!((out.skipped.len(), ["RAW/DSC_1.NEF", "RAW/DOT/DSC_2.NEF", "SELECTION/DSC_1.NEF"].iter().filter(|f| d.join(s).join(f).exists()).count()), (2, 0));
+        assert!(d.join(s).join("TIF/DSC_1.tif").is_file() && d.join(s).join("JPEG/DSC_1.jpg").is_file() && d.join("PHOTOS RETOUCHEES - PAS CONCERNÉ/stella/DSC_3.jpg").is_file());
+        assert!(row(s).bruts.is_none());
+        let _ = fs::remove_dir_all(d.parent().unwrap());
     }
 
     #[test]

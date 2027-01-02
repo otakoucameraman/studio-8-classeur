@@ -2015,6 +2015,12 @@ mod tests {
             drives::register(&d, "Baladeur", "baladeur").unwrap();
             Disk(d)
         }
+        /// Le même, rangé par nom.
+        fn named(tag: &str) -> Disk {
+            let d = Disk::new(tag);
+            drives::tests::register_named(&d.0, "baladeur");
+            d
+        }
         fn at(&self, rel: &str) -> PathBuf {
             self.0.join(rel)
         }
@@ -2071,6 +2077,51 @@ mod tests {
             assert_eq!(sorted(self.all("")), sorted(before));
             r
         }
+    }
+
+    /// Supprimer un shooting rangé par nom : ses JPEG, ses TIF et ses vidéos finales sont trouvés et mis à
+    /// l'abri, jamais supprimés. Ce qui est déjà à l'abri ne fait plus poser la question.
+    #[test]
+    fn the_finished_photos_of_a_named_shooting_are_never_lost() {
+        let d = Disk::named("noms-garde");
+        let s = "CLIENTS/Awa/PHOTOS/Shooting 1";
+        for f in ["RAW/DSC_1.NEF", "RAW/DSC_1.JPG", "SELECTION/DSC_1.NEF", "JPEG/DSC_1.jpg", "JPEG/Instagram/DSC_1.jpg", "TIF/DSC_1.tif"] {
+            d.put(&format!("{s}/{f}"), f);
+        }
+        d.put("CLIENTS/Awa/VIDEOS/Tournage 1/RUSHES/C0001.MP4", "rush");
+        d.put("CLIENTS/Awa/VIDEOS/Tournage 1/EXPORTS/film.mp4", "film");
+        let found = |rel: &str| exports_inside(&text(&d.at(rel))).unwrap().files;
+        assert_eq!((found(s), found("CLIENTS/Awa/VIDEOS/Tournage 1"), found("CLIENTS/Awa"), found(&format!("{s}/RAW"))), (3, 1, 4, 0));
+
+        let r = rescue_exports(&text(&d.at(s))).unwrap();
+        assert_eq!((r.moved, r.failed.len()), (3, 0));
+        for (f, t) in [("JPEG/DSC_1.jpg", "JPEG/DSC_1.jpg"), ("JPEG/Instagram/DSC_1.jpg", "JPEG/Instagram/DSC_1.jpg"), ("TIF/DSC_1.tif", "TIF/DSC_1.tif")] {
+            assert_eq!(d.read(&format!("CLIENTS/Awa/PHOTOS/Retouches - Shooting 1/{f}")), t, "restées dans le dossier d'Awa");
+        }
+        assert!(d.has(&format!("{s}/RAW/DSC_1.NEF")) && found(s) == 0);
+        // Toute la personne : les retouches sortent de son dossier, rien ne se mélange.
+        let r = rescue_exports(&text(&d.at("CLIENTS/Awa"))).unwrap();
+        assert_eq!((r.failed.len(), found("CLIENTS/Awa")), (0, 0), "{r:?}");
+        fs::remove_dir_all(d.at("CLIENTS/Awa")).unwrap();
+        let mut kept: Vec<String> = d.all("").into_values().collect();
+        kept.sort();
+        assert_eq!(kept, ["JPEG/DSC_1.jpg", "JPEG/Instagram/DSC_1.jpg", "TIF/DSC_1.tif", "film"]);
+    }
+
+    /// « Pas concerné » : ni sorti, ni assigné.
+    #[test]
+    fn what_is_marked_stays() {
+        let d = Disk::named("noms-marque");
+        d.put("PHOTOS RETOUCHEES - PAS CONCERNÉ/Awa/DSC_1.jpg", "x");
+        let p = text(&d.at("PHOTOS RETOUCHEES - PAS CONCERNÉ/Awa"));
+        let before = d.all("");
+        assert!(rescue_exports(&p).is_err());
+        assert!(assign(None, &d.req("client", "Awa", &["PHOTOS RETOUCHEES - PAS CONCERNÉ/Awa"])).is_err());
+        assert!(crate::fsops::rename(&p, "Binta").is_err() && crate::fsops::delete_dir(&p, false).is_err());
+        assert!(crate::fsops::delete_dir(&text(&d.0.join("PHOTOS RETOUCHEES - PAS CONCERNÉ")), true).is_err());
+        fs::create_dir_all(d.at("ailleurs")).unwrap();
+        assert!(crate::fsops::move_paths(None, &[p], &text(&d.at("ailleurs"))).is_err());
+        assert_eq!(d.all(""), before);
     }
 
     #[test]
