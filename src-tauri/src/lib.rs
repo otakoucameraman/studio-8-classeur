@@ -1463,6 +1463,7 @@ pub fn run() {
             menage::menage_dir,
             menage::menage_lists,
             menage::menage_samples,
+            menage::menage_photos,
             menage::menage_trash,
             menage::menage_kept,
             menage::menage_undo,
