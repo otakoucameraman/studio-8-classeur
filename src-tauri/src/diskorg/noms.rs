@@ -12,7 +12,7 @@ pub(super) fn on(l: &drives::Layout) -> bool {
 }
 
 /// Nom exact du dossier sur le disque (« LAPKA  » garde son espace).
-fn raw_name(d: &Path) -> String {
+pub(super) fn raw_name(d: &Path) -> String {
     d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 

@@ -2053,7 +2053,8 @@ pub(crate) fn refuse(dir: &Path, photo: &Path, id: &str) {
 }
 #[cfg(test)]
 pub(crate) fn call(dir: &Path, id: &str, n: &str) -> String {
-    name(dir, "p", &[id.to_string()], Some(n)).unwrap()
+    // Un autre essai, avec sa propre base, peut prendre la mémoire commune entre les deux lignes.
+    (0..50).find_map(|_| { all(dir).unwrap(); name(dir, "p", &[id.to_string()], Some(n)).ok() }).unwrap()
 }
 
 #[cfg(test)]

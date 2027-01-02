@@ -70,13 +70,13 @@ function whereIs(id: string) {
   return { id, name: c?.name ?? null, folders, photos: folders.reduce((n, f) => n + f.count, 0), moved: 0 };
 }
 // « Réunir par personne » : Awa dans trois dossiers, et un visage sans nom dans deux.
-let together = false;
+let together = false, cutTold = 0;
 const apart = () => {
-  const row = (rel: string, date: string, photos: number, why = "") => ({ rel, date, photos, why, cover: entries("/Volumes/Baladeur 1/" + rel)[photos % 5].path });
+  const row = (rel: string, date: string, photos: number, why = "", client = "") => ({ rel, date, photos, why, client, cover: entries("/Volumes/Baladeur 1/" + rel)[photos % 5].path });
   const one = (n: number, category: string, rows: ReturnType<typeof row>[]) => { const c = who.persons.find((x) => x.n === n); return { id: c?.id ?? "", name: c?.name ?? null, hint: c ? hint(c) : null, face: c?.face ?? null, root: "/Volumes/Baladeur 1", drive: "Baladeur 1", category, rows }; };
   return [
-    one(0, "client", [row("CLIENTS/Awa/PHOTOS/Shooting 1", "2026-02-14", 86), row("MODELES/Awa K/PHOTOS/Shooting 1", "2026-05-03", 124), row("CLIENTS/Marque Soleil/PHOTOS/Shooting 2", "2026-09-20", 41, "« Marque Soleil » contient aussi d'autres personnes : c'est peut-être une marque.")]),
-    one(1, "perso", [row("MODELES/Fatou/PHOTOS/Shooting 1", "2026-03-08", 60), row("MODELES/Studio dimanche/PHOTOS/Shooting 1", "2026-06-21", 75)]),
+    one(0, "client", [row("CLIENTS/Awa/PHOTOS/Shooting 1", "2026-02-14", 86), row("MODELES/Awa K/PHOTOS/Shooting 1", "2026-05-03", 124), row("CLIENTS/Marque Soleil/PHOTOS/Shooting 2", "2026-09-20", 41, "« Marque Soleil » contient aussi d'autres personnes : c'est peut-être une marque.", "Marque Soleil")]),
+    one(1, "perso", [row("MODELES/Fatou/PHOTOS/Shooting 1", "2026-03-08", 60), row("MODELES/Studio dimanche/PHOTOS/Shooting 1", "2026-06-21", 75, "Ce dossier porte un autre nom, « Studio dimanche » : c'est peut-être votre client.")]),
   ].filter((x) => x.id);
 };
 const CAMERAS = ["NIKON Z 6_2", "SONY ILCE-7M4"];
@@ -454,13 +454,16 @@ export async function mock(cmd: string, args: Record<string, unknown>): Promise<
         moves.push({ from: d, to: `${parent(false)}/Shooting ${++n}` });
         if (d.includes("Awa K")) moves.push({ from: "MODELES/Awa K/VIDEOS/Tournage 1", to: `${parent(true)}/Tournage 1` });
       }
-      return { folder: parent(false).replace("/PHOTOS", ""), exists: n > moves.length || stay.length > 0, moves, stay, other: args.name === "Koffi" && args.category === "client" };
+      const films = moves.some((m) => m.from.includes("Awa K")) ? ["MODELES/Awa K/VIDEOS/Tournage 2"] : [];
+      for (const f of films) if ((args.films as string[]).includes(f)) moves.push({ from: f, to: `${parent(true)}/Tournage 2` });
+      return { folder: parent(false).replace("/PHOTOS", ""), exists: n > moves.length || stay.length > 0, moves, stay, other: args.name === "Koffi" && args.category === "client", unseen: args.name === "Lyne", films };
     }
     case "reunir_apply": {
       const sets = args.sets as { moves: { from: string; to: string }[] }[], l = sets.flatMap((x) => x.moves);
       await fakeProgress(args.job as string, l.length, 600); together = true;
-      return { done: l.length, failed: [], moves: l.map((m) => [`${args.root}/${m.from}`, `${args.root}/${m.to}`]) };
+      return { done: l.length, failed: [], moves: l.map((m) => [`${args.root}/${m.from}`, `${args.root}/${m.to}`]), archived: 1 };
     }
+    case "reunir_cuts": return location.search.includes("coupure") && !cutTold++ ? [{ root: "/Volumes/Baladeur 1", drive: "Baladeur 1", moves: [["/Volumes/Baladeur 1/CLIENTS/Awa K/PHOTOS/Shooting 1", "/Volumes/Baladeur 1/CLIENTS/Awa/PHOTOS/Shooting 2"]], last: true }] : [];
     case "reunir_homes": return args.id === "n1" ? [{ root: "/Volumes/Baladeur 1", drive: "Baladeur 1", role: "baladeur", category: "client", name: "Awa", folder: "CLIENTS/Awa", shoots: 3 }] : [];
     case "people_scan_stop": case "people_stop": case "find_stop": case "scene_stop": return null;
     case "find_names": {

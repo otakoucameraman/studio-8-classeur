@@ -45,6 +45,8 @@ export class Crew {
   private busy: [number, number] = [0, 0];
   // Ce que le photographe a changé ; gardé quand il ajoute un jour ou change les heures.
   private names = new Map<string, string>();
+  /** Dossier choisi avec « Ranger dedans ». Ce n'est pas le nom de la personne : il peut être celui d'une marque. */
+  private inside = new Map<string, ReunirHome>();
   private off = new Set<string>();
   private into = new Map<string, string>();
   private moved = new Map<string, string>();
@@ -56,7 +58,7 @@ export class Crew {
   reset() {
     if (this.state === "cherche") void api.peopleSplitStop();
     this.mode = "ensemble"; this.answered = false; this.keep = true; this.state = ""; this.r = null; this.key = "";
-    this.names.clear(); this.off.clear(); this.into.clear(); this.moved.clear();
+    this.names.clear(); this.inside.clear(); this.off.clear(); this.into.clear(); this.moved.clear();
   }
 
   /** Cherche en arrière-plan ; une nouvelle demande remplace la précédente, déjà lu = pas relu. */
@@ -113,15 +115,20 @@ export class Crew {
   title(c: Someone, l = this.cards()): string { return !c.id ? UNSURE : c.name.trim() || `Personne ${l.findIndex((x) => x.id === c.id) + 1}`; }
 
   /** Ce qui sera copié, personne par personne ; un même nom écrit deux fois est une seule personne. */
-  plan(): { id: string; name: string; files: string[] }[] {
-    const l = this.cards(), out: { id: string; name: string; files: string[] }[] = [];
+  plan(): { id: string; name: string; folder: string; files: string[] }[] {
+    const l = this.cards(), out: { id: string; name: string; folder: string; files: string[] }[] = [];
     for (const c of l.filter((c) => c.on)) {
       const name = this.title(c, l), same = out.find((x) => !!x.id === !!c.id && sameName(x.name, name));
-      if (same) same.files.push(...c.files.map((f) => f.path)); else out.push({ id: c.id, name, files: c.files.map((f) => f.path) });
+      if (same) same.files.push(...c.files.map((f) => f.path)); else out.push({ id: c.id, name, folder: this.chosen(c)?.name ?? name, files: c.files.map((f) => f.path) });
     }
     return out;
   }
-  groups() { return this.plan().map((p) => ({ folder: p.name, rename: p.id ? shotPattern(p.name) : null, files: p.files })); }
+  /** Le dossier choisi, tant que la copie va sur ce disque et ce type. */
+  private chosen(c: Someone): ReunirHome | undefined {
+    const at = this.host.place(), x = this.inside.get(c.id);
+    return x && this.host.named() && x.root === at.drive && x.category === at.category ? x : undefined;
+  }
+  groups() { return this.plan().map((p) => ({ folder: p.folder, rename: p.id ? shotPattern(p.name) : null, files: p.files })); }
   /** Un projet par personne : chacune doit avoir un nom. */
   named(): boolean { const l = this.cards().filter((c) => c.on); return l.length > 0 && l.every((c) => !c.id || c.name.trim()); }
   /** « Awa et Koffi », pour le nom du projet. */
@@ -215,8 +222,10 @@ export class Crew {
     if (!x || !this.host.named() || this.how === "ensemble") return null;
     const where = x.folder.split("/").join(" › ");
     if (x.category !== at.category) return h("div.small.met-home", `A déjà un dossier : ${where}. Pour y ranger ces photos, choisissez « ${x.category === "perso" ? "Perso" : "Client"} ».`);
+    const redo = (on: boolean) => () => { if (on) this.inside.set(c.id, x); else this.inside.delete(c.id); this.host.typed(); this.host.render(); };
+    if (this.chosen(c) && !sameName(c.name, x.name)) return h("div.small.met-home", `✓ Ira dans : ${where}. `, h("button.mini", { onclick: redo(false) }, "Non, dans son propre dossier"));
     if (sameName(c.name, x.name)) return h("div.small.met-home", `✓ Dans son dossier, à la suite : ${where}`);
-    return h("div.small.met-home", `A déjà un dossier : ${where}. `, h("button.mini", { onclick: () => { this.names.set(c.id, x.name); this.host.typed(); this.host.render(); } }, "Ranger dedans"));
+    return h("div.small.met-home", `A déjà un dossier : ${where}. `, h("button.mini", { onclick: redo(true) }, "Ranger dedans"));
   }
 
   private card(c: Someone, l: Someone[]): HTMLElement {

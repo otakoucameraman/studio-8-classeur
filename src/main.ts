@@ -14,6 +14,7 @@ import { Accueil } from "./accueil";
 import { affichage, boutonFenetres, ecran, panneau, type Regard } from "./ecrans";
 import { findButton } from "./find";
 import { keepFresh, occupied } from "./fresh";
+import { checkCuts } from "./reunir";
 import { askDrive, cleanUnused, legacyEmptyDirs, openSettings, refreshVolumes } from "./settings-view";
 import { icon } from "./icons";
 import { claudeWorking } from "./background";
@@ -253,7 +254,7 @@ async function main() {
     }
     if (!initial) projects.refresh();
     // Un disque rebranché avec un rangement pas terminé : on propose de le reprendre.
-    if (!initial && added.length) void checkPendingDiskPlans();
+    if (!initial && added.length) { void checkPendingDiskPlans(); void checkCuts(); }
     if (added.length) void examineThenCleanup(added, !initial);
   };
   await listen<{ added: string[]; initial: boolean }>("volumes-changed", (p) => onVolumes(p.added, p.initial));
@@ -261,6 +262,7 @@ async function main() {
   await refreshVolumes();
   projects.refresh();
   void checkPendingDiskPlans();
+  void checkCuts();
   // Disques déjà branchés au démarrage : examinés une fois, puis le nettoyage des dossiers vides.
   void examineThenCleanup(app.volumes.map((v) => v.path), false);
   // Rappels : toutes les heures. Aucun dossier n'est créé d'avance : seulement à l'import.

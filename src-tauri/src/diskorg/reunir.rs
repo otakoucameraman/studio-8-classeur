@@ -304,7 +304,7 @@ pub(crate) fn plan(dir: &Path, vs: &[search::Vol], root: &Path, id: &str, name: 
     from.dedup();
     for p in from.iter().filter(|p| !same_dir(p, &folder)) {
         let side = join_rel(p, &l.videos);
-        let mut left: Vec<String> = shoots::subdirs(&abs(root, &side)).iter().map(|v| join_rel(&side, &raw_name(v))).filter(|v| movable(d, v, true).is_some() && !used.contains(v)).collect();
+        let mut left: Vec<String> = shoots::subdirs(&abs(root, &side)).iter().map(|v| join_rel(&side, &noms::raw_name(v))).filter(|v| movable(d, v, true).is_some() && !used.contains(v)).collect();
         left.sort();
         for v in left {
             if films.contains(&v) {
@@ -917,7 +917,7 @@ mod tests {
         p.archive_path = format!("E:\\{}", TWO.replace('/', "\\"));
         b.sheet(new, p);
         let rep = projects::archive(None, &abs(&b.root, new), &arch).unwrap();
-        assert_eq!((rep.copied, rep.failed.len()), (0, 0), "{rep:?}");
+        assert_eq!((rep.copied, rep.failed.len()), (0, 0), "{:?}", rep.failed);
         assert!(!abs(&arch, "CLIENTS/Awa").exists() && abs(&arch, TWO).is_dir(), "pas de deuxième copie");
     }
 

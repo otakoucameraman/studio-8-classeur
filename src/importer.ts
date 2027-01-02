@@ -361,7 +361,7 @@ export class Importer {
   /** Demande au moteur où ira la copie ; l'écran se remet à jour quand la réponse change. */
   async findPlaces(sel: Item[]) {
     const some = [sel.find((i) => i.kind !== "video"), sel.find((i) => i.kind === "video")].filter((i): i is Item => !!i).map((i) => i.path);
-    const req = this.request(some, this.crew.how === "projets" || this.alone() ? this.crew.plan()[0]?.name : undefined);
+    const req = this.request(some, this.crew.how === "projets" || this.alone() ? this.crew.plan()[0]?.folder : undefined);
     const key = JSON.stringify(req);
     if (key === this.placesFor) return;
     this.placesFor = key;
@@ -457,7 +457,7 @@ export class Importer {
     void this.crew.find();
     const sel = this.selected(), how = this.crew.how, apart = how === "projets" || this.alone();
     // Relu à chaque affichage : un nom de personne tapé change le dossier annoncé.
-    const crowd = () => (how === "ensemble" ? [] : this.crew.plan().map((p) => p.name)), called = () => (apart ? crowd()[0] ?? "" : this.name);
+    const crowd = () => (how === "ensemble" ? [] : this.crew.plan().map((p) => (apart ? p.folder : p.name))), called = () => (apart ? crowd()[0] ?? "" : this.name);
     const selPhotos = sel.filter((i) => i.kind !== "video").length;
     const bytes = sel.reduce((s, i) => s + i.size, 0);
 
@@ -803,7 +803,7 @@ export class Importer {
     (this.root.querySelector("#imp-go") as HTMLButtonElement).disabled = true;
     const source = this.source, category = this.category!, assignee = this.assignee, cfg = app.volumes.find((v) => v.path === this.drive)?.config;
     const todo = await Promise.all(this.crew.plan().map(async (p) => {
-      const req = { ...this.request(p.files, p.name), known };
+      const req = { ...this.request(p.files, p.folder), rename: shotPattern(p.name), known };
       // « À vérifier » : ni client, ni délai, et les noms de la carte pour s'y retrouver.
       if (!p.id) Object.assign(req, { client: "", rename: null, deadlineDays: null, deliverCount: null });
       // Un dossier choisi à la main qui ne range pas de séances : chacun a le sien dedans.

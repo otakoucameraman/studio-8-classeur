@@ -1025,7 +1025,7 @@ export class Browser {
       ...this.usualItems(list, paths),
       list.some((x) => x.kind !== "video") ? { label: "Mettre dans Sélection", key: "S", action: () => this.toSelection(list) } : null,
       { label: "C'est pour un client…", action: () => openAssignClient(paths) },
-      { label: "Livrer au client…", disabled: !list.some((e) => e.kind !== "video" || isFilm(e)), action: () => void openAlbum(list[0].dir, paths, () => this.afterSend()) },
+      { label: "Livrer au client…", disabled: !list.some((e) => e.kind !== "video" || isFilm(e)), action: () => void this.sendAlbum(list, list[0].dir) },
       ...this.who.menu(list),
       ...(this.who.data ? ["-"] : []),
       { label: "Renommer…", key: "F2", disabled: n !== 1, action: () => this.renameItem(e.path) },
@@ -1517,7 +1517,8 @@ export class Browser {
 
   copyDialog(list: Entry[], color?: Color) {
     if (!list.length) return toast("Rien à copier : sélectionnez des fichiers");
-    const base = this.baseFolder();
+    // Plusieurs personnes : une couleur va chez chacune ; un autre dossier, lui, est choisi pour tous.
+    const homes = this.byHome(list), many = homes.length > 1, base = homes[0]?.base ?? this.baseFolder();
     const m = modal(`Copier ${plural(list.length, "fichier")}`);
     let dest = "", asked: Color | null = null;
     const destLabel = h("div.path", "Choisissez une destination");
@@ -1536,7 +1537,7 @@ export class Browser {
     const pickColor = async (c: Color) => {
       asked = c; dest = ""; destLabel.textContent = "…"; show();
       const d = await exportDest(base, settings.labels[c].folder, c).catch((e) => { toast("Dossier introuvable : " + e, "err", 7000); return ""; });
-      if (asked === c) { dest = d; destLabel.textContent = d || "Choisissez une destination"; show(); }
+      if (asked === c) { dest = d; destLabel.textContent = d && many ? `Chacun dans son dossier : ${homes.map((x) => x.name).join(", ")}` : d || "Choisissez une destination"; show(); if (d && many) destHint.textContent = ""; }
     };
     if (color) void pickColor(color);
     const opts = COLORS.map((c) => h("button.choice" + (color === c ? ".on" : ""), { onclick: (ev: Event) => {
@@ -1544,13 +1545,13 @@ export class Browser {
       m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
     } }, h("span.dot." + c), h("span", settings.labels[c].name), h("span.muted.small", colorApart(c) ? (hasExportsPlace(base) ? "Dossier à part" : "Hors de la séance") : settings.labels[c].folder)));
     const other = h("button.choice", { onclick: async () => { const p = await pickFolder("Copier vers…", base); if (p) { asked = null; dest = p; destLabel.textContent = p; show(); m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); } } }, "📁 Autre dossier…");
-    const mine = usual("copie", base).map((d) => h("button.choice", { title: d, onclick: (ev: Event) => {
+    const mine = (many ? [] : usual("copie", base)).map((d) => h("button.choice", { title: d, onclick: (ev: Event) => {
       asked = null; dest = d; destLabel.textContent = d; show();
       m.body.querySelectorAll(".choice").forEach((b) => b.classList.remove("on")); (ev.currentTarget as HTMLElement).classList.add("on");
     } }, h("span", "★ " + basename(d)), h("span.muted.small", "Comme d'habitude")));
     const rename = h("input", { type: "text", placeholder: "Laisser vide pour garder les noms d'origine", value: settings.renamePattern }) as HTMLInputElement;
     m.body.append(
-      h("p.muted.small", this.project ? `Pour le projet « ${this.project[1].name} »` : "Dans le dossier courant"),
+      h("p.muted.small", this.project ? `Pour le projet « ${this.project[1].name} »` : many ? `Photos de ${homes.map((x) => x.name).join(", ")}` : "Dans le dossier courant"),
       h("div.choices", ...mine, ...opts, other), destLabel, destHint, leftOut,
       h("label.field", h("span", "Renommer (facultatif)"), rename,
         h("span.hint", "{projet} nom du projet · {n} numéro 001 · {date} date · {nom} nom d'origine. Exemple : {projet}_{n}")),
@@ -1562,14 +1563,19 @@ export class Browser {
       if (!files.length) return toast("Rien à copier ici : ce sont des photos brutes (RAW) ou des rushes. Exportez d'abord ces photos en JPEG.", "info", 7000);
       settings.renamePattern = rename.value; saveSettings();
       m.close();
-      const project = this.project;
+      const project = this.project, each = asked && many ? { color: asked, homes: homes.map((x) => ({ ...x, list: x.list.filter((e) => files.includes(e)) })).filter((x) => x.list.length) } : null;
       try {
-        const r = await runJob(`Copie${color ? ` du panier « ${settings.labels[color].name} »` : ""} de ${plural(files.length, "fichier")} → ${basename(dest)}`,
-          (job) => api.copyFiles(files.map((e) => e.path), dest, rename.value || null, project?.[1].name ?? basename(base), job),
-          (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
-        if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
-        else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");
-        if (!asked) learnAct("copie", base, dest, r.copied);
+        const sets = each ? await Promise.all(each.homes.map(async (x) => ({ base: x.base, name: x.name, files: x.list, dest: await exportDest(x.base, settings.labels[each.color].folder, each.color) }))) : [{ base, name: project?.[1].name ?? (homes.length ? homes[0].name : basename(base)), files, dest }];
+        let copied = 0, skipped = 0; const failed: [string, string][] = [];
+        for (const s of sets) try {
+          const r = await runJob(`Copie${color ? ` du panier « ${settings.labels[color].name} »` : ""} de ${plural(s.files.length, "fichier")} → ${each ? s.name + " › " : ""}${basename(s.dest)}`,
+            (job) => api.copyFiles(s.files.map((e) => e.path), s.dest, rename.value || null, s.name, job),
+            (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
+          copied += r.copied; skipped += r.skipped; failed.push(...r.failed);
+          if (!asked) learnAct("copie", s.base, s.dest, r.copied);
+        } catch (e) { if (!each) throw e; failed.push([s.name, String(e)]); }
+        if (failed.length) toast(`${copied} copiés, ${failed.length} en échec : ${failed[0][0]} (${failed[0][1]})`, "err", 9000);
+        else toast(`${plural(copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${skipped ? `, ${skipped} déjà présents` : ""}`, "ok");
         if (color === "green" && project && project[1].status !== "livre") {
           project[1].status = "a_livrer"; await api.updateProject(project[0], { status: "a_livrer" }).catch(() => {}); this.renderInfo();
         }
@@ -1581,10 +1587,22 @@ export class Browser {
   /** Album de livraison : les photos et vidéos choisies, sinon celles que le filtre montre (sans les rushs). */
   deliver() {
     const from = this.folder ?? this.view[0]?.dir;
-    if (!from) return;
+    if (!from) return toast("Rien à livrer ici.");
     const sel = this.view.filter((e) => (e.kind !== "video" || isFilm(e)) && this.sel.has(e.path) && e.path !== this.autoSel), pool = this.view.filter((e) => e.kind !== "video" || (isFilm(e) && !isUnfinished(e)));
     if (!pool.length && !sel.length) return toast("Rien à livrer dans ce dossier.");
-    void openAlbum(from, (sel.length ? sel : pool).map((e) => e.path), () => this.afterSend());
+    void this.sendAlbum(sel.length ? sel : pool, from);
+  }
+  /** Ces photos, personne par personne, quand plusieurs dossiers sont ouverts ensemble. */
+  private byHome(list: Entry[]) { return (this.together?.homes ?? []).map((x) => ({ ...x, list: list.filter((e) => e.dir === x.dir || isInside(e.dir, x.dir)) })).filter((x) => x.list.length); }
+  /** Un album va à une seule personne : les photos d'une autre ne partent jamais avec. */
+  private async sendAlbum(list: Entry[], from: string) {
+    const go = (dir: string, l: Entry[]) => void openAlbum(dir, l.map((e) => e.path), () => this.afterSend());
+    const homes = this.byHome(list);
+    if (homes.length < 2) return go(homes[0]?.dir ?? from, homes[0]?.list ?? list);
+    const m = modal("Livrer à qui ?");
+    m.body.append(h("p", "Ces photos sont à plusieurs personnes. Choisissez-en une : seules ses photos iront dans son album."),
+      h("div.choices", ...homes.map((x) => h("button.choice", { onclick: () => { m.close(); go(x.dir, x.list); } }, h("strong", x.name), h("span.muted.small", plural(x.list.length, "fichier"))))));
+    m.foot.append(h("button", { onclick: () => m.close() }, "Annuler"));
   }
 
   exportSel() {
