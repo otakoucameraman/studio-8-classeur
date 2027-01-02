@@ -1749,6 +1749,8 @@ pub(crate) struct Seance {
     pub photos: usize,
     pub next: usize,
     pub seen: usize,
+    /// Personnes différentes vues sur plusieurs photos de la séance.
+    pub crowd: usize,
     /// Une photo où il est.
     pub cover: String,
     items: Vec<String>,
@@ -1802,7 +1804,7 @@ pub(crate) fn mains(dir: &Path, seance: &dyn Fn(&str, &str) -> Option<String>) -
         let (_, t, keys) = &l[&who];
         let items = a.who[who].items.iter().filter(|i| i[2..].rsplit_once('#').is_some_and(|(k, _)| keys.contains(k))).cloned().collect();
         seances.push(Seance {
-            vol: vol.to_string(), rel: rel.to_string(), who, photos, next: n.iter().filter(|x| x.1 != who).map(|x| x.0).max().unwrap_or(0), seen: seen[&(*vol, *rel)].len(),
+            vol: vol.to_string(), rel: rel.to_string(), who, photos, next: n.iter().filter(|x| x.1 != who).map(|x| x.0).max().unwrap_or(0), crowd: n.iter().filter(|x| x.0 >= OFTEN).count(), seen: seen[&(*vol, *rel)].len(),
             cover: format!("{}/{}", t.dir, t.name), items,
         });
     }
@@ -1824,6 +1826,8 @@ pub(crate) fn likes(dir: &Path, m: &Mains) -> R<Vec<Like>> {
     let c = db(dir)?;
     let Memo { links, apart, .. } = memo(&c)?;
     let told: HashSet<&str> = links.iter().filter(|l| l.2).map(|l| l.0.as_str()).collect();
+    // « Ce n'est pas Awa » : déjà répondu, on ne le redemande pas.
+    let no: HashSet<(&str, i64)> = links.iter().filter(|l| !l.2).map(|l| (l.0.as_str(), l.1)).collect();
     let mut q = c.prepare("SELECT v FROM face WHERE key=?1 AND n=?2").map_err(s)?;
     // Somme des visages de chaque séance : leur produit donne la moyenne des ressemblances deux à deux.
     let mut sums: Vec<(Vec<f32>, f32)> = Vec::new();
@@ -1849,7 +1853,7 @@ pub(crate) fn likes(dir: &Path, m: &Mains) -> R<Vec<Like>> {
         let rest = (if me.0.is_empty() { all.0.clone() } else { all.0.iter().zip(&me.0).map(|(a, b)| a - b).collect() }, all.1 - me.1);
         let differ = |y: &Seance| apart.iter().any(|(a, b)| (x.items.contains(a) && y.items.contains(b)) || (x.items.contains(b) && y.items.contains(a)));
         let maybe = m.heads[x.who].name.is_none().then(|| {
-            whole.iter().filter(|(w, _)| m.heads[**w].name.is_some() && !m.seances.iter().any(|y| y.who == **w && differ(y)))
+            whole.iter().filter(|(w, _)| m.heads[**w].name.is_some() && !named(&m.heads[**w].id).is_some_and(|g| x.items.iter().any(|i| no.contains(&(i.as_str(), g)))) && !m.seances.iter().any(|y| y.who == **w && differ(y)))
                 .filter_map(|(w, v)| Some((near(me, v)?, *w))).filter(|l| l.0 >= MAYBE_FACE).max_by(|a, b| a.0.total_cmp(&b.0)).map(|l| l.1)
         }).flatten();
         Like { same: near(me, &rest), told: x.items.iter().any(|i| told.contains(i.as_str())), maybe }
@@ -2040,6 +2044,12 @@ pub(crate) fn pretend(dir: &Path, vs: &[search::Vol], photos: &[(PathBuf, Vec<Ve
         c.execute("INSERT OR REPLACE INTO seen(key,v,data) VALUES(?1,?2,?3)", params![k, VERSION, pack(x)]).unwrap();
     }
     index(dir, vs, &seen).unwrap();
+}
+/// « Ce n'est pas elle » sur ce visage de cette photo.
+#[cfg(test)]
+pub(crate) fn refuse(dir: &Path, photo: &Path, id: &str) {
+    tie(&db(dir).unwrap(), &face_id(&key(photo).unwrap(), 0), named(id).unwrap(), false).unwrap();
+    changed();
 }
 #[cfg(test)]
 pub(crate) fn call(dir: &Path, id: &str, n: &str) -> String {

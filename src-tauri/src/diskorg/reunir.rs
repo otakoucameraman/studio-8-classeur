@@ -9,6 +9,8 @@ use crate::{find as search, people, shoots};
 
 /// En dessous, deux séances ne se ressemblent pas assez pour être cochées d'office.
 const SURE: f32 = people::SAME_FACE + 0.06;
+/// Autant de personnes différentes sur un même shooting : sans doute une fête, jamais coché d'office.
+const CROWD: usize = 5;
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +23,8 @@ pub struct Row {
     pub cover: String,
     /// Vide : je suis sûr. Sinon, pourquoi la ligne n'est pas cochée.
     pub why: String,
+    /// Client écrit sur la fiche, s'il n'a pas le nom de la personne : il sera remplacé.
+    pub client: String,
 }
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +65,10 @@ pub struct Plan {
     pub stay: Vec<String>,
     /// Ce dossier contient surtout les photos de quelqu'un d'autre.
     pub other: bool,
+    /// Ce dossier contient des fichiers, mais je n'y ai pas vu ce visage : peut-être quelqu'un du même nom.
+    pub unseen: bool,
+    /// Vidéos qui resteraient dans les anciens dossiers, si on ne les coche pas.
+    pub films: Vec<String>,
 }
 /// Ce que le photographe a accepté pour une personne : exactement la liste affichée.
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -76,6 +84,18 @@ pub struct Done {
     pub failed: Vec<(String, String)>,
     /// (ancien chemin, nouveau chemin), en absolu.
     pub moves: Vec<(String, String)>,
+    /// Dossiers déplacés qui ont déjà une copie sur l'archive.
+    pub archived: usize,
+}
+/// Un déplacement coupé (courant, fermeture) : ce qui avait déjà bougé.
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Cut {
+    pub root: String,
+    pub drive: String,
+    pub moves: Vec<(String, String)>,
+    /// C'est encore le dernier rangement de ce disque : on peut l'annuler tout de suite.
+    pub last: bool,
 }
 /// Le dossier que cette personne a déjà.
 #[derive(Serialize, Clone, Debug, Default)]
@@ -108,13 +128,19 @@ fn person_dir(rel: &str) -> String {
 fn same_dir(a: &str, b: &str) -> bool {
     shoots::fold(a) == shoots::fold(b)
 }
-/// Shooting photo d'un client ou d'un modèle, qu'on a le droit de déplacer : son type.
-fn movable(d: &Disk, rel: &str) -> Option<(String, Option<projects::Project>)> {
+/// « Awa » et « Awa K » : tous les mots de l'un sont dans l'autre.
+fn akin(a: &str, b: &str) -> bool {
+    let words = |s: &str| shoots::fold(s).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect::<HashSet<_>>();
+    let (a, b) = (words(a), words(b));
+    !a.is_empty() && !b.is_empty() && (a.is_subset(&b) || b.is_subset(&a))
+}
+/// Shooting photo (ou vidéo) d'un client ou d'un modèle, qu'on a le droit de déplacer : son type.
+fn movable(d: &Disk, rel: &str, film: bool) -> Option<(String, Option<projects::Project>)> {
     let c = comps(rel);
     let (key, video) = d.cfg.layout.named_shoot(c.iter().copied())?;
     let p = abs(&d.root, rel);
     let single = |k: &str| k.is_empty() || k == "client" || k == "perso";
-    if c.len() != 4 || video || !single(&key) || !p.is_dir() || drives::off_limits(Path::new(rel)) || drives::holds_off_limits(&p) {
+    if c.len() != 4 || video != film || !single(&key) || !p.is_dir() || drives::off_limits(Path::new(rel)) || drives::holds_off_limits(&p) {
         return None;
     }
     let sheet = projects::load(&p);
@@ -126,6 +152,12 @@ fn mains(dir: &Path, on: &HashMap<String, Disk>) -> Result<people::Mains, String
         on.get(vol)?.cfg.layout.named_shoot(c.iter().copied())?;
         Some(c[..4].join("/"))
     })
+}
+
+/// Jour de la séance : sa fiche, sinon la date d'une photo.
+fn date_of(vs: &[search::Vol], x: &people::Seance, sheet: Option<&projects::Project>) -> String {
+    let taken = || search::at(vs, &x.vol, &x.cover).and_then(|p| fs::metadata(p).ok()).and_then(|m| m.modified().ok()).map(|t| crate::files::ymd(crate::scan::ms(Ok(t))));
+    sheet.map(|p| p.shoot_date.clone()).filter(|s| parse_date(s).is_some()).or_else(taken).unwrap_or_default()
 }
 
 pub(crate) fn find(dir: &Path, vs: &[search::Vol]) -> Result<Together, String> {
@@ -146,7 +178,7 @@ pub(crate) fn find(dir: &Path, vs: &[search::Vol]) -> Result<Together, String> {
         inside.entry((&x.vol, shoots::fold(&person_dir(&x.rel)))).or_default().insert(x.who);
     }
     let ok: Vec<(usize, String, Option<projects::Project>)> = m.seances.iter().enumerate()
-        .filter_map(|(i, x)| movable(on.get(&x.vol)?, &x.rel).map(|(k, p)| (i, k, p))).collect();
+        .filter_map(|(i, x)| movable(on.get(&x.vol)?, &x.rel, false).map(|(k, p)| (i, k, p))).collect();
     let apart = |vol: &str, l: &[(usize, String)]| l.iter().map(|(i, _)| shoots::fold(&person_dir(&m.seances[*i].rel))).collect::<HashSet<_>>().len() > 1 && on.contains_key(vol);
     let mut by: HashMap<(&str, usize), Vec<(usize, String)>> = HashMap::new();
     for (i, k, _) in &ok {
@@ -172,23 +204,29 @@ pub(crate) fn find(dir: &Path, vs: &[search::Vol]) -> Result<Together, String> {
             let (x, k) = (&m.seances[*i], &likes[*i]);
             let sheet = ok.iter().find(|o| o.0 == *i).and_then(|o| o.2.as_ref());
             let folder = comps(&x.rel)[1].trim();
+            let client = sheet.map(|p| p.client.trim()).filter(|c| !c.is_empty() && !called.is_empty() && !akin(c, &called)).unwrap_or_default();
             let why = if x.who != w {
                 format!("Ce visage ressemble à celui de {}, sans certitude.", h.name.as_deref().unwrap_or("cette personne"))
-            } else if x.next * 5 > x.photos * 4 {
-                "Une autre personne est presque autant sur ces photos.".into()
+            } else if x.crowd >= CROWD {
+                "Il y a beaucoup de monde sur ces photos : un mariage ou un événement ?".into()
+            } else if x.next * 2 > x.photos {
+                "Une autre personne est aussi sur beaucoup de ces photos.".into()
             } else if x.photos * 5 < x.seen {
                 format!("Je ne vois ce visage que sur {} photos sur {}.", x.photos, x.seen)
             } else if !k.told && k.same.is_some_and(|s| s < SURE) {
                 "Le visage ressemble, mais pas assez pour être sûr.".into()
             } else if inside[&(vol, shoots::fold(&person_dir(&x.rel)))].len() > 1 && !same_dir(folder, &called) {
                 format!("« {folder} » contient aussi d'autres personnes : c'est peut-être une marque.")
+            } else if !called.is_empty() && !akin(folder, &called) {
+                format!("Ce dossier porte un autre nom, « {folder} » : c'est peut-être votre client.")
+            } else if !client.is_empty() {
+                format!("Sur la fiche, le client est « {client} ».")
             } else {
                 String::new()
             };
-            let taken = || search::at(vs, vol, &x.cover).and_then(|p| fs::metadata(p).ok()).and_then(|m| m.modified().ok()).map(|t| crate::files::ymd(crate::scan::ms(Ok(t))));
             Row {
-                rel: x.rel.clone(), photos: x.photos, why,
-                date: sheet.map(|p| p.shoot_date.clone()).filter(|s| parse_date(s).is_some()).or_else(taken).unwrap_or_default(),
+                rel: x.rel.clone(), photos: x.photos, why, client: client.into(),
+                date: date_of(vs, x, sheet),
                 cover: search::at(vs, vol, &x.cover).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             }
         }).collect();
@@ -204,7 +242,9 @@ pub(crate) fn find(dir: &Path, vs: &[search::Vol]) -> Result<Together, String> {
 }
 
 /// Où ira chaque shooting coché. `id` : la personne, pour voir si son futur dossier est déjà à quelqu'un d'autre.
-pub(crate) fn plan(dir: &Path, vs: &[search::Vol], root: &Path, id: &str, name: &str, category: &str, rels: &[String]) -> Result<Plan, String> {
+/// `films` : vidéos cochées à part, parce qu'aucune date ne les relie à ses photos.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan(dir: &Path, vs: &[search::Vol], root: &Path, id: &str, name: &str, category: &str, rels: &[String], films: &[String]) -> Result<Plan, String> {
     let on = disks(vs);
     let (vol, d) = on.iter().find(|(_, d)| d.root == root).ok_or("Ce disque n'est plus branché.")?;
     if category != "client" && category != "perso" {
@@ -223,9 +263,11 @@ pub(crate) fn plan(dir: &Path, vs: &[search::Vol], root: &Path, id: &str, name: 
     }
     let folder = person_dir(&base);
     let mut out = Plan { exists: abs(root, &folder).is_dir(), ..Default::default() };
+    let m = mains(dir, &on)?;
     let mut list: Vec<(String, String)> = rels.iter().filter_map(|r| {
-        let (_, sheet) = movable(d, r)?;
-        Some((sheet.map(|p| p.shoot_date).unwrap_or_default(), r.clone()))
+        let (_, sheet) = movable(d, r, false)?;
+        let seen = m.seances.iter().find(|x| x.vol == *vol && x.rel == *r);
+        Some((seen.map(|x| date_of(vs, x, sheet.as_ref())).or(sheet.map(|p| p.shoot_date)).unwrap_or_default(), r.clone()))
     }).collect();
     if list.len() != rels.len() {
         return Err("Un de ces shootings a changé de place. Fermez cette fenêtre, puis ouvrez-la de nouveau.".into());
@@ -245,19 +287,35 @@ pub(crate) fn plan(dir: &Path, vs: &[search::Vol], root: &Path, id: &str, name: 
         let tail = old.split_once(' ').map_or("", |x| x.1).trim_start_matches(|c: char| c.is_ascii_digit());
         out.moves.push(Move { from: from.into(), to: join_rel(&parent, &format!("{} {n}{tail}", drives::shoot_word(video))) });
     };
+    let mut from: Vec<String> = Vec::new();
     for (date, rel) in list {
         if same_dir(parent_rel(&rel), &base) {
             out.stay.push(rel);
             continue;
         }
         add(&rel, false, &mut out);
+        from.push(person_dir(&rel));
         // Les vidéos du même jour, dans le même dossier, partent avec les photos.
-        if let Some(v) = noms::twin(root, l, &rel, &date).filter(|v| parse_date(&date).is_some() && !drives::holds_off_limits(&abs(root, v)) && used.insert(v.clone())) {
+        if let Some(v) = noms::twin(root, l, &rel, &date).filter(|v| parse_date(&date).is_some() && movable(d, v, true).is_some() && used.insert(v.clone())) {
             add(&v, true, &mut out);
         }
     }
-    let m = mains(dir, &on)?;
-    out.other = m.seances.iter().any(|x| x.vol == *vol && same_dir(&person_dir(&x.rel), &folder) && m.heads[x.who].id != id && !rels.contains(&x.rel));
+    from.sort();
+    from.dedup();
+    for p in from.iter().filter(|p| !same_dir(p, &folder)) {
+        let side = join_rel(p, &l.videos);
+        let mut left: Vec<String> = shoots::subdirs(&abs(root, &side)).iter().map(|v| join_rel(&side, &raw_name(v))).filter(|v| movable(d, v, true).is_some() && !used.contains(v)).collect();
+        left.sort();
+        for v in left {
+            if films.contains(&v) {
+                add(&v, true, &mut out);
+            }
+            out.films.push(v);
+        }
+    }
+    let there: Vec<bool> = m.seances.iter().filter(|x| x.vol == *vol && same_dir(&person_dir(&x.rel), &folder)).filter(|x| m.heads[x.who].id == id || !rels.contains(&x.rel)).map(|x| m.heads[x.who].id == id).collect();
+    out.other = there.contains(&false);
+    out.unseen = there.is_empty() && out.stay.is_empty() && out.exists && has_files(&abs(root, &folder));
     out.folder = folder;
     Ok(out)
 }
@@ -319,35 +377,98 @@ pub(crate) fn apply(app: Option<&AppHandle>, store: &Path, root: &Path, sets: &[
             k += 1;
             unit -= 1;
             match one(&mut cx, &d, unit, y, m) {
-                Ok(()) => {
+                Ok(archived) => {
                     rep.done += 1;
+                    rep.archived += usize::from(archived);
                     left.push((unit, m.from.clone()));
                     rep.moves.push((abs(root, &m.from).to_string_lossy().into_owned(), abs(root, &m.to).to_string_lossy().into_owned()));
                 }
-                Err(e) => rep.failed.push((m.from.clone(), e)),
+                Err(e) => {
+                    sweep(root, read_journal(store, root).iter().filter(|e| e.run == run && e.unit == unit));
+                    rep.failed.push((m.from.clone(), e));
+                }
             }
         }
     }
-    // Les dossiers de personne devenus vides : PHOTOS d'abord, puis « Awa K ».
     for (u, from) in &left {
-        for dir in [parent_rel(from).to_string(), person_dir(from)] {
-            let _ = cx.drop_empty(*u, &dir);
-        }
+        cx.drop_old(*u, from);
     }
     if let Some(r) = st.runs.iter_mut().find(|r| r.id == run) {
         r.units = rep.done;
         // Rien n'a bougé : ce passage ne compte pas.
         r.undone = rep.done == 0;
     }
-    save_state(store, root, &st)?;
+    // Les dossiers ont bougé et le passage est déjà enregistré : un refus ici ne doit pas faire croire que rien
+    // n'a changé. Au pire, `cuts` termine le travail à la prochaine ouverture.
+    for _ in 0..5 {
+        if save_state(store, root, &st).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     Ok(rep)
 }
-fn one(cx: &mut Ctx, d: &Disk, unit: u32, y: &Yes, m: &Move) -> Result<(), String> {
+impl Ctx<'_> {
+    /// Les dossiers de la personne devenus vides : PHOTOS d'abord, puis « Awa K ».
+    fn drop_old(&mut self, unit: u32, from: &str) {
+        for dir in [parent_rel(from).to_string(), person_dir(from)] {
+            let _ = self.drop_empty(unit, &dir);
+        }
+    }
+}
+/// Dossiers créés pour un déplacement qui n'a pas eu lieu : retirés s'ils sont restés vides.
+fn sweep<'a>(root: &Path, l: impl DoubleEndedIterator<Item = &'a JEntry>) {
+    for e in l.rev().filter(|e| e.op == "mkdir") {
+        let _ = fs::remove_dir(abs(root, &e.to));
+    }
+}
+
+/// Déplacements coupés sur les disques branchés : ce qui reste à faire est fait (fiche d'un shooting pas encore
+/// parti, dossiers vides), et chacun n'est annoncé qu'une fois.
+pub(crate) fn cuts(store: &Path, roots: &[PathBuf]) -> Vec<Cut> {
+    let mut out = Vec::new();
+    for root in roots {
+        let lock = state_lock(root);
+        // Un rangement est en cours sur ce disque : ce n'est pas une coupure.
+        let Ok(_l) = lock.try_lock() else { continue };
+        let Some(mut st) = load_state(store, root) else { continue };
+        let torn: Vec<u64> = st.runs.iter().filter(|r| r.kind == "personne" && !r.undone && r.units == 0).map(|r| r.id).collect();
+        if torn.is_empty() || check_writable(root).is_err() {
+            continue;
+        }
+        let all = read_journal(store, root);
+        for run in torn {
+            let l: Vec<&JEntry> = all.iter().filter(|e| e.run == run).collect();
+            let gone: Vec<&JEntry> = l.iter().copied().filter(|e| e.op == "move" && !last_comp(&e.from).starts_with("._") && !abs(root, &e.from).exists() && abs(root, &e.to).is_dir()).collect();
+            for e in l.iter().filter(|e| e.op == "personne" && !gone.iter().any(|g| g.unit == e.unit)) {
+                give_back(&abs(root, &e.to), &e.from);
+            }
+            if let Ok(mut j) = Journal::open(store, root, run) {
+                let mut cx = Ctx { root, j: &mut j, prev: HashMap::new(), files: 0 };
+                gone.iter().for_each(|g| cx.drop_old(g.unit, &g.from));
+            }
+            sweep(root, l.iter().copied());
+            let moves: Vec<(String, String)> = gone.iter().map(|g| (abs(root, &g.from).to_string_lossy().into_owned(), abs(root, &g.to).to_string_lossy().into_owned())).collect();
+            let last = st.runs.iter().rev().find(|r| !r.undone).is_some_and(|r| r.id == run);
+            if let Some(r) = st.runs.iter_mut().find(|r| r.id == run) {
+                (r.units, r.undone) = (moves.len(), moves.is_empty());
+            }
+            if !moves.is_empty() {
+                moves.iter().for_each(|m| projects::remember(Path::new(&m.1)));
+                out.push(Cut { root: root.to_string_lossy().into_owned(), drive: st.drive_name.clone(), moves, last });
+            }
+        }
+        let _ = save_state(store, root, &st);
+    }
+    out
+}
+/// Rend vrai si ce shooting a déjà une copie sur l'archive.
+fn one(cx: &mut Ctx, d: &Disk, unit: u32, y: &Yes, m: &Move) -> Result<bool, String> {
     let gone = || format!("« {} » n'est plus à sa place, ou ne peut pas être déplacé", m.from);
     let side = |r: &str| d.cfg.layout.named_shoot(comps(r).iter().copied()).filter(|_| comps(r).len() == 4 && comps(r).join("/") == r && !r.contains(['\\', ':']) && !comps(r).contains(&".."));
     let (from, to) = (side(&m.from).ok_or_else(gone)?, side(&m.to).ok_or_else(gone)?);
     let single = |k: &str| k == "client" || k == "perso";
-    if from.1 != to.1 || !single(&from.0) || to.0 != y.category || !single(&to.0) || (!from.1 && movable(d, &m.from).is_none()) {
+    if from.1 != to.1 || !single(&from.0) || to.0 != y.category || !single(&to.0) || movable(d, &m.from, from.1).is_none() {
         return Err(gone());
     }
     if drives::off_limits(Path::new(&m.to)) || drives::holds_off_limits(&abs(cx.root, &m.from)) || drives::off_limits(Path::new(&m.from)) {
@@ -361,6 +482,7 @@ fn one(cx: &mut Ctx, d: &Disk, unit: u32, y: &Yes, m: &Move) -> Result<(), Strin
         return Err(format!("« {} » existe déjà", m.to));
     }
     let exports = projects::exports_under(&abs(cx.root, &m.from));
+    let archived = projects::load(&abs(cx.root, &m.from)).is_some_and(|p| !p.archive_path.is_empty());
     // La fiche d'abord : si le courant coupe entre les deux, le shooting est encore à son ancienne place et
     // sera proposé de nouveau.
     let was = dress(cx, unit, &m.from, y)?;
@@ -372,7 +494,7 @@ fn one(cx: &mut Ctx, d: &Disk, unit: u32, y: &Yes, m: &Move) -> Result<(), Strin
     }
     projects::keep_exports(&abs(cx.root, &m.to), &exports);
     projects::remember(&abs(cx.root, &m.to));
-    Ok(())
+    Ok(archived)
 }
 
 /// Les dossiers que cette personne a déjà sur les disques branchés, le plus sûr d'abord.
@@ -384,7 +506,7 @@ pub(crate) fn homes(dir: &Path, vs: &[search::Vol], id: &str) -> Result<Vec<Home
     // (disque, « CLIENTS/Awa ») -> type, shootings où c'est bien son visage.
     let mut by: HashMap<(String, String), (String, usize)> = HashMap::new();
     for x in m.seances.iter().filter(|x| x.who == w) {
-        if let Some((key, _)) = on.get(&x.vol).and_then(|d| movable(d, &x.rel)) {
+        if let Some((key, _)) = on.get(&x.vol).and_then(|d| movable(d, &x.rel, false)) {
             by.entry((x.vol.clone(), person_dir(&x.rel))).or_insert((key, 0)).1 += 1;
         }
     }
@@ -417,8 +539,8 @@ pub async fn reunir_find(app: AppHandle) -> Result<Together, String> {
     blocking(move || find(&people::home(&app)?, &search::vols())).await
 }
 #[tauri::command]
-pub async fn reunir_plan(app: AppHandle, root: String, id: String, name: String, category: String, dirs: Vec<String>) -> Result<Plan, String> {
-    blocking(move || plan(&people::home(&app)?, &search::vols(), Path::new(&root), &id, &name, &category, &dirs)).await
+pub async fn reunir_plan(app: AppHandle, root: String, id: String, name: String, category: String, dirs: Vec<String>, films: Vec<String>) -> Result<Plan, String> {
+    blocking(move || plan(&people::home(&app)?, &search::vols(), Path::new(&root), &id, &name, &category, &dirs, &films)).await
 }
 #[tauri::command]
 pub async fn reunir_apply(app: AppHandle, root: String, sets: Vec<Yes>, job: String) -> Result<Done, String> {
@@ -433,6 +555,17 @@ pub async fn reunir_apply(app: AppHandle, root: String, sets: Vec<Yes>, job: Str
             let _ = app.emit("planche:fs-changed", serde_json::json!({ "path": root }));
         }
         Ok(res)
+    })
+    .await
+}
+/// Au démarrage, au branchement d'un disque et à l'ouverture de la fenêtre.
+#[tauri::command]
+pub async fn reunir_cuts(app: AppHandle) -> Result<Vec<Cut>, String> {
+    let s = store(&app)?;
+    blocking(move || {
+        let l = cuts(&s, &drives::mounted().into_iter().map(|d| d.1).collect::<Vec<_>>());
+        l.iter().for_each(|c| people::follow(&app, &c.moves));
+        Ok(l)
     })
     .await
 }
@@ -485,7 +618,14 @@ mod tests {
             find(&self.db, &self.vs).unwrap().persons
         }
         fn plan(&self, f: &Found, name: &str, cat: &str, rels: &[&str]) -> Plan {
-            plan(&self.db, &self.vs, &self.root, &f.id, name, cat, &rels.iter().map(|r| r.to_string()).collect::<Vec<_>>()).unwrap()
+            self.plan_with(f, name, cat, rels, &[])
+        }
+        fn plan_with(&self, f: &Found, name: &str, cat: &str, rels: &[&str], films: &[&str]) -> Plan {
+            let own = |l: &[&str]| l.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+            plan(&self.db, &self.vs, &self.root, &f.id, name, cat, &own(rels), &own(films)).unwrap()
+        }
+        fn why(&self, rel: &str) -> String {
+            self.find().iter().flat_map(|f| f.rows.clone()).find(|r| r.rel == rel).unwrap().why
         }
         fn has(&self, rel: &str) -> bool {
             abs(&self.root, rel).exists()
@@ -537,7 +677,9 @@ mod tests {
         let f = &f[0];
         assert_eq!((f.name.clone(), f.hint.as_deref(), f.category.as_str()), (None, Some("Awa"), "client"), "sans nom : on demande");
         assert!(f.face.as_ref().unwrap().starts_with("data:"));
-        assert_eq!(rels(f), [(ONE, true), (THREE, true), (TWO, true)], "par date, tous sûrs, rien d'autre");
+        assert_eq!(rels(f), [(ONE, true), (THREE, false), (TWO, true)], "par date ; un autre nom de dossier est peut-être un client");
+        assert_eq!(f.rows[1].client, "Dimanche", "on dit que le client de la fiche va changer");
+        assert_eq!(f.rows[2].client, "", "« Awa K » est bien Awa");
 
         // Chercher et préparer ne changent rien sur le disque.
         let before = tree(&b.root);
@@ -550,6 +692,10 @@ mod tests {
             pair(TWO, "CLIENTS/Awa/PHOTOS/Shooting 3"),
             pair("CLIENTS/Awa K/VIDEOS/Tournage 1", "CLIENTS/Awa/VIDEOS/Tournage 1"),
         ]);
+        assert_eq!(pl.films, ["CLIENTS/Awa K/VIDEOS/Tournage 2"], "les vidéos d'un autre jour sont dites");
+        let with = b.plan_with(f, "Awa", "client", &[TWO], &["CLIENTS/Awa K/VIDEOS/Tournage 2"]);
+        assert_eq!(with.moves[2], pair("CLIENTS/Awa K/VIDEOS/Tournage 2", "CLIENTS/Awa/VIDEOS/Tournage 2"), "et partent si on les coche");
+        assert!(!pl.unseen);
         assert_eq!((pl.folder.as_str(), pl.exists, pl.other, pl.stay.as_slice()), ("CLIENTS/Awa", true, false, &[ONE.to_string()][..]));
         assert_eq!(tree(&b.root), before, "rien ne bouge avant l'accord");
 
@@ -611,8 +757,8 @@ mod tests {
         // « Binta » est déjà le dossier de quelqu'un d'autre : on prévient.
         b.shoot("CLIENTS/Binta/PHOTOS/Shooting 1", "2026-02-07", 4, &|i| vec![face(9, i, 9, 0.0)]);
         assert!(b.plan(&f, "Binta", "client", &[ONE]).other);
-        assert!(plan(&b.db, &b.vs, &b.root, &f.id, "  ", "client", &[ONE.into()]).is_err());
-        assert!(plan(&b.db, &b.vs, &b.root, &f.id, "Binta", "mariage", &[ONE.into()]).is_err());
+        assert!(plan(&b.db, &b.vs, &b.root, &f.id, "  ", "client", &[ONE.into()], &[]).is_err());
+        assert!(plan(&b.db, &b.vs, &b.root, &f.id, "Binta", "mariage", &[ONE.into()], &[]).is_err());
     }
 
     #[test]
@@ -656,6 +802,123 @@ mod tests {
             assert!(u.failed.is_empty() && u.missing.is_empty(), "coupure {cut} : {u:?}");
             assert_eq!(tree(&b.root), before, "coupure {cut}");
         }
+    }
+
+    #[test]
+    fn a_wedding_a_namesake_or_a_refused_face_is_never_ticked() {
+        let b = bench("reunir-monde");
+        b.shoot(ONE, "2026-02-01", 6, &|i| vec![face(1, i, 1, 0.0)]);
+        b.shoot(TWO, "2026-02-02", 6, &|i| vec![face(1, i + 7, 1, 0.0)]);
+        // Un mariage rangé chez les clients, sans fiche : elle est partout, avec des invités.
+        let party = "CLIENTS/Awa M/PHOTOS/Shooting 1";
+        b.shoot(party, "2026-02-03", 20, &|i| vec![face(1, i + 11, 1, 0.0), face(4 + i % 5, i, 4 + i % 5, 0.0)]);
+        // Un couple : l'autre est sur plus de la moitié.
+        let two = "CLIENTS/Awa et lui/PHOTOS/Shooting 1";
+        b.shoot(two, "2026-02-04", 10, &|i| if i < 7 { vec![face(1, i + 19, 1, 0.0), face(12, i, 12, 0.0)] } else { vec![face(1, i + 19, 1, 0.0)] });
+        let id = people::call(&b.db, &b.find()[0].id, "Awa");
+        assert!(b.why(party).contains("beaucoup de monde"), "{}", b.why(party));
+        assert!(b.why(two).contains("autre personne"), "{}", b.why(two));
+        assert_eq!(b.why(TWO), "");
+
+        // Un dossier à ce nom existe, mais je n'y ai pas vu ce visage : peut-être une autre Zoé.
+        put(&b.root, "CLIENTS/Zoé/VIDEOS/Tournage 1/RUSHES/C0001.MP4", "2026-01-01");
+        let f = b.find().into_iter().find(|f| f.id == id).unwrap();
+        let pl = b.plan(&f, "Zoé", "client", &[TWO]);
+        assert_eq!((pl.exists, pl.unseen, pl.other), (true, true, false));
+        assert!(!b.plan(&f, "Awa", "client", &[TWO]).unseen, "ici, son visage a été vu");
+        assert!(!b.plan(&f, "Nouvelle", "client", &[TWO]).unseen);
+
+        // « Ce n'est pas Awa » a déjà été répondu : on ne le propose plus.
+        let cousin = "CLIENTS/Cousine/PHOTOS/Shooting 1";
+        b.shoot(cousin, "2026-02-05", 4, &|i| vec![face(13, i, 1, 0.65)]);
+        assert!(b.why(cousin).contains("ressemble"));
+        people::refuse(&b.db, &abs(&b.root, &format!("{cousin}/RAW/{}_0.NEF", cousin.replace(['/', ' '], "_"))), &id);
+        assert!(b.find().iter().all(|f| f.rows.iter().all(|r| r.rel != cousin)));
+    }
+
+    #[test]
+    fn a_cut_move_is_told_once_and_finished() {
+        let b = bench("reunir-suite");
+        b.shoot(ONE, "2026-02-01", 4, &|i| vec![face(1, i, 1, 0.0)]);
+        b.shoot(TWO, "2026-05-01", 4, &|i| vec![face(1, i + 7, 1, 0.0)]);
+        b.shoot(THREE, "2026-06-01", 4, &|i| vec![face(1, i + 13, 1, 0.0)]);
+        b.sheet(TWO, sheet("two", "Awa K", "client", "2026-05-01"));
+        b.sheet(THREE, sheet("three", "Dimanche", "perso", "2026-06-01"));
+        let yes = Yes { name: "Awa".into(), category: "client".into(), moves: b.plan(&b.find()[0], "Awa", "client", &[ONE, TWO, THREE]).moves };
+        let before = tree(&b.root);
+        let roots = [b.root.clone()];
+        let mut told = HashSet::new();
+        for cut in 0..8 {
+            CRASH.with(|c| c.set(Some(cut)));
+            let cutoff = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(None, &b.store, &b.root, std::slice::from_ref(&yes), "")));
+            CRASH.with(|c| c.set(None));
+            // Après un vrai redémarrage, les verrous sont neufs.
+            state_lock(&b.root).clear_poison();
+            let l = cuts(&b.store, &roots);
+            if cutoff.is_ok() {
+                assert!(l.is_empty(), "rien à dire quand tout est allé au bout");
+            }
+            let gone: Vec<&str> = [(TWO, "CLIENTS/Awa K"), (THREE, "MODELES/Studio dimanche")].iter().filter(|x| !b.has(x.0)).map(|x| x.1).collect();
+            if cutoff.is_err() {
+                assert_eq!(l.iter().map(|c| c.moves.len()).sum::<usize>(), gone.len(), "coupure {cut}");
+                assert!(l.iter().all(|c| c.last));
+                told.insert(gone.len());
+            }
+            assert!(gone.iter().all(|d| !b.has(d)), "dossiers vides retirés, coupure {cut}");
+            if b.has(THREE) {
+                assert_eq!(projects::load(&abs(&b.root, THREE)).unwrap().client, "Dimanche", "pas encore parti : sa fiche revient");
+            }
+            people::moved(&b.db, &b.vs, &l.iter().flat_map(|c| c.moves.clone()).collect::<Vec<_>>()).unwrap();
+            assert!(cuts(&b.store, &roots).is_empty(), "dit une seule fois");
+            if gone.is_empty() {
+                assert!(undo(None, &b.store, &b.root, "").is_err(), "rien n'a bougé : rien à annuler");
+            } else {
+                let u = undo(None, &b.store, &b.root, "").unwrap();
+                people::moved(&b.db, &b.vs, &u.moves).unwrap();
+            }
+            assert_eq!(tree(&b.root), before, "coupure {cut}");
+            assert_eq!(b.find()[0].rows.len(), 3, "les visages ont suivi, coupure {cut}");
+        }
+        assert!(told.contains(&0) && told.contains(&1), "{told:?}");
+    }
+
+    #[test]
+    fn a_refused_move_leaves_no_empty_folder() {
+        let b = bench("reunir-refus");
+        b.shoot(TWO, "2026-05-01", 4, &|i| vec![face(1, i, 1, 0.0)]);
+        write_sidecar(&b.root, &Sidecar { convention: true, last_run: 1, version: 1 });
+        let before = tree(&b.root);
+        // Nom trop long : le système refuse, comme Windows pour un dossier ouvert ailleurs.
+        let yes = |to: String| Yes { name: "Awa".into(), category: "perso".into(), moves: vec![pair(TWO, &to)] };
+        let r = apply(None, &b.store, &b.root, &[yes(format!("MODELES/Awa/PHOTOS/Shooting 1 {}", "x".repeat(300)))], "").unwrap();
+        assert_eq!((r.done, r.failed.len()), (0, 1));
+        assert_eq!(tree(&b.root), before);
+        // Ce disque a été rangé sur un autre ordinateur : annuler ici ne lui enlève pas « rangé ».
+        apply(None, &b.store, &b.root, &[yes("MODELES/Awa/PHOTOS/Shooting 1".into())], "").unwrap();
+        undo(None, &b.store, &b.root, "").unwrap();
+        assert_eq!(tree(&b.root), before);
+        assert!(follows_convention(&b.root));
+    }
+
+    #[test]
+    fn a_moved_shoot_goes_back_to_its_own_archive_copy() {
+        let b = bench("reunir-archive");
+        b.shoot(TWO, "2026-05-01", 4, &|i| vec![face(1, i, 1, 0.0)]);
+        b.sheet(TWO, sheet("two", "Awa K", "client", "2026-05-01"));
+        let arch = b.root.with_file_name("archive");
+        fs::create_dir_all(&arch).unwrap();
+        drives::tests::register_named(&arch, "archive");
+        projects::archive(None, &abs(&b.root, TWO), &arch).unwrap();
+        let new = "CLIENTS/Awa/PHOTOS/Shooting 2";
+        let r = apply(None, &b.store, &b.root, &[Yes { name: "Awa".into(), category: "client".into(), moves: vec![pair(TWO, new)] }], "").unwrap();
+        assert_eq!((r.done, r.archived), (1, 1));
+        // Écrit sur Windows, relu ici.
+        let mut p = projects::load(&abs(&b.root, new)).unwrap();
+        p.archive_path = format!("E:\\{}", TWO.replace('/', "\\"));
+        b.sheet(new, p);
+        let rep = projects::archive(None, &abs(&b.root, new), &arch).unwrap();
+        assert_eq!((rep.copied, rep.failed.len()), (0, 0), "{rep:?}");
+        assert!(!abs(&arch, "CLIENTS/Awa").exists() && abs(&arch, TWO).is_dir(), "pas de deuxième copie");
     }
 
     #[test]

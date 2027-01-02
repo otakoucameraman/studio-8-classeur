@@ -1327,6 +1327,7 @@ pub fn run() {
             diskorg::reunir::reunir_plan,
             diskorg::reunir::reunir_apply,
             diskorg::reunir::reunir_homes,
+            diskorg::reunir::reunir_cuts,
             read_iptc,
             write_iptc,
             copy_files,

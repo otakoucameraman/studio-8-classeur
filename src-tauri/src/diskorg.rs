@@ -3933,6 +3933,8 @@ impl Ctx<'_> {
         crate::corbeille::patient(&fa, &ta).map_err(|e| {
             if e.raw_os_error() == Some(18) || e.raw_os_error() == Some(17) {
                 "déplacement impossible entre deux disques".to_string()
+            } else if crate::corbeille::busy(&fa, &ta, &e) {
+                format!("« {} » est ouvert dans un autre logiciel (Capture One ?). Fermez-le, puis recommencez", last_comp(from))
             } else {
                 format!("« {} » : {e}", last_comp(from))
             }
@@ -5286,7 +5288,8 @@ pub fn undo(app: Option<&AppHandle>, store: &Path, root: &Path, job: &str) -> Re
         st.phase = "classified".into();
     }
     save_state(store, root, &st)?;
-    if !st.runs.iter().any(|r| !r.undone) {
+    // (ce disque a pu être rangé sur un autre ordinateur : sa liste de rangements n'est pas ici)
+    if plain && !st.runs.iter().any(|r| !r.undone) {
         if let Some(mut s) = sidecar(root) {
             s.convention = false;
             write_sidecar(root, &s);
