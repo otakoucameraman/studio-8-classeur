@@ -1900,7 +1900,7 @@ mod auto_tests {
             f.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(day_ms("2026-12-02").unwrap())).unwrap();
         }
         for d in ["anya", "stella"] {
-            fs::create_dir_all(drive.join("MR K 2026/PHOTO RETOUCHE /decembre").join(d)).unwrap();
+            fs::create_dir_all(drive.join(if cfg!(windows) { "MR K 2026/PHOTO RETOUCHE/decembre" } else { "MR K 2026/PHOTO RETOUCHE /decembre" }).join(d)).unwrap();
         }
         drives::register(&drive, "K", "archive").unwrap();
         let req = |name: &str, dest: Option<&Path>, studio: bool| ImportReq {
@@ -2015,7 +2015,7 @@ mod auto_tests {
         let k = base.join("MR KOBAYASHY 2026");
         let old = SystemTime::now() - std::time::Duration::from_secs(120 * 86_400);
         let file = |rel: &str, old_file: bool| {
-            let f = k.join(rel);
+            let f = k.join(if cfg!(windows) { rel.replace(" /", "/") } else { rel.into() });
             fs::create_dir_all(f.parent().unwrap()).unwrap();
             fs::write(&f, b"x").unwrap();
             if old_file {

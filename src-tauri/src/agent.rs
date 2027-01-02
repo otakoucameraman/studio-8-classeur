@@ -31,7 +31,7 @@ Son rangement, à la racine du disque :
 - CLIENTS, MODELES, MARIAGES, EVENEMENTS : dans chacun, un dossier par personne (ou par mariage), par ordre alphabétique, sans année ni mois. \
 Dans le dossier de la personne, PHOTOS et VIDEOS : CLIENTS/Awa/PHOTOS/Shooting 1, CLIENTS/Awa/VIDEOS/Tournage 1. Un mariage a ses photos et ses vidéos dans le même dossier.
 - Un shooting contient RAW, SELECTION (à ouvrir dans Capture One), TIF et JPEG (les retouches) ; un tournage, RUSHES, MONTAGE et EXPORTS.
-- Pour gagner de la place, Elvis supprime les RAW et garde les TIF. Les JPEG retouchés, les TIF et les EXPORTS ne se suppriment jamais.
+- Pour gagner de la place, le photographe supprime les RAW et garde les TIF. Les JPEG retouchés, les TIF et les EXPORTS ne se suppriment jamais.
 - Un dossier dont le nom contient « pas concerné » : n'y touche jamais (ni déplacer, ni renommer, ni supprimer).
 - L'ancien rangement (PHOTOS/CLIENTS/2026/Décembre/« Awa - 12 décembre », PHOTOS RETOUCHEES, VIDEOS EXPORTEES) et ses anciens dossiers (Photo retouchée, Wedding, Projet perso, Client…) peuvent encore exister. « Projet perso » est bien du perso. \
 Mariages et événements : ne devine pas de qui il s'agit, demande, ou conseille « C'est pour un client… » sur le dossier.

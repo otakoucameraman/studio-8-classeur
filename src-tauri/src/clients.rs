@@ -2022,7 +2022,7 @@ mod tests {
             d
         }
         fn at(&self, rel: &str) -> PathBuf {
-            self.0.join(rel)
+            rel.split('/').fold(self.0.clone(), |p, c| p.join(c))
         }
         fn put(&self, rel: &str, data: &str) {
             self.put_at(rel, data, 0);

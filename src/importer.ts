@@ -116,7 +116,7 @@ export class Importer {
     files: () => this.fresh(), adding: () => !!this.cont,
     wanted: () => settings.recognize && !!this.source && (this.category === "perso" || this.category === "client"),
     render: () => { if (this.root.querySelector(".imp-cols")) this.render(); },
-    typed: () => this.crewTyped(),
+    typed: () => this.crewTyped(), named: () => this.named(),
   });
   /** Imports en cours (plusieurs possibles en même temps). */
   copies = 0;
@@ -339,10 +339,11 @@ export class Importer {
 
   /** Disque rangé par nom : chaque personne de la carte a son propre dossier (projects.rs, per_person), même
    *  dans une seule copie. Un mariage reste un seul dossier. */
-  private alone(): boolean {
+  private named(): boolean {
     const l = app.volumes.find((v) => v.path === this.drive)?.config?.layout;
-    return this.crew.how === "dossiers" && !!l && layoutTree(l) === "nom" && (this.category === "client" || this.category === "perso") && !this.photoDest && !this.videoDest && this.crew.plan().length > 0;
+    return !!l && layoutTree(l) === "nom" && (this.category === "client" || this.category === "perso") && !this.photoDest && !this.videoDest;
   }
+  private alone(): boolean { return this.crew.how === "dossiers" && this.named() && this.crew.plan().length > 0; }
   /** `who` : le projet de cette personne seule (« des shootings différents »). */
   request(files: string[], who?: string) {
     const client = who ?? this.client.trim();
@@ -374,6 +375,7 @@ export class Importer {
   private ready(sel: Item[]): boolean {
     if (!sel.length || !this.category || !this.destOk() || this.crew.waiting() || this.crew.asking()) return false;
     if (this.crew.how === "projets") return this.crew.named();
+    if (this.alone() && !this.crew.named()) return false;
     const both = sel.some((i) => i.kind === "video") && sel.some((i) => i.kind !== "video");
     return !!this.client.trim() && !!this.name.trim() && (!both || this.crew.how !== "ensemble" || this.sameShoot || !!this.videoName.trim());
   }
@@ -385,6 +387,7 @@ export class Importer {
     const l: string[] = [];
     if (!this.category) l.push("choisir ce que c'est");
     if (this.crew.how === "projets") { if (!this.crew.named()) l.push("écrire le nom de chaque personne"); }
+    else if (this.alone() && !this.crew.named()) l.push("écrire le nom de chaque personne");
     else if (!this.client.trim()) l.push("écrire le nom");
     else if (!this.name.trim()) l.push("écrire le nom du projet, dans « Plus d'options »");
     if (this.crew.asking()) l.push("répondre à « C'est le même shooting ? »");

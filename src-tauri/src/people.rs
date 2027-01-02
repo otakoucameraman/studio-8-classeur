@@ -2039,7 +2039,7 @@ mod tests {
         put("V_3.MOV", 610, &[7]);
         let r = split(&d, &files, &|| false, &|_, _| {}).unwrap();
         assert_eq!(r.persons.iter().map(|c| c.count).collect::<Vec<_>>(), [10, 5], "{:?}", r.of);
-        let loose: Vec<&str> = files.iter().filter(|f| !r.of.contains_key(&f.0)).map(|f| f.0.rsplit('/').next().unwrap()).collect();
+        let loose: Vec<&str> = files.iter().filter(|f| !r.of.contains_key(&f.0)).map(|f| f.0.rsplit(['/', '\\']).next().unwrap()).collect();
         assert_eq!(loose, ["DUO.NEF", "V_3.MOV"]);
         assert_eq!(r.persons.iter().map(|c| c.count).sum::<usize>() + loose.len(), files.len());
         // Nommée ici, elle garde ce nom à la carte suivante.

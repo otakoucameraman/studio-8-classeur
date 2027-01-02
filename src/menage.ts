@@ -324,11 +324,11 @@ function show(root: string): void {
         h("div.dk-ellip", { title: abs(r.rel) }, into ? h("button.linkish.mn-name", { onclick: into }, title) : h("b", title)),
         where && up(r.rel) ? h("div.small.muted.dk-ellip", "dans " + up(r.rel)) : null,
         h("div.small.muted", r.safe ?? about(r)),
-        r.lock ? h("div.small.dd-keep", "Gardé : " + r.lock.toLowerCase()) : r.open ? h("div.small.accent", r.open) : null),
+        r.lock ? h("div.small.dd-keep", "Gardé : " + r.lock.toLowerCase()) : r.open ? h("div.small.accent", r.open) : null,
+        r.bruts && !isKept ? h("button.small", { title: `${plural(r.bruts.raws, "RAW", "RAW")}, ${fmtSize(r.bruts.bytes)}. Les TIF et les JPEG restent. Vous pourrez annuler.`, onclick: () => void dropRaws(r) }, "Supprimer les RAW, garder les TIF") : null),
       who(r),
       h("b.mn-size", fmtSize(r.bytes)),
-      ok || (r.bruts && !isKept) ? h("span.mn-acts", r.bruts && !isKept ? h("button.small", { title: `${plural(r.bruts.raws, "RAW", "RAW")}, ${fmtSize(r.bruts.bytes)}. Les TIF et les JPEG restent. Vous pourrez annuler.`, onclick: () => void dropRaws(r) }, "Supprimer les RAW, garder les TIF") : null,
-        ok ? h("button.small", { title: "Ne plus le proposer", onclick: () => keep(r, true) }, "Garder") : null, ok ? h("button.small.rouge", { title: "L'enlever maintenant (vous pourrez annuler)", onclick: () => void remove([r]) }, "Enlever") : null) : isKept ? h("button.small", { onclick: () => keep(r, false) }, "Ne plus garder") : h("span.mn-vide"));
+      ok ? h("span.mn-acts", h("button.small", { title: "Ne plus le proposer", onclick: () => keep(r, true) }, "Garder"), h("button.small.rouge", { title: "L'enlever maintenant (vous pourrez annuler)", onclick: () => void remove([r]) }, "Enlever")) : isKept ? h("button.small", { onclick: () => keep(r, false) }, "Ne plus garder") : h("span.mn-vide"));
   }
 
   /** Clic droit, sur une ligne ou une bulle. */

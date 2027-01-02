@@ -18,6 +18,8 @@ interface Host {
   wanted: () => boolean;
   /** Ajout à un shooting déjà copié : un seul projet possible. */
   adding: () => boolean;
+  /** Disque rangé par nom : chaque personne a son propre dossier, même dans une seule copie. */
+  named: () => boolean;
   render: () => void;
   /** Un nom est tapé : tout suit, sans redessiner le champ. */
   typed: () => void;
@@ -162,7 +164,7 @@ export class Crew {
     if (simple) {
       const big = (m: How, text: string, dit: string) => h("button.choice" + (how === m && this.answered ? ".on" : ""), { onclick: choose(m) }, h("strong", text), h("span.small.muted", dit));
       out.push(h("div.crew-q" + (this.answered ? "" : ".attend"), h("strong", `J'ai trouvé ${plural(who, "personne")}. C'est le même shooting ?`),
-        h("div.choices", big("dossiers", "Oui, un dossier par personne", "Un seul projet, et chacun a son dossier dedans."),
+        h("div.choices", big("dossiers", "Oui, un dossier par personne", this.host.named() ? "Chacun a son propre dossier, à son nom." : "Un seul projet, et chacun a son dossier dedans."),
           this.host.adding() ? null : big("projets", "Non, des shootings différents", "Un projet pour chaque personne."),
           big("ensemble", "Tout copier ensemble", "Un seul dossier, sans séparer."))),
         ...this.asks(l), h("div.crew-list", ...l.map((c) => this.card(c, l))));
@@ -177,7 +179,7 @@ export class Crew {
       h("div.crew-list", ...l.map((c) => this.card(c, l))),
       h("div.strong.small", "C'est le même shooting ?"),
       h("div.row.wrap", pick("dossiers", "Oui, un dossier par personne"), this.host.adding() ? null : pick("projets", "Non, des shootings différents"), pick("ensemble", "Tout copier ensemble")),
-      h("div.small.muted", how === "dossiers" ? "Un seul projet, avec un dossier au nom de chaque personne." : how === "projets" ? "Un projet par personne, chacun avec son nom. Écrivez le nom de chaque personne cochée." : "Un seul dossier pour toutes les photos, comme d'habitude."),
+      h("div.small.muted", how === "dossiers" ? (this.host.named() ? "Chaque personne a son propre dossier, à son nom." : "Un seul projet, avec un dossier au nom de chaque personne.") : how === "projets" ? "Un projet par personne, chacun avec son nom. Écrivez le nom de chaque personne cochée." : "Un seul dossier pour toutes les photos, comme d'habitude."),
       left, keep,
       how === "projets" ? whoKnown() : null));
     return out;

@@ -312,7 +312,8 @@ mod tests {
             "WEDDING/ASSANDI MARIAGE SHOOT/02_SELECTION", "WEDDING/BOGUIFO/Musique", "WEDDING/LAPKA /DOT", "VIDEO/LINE", "VIDEO/MODELS", "SEDJRAU/MACRO/16:07:2026",
             "LIVRAISON CLIENTS/KENNEDYS/VIDEO", "PHOTO RETOUCHE /decembre/anya", "PHOTO RETOUCHE /decembre/stella", "PHOTO RETOUCHE /aout/anta", "PHOTO RETOUCHE /LIVRABLE JOSEY/DJI",
         ] {
-            let d = root.join(k).join(d.replace(':', "-"));
+            // Windows n'accepte pas un dossier qui finit par une espace.
+            let d = root.join(k).join(if cfg!(windows) { d.replace(':', "-").replace(" /", "/") } else { d.replace(':', "-") });
             fs::create_dir_all(&d).unwrap();
             fs::write(d.join("DSC_1.NEF"), b"x").unwrap();
         }

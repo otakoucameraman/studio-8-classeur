@@ -1172,7 +1172,7 @@ mod tests {
         assert!(text.contains("Fichiers en vrac à la racine : 1."), "{}", &text[..400.min(text.len())]);
         // Affichage en arbre : ZZZ vient après tous les s#### de AAA.
         let za = text.find(&format!("{}", d.join("ZZZ").display())).unwrap();
-        let s1 = text.find(&format!("{}", d.join("AAA/s0001").display())).unwrap();
+        let s1 = text.find(&format!("{}", d.join("AAA").join("s0001").display())).unwrap();
         assert!(s1 < za);
         let _ = fs::remove_dir_all(&d);
     }

@@ -1124,7 +1124,7 @@ mod tests {
         while let Some(d) = stack.pop() {
             for e in fs::read_dir(d).unwrap().flatten() {
                 let p = e.path();
-                if p.is_dir() { stack.push(p) } else { v.push(format!("{}={}", p.strip_prefix(dir).unwrap().display(), fs::read_to_string(&p).unwrap())) }
+                if p.is_dir() { stack.push(p) } else { v.push(format!("{}={}", p.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/"), fs::read_to_string(&p).unwrap())) }
             }
         }
         v.sort();

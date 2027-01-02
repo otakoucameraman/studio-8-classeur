@@ -79,7 +79,7 @@ export function openNewClient(o: { drive?: string; files?: string[] } = {}) {
     ];
     preview.replaceChildren(...box.filter((x): x is HTMLElement => !!x));
   };
-  const subs = (l: string[]) => (l.length ? ` (avec ${l.join(" et ")})` : "");
+  const subs = (l: string[]) => (l.length ? ` (avec ${l.join(", ")})` : "");
 
   const create = async () => {
     if (go.disabled) return;

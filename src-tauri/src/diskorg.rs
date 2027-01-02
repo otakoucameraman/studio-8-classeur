@@ -6086,7 +6086,7 @@ mod tests {
 
     #[test]
     fn the_computer_itself_is_never_organized() {
-        for p in ["/", "/Volumes", "/System/Library", "/Applications", "/Users", "/Users/elvis", "C:\\", "C:\\Users\\elvis", "C:\\Program Files\\x"] {
+        for p in ["/", "/Volumes", "/System/Library", "/Applications", "/Users", "/Users/elvis", "C:\\", "C:\\Users\\elvis", "C:\\Program Files\\x"].into_iter().filter(|p| !cfg!(windows) || p.contains(':')) {
             assert!(refuse_system(Path::new(p)).is_err(), "{p}");
         }
         for p in ["/Volumes/MRKOBAYASHI", "/Volumes/MRKOBAYASHI/PHOTOS", "/Users/elvis/Pictures/Awa", "D:\\", "E:\\PHOTOS", "C:\\Users\\elvis\\Pictures"] {
@@ -6975,6 +6975,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "un dossier de son disque finit par une espace : impossible sous Windows")]
     fn his_whole_drive_from_plan_to_undo() {
         let (root, store) = tmp("sondisque");
         his_drive(&root);
@@ -7109,6 +7110,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "un dossier de son disque finit par une espace : impossible sous Windows")]
     fn retouches_can_become_a_project_and_come_back() {
         let (root, store) = tmp("retouche-client");
         drives::register(&root, "Baladeur test", "baladeur").unwrap();
@@ -7233,6 +7235,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "un dossier de son disque finit par une espace : impossible sous Windows")]
     fn a_power_cut_at_any_step_changes_nothing() {
         // Rangement coupé après chaque ligne du journal, repris, puis annulé : même résultat que
         // sans coupure, et exactement le disque du départ après l'annulation.
@@ -7309,6 +7312,7 @@ mod tests {
 
     /// Un dossier de ses rangements = un shooting, avec ses dossiers de travail (vu sur une réplique).
     #[test]
+    #[cfg_attr(windows, ignore = "un dossier de son disque finit par une espace : impossible sous Windows")]
     fn one_folder_is_one_shoot() {
         let (root, store) = tmp("unshooting");
         drives::register(&root, "Disque", "baladeur").unwrap();

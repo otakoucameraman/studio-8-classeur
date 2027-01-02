@@ -758,7 +758,7 @@ mod tests {
         assert_eq!((title(&one), title(&t.join("CLIENTS/dalia"))), ("Avril".to_string(), "dalia".to_string()));
         assert!(!misplaced_quick(&one) && role(&one) == Role::Shoot && role(&t.join("CLIENTS/Awa")) == Role::Container);
         assert_eq!(classify("MODELES"), Kind::Category("perso"));
-        assert_eq!((classify("Modeste"), classify("ELVIS MODEL")), (Kind::Name, Kind::Name));
+        assert_eq!((classify("Modeste"), classify("AYA MODEL")), (Kind::Name, Kind::Name));
         let _ = std::fs::remove_dir_all(&t);
     }
 

@@ -62,7 +62,7 @@ pub(super) fn retouched(u: &Unit) -> bool {
 fn who(l: &drives::Layout, u: &Unit) -> String {
     let c = comps(&u.rel);
     // Déjà sous CLIENTS/Awa : c'est Awa, quel que soit le nom du sous-dossier.
-    if u.source != "manuel" && u.before.is_none() && c.len() > 1 && pos(l, c[0]).is_some() && !(u.kind == "vrac" && c.len() < 2) && is_name(c[1]) {
+    if u.source != "manuel" && u.before.is_none() && c.len() > 1 && pos(l, c[0]).is_some() && is_name(c[1]) {
         return drives::person_name(&u.category, c[1]);
     }
     let mut n = drives::person_name(&u.category, &u.name);
@@ -119,7 +119,7 @@ pub(super) fn rule_range(root: &Path, l: &drives::Layout, u: &mut Unit) {
     } else {
         sheet_date.or_else(|| Some(u.day.clone()).filter(|d| d.get(..4) == placed.get(..4))).unwrap_or(placed)
     };
-    u.category = if cat == RETOUCHE { cat.clone() } else { cat };
+    u.category = cat;
     u.name = clean_name(if drives::person_name(&u.category, &sheet.name).is_empty() { &own } else { &sheet.name });
     if u.category == RETOUCHE {
         u.fixed = true;
@@ -645,15 +645,11 @@ fn sheets(cx: &mut Ctx, l: &drives::Layout, u: &Unit, photo: &Option<String>, vi
     for (dest, other, v) in [(photo, video, false), (video, photo, true)] {
         let Some(d) = dest.as_ref().filter(|d| has_files(&abs(cx.root, d)) && abs(cx.root, d).is_dir()) else { continue };
         n += register_project(cx, l, u, d, if v { "video" } else { "photo" }, other.as_deref())? as usize;
-        for s in work_dirs(l, v) {
-            cx.mkdirs(u.id, &join_rel(d, &s))?;
+        for s in l.subdirs(v) {
+            cx.mkdirs(u.id, &join_rel(d, s))?;
         }
     }
     Ok(n)
-}
-
-fn work_dirs(l: &drives::Layout, video: bool) -> Vec<String> {
-    l.subdirs(video).to_vec()
 }
 
 /// L'autre côté du même shooting : même personne, même jour (CLIENTS/Awa/VIDEOS/Tournage 1).
@@ -713,7 +709,7 @@ mod tests {
         ("WEDDING/DECEMBRE/STELLA ET MARC/contrat.pdf", "2026-12-01"),
         ("WEDDING/DECEMBRE/STELLA ET MARC/Album pas concerné/DSC_9.jpg", "2026-12-12"),
         // Ses grands dossiers de retouches : jamais touchés, marqués ou non.
-        ("PHOTO RETOUCHE /decembre/stella/DSC_1.jpg", "2026-12-20"),
+        ("PHOTO RETOUCHE/decembre/stella/DSC_1.jpg", "2026-12-20"),
         ("PHOTOS RETOUCHEES - PAS CONCERNÉ/2026/Décembre/Awa - 12 décembre/DSC_1.jpg", "2026-12-20"),
     ];
 
@@ -753,7 +749,7 @@ mod tests {
         ]);
         // « Pas concerné » : encore à sa place, et lui seul.
         assert_eq!(files(&root, "WEDDING/"), ["DECEMBRE/STELLA ET MARC/Album pas concerné/DSC_9.jpg"]);
-        assert_eq!(files(&root, "PHOTO"), [" RETOUCHE /decembre/stella/DSC_1.jpg", "S RETOUCHEES - PAS CONCERNÉ/2026/Décembre/Awa - 12 décembre/DSC_1.jpg"]);
+        assert_eq!(files(&root, "PHOTO"), [" RETOUCHE/decembre/stella/DSC_1.jpg", "S RETOUCHEES - PAS CONCERNÉ/2026/Décembre/Awa - 12 décembre/DSC_1.jpg"]);
         let side = |p: &str| projects::load(&abs(&root, p)).unwrap();
         let (p, v) = (side("MARIAGES/STELLA ET MARC/PHOTOS/Shooting 1"), side("MARIAGES/STELLA ET MARC/VIDEOS/Tournage 1"));
         assert_eq!((&p.id, p.media.as_str(), v.media.as_str(), p.shoot_date.as_str()), (&v.id, "photo", "video", "2026-12-12"), "un seul mariage, deux côtés");
@@ -844,6 +840,7 @@ mod tests {
 
     /// Coupé à chaque ligne du journal, repris, annulé : toujours le même disque.
     #[test]
+    #[cfg_attr(windows, ignore = "un dossier de son disque finit par une espace : impossible sous Windows")]
     fn a_power_cut_while_sorting_by_name_loses_nothing() {
         let run = |cut: Option<usize>| -> (bool, Vec<String>) {
             let (root, store) = tmp("coupure-noms");
