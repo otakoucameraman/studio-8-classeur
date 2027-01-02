@@ -1,19 +1,33 @@
 // Écran « Importer » : carte ou dossier de capture → choix des jours/heures → type de projet → copie rangée.
 import { dueDate } from "./deadline";
 import { people } from "./suivi";
-import { api, basename, Category, fileUrl, ImportPlaces, isTauri, join, notify, pickFolder, reveal, People, PersonCard, ProjectEntry, SourceDouble, SourceFile, Volume } from "./api";
+import { api, basename, Category, fileUrl, ImportPlaces, isTauri, join, notify, pickFolder, reveal, People, PersonCard, ProjectEntry, ReunirHome, SourceDouble, SourceFile, Volume } from "./api";
 import { Crew } from "./crew";
 import { faceImg, sameName, whoKnown } from "./people";
 import { proposerArchive } from "./archive";
 import { runJob } from "./jobs";
 import { failedList } from "./retouches";
 import { learnAct } from "./learn";
-import { openExport } from "./export-dialog";
+import { openExport, PhotoHome } from "./export-dialog";
 import { rolePicker, roleLabel } from "./settings-view";
-import { ago, app, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, modal, plural, recentExports, saveSettings, settings, toast, layoutTree, projectPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
+import { ago, app, shootTitle, CATEGORY_ICON, CATEGORY_LABEL, defaultDeadline, fmtDate, personLabel, personPlaceholder, fmtSize, h, modal, plural, recentExports, saveSettings, settings, toast, layoutTree, projectPath, shotNames, shotPattern, rawSubdir, ymd, accessHelp } from "./ui";
 
 /** Un shooting récent : son dossier photo et son dossier vidéo. */
 interface Shoot { key: string; p: ProjectEntry; photo: string; video: string; at: number }
+
+/** Les photos de chaque personne d'une copie : où elles sont, et le shooting qui recevra les JPEG. */
+function homesOf(raws: string[], dirs: string[], name: string): PhotoHome[] {
+  return [...new Set(raws)].map((dir) => {
+    const base = dirs.find((d) => dir === d || dir.startsWith(d + (d.includes("\\") ? "\\" : "/"))) ?? dir, n = shootTitle(base);
+    return { dir, base, name: raws.length > 1 || n !== basename(base) ? n : name };
+  });
+}
+const openMany = (homes: PhotoHome[]) => window.dispatchEvent(new CustomEvent("planche:open-many", { detail: homes }));
+async function exportMany(homes: PhotoHome[], deep = false) {
+  const all = await Promise.all(homes.map((x) => api.listFolder(x.dir, deep))).catch((e) => { toast("Impossible de lire le dossier : " + e, "err", 8000); return null; });
+  const list = all?.flat().filter((e) => e.kind !== "video");
+  if (list) openExport(list, list.map((e) => e.path), homes[0].base, homes[0].name, homes);
+}
 
 /** Heure de la dernière copie dans chaque dossier (une deuxième carte le remet en haut de la liste). */
 const importTimes = () => JSON.parse(localStorage.getItem("s8.imports") ?? "{}") as Record<string, number>;
@@ -116,7 +130,7 @@ export class Importer {
     files: () => this.fresh(), adding: () => !!this.cont,
     wanted: () => settings.recognize && !!this.source && (this.category === "perso" || this.category === "client"),
     render: () => { if (this.root.querySelector(".imp-cols")) this.render(); },
-    typed: () => this.crewTyped(), named: () => this.named(),
+    typed: () => this.crewTyped(), named: () => this.named(), place: () => ({ drive: this.drive, category: this.category }),
   });
   /** Imports en cours (plusieurs possibles en même temps). */
   copies = 0;
@@ -240,12 +254,16 @@ export class Importer {
     const paths = [...some(all.filter((i) => i.kind !== "video"), 14), ...some(all.filter((i) => i.kind === "video"), 4)].map((i) => i.path);
     const key = paths.join("\n");
     if (!paths.length || key === this.metFor) return;
-    this.metFor = key; this.metState = "cherche"; this.met = null; this.keepFace = null;
+    this.metFor = key; this.metState = "cherche"; this.met = null; this.keepFace = null; this.homes = [];
     this.paintMet?.();
     try {
       const r = await api.peopleMeet(paths);
       if (key !== this.metFor) return;
-      this.met = r; this.metState = "fait";
+      this.met = r;
+      const p = this.mainPerson();
+      const homes = p?.name ? await api.reunirHomes(p.id).catch(() => []) : [];
+      if (key !== this.metFor) return;
+      this.homes = homes ?? []; this.metState = "fait";
     } catch (e) { if (key !== this.metFor) return; this.metState = "erreur"; this.metError = String(e); }
     this.greet();
     if (this.root.querySelector(".imp-cols")) this.render();
@@ -257,6 +275,21 @@ export class Importer {
     return p && (p.count > 1 || p.count * 2 >= Object.keys(this.met!.photos).length) ? p : null;
   }
 
+  /** Les dossiers que la personne reconnue a déjà (le disque choisi d'abord). */
+  private homes: ReunirHome[] = [];
+  private home(): ReunirHome | null { return this.homes.find((x) => x.root === this.drive) ?? this.homes.find((x) => x.role !== "archive") ?? null; }
+  /** « Elle a déjà un dossier » : proposé, jamais imposé. */
+  private homeLine(name: string): HTMLElement[] {
+    const x = this.home();
+    if (!x || this.photoDest || this.videoDest) return [];
+    const where = h("strong", x.folder.split("/").join(" › ")), n = x.shoots ? ` (${plural(x.shoots, "shooting")}, sur ${x.drive})` : ` (sur ${x.drive})`;
+    const there = sameName(this.client, x.name) && this.category === x.category && this.drive === x.root;
+    if (there) return [h("div.small.met-home", "✓ Ces photos iront dans son dossier, à la suite : ", where, n, ".")];
+    return [h("div.small.met-home", `${name} a déjà un dossier : `, where, n, ". ", h("button.mini", { onclick: () => {
+      this.leave(); this.client = x.name; this.clientTyped = true; this.category = x.category; this.deadline = defaultDeadline(x.category); this.drive = x.root; this.autoName(); this.render();
+    } }, "Ranger dedans"))];
+  }
+
   /** Personne connue : son nom, et le type de son dernier shooting, se remplissent tout seuls. */
   greet() {
     if (this.crew.how === "dossiers") return this.crewTyped();
@@ -264,6 +297,8 @@ export class Importer {
     if (!who || this.clientTyped) return;
     this.client = who;
     const last = this.projects.filter((p) => sameName(p.client, who)).sort((a, b) => b.created - a.created)[0];
+    const home = this.home();
+    if (home && !this.category && sameName(home.name, who)) { this.category = home.category; this.deadline = defaultDeadline(home.category); }
     if (last && !this.category) { this.category = last.category; this.deadline = defaultDeadline(last.category); }
     this.autoName();
   }
@@ -303,7 +338,7 @@ export class Importer {
         try { await api.peopleCorrect("p", paths, p.id, false); } catch (e) { return toast(String(e), "err", 8000); }
         if (sameName(this.client, p.name)) { this.client = ""; this.autoName(); }
         this.metFor = ""; this.render();
-      } }, `Ce n'est pas ${p.name}`)), ...also];
+      } }, `Ce n'est pas ${p.name}`)), ...this.homeLine(p.name), ...also];
     const keep = this.keepFace ?? (this.category === "perso" || this.category === "client");
     return [h("div.met-line", faceImg(p), h("div.grow", h("div", "Je ne connais pas encore ce visage."),
       h("label.check.small", h("input#imp-keep", { type: "checkbox", checked: keep, onchange: (e: Event) => { this.keepFace = (e.target as HTMLInputElement).checked; } }), "Le retenir sous le nom écrit au-dessus"))), ...also];
@@ -719,7 +754,8 @@ export class Importer {
       const sub = rawSubdir(usedCfg?.layout);
       const rawDir = r.rawDir || (photoDir ? (sub && !c.photoDest ? join(photoDir, sub) : photoDir) : "");
       // Les aperçus se préparent pendant qu'on lit le résultat : le tri sera fluide.
-      if (rawDir) api.listFolder(rawDir, how === "dossiers").then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
+      const homes = homesOf(r.rawDirs?.length ? r.rawDirs : rawDir ? [rawDir] : [], [...(r.dirs ?? []), ...(photoDir ? [photoDir] : [])], c.name), deep = how === "dossiers" && homes.length < 2;
+      for (const x of homes) api.listFolder(x.dir, deep).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
       if (rep.failed.length) toast(`Import « ${c.name} » : ${plural(rep.failed.length, "fichier")} en échec`, "err", 9000);
       else toast(`Import « ${c.name} » terminé et vérifié`, "ok", 5000);
       const bad = rep.failed.length;
@@ -734,12 +770,6 @@ export class Importer {
         }
         return;
       }
-      const exportNow = async () => {
-        const all = await api.listFolder(rawDir, how === "dossiers").catch((e) => { toast("Impossible de lire le dossier : " + e, "err", 8000); return null; });
-        if (!all) return;
-        const list = all.filter((e) => e.kind !== "video");
-        openExport(list, list.map((e) => e.path), photoDir!, c.name);
-      };
       this.done = !bad;
       box.replaceChildren(
         h("div.done-ico", bad ? { style: "background:color-mix(in srgb, var(--red) 25%, transparent);color:var(--red)" } : {}, bad ? "!" : "✓"),
@@ -751,8 +781,8 @@ export class Importer {
         bad ? failedList(rep.failed) : null,
         c.deadline ? h("p.muted", `Compte à rebours lancé : ${c.category === "perso" ? "photos au modèle" : "livraison"} le ${fmtDate(dueDate({ shootDate: c.date, created: Date.now(), deadlineDays: c.deadline })!)} (${plural(c.deadline, "jour")} après le shooting). Vous serez prévenu si le projet n'avance pas.`) : null,
         h("div.row.center",
-          photoDir ? h("button.primary", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: rawDir })) }, "Trier maintenant") : null,
-          photoDir && photos.length ? h("button", { onclick: exportNow }, `Exporter des JPEG pour le ${personLabel(c.category).toLowerCase()}…`) : null,
+          photoDir ? h("button.primary", { onclick: () => openMany(homes) }, "Trier maintenant") : null,
+          photoDir && photos.length ? h("button", { onclick: () => void exportMany(homes, deep) }, homes.length > 1 ? "Exporter des JPEG pour chacun…" : `Exporter des JPEG pour le ${personLabel(c.category).toLowerCase()}…`) : null,
           h("button", { onclick: () => { this.source = null; this.render(); } }, "Terminer")),
       );
       if (photoDir && photos.length && c.category !== "perso") {
@@ -787,7 +817,7 @@ export class Importer {
     const box = h("div.imp-run", h("h3", "Copie vérifiée en cours…"), h("p.muted", "Un projet par personne, l'un après l'autre. Ne débranchez pas la carte ni le disque."), rows,
       h("button", { onclick: () => { this.source = null; this.render(); } }, "Préparer un autre import pendant la copie"));
     this.root.querySelector(".imp-cols")?.replaceWith(box);
-    const failed: [string, string][] = [], faits: string[] = [];
+    const failed: [string, string][] = [], faits: string[] = [], homes: PhotoHome[] = [];
     let copied = 0, bytes = 0, refused = 0;
     for (const [i, p] of todo.entries()) {
       const row = lines[i];
@@ -797,6 +827,7 @@ export class Importer {
         noteImport(r.photoDir, r.videoDir); if (!r.report.failed.length) faits.push(...[r.photoDir, r.videoDir].filter((x): x is string => !!x));
         learnAct("import", source ?? "", r.photoDir ?? r.videoDir ?? "", r.report.copied, category);
         const dir = r.rawDir ?? r.photoDir ?? r.videoDir;
+        if (r.rawDir) homes.push({ dir: r.rawDir, base: r.photoDir ?? r.rawDir, name: p.name });
         if (r.rawDir) api.listFolder(r.rawDir, false).then((l) => api.warmCache(l.filter((e) => e.kind !== "video").map((e) => e.path))).catch(() => {});
         row.lastElementChild!.textContent = `${r.report.failed.length ? "!" : "✓"} ${plural(r.report.copied, "fichier copié", "fichiers copiés")}`;
         if (dir) row.append(h("button.small", { onclick: () => window.dispatchEvent(new CustomEvent("planche:open", { detail: dir })) }, "Trier"));
@@ -821,7 +852,10 @@ export class Importer {
       failed.length ? failedList(failed) : null,
     ].filter((x): x is HTMLElement => !!x);
     if (box.isConnected) box.replaceChildren(h("div.done-ico", bad ? { style: "background:color-mix(in srgb, var(--red) 25%, transparent);color:var(--red)" } : {}, bad ? "!" : "✓"), ...report,
-      h("div.row.center", h("button.primary", { onclick: () => { this.source = null; this.render(); } }, "Terminer")));
+      h("div.row.center",
+        homes.length ? h("button.primary", { onclick: () => openMany(homes) }, "Trier maintenant") : null,
+        homes.length ? h("button", { onclick: () => void exportMany(homes) }, homes.length > 1 ? "Exporter des JPEG pour chacun…" : "Exporter des JPEG…") : null,
+        h("button", { onclick: () => { this.source = null; this.render(); } }, "Terminer")));
     else if (bad) { const m = modal("Import de la carte"); m.body.append(...report); m.foot.append(h("button.primary", { onclick: () => m.close() }, "Compris")); }
     this.copies--;
     if (!bad && category !== "perso") void proposerArchive(faits, todo.length > 1 ? plural(todo.length, "shooting") : todo[0].name);

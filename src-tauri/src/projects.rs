@@ -1208,6 +1208,8 @@ pub struct ImportResult {
     pub photo_dir: Option<String>,
     /// Là où sont les photos (le dossier du projet, ou son 01_RAW).
     pub raw_dir: Option<String>,
+    /// Le même dossier, pour chaque personne de la carte.
+    pub raw_dirs: Vec<String>,
     pub video_dir: Option<String>,
     pub report: Report,
 }
@@ -1228,6 +1230,7 @@ pub fn import(app: Option<&AppHandle>, req: ImportReq) -> Result<ImportResult, S
         let (photo, raw, video) = (res.photo_dir.take(), res.raw_dir.take(), res.video_dir.take());
         import_one(app, r, done, total, &mut res)?;
         res.dirs.extend([&res.photo_dir, &res.video_dir].into_iter().flatten().cloned().collect::<Vec<_>>());
+        res.raw_dirs.extend(res.raw_dir.clone());
         // Plusieurs personnes : on montre la première.
         res.photo_dir = photo.or(res.photo_dir);
         res.raw_dir = raw.or(res.raw_dir);
@@ -2384,6 +2387,8 @@ mod auto_tests {
         };
         let r = import(None, req).unwrap();
         assert_eq!((r.report.copied, r.report.failed.len(), r.dirs.len()), (4, 0, 4));
+        let raws: Vec<PathBuf> = ["Awa", "Lyne", "Séance de mars"].map(|n| ["MODELES", n, "PHOTOS", "Shooting 1", "RAW"].iter().fold(drive.clone(), |p, x| p.join(x))).into();
+        assert_eq!(r.raw_dirs.iter().map(PathBuf::from).collect::<Vec<_>>(), raws, "« Trier maintenant » ouvre les photos de tout le monde");
         for f in ["Awa/PHOTOS/Shooting 1/RAW/DSC_1.NEF", "Awa/VIDEOS/Tournage 1/RUSHES/C0001.MP4", "Lyne/PHOTOS/Shooting 1/RAW/DSC_2.NEF", "Séance de mars/PHOTOS/Shooting 1/RAW/DSC_3.NEF"] {
             assert!(drive.join("MODELES").join(f).is_file(), "{f}");
         }

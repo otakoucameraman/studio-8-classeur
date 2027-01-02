@@ -187,7 +187,7 @@ fn spelled(root: &Path, rel: &str, seen: &mut HashMap<String, Vec<String>>) -> S
 }
 
 /// Numéros des shootings déjà dans ce dossier.
-fn last_number(root: &Path, parent: &str) -> u32 {
+pub(super) fn last_number(root: &Path, parent: &str) -> u32 {
     shoots::subdirs(&abs(root, parent)).iter().filter_map(|d| drives::shoot_number(&raw_name(d))).max().unwrap_or(0)
 }
 

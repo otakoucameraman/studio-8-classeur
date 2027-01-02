@@ -1,6 +1,6 @@
 // Import d'une carte où plusieurs personnes se suivent (perso et client) : une carte par personne, à nommer,
 // cocher, réunir ou corriger avant la copie. Tout est reconnu sur l'ordinateur ; rien n'est nommé tout seul.
-import { api, fileUrl, listen, PeopleSplit, PersonCard, SourceFile } from "./api";
+import { api, fileUrl, listen, PeopleSplit, PersonCard, ReunirHome, SourceFile } from "./api";
 import { contextMenu } from "./menu";
 import { faceImg, sameName, whoKnown } from "./people";
 import { h, modal, plural, settings, shotPattern } from "./ui";
@@ -21,6 +21,8 @@ interface Host {
   /** Disque rangé par nom : chaque personne a son propre dossier, même dans une seule copie. */
   named: () => boolean;
   render: () => void;
+  /** Disque et type choisis pour cette copie. */
+  place: () => { drive: string; category: string | null };
   /** Un nom est tapé : tout suit, sans redessiner le champ. */
   typed: () => void;
 }
@@ -36,6 +38,8 @@ export class Crew {
   keep = true;
   state: "" | "cherche" | "fait" | "arret" | "erreur" = "";
   private r: PeopleSplit | null = null;
+  /** Les dossiers que les personnes reconnues ont déjà. */
+  private homes = new Map<string, ReunirHome[]>();
   private error = "";
   private key = "";
   private busy: [number, number] = [0, 0];
@@ -70,7 +74,8 @@ export class Crew {
     try {
       const r = await api.peopleSplit(files.map((f) => [f.path, seconds(f)]));
       if (key !== this.key) return;
-      this.r = r; this.state = "fait";
+      this.r = r; this.state = "fait"; this.homes.clear();
+      void Promise.all(r.persons.filter((p) => p.name).map(async (p) => { this.homes.set(p.id, await api.reunirHomes(p.id).catch(() => []) ?? []); })).then(() => { if (key === this.key && this.homes.size) this.host.render(); });
     } catch (e) {
       if (key !== this.key || this.state !== "cherche") return;
       this.state = "erreur"; this.error = String(e);
@@ -203,6 +208,17 @@ export class Crew {
     this.into.set(from.id, to.id); this.host.typed(); this.host.render();
   }
 
+  /** « Elle a déjà un dossier » : proposé, jamais imposé. */
+  private home(c: Someone): HTMLElement | null {
+    const at = this.host.place(), list = this.homes.get(c.id) ?? [];
+    const x = list.find((y) => y.root === at.drive && y.category === at.category) ?? list.find((y) => y.root === at.drive);
+    if (!x || !this.host.named() || this.how === "ensemble") return null;
+    const where = x.folder.split("/").join(" › ");
+    if (x.category !== at.category) return h("div.small.met-home", `A déjà un dossier : ${where}. Pour y ranger ces photos, choisissez « ${x.category === "perso" ? "Perso" : "Client"} ».`);
+    if (sameName(c.name, x.name)) return h("div.small.met-home", `✓ Dans son dossier, à la suite : ${where}`);
+    return h("div.small.met-home", `A déjà un dossier : ${where}. `, h("button.mini", { onclick: () => { this.names.set(c.id, x.name); this.host.typed(); this.host.render(); } }, "Ranger dedans"));
+  }
+
   private card(c: Someone, l: Someone[]): HTMLElement {
     const videos = c.files.filter((f) => f.kind === "video").length, photos = c.files.length - videos;
     const n = [photos ? plural(photos, "photo") : "", videos ? plural(videos, "vidéo") : ""].filter(Boolean).join(", ");
@@ -212,7 +228,7 @@ export class Crew {
       c.card ? faceImg(c.card) : h("span.crew-none", "?"),
       h("div.grow",
         c.id ? h("input.crew-name", { type: "text", list: "who-known", value: c.name, placeholder: this.title({ ...c, name: "" }, l) + " : son nom", oninput: (e: Event) => { this.names.set(c.id, (e.target as HTMLInputElement).value); this.host.typed(); } }) : h("strong", UNSURE),
-        h("div.small.muted", n, c.id ? "" : " · de dos, à plusieurs, ou entre deux personnes")),
+        h("div.small.muted", n, c.id ? "" : " · de dos, à plusieurs, ou entre deux personnes"), this.home(c)),
       h("button.small", { title: "Voir ces photos et déplacer celles qui sont mal rangées", onclick: () => this.look(c, l) }, settings.affichage === "simple" ? "Voir ses photos" : "Voir"),
       l.length > 1 ? h("button.small", { onclick: (e: MouseEvent) => contextMenu(e, [
         ...l.filter((x) => x !== c && x.id).map((x) => ({ label: (settings.affichage === "simple" ? "" : "Réunir avec ") + this.title(x, l), action: () => this.join(c, x) })),

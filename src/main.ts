@@ -164,6 +164,8 @@ async function main() {
   window.addEventListener("planche:looks", () => show("looks"));
   // Depuis Looks : la photo dans son dossier, dans l'un ou l'autre onglet.
   window.addEventListener("planche:reveal", (e) => { const { to, path } = (e as CustomEvent<{ to: "trier" | "bibliotheque"; path: string }>).detail; show(to); void (to === "trier" ? browser : library).reveal(path); });
+  // Une carte, plusieurs personnes : leurs photos ensemble, chacune restant dans son dossier.
+  window.addEventListener("planche:open-many", (e) => { show("trier"); void browser.openMany((e as CustomEvent<{ dir: string; base: string; name: string }[]>).detail); });
   window.addEventListener("planche:open", (e) => { show("trier"); const p = (e as CustomEvent<string>).detail; browser.openTree(dirname(p)); browser.open(p); });
 
   // Après la mise à jour (rangement Année › Mois › Jour › Client) : on propose UNE fois par disque

@@ -1546,3 +1546,13 @@ body.simple .accueil .tuile > span:last-child { color: rgba(255, 255, 255, .8); 
 @media (max-width: 760px) { .tri-modal .modal-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .tri-nav { flex-direction: row; overflow-x: auto; } .tri-nav h3 { display: none; } .tri-nav button { white-space: nowrap; } .tri-line { grid-template-columns: 1fr; gap: 6px; } }
 .arc-list { max-height: 300px; overflow-y: auto; margin: 6px 0 10px; } .arc-list .check { display: flex; gap: 9px; align-items: center; padding: 7px 4px; border-top: 1px solid var(--line); }
 .arc-fini { grid-template-columns: 1fr; } .arc-fini .choice:disabled { opacity: .6; }
+
+/* Réunir par personne */
+.reu-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 12px 0; }
+.reu-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; } .reu-head .row { margin-top: 6px; } .reu-head input { flex: 1; min-width: 0; max-width: 280px; }
+.reu-face { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; flex: none; }
+.reu-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-top: 1px solid var(--line); cursor: pointer; overflow-wrap: anywhere; }
+.reu-row > img { width: 60px; height: 42px; object-fit: cover; border-radius: 4px; flex: none; } .reu-row > .grow { min-width: 0; }
+.reu-row:not(.on) > img { opacity: .55; }
+.reu-doubt { color: var(--yellow); }
+.met-home { margin-top: 6px; }

@@ -11,7 +11,7 @@ import { editFollowDialog, followLine } from "./suivi";
 import { dueDate, editDeadlineDialog, leftDays } from "./deadline";
 import { api, basename, C1Summary, OpReport, Color, COLORS, dirname, Entry, fileUrl, isTauri, join, pickFolder, Project, reveal } from "./api";
 import { learnAct, unlearnMove, usual } from "./learn";
-import { openExport } from "./export-dialog";
+import { openExport, PhotoHome } from "./export-dialog";
 import { basculer, plier } from "./ecrans";
 import { openOrganizer } from "./organize";
 import { openReview } from "./review";
@@ -27,7 +27,7 @@ import { openAssignClient } from "./client-dialog";
 import { openInC1, exportsHint, exportsLabel, guardExports, openExports, putInSelection, rekeyFolders, screens } from "./retouches";
 import {
   $, app, ago, CATEGORY_LABEL, colorApart, confirmBox, exportDest, finishedHint, hasExportsPlace, isExportsPlace, isUnfinished, personLabel, fmtDate, fmtDateTime, fmtSize, h, modal, plural, saveSettings,
-  settings, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, lasso, macRightClick, chiffre } from "./ui";
+  settings, shootTitle, stars, STATUS_LABEL, toast, accessHelp, followPath, isTyping, lasso, macRightClick, chiffre } from "./ui";
 
 type Undo =
   | { t: "meta"; items: { path: string; rating: number; label: Color | null }[] }
@@ -86,7 +86,7 @@ export class Browser {
     together: (id, name) => void this.openTogether(id, name), tab: () => this.tabs.show(2),
     renamed: (from, id, name) => { if (this.together && from.includes(this.together.id)) { Object.assign(this.together, { id, name }); this.renderCrumbs(); } } });
   /** Toutes les photos d'une personne, venues de plusieurs dossiers (aucun dossier ouvert). */
-  together: { id: string; name: string } | null = null;
+  together: { id: string; name: string; homes?: PhotoHome[] } | null = null;
   tabs = sideTabs(this.side, this.sideBody, this.panel, () => this.renderPanel(), this.who.box);
   host: Host<Entry> = { f: this.f, pool: () => this.all, shot: (x) => this.shots.get(x), progress: () => this.shots.progress, change: () => this.refilter(), found: () => this.view.length };
   tree = h("div.tree");
@@ -359,8 +359,8 @@ export class Browser {
   }
 
   /** Toutes les photos de cette personne ensemble, d'où qu'elles viennent. */
-  async openTogether(id: string, name: string) {
-    const t = this.together = { id, name };
+  async openTogether(id: string, name: string, homes?: PhotoHome[]) {
+    const t = this.together = { id, name, homes };
     this.shots.stop(); this.f.clear();
     this.filter = { rejected: "all", c1: "all", kind: "all", picked: false, text: "" };
     this.folder = null; this.project = null; this.subdirs = []; this.hasC1 = this.hasPicked = false;
@@ -369,7 +369,7 @@ export class Browser {
     this.tree.querySelectorAll(".node.sel").forEach((n) => n.classList.remove("sel"));
     this.renderCrumbs(); this.renderFolders(); this.refilter(); this.buildSide();
     try {
-      const list = await api.peoplePhotos(id);
+      const list = homes ? (await Promise.all(homes.map((x) => api.listFolder(x.dir, false)))).flat() : await api.peoplePhotos(id);
       if (this.together !== t) return;
       this.all = list; this.loading = false;
       this.cur = this.anchor = -1;
@@ -379,6 +379,12 @@ export class Browser {
       api.warmCache(this.view.filter((e) => e.kind !== "video").map((e) => e.path));
       this.who.opened("personne:" + id);
     } catch (e) { toast(String(e), "err", 8000); } finally { if (this.together === t) { this.loading = false; this.showEmpty(); } }
+  }
+
+  /** Les photos de plusieurs dossiers ensemble (une carte, plusieurs personnes). Un seul : on l'ouvre. */
+  async openMany(homes: PhotoHome[]) {
+    if (homes.length < 2) { if (homes[0]) { this.openTree(dirname(homes[0].dir)); await this.open(homes[0].dir); } return; }
+    await this.openTogether("dossiers:" + homes.map((x) => x.dir).join("|"), homes.map((x) => x.name).join(", "), homes);
   }
 
   /** Les sous-dossiers en grandes icônes de couleur, au-dessus des photos. */
@@ -477,6 +483,7 @@ export class Browser {
 
   renderCrumbs() {
     const t = this.together;
+    if (t?.homes) return this.crumbs.replaceChildren(h("span.crumb", "Photos de"), ...t.homes.map((x) => h("button.small", { title: "Ne voir que ce dossier : " + x.dir, onclick: () => void this.open(x.dir) }, x.name)));
     if (t) return this.crumbs.replaceChildren(h("span.crumb", `Toutes les photos de ${t.name}`), h("button.small", { onclick: () => void this.who.person(t) }, "Voir ses dossiers"));
     if (!this.folder) { this.crumbs.replaceChildren(); return; }
     const parts = this.folder.split(/[\\/]/);
@@ -1050,7 +1057,7 @@ export class Browser {
       } },
       { label: "Afficher dans le Finder / l'Explorateur", action: () => reveal(path) },
       { label: "C'est pour un client…", action: () => openAssignClient([path]) },
-      { label: "Copier sur l'archive…", action: () => void proposerArchive([path], basename(path), true) },
+      { label: "Copier sur l'archive…", action: () => void proposerArchive([path], shootTitle(path), true) },
       { label: "Faire choisir le client…", action: () => void sendToClient(path, { onChange: () => this.afterSend() }) },
       { label: "Livrer au client…", action: () => void openAlbum(path, [], () => this.afterSend()) },
       { label: "♥ Récupérer la sélection", action: () => void recoverSelection(path, () => void this.reload([path, dirname(path)])) },
@@ -1133,10 +1140,10 @@ export class Browser {
   private async doubler(paths: string[], dest: string, r: OpReport) {
     if (!r.done || r.failed.length || paths.every((p) => disque(p) === disque(dest))) return;
     const proj = await api.projectOf(dest).catch(() => null);
-    if (proj) { if (proj[1].category !== "perso") await proposerArchive([proj[0]], proj[1].name); return; }
+    if (proj) { if (proj[1].category !== "perso") await proposerArchive([proj[0]], shootTitle(proj[0]) === basename(proj[0]) ? proj[1].name : shootTitle(proj[0])); return; }
     // Renommé pour ne rien écraser, ou de simples fichiers : on ne devine pas quel dossier copier.
     const dirs = r.renamed.length ? [] : (await api.listDirs(dest).catch(() => [])).filter((d) => paths.some((p) => basename(p) === d.name)).map((d) => d.path);
-    if (dirs.length) await proposerArchive(dirs, dirs.length > 1 ? plural(dirs.length, "dossier") : basename(dirs[0]));
+    if (dirs.length) await proposerArchive(dirs, dirs.length > 1 ? plural(dirs.length, "dossier") : shootTitle(dirs[0]));
   }
 
   /** Les couleurs et icônes choisies suivent un dossier déplacé ou renommé. */
@@ -1220,7 +1227,7 @@ export class Browser {
         if (this.folder === f) { this.project = proj; this.markPicked(); this.repaint(); this.scheduleInfo(); this.buildSide(); }
       }
     }
-    else if (this.together) await this.openTogether(this.together.id, this.together.name);
+    else if (this.together) await this.openTogether(this.together.id, this.together.name, this.together.homes);
     window.dispatchEvent(new Event("planche:fs-changed"));
   }
 
@@ -1312,7 +1319,7 @@ export class Browser {
     if (k === "x" || k === "X") { e.preventDefault(); this.reject(list); return; }
     if (k === "d" || k === "D") { e.preventDefault(); this.toLooks(); return; }
     if (k === "s" || k === "S") { e.preventDefault(); this.toSelection(this.viewer ? list : undefined); return; }
-    if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); else if (this.together) void this.openTogether(this.together.id, this.together.name); return; }
+    if (k === "F5") { e.preventDefault(); if (this.folder) this.open(this.folder); else if (this.together) void this.openTogether(this.together.id, this.together.name, this.together.homes); return; }
     if (this.viewer) { this.viewer.onKey(e); return; }
     if (this.centre?.touche(e)) { e.preventDefault(); return; }
     const pas = this.film ? 1 : this.cols, page = this.film ? Math.max(1, Math.floor(this.grid.clientWidth / (this.cellW + GAP))) : this.cols * Math.max(1, Math.floor(this.grid.clientHeight / (this.cellH + GAP)));
@@ -1585,7 +1592,7 @@ export class Browser {
     const pool = this.view.filter((e) => e.kind !== "video");
     const sel = (this.viewer?.targets() ?? this.targets()).filter((e) => e.kind !== "video" && e.path !== this.autoSel);
     const filtered = !this.viewer && this.view.length < this.all.length;
-    openExport(pool, (sel.length > 1 || !filtered ? sel : pool).map((e) => e.path), this.baseFolder(), this.project?.[1].name ?? basename(this.baseFolder()));
+    openExport(pool, (sel.length > 1 || !filtered ? sel : pool).map((e) => e.path), this.baseFolder(), this.project?.[1].name ?? shootTitle(this.baseFolder()), this.together?.homes);
   }
 
   // ---------- Claude ----------
