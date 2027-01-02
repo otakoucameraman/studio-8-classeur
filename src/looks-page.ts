@@ -263,7 +263,7 @@ export class LooksPage {
     const others = this.targets().filter((e) => e !== this.entry), rec = this.rec; if (!rec || this.working) return;
     if (!others.length) { this.looks.check([]); then(1); return; }
     const files = [rec.file], fails: string[] = [], turn = this.turn; this.working = true;
-    try { for (const [i, e] of others.entries()) { if (turn !== this.turn) break; this.tell(`Photo ${i + 1} sur ${others.length}…`); try { const o = await this.forLook(e); await this.looks.photo({ ...o, quiet: true }); files.push(o.path); } catch (err) { fails.push(`${e.name} : ${why(err)}`); } } }
+    try { for (const [i, e] of others.entries()) { if (turn !== this.turn) break; this.tell(`Photo ${i + 1} sur ${others.length}…`); try { const o = await this.forLook(e); await this.looks.photo({ ...o, quiet: true }); files.push(o.path); } catch (err) { fails.push(`« ${e.name} » : ${why(err)}`); } } }
     finally { this.working = false; this.tell(""); }
     if (turn !== this.turn) { void this.toLook(); return; }
     if (fails.length) toast("Laissées de côté : " + fails.slice(0, 3).join(" · "), "err", 9000);
@@ -278,7 +278,7 @@ export class LooksPage {
     try {
       for (const [i, e] of list.entries()) {
         if (turn !== this.turn) break; if (list.length > 1) this.tell(`${word} ${i + 1} sur ${list.length}…`);
-        try { let r = first; if (e.path !== first.path) { const o = await this.forLook(e); if (!(await this.looks.photo(o))) throw new Error("fichier illisible"); r = { path: e.path, file: o.path, home: o.home }; } if (await job(r)) n++; } catch (err) { fails.push(`${e.name} : ${why(err)}`); }
+        try { let r = first; if (e.path !== first.path) { const o = await this.forLook(e); if (!(await this.looks.photo(o))) throw new Error("fichier illisible"); r = { path: e.path, file: o.path, home: o.home }; } if (await job(r)) n++; } catch (err) { fails.push(`« ${e.name} » : ${why(err)}`); }
       }
     } finally { this.working = false; this.tell(""); }
     if (fails.length) toast("Laissées de côté : " + fails.slice(0, 3).join(" · "), "err", 9000);

@@ -1,7 +1,7 @@
 // Accès au moteur (Rust). Hors de l'application (navigateur seul), des données
 // fictives sont utilisées : pratique pour travailler sur l'interface.
 import { mock, mockListen } from "./mock";
-import { noterEchec } from "./rapports";
+import { noterEchec, noterResultat } from "./rapports";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -171,9 +171,9 @@ export let pendingCalls = 0;
 export async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   pendingCalls++;
   try {
-    if (!isTauri) return await (mock(cmd, args) as Promise<T>);
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<T>(cmd, args);
+    const r = isTauri ? await (await import("@tauri-apps/api/core")).invoke<T>(cmd, args) : await (mock(cmd, args) as Promise<T>);
+    noterResultat(cmd, r);
+    return r;
   } catch (e) { noterEchec(cmd, e); throw e; } finally { pendingCalls--; }
 }
 

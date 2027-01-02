@@ -4,7 +4,7 @@ import { occupied } from "./fresh";
 import { runningJobs } from "./jobs";
 import { fmtDateTime, h, modal, plural, saveSettings, settings, toast } from "./ui";
 
-const SORTES: Record<string, string> = { panique: "Erreur du moteur", js: "Erreur de l'écran", alerte: "Message d'erreur", tache: "Travail échoué", fermeture: "L'application s'est arrêtée seule", blocage: "Application bloquée" };
+const SORTES: Record<string, string> = { panique: "Erreur du moteur", js: "Erreur de l'écran", alerte: "Message d'erreur", tache: "Travail échoué", fermeture: "L'application s'est arrêtée seule", coupure: "Ordinateur redémarré, application ouverte", blocage: "Application bloquée" };
 const relie = () => !!settings.online.url && !!settings.online.token;
 const detail = () => [
   h("p", h("strong", "Ce qui part : "), "le message d'erreur, la version de l'application et de l'ordinateur, l'écran ouvert et les dernières actions (« copier », « exporter »…)."),
@@ -58,7 +58,7 @@ export function suivreRapports() {
   const tour = async () => {
     if (settings.rapports === "oui") { if (tours++ % 10 === 0) await envoyerRapports(); return; }
     // Sans serveur réglé, rien ne peut partir : la question attendra.
-    if (settings.rapports || demande || !relie() || occupied() || runningJobs || !(await api.rapportsLire().catch(() => [])).length || occupied()) return;
+    if (settings.rapports || demande || !relie() || occupied() || runningJobs || !(await api.rapportsLire().catch(() => [])).some((r) => r.kind !== "coupure") || occupied()) return;
     demande = true; demander();
   };
   // Toutes les 30 secondes pour trouver un moment calme ; les envois, toutes les 5 minutes.

@@ -234,7 +234,7 @@ export function openAssign(paths: string[], client: ClientReq) {
 
   const summary = (r: AssignReport) => {
     const parts = [r.photos ? plural(r.photos, "photo") : "", r.videos ? plural(r.videos, "vidéo") : "", r.retouched ? plural(r.retouched, "retouche") : "", r.others ? plural(r.others, "autre fichier", "autres fichiers") : ""].filter(Boolean).join(", ");
-    return `${r.copy ? "Copié" : "Rangé"} chez ${client.name} : ${parts || "rien"}${r.failed.length ? `, ${plural(r.failed.length, "échec")}` : ""}`;
+    return `${r.copy ? "Copié" : "Rangé"} chez « ${client.name} » : ${parts || "rien"}${r.failed.length ? `, ${plural(r.failed.length, "échec")}` : ""}`;
   };
   const changed = (r: AssignReport) => {
     void screens.refresh([...paths.map(dirname), ...[r.photoDir, r.videoDir, r.photoExports, r.videoExports].filter((x): x is string => !!x).map(dirname)]);

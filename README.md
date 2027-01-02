@@ -126,9 +126,9 @@ Quand quelque chose casse, l'application garde un petit rapport : message, versi
 Sur le serveur (`cloud/`) :
 
 1. `npx wrangler deploy` : la route `/rapports` existe, avec la clé du studio. Les rapports sont gardés 90 jours.
-2. Facultatif, pour les lire sur GitHub : créer un jeton limité à ce dépôt, avec le seul droit « Issues : lecture et écriture », puis `npx wrangler secret put GITHUB_ISSUES_TOKEN`. Chaque erreur ouvre une demande publique « rapport-auto », nettoyée une deuxième fois. Sans ce jeton, rien ne va sur GitHub.
+2. Facultatif, pour les lire sur GitHub : créer un jeton limité à ce dépôt, avec le seul droit « Issues : lecture et écriture », puis `npx wrangler secret put GITHUB_ISSUES_TOKEN`. Chaque erreur ouvre une demande publique « rapport-auto », nettoyée une deuxième fois. Ce qui n'a pas pu partir (dix par jour au plus, panne de GitHub, jeton ajouté plus tard) part la nuit. Sans ce jeton, rien ne va sur GitHub.
 
-Essais du serveur, sans internet : `node cloud/essais-rapports.mjs`.
+Essais du serveur, sans internet : `node cloud/essais-rapports.mjs`. Tri des erreurs de l'écran : `node scripts/essais-rapports-tri.mjs`.
 
 ## Développement
 

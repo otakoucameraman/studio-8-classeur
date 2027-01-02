@@ -288,7 +288,7 @@ export async function diskUpdate(root: string, edits: DkEdit[]): Promise<DkItem[
   const ids = rs.map((e) => e.id);
   return (await allUnits(root, { ids })).map(itemOf);
 }
-const missingText = (l: string[]) => `Pas corrigé, dossier introuvable à sa place (déplacé ou renommé depuis ?) : ${l.slice(0, 4).join(", ")}${l.length > 4 ? ` et ${l.length - 4} autres` : ""}.`;
+const missingText = (l: string[]) => `Pas corrigé, dossier introuvable à sa place (déplacé ou renommé depuis ?) : ${l.slice(0, 4).map((x) => `« ${x} »`).join(", ")}${l.length > 4 ? ` et ${l.length - 4} autres` : ""}.`;
 /** Ce que Claude a changé d'après une phrase du photographe. */
 export interface DkInstructReport { reply: string; items: DkItem[]; missing: string[] }
 /** « Ça, c'est plutôt perso » : Claude traduit la phrase en corrections du plan (rien ne bouge).

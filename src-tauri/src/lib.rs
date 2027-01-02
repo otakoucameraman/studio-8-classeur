@@ -1480,6 +1480,7 @@ pub fn run() {
             rapports::rapport_ajouter,
             rapports::rapport_ecran,
             rapports::rapport_arret_voulu,
+            rapports::rapport_vivant,
             rapports::rapports_lire,
             rapports::rapports_envoyer,
             rapports::rapports_effacer
@@ -1489,10 +1490,11 @@ pub fn run() {
         .run(|_, ev| {
             // On ne laisse pas gphoto2 tourner après la fermeture.
             if let tauri::RunEvent::Exit = ev {
+                // D'abord : attendre la fin du shooting n'est ni un blocage ni un plantage.
+                rapports::fin();
                 // Rouvrir l'application (ou finir une mise à jour) sans attendre les dernières photos.
                 *ALONE.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 tether::stop();
-                rapports::fin();
             }
         });
 }

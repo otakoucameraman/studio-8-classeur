@@ -5,6 +5,7 @@
 import { boutonPlus } from "./menu";
 import { api, basename, CameraInfo, CamSetting, Category, Color, fileUrl, isTauri, isFullscreen, listen, pickFolder, reveal, setFullscreen, TetherDownload, TetherPreview, TetherShot, TetherStatus } from "./api";
 import type { Vue } from "./ecran-fil";
+import { noterEchec } from "./rapports";
 import type { Regard } from "./ecrans";
 import { whoKnown } from "./people";
 import { count, Counts, drawGuides, drawScope, faceLight, FALSE, falseColor, ScopeKind, stops } from "./scopes";
@@ -144,7 +145,7 @@ export class Studio {
     this.photo.parentElement!.addEventListener("pointerleave", () => { this.under = ""; this.paintFigures(); });
     this.strip.addEventListener("dblclick", () => this.setView("photo"));
     listen<TetherShot>("tether-shot", (s) => this.onShot(s));
-    listen<string>("tether-error", (e) => { if (e.startsWith("Visée en direct arrêtée")) { this.liveOn = false; this.feed.removeAttribute("src"); this.renderLive(); } toast(e, "err", 8000); });
+    listen<string>("tether-error", (e) => { if (e.startsWith("Visée en direct arrêtée")) { this.liveOn = false; this.feed.removeAttribute("src"); this.renderLive(); } noterEchec("tether", e); toast(e, "err", 8000); });
     listen<TetherStatus>("tether-status", (s) => this.onStatus(s));
     listen<TetherPreview>("tether-preview", (p) => this.onFrame(p));
     listen<TetherDownload>("tether-download", (p) => this.dlBar?.set(p.done, p.total, p.name));
@@ -652,6 +653,7 @@ export class Studio {
     this.status = s;
     if (s.state === "arrete") {
       this.ended();
+      if (s.message) noterEchec("tether", s.message);
       toast("Shooting arrêté" + (s.message ? " : " + s.message : ""), s.message ? "err" : "info", 8000);
       return;
     }
@@ -707,7 +709,7 @@ export class Studio {
   onShot(s: TetherShot) {
     if (!this.running) return;
     if (this.shots.length % 10 === 0) this.askRoom(); else if (this.room) this.room = Math.max(0, this.room - s.size);
-    if (s.error) toast(s.error, "err", 8000);
+    if (s.error) { noterEchec("tether", s.error); toast(s.error, "err", 8000); }
     // Le JPEG d'un couple RAW+JPEG ne remplace pas l'affichage du RAW.
     const pair = this.current && s.kind === "image" && this.current.kind === "raw" && stem(this.current.name) === stem(s.name);
     this.addShot(s, !pair);

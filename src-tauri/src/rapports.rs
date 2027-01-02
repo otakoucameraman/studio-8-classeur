@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{ipc::Invoke, AppHandle, Wry};
+use tauri::{ipc::Invoke, AppHandle, Manager, Wry};
 
 /// Rapports gardés : au-delà, le plus ancien s'en va.
 const GARDES: usize = 50;
@@ -26,6 +26,11 @@ const JOUR: u64 = 86_400_000;
 const FIL: &str = "rapports";
 const SESSION: &str = "session.ouverte";
 const COMPTE: &str = "envois.compte";
+/// Noms des disques déjà vus : ils servent à nettoyer, et ne partent jamais.
+const DISQUES: &str = "disques.vus";
+/// Secondes sans signe de vie de la page : figée ; et, au tout début, jamais affichée.
+const SILENCE_MAX: u32 = 12;
+const SILENCE_DEPART: u32 = 60;
 
 static DOSSIER: OnceLock<PathBuf> = OnceLock::new();
 /// Version de l'application et du système.
@@ -36,6 +41,11 @@ static ACTIONS: Mutex<VecDeque<(String, u32)>> = Mutex::new(VecDeque::new());
 static ECRAN: Mutex<String> = Mutex::new(String::new());
 /// Début de la session, tant qu'elle n'est pas finie proprement.
 static OUVERTE: Mutex<Option<u64>> = Mutex::new(None);
+/// Secondes, fenêtre principale devant, depuis la dernière commande venue de sa page.
+static SILENCE: AtomicU32 = AtomicU32::new(0);
+static VIVANTE: AtomicBool = AtomicBool::new(false);
+/// Chemins et noms donnés aux dernières commandes, appris au prochain rapport.
+static VENUS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -87,12 +97,56 @@ fn mot(s: &str) -> String {
 
 fn signature(r: &Rapport) -> String {
     let sans_chiffres: String = r.message.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect();
-    let ou = if r.kind == "panique" { r.stack.lines().next().unwrap_or("") } else { "" };
+    let haut = r.stack.lines().next().unwrap_or("");
+    // Écran : la fonction seule, les numéros de ligne changent à chaque version.
+    let ou = match r.kind.as_str() {
+        "panique" => haut,
+        "js" => haut.split(" (").next().unwrap_or(""),
+        _ => "",
+    };
     format!("{:016x}", xxhash_rust::xxh3::xxh3_64(format!("{}|{}|{sans_chiffres}|{ou}", r.kind, r.cmd).as_bytes()))
 }
 
 fn connus() -> Connus {
-    pris(&CONNUS).clone().unwrap_or_default()
+    let venus = std::mem::take(&mut *pris(&VENUS));
+    let mut k = pris(&CONNUS);
+    let k = k.get_or_insert_default();
+    venus.iter().for_each(|v| k.ajouter(v));
+    k.clone()
+}
+
+/// Retient les chemins et les noms d'une commande : le client tout juste créé, le dossier jamais suivi.
+fn retenir(v: &serde_json::Value) {
+    fn voir(cle: &str, v: &serde_json::Value, reste: &mut u32, out: &mut Vec<String>) {
+        use serde_json::Value::*;
+        if *reste == 0 {
+            return;
+        }
+        *reste -= 1;
+        match v {
+            String(s) if s.len() < 600 && !s.contains("://") && (s.contains(['/', '\\']) && !s.contains('\n') || ["name", "client", "nom", "person", "who", "studio", "title"].contains(&cle)) => {
+                // Mille photos d'un même dossier : une fois suffit.
+                let dossier = |s: &str| s.rsplit_once(['/', '\\']).filter(|(_, f)| f.rsplit_once('.').is_some_and(|(_, e)| (2..6).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()))).map(|(d, _)| d.to_string());
+                let s = dossier(s).unwrap_or_else(|| s.clone());
+                if out.last() != Some(&s) {
+                    out.push(s);
+                }
+            }
+            Array(l) => l.iter().for_each(|x| voir(cle, x, reste, out)),
+            Object(m) => m.iter().for_each(|(c, x)| voir(c, x, reste, out)),
+            _ => {}
+        }
+    }
+    let (mut reste, mut out) = (3000, Vec::new());
+    voir("", v, &mut reste, &mut out);
+    let mut l = pris(&VENUS);
+    for s in out {
+        if !l.contains(&s) {
+            l.push(s);
+        }
+    }
+    let trop = l.len().saturating_sub(300);
+    l.drain(..trop);
 }
 
 /// Tout ce qui part ou s'écrit passe ici, à l'écriture et de nouveau avant l'envoi.
@@ -198,7 +252,16 @@ fn action(nom: &str) {
 /// Retient le nom de chaque commande, des deux fenêtres, avant de la laisser passer.
 pub fn suivre(f: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
     move |i| {
-        action(i.message.command());
+        let nom = i.message.command();
+        action(nom);
+        // Toute commande prouve que la page vit.
+        if i.message.webview_ref().label() == "main" {
+            SILENCE.store(0, Ordering::Relaxed);
+            VIVANTE.store(true, Ordering::Relaxed);
+        }
+        if let (false, tauri::ipc::InvokeBody::Json(v)) = (nom.starts_with("rapport") || nom == "save_settings", i.message.payload()) {
+            retenir(v);
+        }
         f(i)
     }
 }
@@ -267,14 +330,17 @@ fn noter_session(d: &Path) {
     let _ = fs::write(d.join(SESSION), serde_json::to_vec(&s).unwrap_or_default());
 }
 
-/// La session d'avant n'a pas été fermée. Si l'ordinateur a redémarré entre-temps, c'est une coupure de courant ou
-/// une extinction : pas la faute de l'application.
+/// La session d'avant n'a pas été fermée. Si l'ordinateur a redémarré entre-temps, c'est sans doute une coupure de
+/// courant : noté à part (« coupure »), car un plantage suivi d'un redémarrage y ressemble ; jamais publié.
 fn session_d_avant(d: &Path, demarrage: u64) -> Option<Rapport> {
     let p = d.join(SESSION);
     let s: Session = serde_json::from_str(&fs::read_to_string(&p).ok()?).unwrap_or_default();
     let _ = fs::remove_file(&p);
-    if s.debut == 0 || demarrage > s.debut + 5000 {
+    if s.debut == 0 {
         return None;
+    }
+    if demarrage > s.debut + 5000 {
+        return Some(Rapport { app: s.app, ecran: s.ecran, actions: s.actions, first: s.vu, last: s.vu, ..instant("coupure", "session non fermée, ordinateur redémarré depuis", "", "") });
     }
     let cmd = s.actions.last().map(|a| a.split('|').next().unwrap_or("").to_string()).unwrap_or_default();
     Some(Rapport { app: s.app, ecran: s.ecran, actions: s.actions, first: s.vu, last: s.vu, ..instant("fermeture", "application arrêtée sans fermeture normale", "", &cmd) })
@@ -282,8 +348,34 @@ fn session_d_avant(d: &Path, demarrage: u64) -> Option<Rapport> {
 
 /// Fermeture normale (ou arrêt voulu pour une mise à jour).
 pub fn fin() {
-    *pris(&OUVERTE) = None;
+    let ouverte = pris(&OUVERTE).take().is_some();
+    // Une page figée qu'on ferme avant que surveiller() l'ait notée.
+    if ouverte && VIVANTE.load(Ordering::Relaxed) && (8..SILENCE_MAX).contains(&SILENCE.load(Ordering::Relaxed)) {
+        page_figee(&dossier(), true);
+    }
     let _ = fs::remove_file(dossier().join(SESSION));
+}
+
+fn page_figee(d: &Path, vivante: bool) {
+    garder(d, &instant("blocage", if vivante { "écran figé, ou page arrêtée" } else { "écran jamais affiché" }, "", ""), &connus());
+}
+
+/// La fenêtre principale est devant les autres : cachée, l'ordinateur peut endormir sa page. Sur Windows, tao croit la
+/// fenêtre sans focus dès que la page l'a : on demande au système.
+fn devant(app: &AppHandle) -> bool {
+    let Some(w) = app.get_webview_window("main") else { return false };
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetForegroundWindow() -> isize;
+        }
+        w.hwnd().is_ok_and(|h| h.0 as isize == unsafe { GetForegroundWindow() })
+    }
+    #[cfg(not(windows))]
+    {
+        w.is_focused().unwrap_or(false)
+    }
 }
 
 /// Quand l'ordinateur a démarré (ms) ; 0 si on ne sait pas.
@@ -343,9 +435,10 @@ fn version_systeme() -> String {
 }
 
 /// Relit ce que l'ordinateur sait être privé : disques branchés, projets suivis, chemins et clés des réglages.
-fn apprendre(reglages: &Path) {
+/// S'ajoute à ce qu'on savait : une erreur parle souvent d'un disque qui vient d'être débranché.
+fn apprendre(reglages: &Path, d: &Path) {
     let mut k = Connus::default();
-    for (nom, _) in crate::drives::mounted() {
+    for nom in disques_vus(d, crate::drives::mounted().into_iter().map(|(n, _)| n)) {
         k.ajouter(&nom);
     }
     for p in crate::projects::registered() {
@@ -356,7 +449,9 @@ fn apprendre(reglages: &Path) {
     }
     if let Some(s) = crate::valid_settings(reglages) {
         for c in ["/claudeKey", "/online/token"] {
-            k.secrets.extend(s.pointer(c).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(String::from));
+            if let Some(v) = s.pointer(c).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()) {
+                k.secrets.push(v.into());
+            }
         }
         for c in ["/team/people", "/team/name", "/online/studio", "/watermark/text", "/libIptcPreset", "/clientPhones", "/aArchiver"] {
             s.pointer(c).into_iter().for_each(|v| textes(v, &mut |t| k.ajouter(t)));
@@ -367,7 +462,32 @@ fn apprendre(reglages: &Path) {
             }
         });
     }
-    *pris(&CONNUS) = Some(k);
+    let mut avant = pris(&CONNUS);
+    let avant = avant.get_or_insert_default();
+    avant.mots.extend(k.mots);
+    for s in k.secrets {
+        if !avant.secrets.contains(&s) {
+            avant.secrets.push(s);
+        }
+    }
+}
+
+/// Tous les disques déjà branchés ici, gardés d'une fois sur l'autre.
+fn disques_vus(d: &Path, branches: impl Iterator<Item = String>) -> Vec<String> {
+    let p = d.join(DISQUES);
+    let mut l: Vec<String> = fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let avant = l.len();
+    for n in branches {
+        if !l.contains(&n) {
+            l.push(n);
+        }
+    }
+    if l.len() > avant {
+        let trop = l.len().saturating_sub(200);
+        l.drain(..trop);
+        let _ = crate::write_safe(&p.with_extension("tmp"), &p, &serde_json::to_vec(&l).unwrap_or_default());
+    }
+    l
 }
 
 fn textes(v: &serde_json::Value, f: &mut dyn FnMut(&str)) {
@@ -394,7 +514,7 @@ pub fn demarrer(app: &AppHandle, config: &Path) {
     noter_session(&d);
     let (app, reglages) = (app.clone(), config.join("reglages.json"));
     let _ = std::thread::Builder::new().name(FIL.into()).spawn(move || {
-        apprendre(&reglages);
+        apprendre(&reglages, &d);
         let k = connus();
         // Ce qui a cassé avant que le dossier soit connu.
         for (p, f) in fiches(&secours) {
@@ -412,7 +532,7 @@ fn surveiller(app: AppHandle, d: PathBuf, reglages: PathBuf) {
     static DEMANDE: AtomicU64 = AtomicU64::new(0);
     static REPONSE: AtomicU64 = AtomicU64::new(0);
     static ATTENTE: AtomicU32 = AtomicU32::new(0);
-    let mut vues = Vec::new();
+    let (mut vues, mut figee) = (Vec::new(), false);
     for tour in 1u64.. {
         std::thread::sleep(Duration::from_secs(1));
         let n = DEMANDE.load(Ordering::Relaxed);
@@ -420,12 +540,26 @@ fn surveiller(app: AppHandle, d: PathBuf, reglages: PathBuf) {
             ATTENTE.store(0, Ordering::Relaxed);
             // Une seule question à la fois, sinon elles s'empileraient pendant un blocage.
             DEMANDE.store(n + 1, Ordering::Relaxed);
-            if app.run_on_main_thread(move || REPONSE.store(n + 1, Ordering::Relaxed)).is_err() {
+            let a = app.clone();
+            let question = move || {
+                if devant(&a) {
+                    SILENCE.fetch_add(1, Ordering::Relaxed);
+                }
+                REPONSE.store(n + 1, Ordering::Relaxed);
+            };
+            if app.run_on_main_thread(question).is_err() {
                 return;
             }
         // Compté en tours et non à l'horloge : un ordinateur en veille n'est pas bloqué.
         } else if ATTENTE.fetch_add(1, Ordering::Relaxed) == 10 && pris(&OUVERTE).is_some() {
             garder(&d, &instant("blocage", "application bloquée plus de 10 secondes", "", ""), &connus());
+        }
+        let (muette, vivante) = (SILENCE.load(Ordering::Relaxed), VIVANTE.load(Ordering::Relaxed));
+        if muette < 8 {
+            figee = false;
+        } else if !figee && muette >= if vivante { SILENCE_MAX } else { SILENCE_DEPART } && pris(&OUVERTE).is_some() {
+            figee = true;
+            page_figee(&d, vivante);
         }
         if tour % 15 == 0 {
             let a = actions();
@@ -435,7 +569,7 @@ fn surveiller(app: AppHandle, d: PathBuf, reglages: PathBuf) {
             }
         }
         if tour % 60 == 0 {
-            apprendre(&reglages);
+            apprendre(&reglages, &d);
         }
     }
 }
@@ -513,6 +647,10 @@ pub async fn rapport_ajouter(kind: String, message: String, stack: String, cmd: 
     .await
 }
 
+/// La page de la fenêtre principale le dit toutes les trois secondes ; c'est `suivre` qui l'entend.
+#[tauri::command]
+pub fn rapport_vivant() {}
+
 #[tauri::command]
 pub async fn rapport_ecran(ecran: String) {
     *pris(&ECRAN) = mot(&ecran);
@@ -524,10 +662,20 @@ pub async fn rapports_lire() -> Result<Vec<Lu>, String> {
         let k = connus();
         Ok(fiches(&dossier())
             .iter()
-            .map(|(_, f)| Lu { kind: f.r.kind.clone(), last: f.r.last, n: f.r.n, envoye: f.sent >= f.r.n, texte: serde_json::to_string_pretty(&a_envoyer(f, &k)).unwrap_or_default() })
+            .map(|(_, f)| lu(f, &k))
             .collect())
     })
     .await
+}
+
+fn lu(f: &Fiche, k: &Connus) -> Lu {
+    let envoye = f.sent >= f.r.n;
+    let mut r = a_envoyer(f, k);
+    // Plus rien à envoyer : le nombre de fois en tout.
+    if envoye {
+        r.n = f.r.n;
+    }
+    Lu { kind: f.r.kind.clone(), last: f.r.last, n: f.r.n, envoye, texte: serde_json::to_string_pretty(&r).unwrap_or_default() }
 }
 
 /// Rend le nombre de rapports partis. Hors connexion : une erreur, et ils attendent la prochaine fois.
@@ -607,9 +755,9 @@ mod tests {
         let x = session_d_avant(&d, 5_000).unwrap();
         assert_eq!((x.kind.as_str(), x.app.as_str(), x.ecran.as_str(), x.cmd.as_str(), x.last), ("fermeture", "1.2.3", "trier", "export_jpeg", 1_000_009));
         assert!(!d.join(SESSION).exists());
-        // L'ordinateur a redémarré depuis : coupure de courant.
+        // L'ordinateur a redémarré depuis : noté à part.
         ecrire(1_000_000);
-        assert!(session_d_avant(&d, 2_000_000).is_none());
+        assert_eq!(session_d_avant(&d, 2_000_000).unwrap().kind, "coupure");
         fs::write(d.join(SESSION), b"").unwrap();
         assert!(session_d_avant(&d, 0).is_none());
         assert!(demarrage() > 0 && demarrage() < now());
@@ -656,6 +804,9 @@ mod tests {
         let recu = fil.join().unwrap();
         assert!(recu.starts_with("POST /rapports ") && recu.to_lowercase().contains("authorization: bearer cle") && recu.contains(&sig) && !recu.contains("Zo"), "{recu}");
         assert!(file(&d, now()).is_empty());
+        // Parti en entier : le texte montre le total.
+        let f = Fiche { sent: 12, r: Rapport { n: 12, ..r("js", "x", 1) }, ..Default::default() };
+        assert!(lu(&f, &k).texte.contains("\"n\": 12"));
         // La même erreur encore : le lendemain seulement, avec ce qui s'est ajouté.
         garder(&d, &r("js", "TypeError: x is not a function", now()), &k);
         garder(&d, &r("js", "TypeError: x is not a function", now()), &k);
@@ -688,6 +839,27 @@ mod tests {
         let f = &l[0].1.r;
         assert_eq!((f.message.as_str(), f.kind.as_str()), ("essai-rapport sur [chemin]", "panique"));
         assert!(f.stack.starts_with("panique (src/rapports.rs:"), "{}", f.stack);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn deux_erreurs_d_ecran_au_meme_texte() {
+        let avec = |stack: &str| signature(&Rapport { stack: stack.into(), ..r("js", "TypeError: x", 1) });
+        assert_eq!(avec("Library.open (main-a.js:1:2)"), avec("Library.open (main-b.js:3:4)"));
+        assert_ne!(avec("Library.open (main-a.js:1:2)"), avec("Export.run (main-a.js:1:2)"));
+    }
+
+    #[test]
+    fn noms_appris_des_commandes_et_des_disques() {
+        retenir(&serde_json::json!({ "req": { "name": "ouattara" }, "paths": ["D:\\Essais\\diomande plage\\a.jpg", "D:\\Essais\\diomande plage\\b.jpg"], "message": "texte libre" }));
+        let k = connus();
+        assert!(["ouattara", "diomande", "plage"].iter().all(|m| k.mots.contains(*m)), "{:?}", k.mots);
+        assert!(!k.mots.contains("libre"));
+        // Le disque débranché reste connu, même au prochain démarrage.
+        let d = coin("disques");
+        assert_eq!(disques_vus(&d, ["kobayashi".to_string()].into_iter()), ["kobayashi"]);
+        assert_eq!(disques_vus(&d, ["autre".to_string()].into_iter()), ["kobayashi", "autre"]);
+        assert_eq!(disques_vus(&d, std::iter::empty()).len(), 2);
         let _ = fs::remove_dir_all(&d);
     }
 

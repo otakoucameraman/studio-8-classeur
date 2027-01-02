@@ -1560,7 +1560,7 @@ export class Browser {
         const r = await runJob(`Copie${color ? ` du panier « ${settings.labels[color].name} »` : ""} de ${plural(files.length, "fichier")} → ${basename(dest)}`,
           (job) => api.copyFiles(files.map((e) => e.path), dest, rename.value || null, project?.[1].name ?? basename(base), job),
           (x) => `${plural(x.copied, "fichier copié", "fichiers copiés")}${x.failed.length ? ` · ${x.failed.length} en échec` : ""}`);
-        if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : ${r.failed[0][0]} (${r.failed[0][1]})`, "err", 9000);
+        if (r.failed.length) toast(`${r.copied} copiés, ${r.failed.length} en échec : « ${r.failed[0][0]} » (${r.failed[0][1]})`, "err", 9000);
         else toast(`${plural(r.copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${r.skipped ? `, ${r.skipped} déjà présents` : ""}`, "ok");
         if (!asked) learnAct("copie", base, dest, r.copied);
         if (color === "green" && project && project[1].status !== "livre") {

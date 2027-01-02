@@ -33,6 +33,7 @@ globalThis.fetch = async (url, o = {}) => {
   assert.equal(o.headers.authorization, "Bearer gh");
   if (panne) return new Response("{}", { status: 503 });
   const b = o.body && JSON.parse(o.body);
+  if (!b && /\/\d+$/.test(url)) { const d = demandes[url.split("/").pop() - 1]; return d ? Response.json({ ...d, state: d.ouverte ? "open" : "closed" }) : new Response("{}", { status: 404 }); }
   if (!b) return Response.json(demandes.filter((d) => d.ouverte));
   if (url.endsWith("/comments")) { commentaires.push(b.body); return Response.json({}); }
   const d = { number: demandes.length + 1, ouverte: true, ...b }; demandes.push(d); return Response.json(d);
@@ -81,6 +82,8 @@ heure += JOUR;
 for (let i = 300; i < 600; i += 10) await demander(env, "POST", lot(...Array.from({ length: 10 }, (_, j) => rapport({ sig: sig(i + j) }))));
 [, lu] = await demander(env, "GET");
 assert.deepEqual([lu.total, lu.rapports.length], [500, 100]);
+// Plein : les plus anciennes ont laissé la place aux nouvelles.
+assert.ok(env.BUCKET.m.has(`r/${sig(599)}.json`) && !env.BUCKET.m.has(`r/${sig(50)}.json`) && env.BUCKET.m.has("r/jour.json"));
 
 // Gardés 90 jours après la dernière fois ; les galeries ne sont pas touchées.
 await env.BUCKET.put("studio.json", "{}");
@@ -124,12 +127,42 @@ assert.equal(demandes.length, 4);
 for (let i = 20; i < 40; i += 10) await demander(env, "POST", lot(...Array.from({ length: 10 }, (_, j) => rapport({ sig: sig(i + j) }))));
 assert.ok(demandes.length <= 14 && demandes.length > 10, String(demandes.length));
 
+// Celles qui n'ont pas pu partir partent la nuit, dix par jour au plus, sans revenir deux fois.
+let avant = demandes.length;
+heure += JOUR;
+await serveur.scheduled({ scheduledTime: heure }, env);
+assert.equal(demandes.length, avant + 10);
+heure += JOUR;
+await serveur.scheduled({ scheduledTime: heure }, env);
+assert.ok([20, 29, 39].every((i) => demandes.filter((d) => d.title.includes(sig(i))).length === 1));
+avant = demandes.length;
+await serveur.scheduled({ scheduledTime: heure }, env);
+assert.equal(demandes.length, avant);
+// Un ordinateur redémarré n'est pas une panne à publier. Un jeton ajouté plus tard publie ce qui attendait.
+env = neuf();
+await demander(env, "POST", lot(rapport({ sig: sig(50), kind: "coupure" }), rapport({ sig: sig(51) })));
+Object.assign(env, { GITHUB_ISSUES_REPO: "studio/essai", GITHUB_ISSUES_TOKEN: "gh" });
+panne = true;
+await serveur.scheduled({ scheduledTime: heure }, env);
+panne = false;
+assert.equal(demandes.length, avant);
+await serveur.scheduled({ scheduledTime: heure }, env);
+assert.deepEqual([demandes.length, demandes.at(-1).title.includes(sig(51))], [avant + 1, true]);
+// Plus de cent demandes ouvertes après elle : la sienne est retrouvée par son numéro.
+const mienne = commentaires.length, liste = Array.from({ length: 120 }, (_, i) => ({ number: 1000 + i, ouverte: true, title: "autre" }));
+demandes.push(...liste); heure += JOUR + 1;
+await demander(env, "POST", lot(rapport({ sig: sig(51) })));
+assert.deepEqual([commentaires.length, demandes.length], [mienne + 1, avant + 121]);
+
 // Le deuxième nettoyage, seul.
 for (const [s, p] of [
   ["/Volumes/Zoé Bamba/été 1.NEF : illisible", "[chemin] : illisible"], ["E:\\été à la plage\\x: accès refusé", "[chemin]: accès refusé"],
   ["file:///Users/zoe/Mon dossier/a.jpg", "[chemin]"], ["copie de CLIENTS/zoé/a : non", "[chemin] : non"], ["Zoé_0001.NEF illisible", "[fichier] illisible"],
   ["voir https://x.workers.dev/a/Ab12?p=1234 vite", "voir [adresse] vite"], ["clé sk-ant-api03-zz refusée", "clé [code] refusée"], ["« zoé » existe", "« [nom] » existe"],
   ["TypeError: Cannot read properties of undefined (reading 'path')", "TypeError: Cannot read properties of undefined (reading 'path')"],
+  ["Rangé chez awa bamba : 12 photos, 1 échec", "Rangé chez [nom] : 12 photos, 1 échec"], ["mariage_awa_et_kofi manque", "[nom] manque"],
+  ["l'album de 'awa d'abidjan' manque", "l'album de '[nom]' manque"], ["dossier de awa et kofi introuvable", "dossier de [nom] et [nom] introuvable"],
+  ["Failed to execute 'removeChild' on 'Node'", "Failed to execute 'removeChild' on 'Node'"],
   ["impossible de copier [chemin] : accès refusé (os error 5)", "impossible de copier [chemin] : accès refusé (os error 5)"],
 ]) { assert.equal(nettoyer(s), p); assert.equal(nettoyer(nettoyer(s)), p); }
 console.log("rapports : tout est bon");

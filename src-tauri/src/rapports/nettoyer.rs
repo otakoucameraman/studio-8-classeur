@@ -11,6 +11,13 @@ const EXT: &str = " jpg jpeg png gif webp heic heif bmp tif tiff psd psb nef nrw
 /// Mots après lesquels commence un nom de fichier : « impossible de lire awa koné 01.jpg ».
 const AVANT: &str = " lire ouvrir copier ecrire supprimer deplacer renommer enregistrer effacer charger fichier fichiers photo photos video videos image dossier file open read write erreur impossible ";
 
+/// Après eux vient un nom, même tapé sans majuscule : « chez awa koné », « dossier de awa et kofi ».
+const ANNONCE: &str = " chez dossier client cliente modele mariage seance shooting album galerie projet disque ";
+/// Ces petits mots ne l'arrêtent pas.
+const LIENS: &str = " de du des d la le les l et ";
+/// Avant un mot entre apostrophes qui vient du code : « (reading 'path') ».
+const CODE: [&str; 9] = ["reading", "setting", "execute", "on", "property", "export", "named", "token", "evaluating"];
+
 /// Ce que l'ordinateur sait déjà être privé : noms des disques, des projets, des personnes, clés des réglages.
 #[derive(Default, Clone)]
 pub struct Connus {
@@ -59,6 +66,10 @@ fn ligne(l: &str, k: &Connus) -> String {
         let (o, f) = if fin == "\"" { ("\"", "\"") } else { ("« ", " »") };
         return format!("{}{o}{garde}{f}{}", ligne(avant, k), ligne(suite, k));
     }
+    if let Some((i, j)) = entre_apostrophes(l) {
+        let garde = l[..i].trim_end_matches(['\'', '‘', '’']).split_whitespace().last().is_some_and(|m| CODE.contains(&nu(m))) || l[i..j].split(|c: char| !c.is_alphanumeric()).all(|m| vocabulaire().contains(&plat(m)));
+        return format!("{}{}{}", ligne(&l[..i], k), if garde { &l[i..j] } else { "[nom]" }, ligne(&l[j..], k));
+    }
     // « : » et « → » séparent ; un nom de fichier Windows ne contient pas de deux-points.
     for s in [": ", " → ", " -> ", "(os error "] {
         if let Some((a, b)) = l.split_once(s) {
@@ -93,6 +104,16 @@ fn relatif(s: &str) -> bool {
     s.contains(['\\', '›']) || s.split_whitespace().any(|t| {
         !t.contains("://") && t != "/" && t.contains('/') && !t.eq_ignore_ascii_case("et/ou") && !t.chars().all(|c| c.is_ascii_digit() || "/.,()".contains(c))
     })
+}
+
+/// Ce qui est entre deux apostrophes droites : celle de « l'album » suit une lettre et n'ouvre rien.
+fn entre_apostrophes(l: &str) -> Option<(usize, usize)> {
+    let signe = |c: char| "'‘’".contains(c);
+    let c: Vec<(usize, char)> = l.char_indices().collect();
+    let lettre = |i: usize| c.get(i).is_some_and(|x| x.1.is_alphanumeric());
+    let i = (0..c.len()).find(|&i| signe(c[i].1) && (i == 0 || !lettre(i - 1)) && lettre(i + 1))?;
+    let j = (i + 2..c.len()).find(|&j| signe(c[j].1) && !lettre(j + 1))?;
+    Some((c[i + 1].0, c[j].0))
 }
 
 fn morceau(s: &str, k: &Connus) -> String {
@@ -201,6 +222,7 @@ fn numeros(s: &str) -> String {
 fn noms(s: &str, k: &Connus) -> String {
     let mut out = String::new();
     let mut reste = s;
+    let mut annonce = false;
     while let Some(c) = reste.chars().next() {
         if let Some(m) = MARQUES.iter().find(|m| reste.starts_with(**m)) {
             out.push_str(m);
@@ -209,6 +231,7 @@ fn noms(s: &str, k: &Connus) -> String {
         }
         let n: usize = reste.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || is_combining_mark(*c)).map(char::len_utf8).sum();
         if n == 0 {
+            annonce &= " '’-".contains(c);
             out.push(c);
             reste = &reste[c.len_utf8()..];
             continue;
@@ -218,7 +241,11 @@ fn noms(s: &str, k: &Connus) -> String {
         let connu = p.split('_').any(|x| k.mots.contains(x));
         let majuscule = mot.chars().any(char::is_uppercase) && c.is_uppercase() && mot.chars().count() > 1 && !vocabulaire().contains(&p) && !mot.starts_with("ERR_");
         let numerote = mot.chars().any(char::is_alphabetic) && mot.chars().rev().take_while(char::is_ascii_digit).count() > 2;
-        out.push_str(if connu || majuscule || numerote { "[nom]" } else { mot });
+        let colle = p.trim_matches('_').contains('_') && mot.chars().any(char::is_lowercase) && p.split('_').any(|x| x.len() > 1 && !vocabulaire().contains(x) && x.chars().any(char::is_alphabetic));
+        let lien = LIENS.contains(&format!(" {p} "));
+        let suit = annonce && !lien && !vocabulaire().contains(&p) && p.chars().count() > 1 && p.chars().any(char::is_alphabetic);
+        annonce = annonce && (lien || suit) || ANNONCE.contains(&format!(" {p} "));
+        out.push_str(if connu || majuscule || numerote || colle || suit { "[nom]" } else { mot });
         reste = suite;
     }
     for colle in ["[nom] [nom]", "[nom]-[nom]", "[nom]'[nom]", "[nom]’[nom]"] {
@@ -346,6 +373,13 @@ mod tests {
             ("shooting fatou à refaire", "shooting [nom] à refaire"),
             ("La séance de Marie-Élise N'Guessan manque", "La séance de [nom] N'[nom] manque"),
             ("zoé_0042 manque", "[nom] manque"),
+            // Tapés sans majuscule, et inconnus de l'ordinateur.
+            ("Rangé chez awa bamba : 12 photos, 1 échec", "Rangé chez [nom] : 12 photos, 1 échec"),
+            ("dossier de awa et kofi introuvable", "dossier de [nom] et [nom] introuvable"),
+            ("le dossier introuvable", "le dossier introuvable"),
+            ("mariage_awa_et_kofi manque", "[nom] manque"),
+            ("l'album de 'awa bamba' manque", "l'album de '[nom]' manque"),
+            ("'awa d'abidjan' manque", "'[nom]' manque"),
         ] {
             assert_eq!(net(sale), propre, "{sale}");
         }
@@ -374,7 +408,7 @@ mod tests {
 
     #[test]
     fn les_messages_utiles_restent() {
-        for m in ["TypeError: Cannot read properties of undefined (reading 'path')", "called `Option::unwrap()` on a `None` value", "index out of bounds: the len is 3 but the index is 7", "Analyse interrompue, réessayez"] {
+        for m in ["TypeError: Cannot read properties of undefined (reading 'path')", "NotFoundError: Failed to execute 'removeChild' on 'Node'", "called `Option::unwrap()` on a `None` value", "index out of bounds: the len is 3 but the index is 7", "Analyse interrompue, réessayez"] {
             assert_eq!(net(m), m);
         }
         assert_eq!(net(""), "");

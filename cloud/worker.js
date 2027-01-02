@@ -398,7 +398,7 @@ async function admin(req, env, parts) {
 // « rapport-auto » dans GITHUB_ISSUES_REPO. Sans lui, rien ne quitte ce serveur.
 const MAX_LOT = 96 * 1024, MAX_RAPPORTS = 10, MAX_SORTES = 500, PAR_JOUR = 300, DEMANDES_JOUR = 10, GARDE = 90 * 86_400_000;
 const SIG = /^[a-f0-9]{16}$/, PILE = /^[\w$.<>:{}#-]{1,120} \((?:\?|[\w./-]{1,120}:\d{1,7}:\d{1,7})\)$/;
-const SORTES = { panique: "panique du moteur", js: "erreur de l'écran", alerte: "message d'erreur", tache: "travail échoué", fermeture: "arrêt sans fermeture", blocage: "application bloquée" };
+const SORTES = { panique: "panique du moteur", js: "erreur de l'écran", alerte: "message d'erreur", tache: "travail échoué", fermeture: "arrêt sans fermeture", coupure: "ordinateur redémarré", blocage: "application bloquée" };
 const mot = (max) => (x) => typeof x === "string" && x.length <= max && /^[\w:|.-]*$/.test(x);
 const date = (x) => Number.isSafeInteger(x) && x > 0 && x < 1e14;
 const RAPPORT = {
@@ -437,14 +437,16 @@ async function rapports(req, env, ctx) {
   const bons = b.rapports.filter(valable), jour = Math.floor(Date.now() / 86_400_000);
   const place = bons.length && (await rewrite(env, "r/jour.json", (j) => { const n = (j?.jour === jour ? j.n : 0) + bons.length; return n > PAR_JOUR ? null : { jour, n, demandes: j?.jour === jour ? j.demandes : 0 }; }));
   if (bons.length && !place) return json({ error: "trop de rapports aujourd'hui" }, 429);
-  const connus = new Set((await listAll(env, "r/")).map((o) => o.key)), gardes = [];
+  // Du plus ancien au plus récent.
+  const connus = new Set((await listAll(env, "r/")).filter((o) => SIG.test(o.key.slice(2, -5))).sort((a, b) => a.uploaded - b.uploaded).map((o) => o.key)), gardes = [];
   for (const r of bons) {
     const key = `r/${r.sig}.json`;
-    if (!connus.has(key) && connus.size > MAX_SORTES) continue;
-    connus.add(key);
+    // Plein : le plus ancien laisse sa place. Refuser perdrait l'erreur, que l'application croit reçue.
+    if (!connus.has(key) && connus.size >= MAX_SORTES) { const [vieux] = connus; await env.BUCKET.delete(vieux); connus.delete(vieux); }
+    connus.delete(key); connus.add(key);
     gardes.push(await rewrite(env, key, (v) => ({ ...v, ...r, n: (v?.n || 0) + r.n, first: Math.min(v?.first || r.first, r.first), last: Math.max(v?.last || 0, r.last), recu: Date.now() })));
   }
-  if (env.GITHUB_ISSUES_TOKEN && /^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_ISSUES_REPO || "")) {
+  if (branche(env)) {
     // L'une après l'autre : deux demandes à la fois pour la même erreur feraient un doublon.
     ctx.waitUntil((async () => { for (const r of gardes) await signaler(env, r).catch((e) => console.warn("rapport-auto", r.sig, e?.message)); })());
   }
@@ -452,6 +454,8 @@ async function rapports(req, env, ctx) {
   return json({ ok: true, recus: gardes.length, refuses: b.rapports.length - gardes.length });
 }
 
+const branche = (env) => !!env.GITHUB_ISSUES_TOKEN && /^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_ISSUES_REPO || "");
+const PLEIN = "assez de demandes aujourd'hui";
 const github = async (env, chemin, corps) => {
   const r = await fetch(`${env.GITHUB_API || "https://api.github.com"}/repos/${env.GITHUB_ISSUES_REPO}${chemin}`, {
     method: corps ? "POST" : "GET", body: corps && JSON.stringify(corps), signal: AbortSignal.timeout(10_000),
@@ -464,7 +468,8 @@ const github = async (env, chemin, corps) => {
 /** Ouvre une demande publique, ou complète celle qui est déjà ouverte (une fois par jour au plus). */
 async function signaler(env, r) {
   // Un message rouge sans commande derrière est un conseil (« Choisissez un dossier »), pas une panne.
-  if (r.kind === "alerte" && !r.cmd) return;
+  // Ordinateur redémarré : presque toujours une coupure de courant.
+  if ((r.kind === "alerte" && !r.cmd) || r.kind === "coupure") return;
   const key = `r/${r.sig}.json`, t = Date.now();
   // Place prise avant d'écrire à GitHub : deux ordinateurs qui envoient ensemble ne font qu'une demande.
   if (!(await rewrite(env, key, (v) => (!v || t - (v.dit || 0) < 86_400_000 ? null : { ...v, dit: t })))) return;
@@ -474,19 +479,35 @@ async function signaler(env, r) {
       `signature : ${r.sig}`, `version : ${r.app}`, `système : ${r.os} ${r.osv}`, `écran : ${r.ecran}`, `commande : ${r.cmd}`, `première fois : ${new Date(r.first).toISOString().slice(0, 10)}`, `dernière fois : ${new Date(r.last).toISOString().slice(0, 10)}`,
       "", "message :", net(r.message), "", "pile :", r.stack || "(aucune)", "", "dernières actions :", r.actions.join(", ") || "(aucune)", "```"].join("\n");
     // Seul le studio peut poser l'étiquette : une demande d'un inconnu avec le même titre ne compte pas.
-    const ouvertes = await github(env, "/issues?state=open&labels=rapport-auto&per_page=100");
-    const deja = ouvertes.find((i) => i.number === r.demande || i.title?.startsWith(`Rapport ${r.sig} `));
+    const deja = r.demande ? await github(env, `/issues/${r.demande}`).then((i) => (i.state === "open" ? i : null), (e) => { if (/ 4(04|10)$/.test(e.message)) return null; throw e; })
+      : (await github(env, "/issues?state=open&labels=rapport-auto&per_page=100")).find((i) => i.title?.startsWith(`Rapport ${r.sig} `));
     if (deja) await github(env, `/issues/${deja.number}/comments`, { body: texte });
     else {
       const jour = Math.floor(t / 86_400_000);
-      if (!(await rewrite(env, "r/jour.json", (j) => (j?.jour === jour && j.demandes >= DEMANDES_JOUR ? null : { jour, n: j?.jour === jour ? j.n : 0, demandes: (j?.jour === jour ? j.demandes : 0) + 1 })))) throw new Error("assez de demandes aujourd'hui");
+      if (!(await rewrite(env, "r/jour.json", (j) => (j?.jour === jour && j.demandes >= DEMANDES_JOUR ? null : { jour, n: j?.jour === jour ? j.n : 0, demandes: (j?.jour === jour ? j.demandes : 0) + 1 })))) throw new Error(PLEIN);
       const { number } = await github(env, "/issues", { title: titre, body: texte, labels: ["rapport-auto"] });
       await rewrite(env, key, (v) => v && { ...v, demande: number });
     }
   } catch (e) {
-    // Rien n'est parti : on réessaiera au prochain envoi de cette erreur.
+    // Rien n'est parti : on réessaiera au prochain envoi de cette erreur, ou la nuit (rattraper).
     await rewrite(env, key, (v) => v && { ...v, dit: 0 });
     throw e;
+  }
+}
+
+/** Chaque nuit : les erreurs jamais publiées (limite du jour, GitHub en panne, jeton ajouté après coup). */
+async function rattraper(env, now) {
+  const l = (await listAll(env, "r/")).filter((o) => SIG.test(o.key.slice(2, -5))).sort((a, b) => a.uploaded - b.uploaded);
+  let rates = 0;
+  for (const o of l) {
+    const r = await readJson(env, o.key);
+    if (!r || r.dit || r.demande) continue;
+    // Un essai raté réécrit le fichier, qui paraîtrait neuf : c'est la date de réception qui compte.
+    if (now - (r.recu || now) > GARDE) { await env.BUCKET.delete(o.key); continue; }
+    try { await signaler(env, r); } catch (e) {
+      console.warn("rapport-auto", r.sig, e?.message);
+      if (e?.message === PLEIN || ++rates > 2) return;
+    }
   }
 }
 
@@ -717,5 +738,7 @@ export default {
       }
       cursor = l.truncated ? l.cursor : undefined;
     } while (cursor);
+    // En dernier : GitHub en panne ne doit pas gêner le reste du ménage.
+    if (branche(env)) await rattraper(env, now).catch((e) => console.warn("rapport-auto", e?.message));
   },
 };
