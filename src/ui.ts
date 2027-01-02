@@ -451,8 +451,8 @@ export interface Settings {
   /** Redémarrage après une mise à jour : on rouvre là où on était. */
   resume: { tab: string; version: string } | null;
   /** Tri de Trier et de la Bibliothèque : critère et sens (1 = croissant). */
-  trierSort: { key: string; dir: number };
-  libSort: { key: string; dir: number };
+  trierSort: import("./filters").Sort;
+  libSort: import("./filters").Sort;
   /** Panneau Filtres : rubriques choisies (vide = celles de départ), rubriques repliées, recherches enregistrées. */
   filterShown: string[];
   filterClosed: string[];

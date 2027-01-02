@@ -1526,3 +1526,21 @@ body.simple .accueil .tuile > span:last-child { color: rgba(255, 255, 255, .8); 
 @media (prefers-reduced-motion: reduce) { main.accueil, .accueil.arrive *, .mn-bub, .mn-orbe, .mn-orbe i, .mn-fin.bravo { animation: none !important; } }
 .mn-acts { display: flex; gap: 6px; } .mn-deux { justify-content: center; margin-top: 12px; } .big2 { padding: 11px 20px; font-size: 15px; border-radius: 12px; } .mn-cote { text-align: center; padding: 18px; background: linear-gradient(120deg, rgba(124, 92, 246, .34), rgba(224, 70, 143, .28)) !important; } .mn-rate { margin-top: 10px; color: #ffc2b8; }
 .accueil .tuile.or b, body.simple .accueil .tuile.or > span:last-child { color: #fff; }
+
+/* Tri complet */
+.tri-go { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); font-weight: 600; }
+.modal.tri-modal { width: min(1120px, 96vw); height: min(780px, 92vh); }
+.tri-modal .modal-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px 1fr; gap: 20px; overflow: hidden; padding-bottom: 0; }
+.tri-nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; padding-bottom: 12px; }
+.tri-nav h3 { margin: 14px 8px 4px; } .tri-nav h3:first-child { margin-top: 4px; }
+.tri-nav button { display: flex; align-items: center; gap: 8px; text-align: left; background: none; border-color: transparent; color: var(--fg2); white-space: normal; }
+.tri-nav button:hover { background: var(--bg3); } .tri-nav button.on { background: var(--bg4); color: var(--fg); font-weight: 600; }
+.tri-box { overflow-y: auto; padding: 2px 6px 16px 0; min-width: 0; } .tri-box > h2 { margin-bottom: 4px; }
+.tri-line { display: grid; grid-template-columns: 170px 1fr; gap: 14px; padding: 11px 0; border-top: 1px solid var(--line); align-items: start; }
+.tri-label { color: var(--fg2); padding-top: 5px; } .tri-vals { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; min-height: 30px; }
+.tri-chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; max-width: 100%; white-space: normal; text-align: left; } .tri-chip .n { color: var(--fg3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tri-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg3)); } .tri-chip.on .n { color: var(--fg2); }
+.tri-span { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; } .tri-span input[type=text] { width: 100px; } .tri-span button.mini { margin: 0; }
+.tri-plan { max-height: 250px; overflow-y: auto; margin: 10px 0; padding: 6px; background: var(--bg); border-radius: 10px; } .tri-plan .frow { cursor: default; } .tri-plan p { margin: 8px; }
+.tri-foot { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+@media (max-width: 760px) { .tri-modal .modal-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .tri-nav { flex-direction: row; overflow-x: auto; } .tri-nav h3 { display: none; } .tri-nav button { white-space: nowrap; } .tri-line { grid-template-columns: 1fr; gap: 6px; } }

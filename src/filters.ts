@@ -1,6 +1,6 @@
 // Tris et filtres « comme Capture One », partagés par Trier et la Bibliothèque :
 // tri dans les deux sens, étoiles avec ≥ = ≤, panneau Filtres avec les nombres, recherche avancée.
-import { api, Color, COLORS, Kind, Shot } from "./api";
+import { api, basename, Color, COLORS, dirname, Kind, Shot } from "./api";
 import { askName, contextMenu } from "./menu";
 import { h, modal, plural, saveSettings, settings, toast } from "./ui";
 
@@ -13,6 +13,11 @@ export interface Photo {
 }
 /** Noms des personnes et des décors du dossier ouvert. */
 export const known = { person: new Map<string, string>(), place: new Map<string, string>() };
+/** Netteté (0 à 100) et défauts trouvés par « Tri complet », par « chemin|date » : une photo modifiée est à revoir. */
+export const quality = new Map<string, { sharp: number; flaws: string[] }>();
+export const qualityKey = (x: Photo) => x.path + "|" + x.mtime;
+/** Ordre des photos : un critère, puis un deuxième pour départager. */
+export interface Sort { key: string; dir: number; key2?: string; dir2?: number }
 export type Op = "eq" | "ne" | "ge" | "le" | "gt" | "lt" | "has" | "nothas" | "starts" | "ends";
 type RateOp = "ge" | "eq" | "le" | "gt" | "lt" | "ne";
 type CType = "num" | "rating" | "wide" | "slow" | "text" | "choice" | "bool" | "date" | "month" | "year";
@@ -21,7 +26,7 @@ export interface Group { all: boolean; rules: (Rule | Group)[] }
 export interface Preset { name: string; rules: Group }
 type S = Shot | undefined;
 
-interface Crit {
+export interface Crit {
   key: string; group: string; label: string; type: CType;
   /** Demande l'EXIF, ou l'état Capture One. */
   need?: "shot" | "c1";
@@ -53,6 +58,8 @@ const orient = (s: S) => (!s?.width || !s.height ? null : s.width > s.height ? "
 const fixed = (...v: string[]) => () => v.map((x) => [x, x] as [string, string]);
 const shutterText = (v: number) => (v >= 0.3 ? `${nb(v)} s` : `1/${Math.round(1 / v)}`);
 
+const moment = (s: S) => { const t = s?.taken ? +s.taken.slice(11, 13) : NaN; return Number.isNaN(t) ? null : t < 5 || t >= 22 ? "Nuit" : t < 12 ? "Matin" : t < 18 ? "Après-midi" : "Soir"; };
+export const FLAWS: [string, string][] = [["flou", "Floue"], ["surexposee", "Trop claire"], ["sousexposee", "Trop sombre"], ["doublon", "Presque la même qu'une autre"], ["meilleure", "La meilleure de sa rafale"], ["bonne", "Aucun défaut trouvé"]];
 const G = { base: "Base", cam: "Appareil", expo: "Exposition", c1: "Suivi" };
 const CRITS: Crit[] = [
   { key: "rating", group: G.base, label: "Étoiles", type: "rating", num: (x) => x.rating, facet: "on" },
@@ -66,7 +73,12 @@ const CRITS: Crit[] = [
   { key: "keyword", group: G.base, label: "Mots-clés", type: "text", list: (x) => x.keywords ?? [], facet: "on" },
   { key: "name", group: G.base, label: "Nom du fichier", type: "text", text: (x) => x.name },
   { key: "ext", group: G.base, label: "Format", type: "text", text: (x) => x.ext.toUpperCase() || null, facet: "on" },
-  { key: "size", group: G.base, label: "Taille du fichier", type: "num", unit: "Mo", num: (x) => x.size / 1e6 },
+  { key: "kind", group: G.base, label: "Photo ou vidéo", type: "choice", text: (x) => (x.kind === "video" ? "Vidéo" : "Photo"), choices: fixed("Photo", "Vidéo") },
+  { key: "folder", group: G.base, label: "Dossier", type: "text", text: (x) => basename(dirname(x.path)) },
+  { key: "moment", group: G.base, label: "Moment de la journée", type: "choice", need: "shot", text: (_, s) => moment(s), choices: fixed("Matin", "Après-midi", "Soir", "Nuit") },
+  { key: "flaw", group: G.base, label: "Défauts", type: "choice", list: (x) => quality.get(qualityKey(x))?.flaws ?? [], choices: () => FLAWS },
+  { key: "sharp", group: G.base, label: "Netteté", type: "num", num: (x) => quality.get(qualityKey(x))?.sharp, fmt: (v) => v + " sur 100" },
+  { key: "size", group: G.base, label: "Taille du fichier", type: "num", unit: "Mo", num: (x) => x.size / 1e6, fmt: (v) => nb(v) + " Mo" },
   { key: "orientation", group: G.base, label: "Orientation", type: "choice", need: "shot", text: (_, s) => orient(s), choices: fixed("Paysage", "Portrait", "Carré"), facet: "on" },
   { key: "width", group: G.base, label: "Largeur", type: "num", unit: "px", need: "shot", num: (_, s) => s?.width },
   { key: "height", group: G.base, label: "Hauteur", type: "num", unit: "px", need: "shot", num: (_, s) => s?.height },
@@ -95,7 +107,7 @@ const CRITS: Crit[] = [
   { key: "wb", group: G.expo, label: "Balance des blancs", type: "choice", need: "shot", text: (_, s) => s?.wb, choices: fixed("Auto", "Manuelle"), facet: "off" },
   { key: "gps", group: G.expo, label: "Position GPS", type: "bool", need: "shot", bool: (_, s) => !!s?.gps },
 ];
-const CRIT = new Map(CRITS.map((c) => [c.key, c]));
+export const CRIT = new Map(CRITS.map((c) => [c.key, c]));
 
 const NUM_OPS: [Op, string][] = [["eq", "est égal à"], ["ne", "est différent de"], ["ge", "est supérieur ou égal à"], ["le", "est inférieur ou égal à"], ["lt", "est inférieur à"], ["gt", "est supérieur à"]];
 const TEXT_OPS: [Op, string][] = [["has", "contient"], ["nothas", "ne contient pas"], ["starts", "commence par"], ["ends", "finit par"], ["eq", "est égal à"], ["ne", "est différent de"]];
@@ -110,7 +122,7 @@ const OPS: Record<CType, [Op, string][]> = {
 };
 const RATE_OPS: [RateOp, string, string][] = [["ge", "≥", "supérieur ou égal"], ["eq", "=", "égal"], ["le", "≤", "inférieur ou égal"], ["gt", ">", "supérieur"], ["lt", "<", "inférieur"], ["ne", "≠", "différent"]];
 
-const fold = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+export const fold = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 /** « 1/200 », « 0,5 », « 2 s », « f/2,8 » → nombre. */
 export function parseNum(t: string): number {
   const s = t.trim().replace(/^f\/?/i, "").replace(/\s/g, "").replace(",", ".");
@@ -162,7 +174,7 @@ const keysOf = (g: Group): string[] => g.rules.filter(filled).flatMap((r) => (is
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 /** Valeurs d'un fichier pour une rubrique du panneau. */
-function facetKeys(c: Crit, x: Photo, s: S): string[] {
+export function facetKeys(c: Crit, x: Photo, s: S): string[] {
   if (c.key === "rating") return [String(Math.max(-1, x.rating))];
   if (c.list) return c.list(x);
   if (c.type === "bool") return [c.bool!(x, s) ? "1" : "0"];
@@ -180,7 +192,12 @@ export class Filters {
   rate: { op: RateOp; n: number } | null = null;
   rateOp: RateOp = "ge";
   rules: Group = { all: true, rules: [] };
+  /** « De … à … » : nombres et dates ; vide = pas de limite de ce côté. */
+  between = new Map<string, [string, string]>();
+  /** « Tri complet » est ouvert : toutes les infos servent. */
+  full = false;
 
+  span(key: string, lo: string, hi: string) { if (lo.trim() || hi.trim()) this.between.set(key, [lo, hi]); else this.between.delete(key); }
   set(key: string, vals: Iterable<string>) { const s = new Set(vals); if (s.size) this.facets.set(key, s); else this.facets.delete(key); }
   get(key: string): Set<string> { return this.facets.get(key) ?? new Set(); }
   toggle(key: string, v: string, multi: boolean) {
@@ -189,12 +206,13 @@ export class Filters {
     else this.set(key, had && cur.size === 1 ? [] : [v]);
   }
   get rulesOn() { return this.rules.rules.some(filled); }
-  get count() { return [...this.facets.values()].reduce((n, s) => n + s.size, 0) + (this.rate ? 1 : 0) + (this.rulesOn ? 1 : 0); }
-  clear() { this.facets.clear(); this.rate = null; this.rules = { all: true, rules: [] }; }
+  get count() { return [...this.facets.values()].reduce((n, s) => n + s.size, 0) + (this.rate ? 1 : 0) + (this.rulesOn ? 1 : 0) + this.between.size; }
+  clear() { this.facets.clear(); this.between.clear(); this.rate = null; this.rules = { all: true, rules: [] }; }
   /** Autre dossier : ses dates, appareils et mots-clés n'ont plus de sens ici. */
-  leaveFolder() { for (const k of [...this.facets.keys()]) if (!["rating", "label", "ext", "orientation"].includes(k)) this.facets.delete(k); }
-  needs(what: "shot" | "c1", sort: string, panel: boolean): boolean {
-    const keys = [sort, ...this.facets.keys(), ...(this.rulesOn ? keysOf(this.rules) : []), ...(panel ? shownFacets().map((c) => c.key) : [])];
+  leaveFolder() { for (const k of [...this.facets.keys()]) if (!["rating", "label", "ext", "orientation", "kind", "moment", "flaw"].includes(k)) this.facets.delete(k); this.between.clear(); }
+  needs(what: "shot" | "c1", sort: Sort, panel: boolean): boolean {
+    if (this.full) return true;
+    const keys = [sort.key, sort.key2 ?? "", ...this.between.keys(), ...this.facets.keys(), ...(this.rulesOn ? keysOf(this.rules) : []), ...(panel ? shownFacets().map((c) => c.key) : [])];
     return keys.some((k) => CRIT.get(k)?.need === what);
   }
   test(x: Photo, s: S): boolean {
@@ -204,8 +222,16 @@ export class Filters {
       const ok = ([k, set]: [string, Set<string>]) => hits(CRIT.get(k)!, set, x, s);
       if (on.length && !(this.all ? on.every(ok) : on.some(ok))) return false;
     }
+    for (const [k, [lo, hi]] of this.between) if (!inSpan(CRIT.get(k)!, lo, hi, x, s)) return false;
     return testGroup(this.rules, x, s);
   }
+}
+/** Entre les deux limites, comprises. Sans l'information, la photo ne s'affiche pas. */
+function inSpan(c: Crit, lo: string, hi: string, x: Photo, s: S): boolean {
+  if (c.type === "date") { const d = c.text!(x, s)!; return (!lo || d >= lo) && (!hi || d <= hi); }
+  const v = c.num!(x, s), a = parseNum(lo), b = parseNum(hi);
+  if (Number.isNaN(a) && Number.isNaN(b)) return true;
+  return v != null && (Number.isNaN(a) || cmpNum(c.type, v, "ge", a)) && (Number.isNaN(b) || cmpNum(c.type, v, "le", b));
 }
 
 // ---------- tri ----------
@@ -214,9 +240,16 @@ export class Filters {
 export const SORTS: [string, string][] = [
   ["name", "Nom"], ["date", "Date"], ["rating", "Étoiles"], ["label", "Couleur"], ["lens", "Objectif"], ["iso", "ISO"], ["focal", "Focale"], ["width", "Largeur"], ["height", "Hauteur"],
   ["size", "Taille du fichier"], ["processed", "Exportée"], ["aperture", "Ouverture"], ["shutter", "Vitesse"], ["ext", "Extension"], ["camera", "Appareil"], ["mtime", "Date de modification"],
+  ["person", "Personne"], ["place", "Décor"], ["keyword", "Mots-clés"], ["kind", "Photo ou vidéo"], ["folder", "Dossier"], ["orientation", "Orientation"], ["sharp", "Netteté"], ["make", "Marque"], ["bias", "Correction d'exposition"],
+  ["program", "Programme d'exposition"], ["flash", "Flash"], ["wb", "Balance des blancs"], ["picked", "Choisie par le client"], ["love", "Coup de cœur du client"], ["adjusted", "Retouchée"],
 ];
 const coll = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
-export function sorter<T extends Photo>(key: string, dir: number, shot: (x: T) => S): (a: T, b: T) => number {
+export function sorter<T extends Photo>(by: Sort, shot: (x: T) => S): (a: T, b: T) => number {
+  const one = compare<T>(by.key, by.dir, shot), two = by.key2 && by.key2 !== by.key ? compare<T>(by.key2, by.dir2 ?? 1, shot) : null;
+  return (a, b) => one(a, b) || two?.(a, b) || coll.compare(a.name, b.name) || coll.compare(a.path, b.path);
+}
+/** Un seul critère ; 0 = à égalité. */
+function compare<T extends Photo>(key: string, dir: number, shot: (x: T) => S): (a: T, b: T) => number {
   const c = CRIT.get(key);
   const val = (x: T): number | string | null => {
     const s = shot(x);
@@ -225,6 +258,7 @@ export function sorter<T extends Photo>(key: string, dir: number, shot: (x: T) =
     if (key === "label") return x.label ? COLORS.indexOf(x.label) : null;
     if (!c) return x.name;
     if (c.type === "bool") return c.bool!(x, s) ? 1 : 0;
+    if (c.list) { const l = c.list(x).map((v) => valueLabel(c, v)).sort(coll.compare); return l[0] ?? null; }
     return (c.num ? c.num(x, s) : c.text!(x, s)) || (key === "rating" || key === "bias" ? 0 : null);
   };
   const memo = new Map<T, number | string | null>();
@@ -234,12 +268,12 @@ export function sorter<T extends Photo>(key: string, dir: number, shot: (x: T) =
     // Ce qui n'a pas l'information reste à la fin, dans les deux sens.
     if (p === null || q === null) { if (p !== q) return p === null ? 1 : -1; }
     else { const d = typeof p === "number" && typeof q === "number" ? p - q : coll.compare(String(p), String(q)); if (d) return d * dir; }
-    return coll.compare(a.name, b.name) * (key === "name" ? dir : 1) || coll.compare(a.path, b.path);
+    return 0;
   };
 }
-export function sortControl(cur: { key: string; dir: number }, change: () => void): HTMLElement {
+export function sortControl(cur: Sort, change: () => void): HTMLElement {
   return h("div.sortctl",
-    h("select", { title: "Trier par", onchange: (e: Event) => { cur.key = (e.target as HTMLSelectElement).value; saveSettings(); change(); } },
+    h("select", { title: "Trier par", onchange: (e: Event) => { cur.key = (e.target as HTMLSelectElement).value; delete cur.key2; saveSettings(); change(); } },
       ...SORTS.map(([v, t]) => h("option", { value: v, selected: cur.key === v }, "Tri : " + t))),
     h("button.sortdir", { title: cur.dir > 0 ? "Ordre croissant : cliquer pour inverser" : "Ordre décroissant : cliquer pour inverser", onclick: () => { cur.dir *= -1; saveSettings(); change(); } }, cur.dir > 0 ? "↑" : "↓"));
 }
@@ -263,6 +297,8 @@ export function activeChips(f: Filters, change: () => void): HTMLElement[] {
   const out: HTMLElement[] = [];
   if (f.rate) out.push(chip(`${RATE_OPS.find(([v]) => v === f.rate!.op)![1]} ${"★".repeat(f.rate.n)}`, () => { f.rate = null; }));
   for (const [k, set] of f.facets) { const c = CRIT.get(k); if (c) out.push(chip(`${c.label} : ${[...set].map((v) => valueLabel(c, v)).join(", ")}`, () => f.facets.delete(k))); }
+  for (const [k, [lo, hi]] of f.between) { const c = CRIT.get(k)!, t = (v: string) => (c.type === "date" ? valueLabel(c, v) : v + (c.unit && c.key !== "aperture" ? " " + c.unit : ""));
+    out.push(chip(`${c.label} : ${lo && hi ? `de ${t(lo)} à ${t(hi)}` : lo ? `à partir de ${t(lo)}` : `jusqu'à ${t(hi)}`}`, () => f.between.delete(k))); }
   if (f.rulesOn) out.push(chip("Recherche avancée", () => { f.rules = { all: true, rules: [] }; }));
   if (out.length) out.push(h("button.mini.clear", { onclick: () => { f.clear(); change(); } }, "Tout effacer"));
   return out;
@@ -270,7 +306,7 @@ export function activeChips(f: Filters, change: () => void): HTMLElement[] {
 
 // ---------- panneau Filtres ----------
 
-function valueLabel(c: Crit, v: string): string {
+export function valueLabel(c: Crit, v: string): string {
   if (c.key === "rating") return v === "-1" ? "Rejetées" : v === "0" ? "Sans étoile" : "★".repeat(+v);
   if (c.choices) return c.choices().find(([k]) => k === v)?.[1] ?? v;
   if (c.type === "bool") return v === "1" ? "Oui" : "Non";
