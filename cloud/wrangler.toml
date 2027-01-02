@@ -22,6 +22,8 @@ fallthrough = true
 # Le nom que voient les clients dans leurs liens : voir facade/.
 [vars]
 FACADE = "sixtine-studio-8"
+# Rapports d'erreur : où les lire sur GitHub. Ne sert qu'avec le secret GITHUB_ISSUES_TOKEN (wrangler secret put).
+GITHUB_ISSUES_REPO = "otakoucameraman/studio-8-classeur"
 
 # Ménage quotidien : galeries expirées.
 [triggers]

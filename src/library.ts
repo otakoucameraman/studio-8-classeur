@@ -709,7 +709,7 @@ export class Library {
       settings.libRename = pat.value; saveSettings(); m.close();
       const all = list.flatMap((it, i) => [[it, make(it, i)] as [Item, string], ...(it.pair ? [[it.pair, make(it, i).replace(/\.[^.]+$/, "." + it.pair.name.split(".").pop())] as [Item, string]] : [])]);
       let ok = 0; const fails: string[] = [], moves: [string, string][] = [];
-      for (const [it, name] of all) { if (name === it.name) { ok++; continue; } try { moves.push([it.path, await api.renamePath(it.path, name)]); ok++; } catch (e) { fails.push(`${it.name} : ${e}`); } }
+      for (const [it, name] of all) { if (name === it.name) { ok++; continue; } try { moves.push([it.path, await api.renamePath(it.path, name)]); ok++; } catch (e) { fails.push(`« ${it.name} » : ${e}`); } }
       rekeyFolders(moves); if (moves.length) this.browser.undo.push({ t: "renames", moves });
       toast(`${plural(ok, "fichier")} renommé(s)` + (fails.length ? ` · ${fails.length} échec(s) : ${fails[0]}` : ""), fails.length ? "err" : "ok", fails.length ? 9000 : 3000);
       this.refresh();
@@ -1112,7 +1112,7 @@ export class Library {
       for (const k of add) if (!kw.some((o) => o.toLowerCase() === k.toLowerCase())) kw = [...kw, k];
       x.keywords = kw;
     }
-    if (bad.size) toast(`${plural(bad.size, "fichier")} non modifié(s) · ${basename(fails[0][0])} : ${fails[0][1]}`, "err", 9000);
+    if (bad.size) toast(`${plural(bad.size, "fichier")} non modifié(s) · « ${basename(fails[0][0])} » : ${fails[0][1]}`, "err", 9000);
     else toast(okMsg, "ok", 1800);
     if (this.f.get("keyword").size || this.f.rulesOn || this.query.trim()) this.reapply(); else this.renderFacets();
     this.renderInfo(true);
@@ -1414,7 +1414,7 @@ export class Library {
     // L'heure de prise de vue ne change pas en pivotant : l'EXIF déjà lu suit le fichier (la pile reste formée et ouverte).
     for (const x of list) { const sh = this.shotOf(x); if (sh && !bad.has(x.path)) { const t = turns % 2 ? turned(sh) : sh; this.shots.set(this.shotKey(x), t); this.carryShots.set(x.path, t); } }
     const ok = list.length - bad.size;
-    if (bad.size) toast(`${plural(ok, "photo")} pivotée(s) · ${bad.size} échec(s) : ${basename(fails[0][0])} : ${fails[0][1]}`, "err", 8000);
+    if (bad.size) toast(`${plural(ok, "photo")} pivotée(s) · ${bad.size} échec(s) : « ${basename(fails[0][0])} » : ${fails[0][1]}`, "err", 8000);
     else toast(`${turns > 0 ? "↻" : "↺"} ${plural(ok, "photo")} pivotée(s)`, "ok", 1400);
     // La date d'un JPEG change (balise EXIF réécrite) : on relit le dossier.
     await this.refresh();

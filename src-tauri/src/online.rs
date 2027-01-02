@@ -286,6 +286,14 @@ pub fn ping(cfg: &Cfg) -> Result<(), String> {
     check(http()?.get(format!("{base}/api/admin/ping")).bearer_auth(cfg.token.trim()).send()).map(|_| ())
 }
 
+/// Rapports d'erreur (rapports.rs), vers le serveur du studio. Un serveur pas encore à jour répond « Espace client » :
+/// ce n'est pas reçu.
+pub fn envoyer_rapports(cfg: &Cfg, lot: &serde_json::Value) -> Result<(), String> {
+    let base = cfg.base()?;
+    let r: serde_json::Value = check(http_for(30)?.post(format!("{base}/rapports")).bearer_auth(cfg.token.trim()).json(lot).send())?.json().map_err(|_| "le serveur du studio ne connaît pas encore les rapports")?;
+    if r["ok"] == true { Ok(()) } else { Err("rapports non reçus".into()) }
+}
+
 /// Une photo de la galerie (`files` : le fichier, ou le RAW et son JPEG) telle que le client la verra.
 pub fn preview(files: &[String], max_edge: u32, quality: u8, wm: Option<&Watermark>) -> Result<Vec<u8>, String> {
     let (_, show) = pairs(files).into_iter().next().ok_or("aucune photo")?;

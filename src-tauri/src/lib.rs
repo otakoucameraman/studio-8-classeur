@@ -30,6 +30,7 @@ mod pool;
 mod preview;
 mod projects;
 mod quality;
+mod rapports;
 mod render;
 mod rotate;
 mod sauvegarde;
@@ -1239,6 +1240,7 @@ fn renamed() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    rapports::attraper_paniques();
     #[cfg(target_os = "macos")]
     if renamed() {
         return;
@@ -1269,6 +1271,7 @@ pub fn run() {
                 let _ = std::fs::create_dir_all(&d);
                 let _ = projects::REGISTRY.set(d.join("projets-suivis.json"));
                 agent_memory::init(d.join("assistant-memoire.json"));
+                rapports::demarrer(app.handle(), &d);
             }
             if let Ok(r) = app.path().resource_dir() {
                 let _ = render::RESOURCES.set(r.clone());
@@ -1286,7 +1289,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("full", |_ctx, req, res| render::handle(render::Kind::Full, req, res))
         .register_asynchronous_uri_scheme_protocol("media", |_ctx, req, res| render::handle_media(req, res))
         .on_window_event(ecran::evenement)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(rapports::suivre(tauri::generate_handler![
             list_folder,
             list_all,
             folder_stamp,
@@ -1494,13 +1497,22 @@ pub fn run() {
             ecran::ecran_ouvrir,
             ecran::ecran_fermer,
             ecran::ecran_image,
-            ecran::ecran_lire
-        ])
+            ecran::ecran_lire,
+            rapports::rapport_ajouter,
+            rapports::rapport_ecran,
+            rapports::rapport_arret_voulu,
+            rapports::rapport_vivant,
+            rapports::rapports_lire,
+            rapports::rapports_envoyer,
+            rapports::rapports_effacer
+        ]))
         .build(tauri::generate_context!())
         .expect("impossible de démarrer Sixtine Studio 8")
         .run(|_, ev| {
             // On ne laisse pas gphoto2 tourner après la fermeture.
             if let tauri::RunEvent::Exit = ev {
+                // D'abord : attendre la fin du shooting n'est ni un blocage ni un plantage.
+                rapports::fin();
                 // Rouvrir l'application (ou finir une mise à jour) sans attendre les dernières photos.
                 *ALONE.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 tether::stop();

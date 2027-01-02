@@ -3,6 +3,7 @@ import "./dom-patch";
 import "./style.css";
 import { COLORS, fileUrl, isFullscreen, isTauri, setFullscreen } from "./api";
 import { dire1, entendre2, type Etat, lireImage, type Vue } from "./ecran-fil";
+import { demarrerRapports } from "./rapports";
 import { h } from "./ui";
 
 type Mode = "image" | "grille" | "comparer";
@@ -120,4 +121,5 @@ if (!isTauri) window.addEventListener("pagehide", () => void dire1({ ferme: true
 let repos = 0; const bouge = () => { document.body.classList.remove("calme"); clearTimeout(repos); repos = window.setTimeout(() => document.body.classList.add("calme"), 2500); };
 document.addEventListener("mousemove", bouge); window.addEventListener("resize", () => void isFullscreen().then((on) => document.body.classList.toggle("e2-plein", on)));
 
+demarrerRapports("ecran2");
 document.body.classList.add("e2"); document.body.append(haut, scene, bas); peindre();

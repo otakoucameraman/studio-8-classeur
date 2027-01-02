@@ -1586,3 +1586,7 @@ body.simple .accueil .tuile > span:last-child { color: rgba(255, 255, 255, .8); 
 .mo-groupe h3 { margin: 0; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--fg); } .mo-groupe button { padding: 3px 9px; }
 .mo-avis { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; padding: 4px 2px; } .mo-dit { margin-left: auto; }
 .lib-list .mo-groupe, .lib-list .mo-avis { padding-left: 12px; }
+/* Rapports d'erreur */
+.rapports { display: grid; gap: 8px; max-height: 42vh; overflow: auto; }
+.rapports summary { cursor: pointer; }
+.rapport { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-size: 12px; max-height: 240px; overflow: auto; }

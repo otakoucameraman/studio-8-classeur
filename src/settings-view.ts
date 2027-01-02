@@ -4,6 +4,7 @@ import { FCFA_PER_USD } from "./diskorg";
 import { forgetAll, learned, learning, setLearning } from "./learn";
 import { appVersion, checkForUpdate } from "./updates";
 import { api, Category, COLORS, DriveConfig, setAutostart, Volume } from "./api";
+import { reglageRapports } from "./rapports-vue";
 import { waNumber } from "./online";
 import { app, CATEGORY_LABEL, exportFolderPath, fmtSize, h, layoutTree, modal, MONTHS, projectPath, saveSettings, sendAiPrefs, settings, toast, accessHelp } from "./ui";
 
@@ -189,6 +190,7 @@ function general(): HTMLElement {
     check("Petits sons", () => settings.sons, (v) => (settings.sons = v), "Un son doux quand une copie, un export ou un nettoyage est terminé."),
     check("Rappels de livraison (notifications)", () => settings.notify, (v) => (settings.notify = v), "Une notification par projet et par jour au maximum : retard, échéance proche, projet pas encore touché."),
     check("Lancer Sixtine Studio 8 au démarrage de l'ordinateur", () => settings.autostart, (v) => { settings.autostart = v; setAutostart(v).catch((e) => toast(String(e), "err")); }, "Conseillé pour recevoir les rappels et détecter les cartes."),
+    reglageRapports(),
     (() => { const v = h("span.muted", "…"); appVersion().then((x) => (v.textContent = "Version " + x)); return h("div.field", h("span", "Mises à jour"), h("div.row", v, h("button.small", { onclick: () => checkForUpdate(true) }, "Rechercher une mise à jour"))); })(),
     h("div.field", h("span", "Cache des vignettes et aperçus"), h("div.row", cache, h("button.small", { onclick: async () => { await api.clearCache(); cache.textContent = "0 Ko"; toast("Cache vidé", "ok"); } }, "Vider"))),
   );

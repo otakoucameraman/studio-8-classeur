@@ -4,6 +4,7 @@ import { fileUrl, isTauri, pickFolder, reveal } from "./api";
 import { raccourci } from "./ecrans";
 import type { Ask } from "./masques";
 import type { Follow, Zones } from "./masques/suivi";
+import { ecouter } from "./rapports";
 import { followPath, h, isSelectAll, settings, touchesPage } from "./ui";
 
 type Raw = (cmd: string, args?: unknown, opts?: { headers: Record<string, string> }) => Promise<unknown>;
@@ -116,7 +117,7 @@ export class Looks {
   ask(code: string): unknown { try { return this.page?.eval(code); } catch { return undefined; } }
 
   /** Prépare la page à l'avance : le premier passage est alors immédiat. */
-  warm() { if (!this.frame) { this.frame = h("iframe.looks", { src: "/studio8/index.html", title: "Looks", allow: "autoplay; fullscreen; clipboard-write" }) as HTMLIFrameElement; this.root.append(this.frame); } }
+  warm() { if (!this.frame) { this.frame = h("iframe.looks", { src: "/studio8/index.html", title: "Looks", allow: "autoplay; fullscreen; clipboard-write" }) as HTMLIFrameElement; this.frame.addEventListener("load", () => { if (this.page) ecouter(this.page); }); this.root.append(this.frame); } }
   show() { this.visible = true; this.warm(); void this.setKind(this.kind); }
   hide() { this.visible = false; this.ask("typeof cur==='object'&&cur&&cur.video&&!REC&&cur.video.pause()"); }
   focus() { this.page?.focus(); }

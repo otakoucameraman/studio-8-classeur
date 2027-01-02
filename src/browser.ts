@@ -1578,7 +1578,7 @@ export class Browser {
           if (r.copied) void arrive([s.dest]);
           if (!asked) learnAct("copie", s.base, s.dest, r.copied);
         } catch (e) { if (!each) throw e; failed.push([s.name, String(e)]); }
-        if (failed.length) toast(`${copied} copiés, ${failed.length} en échec : ${failed[0][0]} (${failed[0][1]})`, "err", 9000);
+        if (failed.length) toast(`${copied} copiés, ${failed.length} en échec : « ${failed[0][0]} » (${failed[0][1]})`, "err", 9000);
         else toast(`${plural(copied, "fichier copié et vérifié", "fichiers copiés et vérifiés")}${skipped ? `, ${skipped} déjà présents` : ""}`, "ok");
         if (color === "green" && project && project[1].status !== "livre") {
           project[1].status = "a_livrer"; await api.updateProject(project[0], { status: "a_livrer" }).catch(() => {}); this.renderInfo();

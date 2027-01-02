@@ -45,10 +45,11 @@ async function install(up: Update) {
     // Retenu avant : si l'installation ne prend pas, on ne redémarre pas en boucle.
     settings.resume = { tab: tabNow(), version: up.version };
     await api.saveSettings(settings);
+    await api.rapportArretVoulu(true).catch(() => {});
     await up.install();
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
-  } catch (e) { installing = false; ready = null; throw e; }
+  } catch (e) { installing = false; ready = null; void api.rapportArretVoulu(false).catch(() => {}); throw e; }
 }
 
 /** Téléchargée : elle s'installera au premier moment calme. */

@@ -11,6 +11,8 @@
 //                          la seule que reçoit le client d'un album à solder ; poster/<code>.jpg : son image fixe
 //   c/<nom-code>.json     espace d'un client : son nom et ses séances [{ id de l'album, v : la séance, at, label }]
 //   studio.json            ce que tous les espaces montrent : numéro du studio et carte de fidélité { phone, every, gift }
+//   r/<signature>.json     rapport d'erreur de l'application, avec son compteur ; effacé 90 jours après le dernier
+//   r/jour.json            combien de rapports et de demandes GitHub aujourd'hui
 //   g/<id>/lock/<nom>.jpg  album à solder : la même photo, réduite (et signée, au choix) ; c'est la seule que le client reçoit
 //
 // Un album de livraison (/a/<code>) est une galerie dont le manifeste porte kind: "album" :
@@ -35,6 +37,7 @@ import DMSANS from "./fonts/dmsans.woff2";
 import SYNE from "./fonts/syne.woff2";
 import FREDOKA from "./fonts/fredoka.woff2";
 import BIGSHOULDERS from "./fonts/bigshoulders.woff2";
+import { nettoyer } from "./nettoyer.js";
 import { zipParts, zipSize, zipStream } from "./zip.js";
 
 const FONTS = { droit: BODONI, italique: BODONI_I, cormorant: CORMORANT, "cormorant-italique": CORMORANT_ITALIQUE, garamond: GARAMOND, "garamond-italique": GARAMOND_ITALIQUE, gloock: GLOOCK, italiana: ITALIANA, pinyon: PINYON, jost: JOST, "jost-italique": JOST_ITALIQUE, dmsans: DMSANS, syne: SYNE, fredoka: FREDOKA, bigshoulders: BIGSHOULDERS };
@@ -388,6 +391,126 @@ async function admin(req, env, parts) {
   return json({ error: "action inconnue" }, 404);
 }
 
+// ---------- rapports d'erreur ----------
+// Envoyer demande la même clé que le reste (ADMIN_TOKEN) : seules les applications du studio l'ont, dans leurs réglages.
+// Une clé à part, écrite dans l'application, serait lisible par tous (le code est public) et n'arrêterait personne.
+// Option GitHub : avec le secret GITHUB_ISSUES_TOKEN (« wrangler secret put »), chaque erreur ouvre une demande
+// « rapport-auto » dans GITHUB_ISSUES_REPO. Sans lui, rien ne quitte ce serveur.
+const MAX_LOT = 96 * 1024, MAX_RAPPORTS = 10, MAX_SORTES = 500, PAR_JOUR = 300, DEMANDES_JOUR = 10, GARDE = 90 * 86_400_000;
+const SIG = /^[a-f0-9]{16}$/, PILE = /^[\w$.<>:{}#-]{1,120} \((?:\?|[\w./-]{1,120}:\d{1,7}:\d{1,7})\)$/;
+const SORTES = { panique: "panique du moteur", js: "erreur de l'écran", alerte: "message d'erreur", tache: "travail échoué", fermeture: "arrêt sans fermeture", coupure: "ordinateur redémarré", blocage: "application bloquée" };
+const mot = (max) => (x) => typeof x === "string" && x.length <= max && /^[\w:|.-]*$/.test(x);
+const date = (x) => Number.isSafeInteger(x) && x > 0 && x < 1e14;
+const RAPPORT = {
+  sig: (x) => typeof x === "string" && SIG.test(x), kind: (x) => typeof x === "string" && Object.hasOwn(SORTES, x),
+  app: mot(60), os: mot(60), osv: mot(60), ecran: mot(60), cmd: mot(60),
+  message: (x) => typeof x === "string" && x.length <= 3000, stack: (x) => typeof x === "string" && x.length <= 6500 && (!x || x.split("\n").every((l) => PILE.test(l))),
+  actions: (x) => Array.isArray(x) && x.length <= 20 && x.every(mot(60)), n: (x) => Number.isSafeInteger(x) && x > 0 && x < 1e6, first: date, last: date,
+};
+/** Exactement ces champs, ni plus ni moins. */
+const valable = (r) => !!r && typeof r === "object" && Object.keys(r).length === Object.keys(RAPPORT).length && Object.entries(RAPPORT).every(([k, ok]) => Object.hasOwn(r, k) && ok(r[k]));
+
+/** Le corps de la demande, sans jamais garder plus de `max` octets, même si la taille annoncée est fausse. */
+async function court(req, max) {
+  if (+(req.headers.get("content-length") || 0) > max || !req.body) return null;
+  const out = [], lecteur = req.body.getReader();
+  for (let n = 0; ;) {
+    const { done, value } = await lecteur.read();
+    if (done) break;
+    if ((n += value.byteLength) > max) { await lecteur.cancel().catch(() => {}); return null; }
+    out.push(value);
+  }
+  return new Blob(out).text();
+}
+
+async function rapports(req, env, ctx) {
+  if (!env.ADMIN_TOKEN || !sameText(req.headers.get("authorization") || "", "Bearer " + env.ADMIN_TOKEN)) return json({ error: "clé refusée" }, 401);
+  if (req.method === "GET") {
+    const l = (await listAll(env, "r/")).filter((o) => SIG.test(o.key.slice(2, -5))).sort((a, b) => b.uploaded - a.uploaded);
+    return json({ total: l.length, rapports: (await Promise.all(l.slice(0, 100).map((o) => readJson(env, o.key)))).filter(Boolean) });
+  }
+  if (req.method !== "POST") return json({ error: "action inconnue" }, 405);
+  const corps = await court(req, MAX_LOT);
+  if (corps === null) return json({ error: "envoi vide ou trop gros" }, 413);
+  let b; try { b = JSON.parse(corps); } catch { return json({ error: "contenu invalide" }, 400); }
+  if (b?.v !== 1 || !Array.isArray(b.rapports) || !b.rapports.length || b.rapports.length > MAX_RAPPORTS) return json({ error: "contenu invalide" }, 400);
+  const bons = b.rapports.filter(valable), jour = Math.floor(Date.now() / 86_400_000);
+  const place = bons.length && (await rewrite(env, "r/jour.json", (j) => { const n = (j?.jour === jour ? j.n : 0) + bons.length; return n > PAR_JOUR ? null : { jour, n, demandes: j?.jour === jour ? j.demandes : 0 }; }));
+  if (bons.length && !place) return json({ error: "trop de rapports aujourd'hui" }, 429);
+  // Du plus ancien au plus récent.
+  const connus = new Set((await listAll(env, "r/")).filter((o) => SIG.test(o.key.slice(2, -5))).sort((a, b) => a.uploaded - b.uploaded).map((o) => o.key)), gardes = [];
+  for (const r of bons) {
+    const key = `r/${r.sig}.json`;
+    // Plein : le plus ancien laisse sa place. Refuser perdrait l'erreur, que l'application croit reçue.
+    if (!connus.has(key) && connus.size >= MAX_SORTES) { const [vieux] = connus; await env.BUCKET.delete(vieux); connus.delete(vieux); }
+    connus.delete(key); connus.add(key);
+    gardes.push(await rewrite(env, key, (v) => ({ ...v, ...r, n: (v?.n || 0) + r.n, first: Math.min(v?.first || r.first, r.first), last: Math.max(v?.last || 0, r.last), recu: Date.now() })));
+  }
+  if (branche(env)) {
+    // L'une après l'autre : deux demandes à la fois pour la même erreur feraient un doublon.
+    ctx.waitUntil((async () => { for (const r of gardes) await signaler(env, r).catch((e) => console.warn("rapport-auto", r.sig, e?.message)); })());
+  }
+  // Un rapport mal formé est refusé pour de bon : il ne doit pas revenir à chaque envoi.
+  return json({ ok: true, recus: gardes.length, refuses: b.rapports.length - gardes.length });
+}
+
+const branche = (env) => !!env.GITHUB_ISSUES_TOKEN && /^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_ISSUES_REPO || "");
+const PLEIN = "assez de demandes aujourd'hui";
+const github = async (env, chemin, corps) => {
+  const r = await fetch(`${env.GITHUB_API || "https://api.github.com"}/repos/${env.GITHUB_ISSUES_REPO}${chemin}`, {
+    method: corps ? "POST" : "GET", body: corps && JSON.stringify(corps), signal: AbortSignal.timeout(10_000),
+    headers: { authorization: "Bearer " + env.GITHUB_ISSUES_TOKEN, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "sixtine-studio-8-rapports", "content-type": "application/json" },
+  });
+  if (!r.ok) throw new Error("GitHub " + r.status);
+  return r.json();
+};
+
+/** Ouvre une demande publique, ou complète celle qui est déjà ouverte (une fois par jour au plus). */
+async function signaler(env, r) {
+  // Un message rouge sans commande derrière est un conseil (« Choisissez un dossier »), pas une panne.
+  // Ordinateur redémarré : presque toujours une coupure de courant.
+  if ((r.kind === "alerte" && !r.cmd) || r.kind === "coupure") return;
+  const key = `r/${r.sig}.json`, t = Date.now();
+  // Place prise avant d'écrire à GitHub : deux ordinateurs qui envoient ensemble ne font qu'une demande.
+  if (!(await rewrite(env, key, (v) => (!v || t - (v.dit || 0) < 86_400_000 ? null : { ...v, dit: t })))) return;
+  try {
+    const titre = `Rapport ${r.sig} : ${SORTES[r.kind]}${r.cmd ? ` (${r.cmd})` : ""}`, net = (s) => nettoyer(s).replace(/`/g, "'");
+    const texte = [`Erreur reçue automatiquement de l'application, ${r.n} fois. Noms, chemins et numéros ont été enlevés.`, "", "```text",
+      `signature : ${r.sig}`, `version : ${r.app}`, `système : ${r.os} ${r.osv}`, `écran : ${r.ecran}`, `commande : ${r.cmd}`, `première fois : ${new Date(r.first).toISOString().slice(0, 10)}`, `dernière fois : ${new Date(r.last).toISOString().slice(0, 10)}`,
+      "", "message :", net(r.message), "", "pile :", r.stack || "(aucune)", "", "dernières actions :", r.actions.join(", ") || "(aucune)", "```"].join("\n");
+    // Seul le studio peut poser l'étiquette : une demande d'un inconnu avec le même titre ne compte pas.
+    const deja = r.demande ? await github(env, `/issues/${r.demande}`).then((i) => (i.state === "open" ? i : null), (e) => { if (/ 4(04|10)$/.test(e.message)) return null; throw e; })
+      : (await github(env, "/issues?state=open&labels=rapport-auto&per_page=100")).find((i) => i.title?.startsWith(`Rapport ${r.sig} `));
+    if (deja) await github(env, `/issues/${deja.number}/comments`, { body: texte });
+    else {
+      const jour = Math.floor(t / 86_400_000);
+      if (!(await rewrite(env, "r/jour.json", (j) => (j?.jour === jour && j.demandes >= DEMANDES_JOUR ? null : { jour, n: j?.jour === jour ? j.n : 0, demandes: (j?.jour === jour ? j.demandes : 0) + 1 })))) throw new Error(PLEIN);
+      const { number } = await github(env, "/issues", { title: titre, body: texte, labels: ["rapport-auto"] });
+      await rewrite(env, key, (v) => v && { ...v, demande: number });
+    }
+  } catch (e) {
+    // Rien n'est parti : on réessaiera au prochain envoi de cette erreur, ou la nuit (rattraper).
+    await rewrite(env, key, (v) => v && { ...v, dit: 0 });
+    throw e;
+  }
+}
+
+/** Chaque nuit : les erreurs jamais publiées (limite du jour, GitHub en panne, jeton ajouté après coup). */
+async function rattraper(env, now) {
+  const l = (await listAll(env, "r/")).filter((o) => SIG.test(o.key.slice(2, -5))).sort((a, b) => a.uploaded - b.uploaded);
+  let rates = 0;
+  for (const o of l) {
+    const r = await readJson(env, o.key);
+    if (!r || r.dit || r.demande) continue;
+    // Un essai raté réécrit le fichier, qui paraîtrait neuf : c'est la date de réception qui compte.
+    if (now - (r.recu || now) > GARDE) { await env.BUCKET.delete(o.key); continue; }
+    try { await signaler(env, r); } catch (e) {
+      console.warn("rapport-auto", r.sig, e?.message);
+      if (e?.message === PLEIN || ++rates > 2) return;
+    }
+  }
+}
+
 async function client(req, env, parts, url) {
   // /api/g/<id>            -> galerie + sélection
   // /api/g/<id>/selection  -> enregistre la sélection
@@ -570,6 +693,7 @@ export default {
     }
     try {
       if (parts[0] === "api" && parts[1] === "admin") return await admin(req, env, parts.slice(2));
+      if (parts[0] === "rapports" && parts.length === 1) return await rapports(req, env, ctx);
       if (parts[0] === "api") return await client(req, env, parts.slice(1), url);
       if ((parts[0] === "img" || parts[0] === "poster") && parts.length === 3) return await image(req, env, parts[1], parts[2], url, parts[0]);
       if (parts[0] === "play" && parts.length === 3) return await watch(req, env, ctx, parts[1], parts[2], url);
@@ -589,9 +713,11 @@ export default {
       return json({ error: "Erreur du serveur : " + (e && e.message) }, 500);
     }
   },
-  // Ménage : supprime les galeries expirées et les envois abandonnés, et la haute définition des albums dont le téléchargement est fini.
+  // Ménage : supprime les vieux rapports, les galeries expirées et les envois abandonnés, et la haute définition des albums dont le téléchargement est fini.
   async scheduled(ev, env) {
     const now = ev.scheduledTime || Date.now();
+    const vieux = (await listAll(env, "r/")).filter((o) => now - o.uploaded.getTime() > GARDE).map((o) => o.key);
+    for (let i = 0; i < vieux.length; i += 1000) await env.BUCKET.delete(vieux.slice(i, i + 1000));
     let cursor;
     do {
       const l = await env.BUCKET.list({ prefix: "g/", delimiter: "/", cursor });
@@ -612,5 +738,7 @@ export default {
       }
       cursor = l.truncated ? l.cursor : undefined;
     } while (cursor);
+    // En dernier : GitHub en panne ne doit pas gêner le reste du ménage.
+    if (branche(env)) await rattraper(env, now).catch((e) => console.warn("rapport-auto", e?.message));
   },
 };

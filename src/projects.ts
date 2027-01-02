@@ -83,7 +83,7 @@ export class Projects {
       let late = false;
       const got = await applyValidated(p, s).catch(() => { late = true; return null; });
       changed ||= !!got;
-      if (got) toast(`${p.client || p.name} a choisi ses photos : ${plural(got.copied + got.already, "photo")} dans « ${basename(got.dest)} »${got.missing.length ? ` (${got.missing.length} introuvable(s))` : ""}.`, got.missing.length ? "err" : "ok", 10000);
+      if (got) toast(`« ${p.client || p.name} » a choisi ses photos : ${plural(got.copied + got.already, "photo")} dans « ${basename(got.dest)} »${got.missing.length ? ` (${got.missing.length} introuvable(s))` : ""}.`, got.missing.length ? "err" : "ok", 10000);
       // Disque occupé (rangement en cours…) : on réessaie au prochain passage.
       if (late) continue;
       const key = "sel:" + p.id;
