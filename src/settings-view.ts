@@ -130,7 +130,7 @@ export async function cleanUnused(v: Volume, offer?: { dirs: string[]; decided?:
   m.body.replaceChildren(
     !dirs.length ? h("p", "✓ Aucun dossier vide : tout est propre.")
       : offer ? h("div",
-        h("p", h("strong", "Nouvelle organisation : Année › Mois › Client - date"), " (ex. 2026 › Décembre › Awa - 12 décembre) : les photos vont directement dans le dossier du client, avec un dossier 02_SELECTION. Les photos retouchées et les vidéos finales vont à part, dans ", h("strong", v.config.layout.photoExports || "PHOTOS RETOUCHEES"), " et ", h("strong", v.config.layout.videoExports || "VIDEOS EXPORTEES"), " : vous pouvez supprimer les photos brutes sans les perdre."),
+        h("p", h("strong", "Nouvelle organisation : Année › Mois › Client - date"), " (ex. 2026 › Décembre › Awa - 12 décembre ; un modèle a son propre dossier : PERSO › Awa › 2026) : les photos vont directement dans le dossier du client, avec un dossier 02_SELECTION. Les photos retouchées et les vidéos finales vont à part, dans ", h("strong", v.config.layout.photoExports || "PHOTOS RETOUCHEES"), " et ", h("strong", v.config.layout.videoExports || "VIDEOS EXPORTEES"), " : vous pouvez supprimer les photos brutes sans les perdre."),
         h("p", "Sixtine Studio 8 peut supprimer les ", h("strong", count), " créés par l'ancienne version (Client 1…, 01_RAW, 03_A_RETOUCHER, semaines vides…). Vos photos ne sont pas touchées, ni les dossiers de sélection et de retouches."),
         h("details", h("summary.small", "Voir la liste"), list, more))
       : h("div",
